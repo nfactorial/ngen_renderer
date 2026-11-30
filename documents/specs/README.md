@@ -17,12 +17,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Render graph and stages
-
-Check: run the example: the triangle draws through the renderer; the unit tests show passes ordered by stage and barriers inferred from declared reads and writes.
-
-
-
 ### Milestone: Android triangle
 
 Check: install the example on an Android phone: the triangle draws, and survives backgrounding, foregrounding and rotation with no validation messages.
