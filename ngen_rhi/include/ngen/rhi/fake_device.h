@@ -129,6 +129,12 @@ namespace ngen::rhi
         // Marks every submitted frame as finished on the "GPU".
         void completeFrames();
 
+        // The next beginFrame / endFrame returns this error instead of doing its work, without a message to
+        // the sink. Applies to one call; setting it again before then replaces it. A failed endFrame still ends
+        // the open frame, but the frame is not added to frames().
+        void failNextBeginFrame(ngen::Error error);
+        void failNextEndFrame(ngen::Error error);
+
     private:
         friend class FakeCommandList;
 
@@ -167,6 +173,10 @@ namespace ngen::rhi
         bool recording_ = false;
         uint64_t framesBegun_ = 0;
         uint64_t framesFinished_ = 0;
+        // Frames ended, failed ones included: completeFrames finishes all of them, though frames_ lacks the failed.
+        uint64_t framesEnded_ = 0;
+        std::optional<ngen::Error> failBeginFrame_;
+        std::optional<ngen::Error> failEndFrame_;
         std::vector<std::vector<RecordedCommand>> frames_;
     };
 } // namespace ngen::rhi

@@ -835,3 +835,114 @@ TEST(FakeDevice, EmptyMessageSinkFallsBackToTheDefaultSink)
     EXPECT_FALSE(result.has_value());
     EXPECT_NE(output.find("endFrame"), std::string::npos);
 }
+
+// Injected frame failures
+
+TEST_F(FakeDeviceTest, FailNextBeginFrameReturnsThatErrorOnceThenBeginsFrames)
+{
+    attach();
+    device.failNextBeginFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+
+    const auto failed = device.beginFrame();
+    ASSERT_FALSE(failed.has_value());
+    EXPECT_EQ(failed.error().code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(failed.error().message, "lost");
+
+    const auto next = device.beginFrame();
+    ASSERT_TRUE(next.has_value());
+    EXPECT_NE(*next, nullptr);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, FailedBeginFrameBeginsNoFrame)
+{
+    attach();
+    device.failNextBeginFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    ASSERT_FALSE(device.beginFrame().has_value());
+
+    // No frame is open: endFrame is misuse, and a later beginFrame is not "already recording".
+    EXPECT_FALSE(device.endFrame().has_value());
+    EXPECT_EQ(errorCount(), 1u);
+    EXPECT_NE(begin(), nullptr);
+}
+
+TEST_F(FakeDeviceTest, FailNextEndFrameEndsTheFrameWithoutKeepingItOrReporting)
+{
+    attach();
+    CommandList *commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->draw(3);
+    commands->draw(3);
+    commands->endRendering();
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+
+    const auto result = device.endFrame();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(result.error().message, "lost");
+    EXPECT_TRUE(device.frames().empty());
+    EXPECT_TRUE(messages.empty());
+
+    const auto next = device.beginFrame();
+    ASSERT_TRUE(next.has_value());
+    EXPECT_NE(*next, nullptr);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, FailedEndFrameWithOpenPassSendsNoMessage)
+{
+    attach();
+    CommandList *commands = begin();
+    commands->beginRendering(ColorTarget{});
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    EXPECT_FALSE(device.endFrame().has_value());
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, FailedEndFrameLetsResourcesDestroyedInItBeFreedOnceFramesComplete)
+{
+    attach();
+    const BufferHandle buffer = makeBuffer();
+    (void)begin();
+    device.destroy(buffer);
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    ASSERT_FALSE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), 1u);
+
+    device.completeFrames();
+    (void)begin();
+    EXPECT_EQ(device.liveBuffers(), 0u);
+}
+
+TEST_F(FakeDeviceTest, FailureSetAgainBeforeUseReplacesTheEarlierOne)
+{
+    attach();
+    device.failNextBeginFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "first"));
+    device.failNextBeginFrame(ngen::makeError(ngen::ErrorCode::InvalidArgument, "second"));
+    const auto result = device.beginFrame();
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "second");
+
+    ASSERT_TRUE(device.beginFrame().has_value());
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "first"));
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::InvalidArgument, "second"));
+    const auto ended = device.endFrame();
+    ASSERT_FALSE(ended.has_value());
+    EXPECT_EQ(ended.error().message, "second");
+}
+
+TEST_F(FakeDeviceTest, PendingFailureDoesNotAffectOtherCalls)
+{
+    device.failNextBeginFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    attach();
+    EXPECT_TRUE(device.createBuffer(BufferDescription{16, BufferUsage::Vertex}).has_value());
+    device.onSuspended();
+    EXPECT_TRUE(device.onResumed(NativeWindow{Win32Handles{}}, PixelSize{10, 10}).has_value());
+
+    // Both failures are still pending.
+    EXPECT_FALSE(device.beginFrame().has_value());
+    EXPECT_FALSE(device.endFrame().has_value());
+    EXPECT_TRUE(messages.empty());
+}

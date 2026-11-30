@@ -36,6 +36,14 @@ namespace ngen::rhi
             return std::move(commands_);
         }
 
+        // Ends the frame without handing over its commands or reporting anything, for an endFrame that fails.
+        void discard()
+        {
+            commands_.clear();
+            rendering_ = false;
+            recording_ = false;
+        }
+
         void barrier(const Barrier &barrier) override
         {
             if (!requireRecording("barrier"))
@@ -358,6 +366,10 @@ namespace ngen::rhi
 
     std::expected<CommandList *, ngen::Error> FakeDevice::beginFrame()
     {
+        if (failBeginFrame_.has_value())
+        {
+            return std::unexpected(std::exchange(failBeginFrame_, std::nullopt).value());
+        }
         if (recording_)
         {
             report(Severity::Error, "beginFrame: a frame is already being recorded");
@@ -391,6 +403,17 @@ namespace ngen::rhi
 
     std::expected<void, ngen::Error> FakeDevice::endFrame()
     {
+        if (failEndFrame_.has_value())
+        {
+            // Like a lost submit: the frame is over and counts as submitted, but its commands are not kept.
+            if (recording_)
+            {
+                commandList_->discard();
+                recording_ = false;
+                ++framesEnded_;
+            }
+            return std::unexpected(std::exchange(failEndFrame_, std::nullopt).value());
+        }
         if (!recording_)
         {
             report(Severity::Error, "endFrame: no frame is being recorded");
@@ -398,6 +421,7 @@ namespace ngen::rhi
         }
         frames_.push_back(commandList_->finish());
         recording_ = false;
+        ++framesEnded_;
         return {};
     }
 
@@ -438,7 +462,17 @@ namespace ngen::rhi
 
     void FakeDevice::completeFrames()
     {
-        framesFinished_ = frames_.size();
+        framesFinished_ = framesEnded_;
+    }
+
+    void FakeDevice::failNextBeginFrame(ngen::Error error)
+    {
+        failBeginFrame_ = std::move(error);
+    }
+
+    void FakeDevice::failNextEndFrame(ngen::Error error)
+    {
+        failEndFrame_ = std::move(error);
     }
 
     void FakeDevice::freeFinishedResources()
