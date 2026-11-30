@@ -61,7 +61,8 @@ with every barrier and load op decided.
   - `std::expected<void, ngen::Error> execute(rhi::CommandList&) const`: compiles, then, for
     each pass in order, records its barriers, `beginRendering(colorTarget)`, its `record`
     callback and `endRendering`. A pass with no `record` callback still records its barriers,
-    `beginRendering` and `endRendering`. When compiling fails it records nothing.
+    `beginRendering` and `endRendering`. When compiling fails it records nothing, and its
+    error is returned ahead of any other.
   - `void clear()`: removes every pass and resource.
 
 **Requirements:**
@@ -86,6 +87,10 @@ with every barrier and load op decided.
   pass is the one reported; a read is checked for an issued id, then being the pass's own
   target, then defined contents, then being the swap chain image. A pass whose colour target
   was never set fails as naming an id the graph did not issue.
+- A `TestImage` import may be read by a pass's shaders; the swap chain image may not.
+- `execute` of a graph with a pass that writes or reads a `TestImage` import returns
+  `InvalidArgument` naming the first such pass in run order, and records nothing, because no
+  device has an image behind a `TestImage`.
 - The graph adds no barrier after the last pass: the resource's final state is left to the
   caller.
 
@@ -103,7 +108,20 @@ with every barrier and load op decided.
 - `execute` onto a `FakeDevice` frame records, for the first acceptance's graph: the "b"
   barrier, `beginRendering(Clear)`, the commands "b" records, `endRendering`, the "a" barrier,
   `beginRendering(Load)`, the commands "a" records, `endRendering`, and nothing else.
+- With the swap chain image imported as `Undefined` and `TestImage{1}` imported as `Undefined`:
+  a pass "w" (`order` 1) writing the test image, then a pass "r" (`order` 2) writing the swap
+  chain image and reading the test image, compiles to "w" with barrier
+  `{TestImage{1}, Undefined, ColorAttachment}`, then "r" with barriers
+  `{SwapChainImage, Undefined, ColorAttachment}` then `{TestImage{1}, ColorAttachment,
+  ShaderRead}`, in that order.
+- With `TestImage{1}` imported as `ShaderRead`, two passes writing the swap chain image and each
+  reading the test image give the first pass no barrier on the test image and the second none
+  either.
+- A pass reading `TestImage{1}` imported as `ShaderRead` while writing it as its colour target
+  makes `compile` return `InvalidArgument` naming the pass; so does a pass reading the swap
+  chain image imported as `ColorAttachment`.
+- `execute` onto a `FakeDevice` frame of the graph with passes "w" and "r" above returns
+  `InvalidArgument` naming "w", and the frame records no command.
 
 ## Pending changes
 
-### Test image barrier target  (in [RHI](../../rhi.md))

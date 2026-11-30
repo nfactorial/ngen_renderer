@@ -4,6 +4,7 @@
 #include "device_impl.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -54,10 +55,23 @@ namespace ngen::rhi::vulkan
         pipelineBarrierCount_ = 0;
     }
 
-    VulkanCommandList::TrackedImage VulkanCommandList::tracked(const BarrierTarget &target)
+    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::tracked(const BarrierTarget &target)
     {
         return std::visit(
-            [this](const SwapChainImage &) { return TrackedImage{target_.image->image, &imageState_}; }, target);
+            [this](const auto &alternative) -> std::optional<TrackedImage> { return alternativeImage(alternative); },
+            target);
+    }
+
+    // One overload per BarrierTarget alternative, named apart from `tracked` so a target added later has no viable
+    // overload and fails to compile here.
+    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &)
+    {
+        return TrackedImage{target_.image->image, &imageState_};
+    }
+
+    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::alternativeImage(const TestImage &)
+    {
+        return std::nullopt;
     }
 
     void VulkanCommandList::transition(const TrackedImage &image, const ResourceState after)
@@ -107,7 +121,7 @@ namespace ngen::rhi::vulkan
         // Presenting needs the image in Present; in a frame that drew nothing it moves there from Undefined.
         if (imageState_ != ResourceState::Present)
         {
-            transition(tracked(SwapChainImage{}), ResourceState::Present);
+            transition(alternativeImage(SwapChainImage{}), ResourceState::Present);
         }
         recording_ = false;
     }
@@ -144,13 +158,19 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "barrier: called inside beginRendering and endRendering");
             return;
         }
-        const TrackedImage image = tracked(barrier.target);
-        if (auto valid = validate(barrier, *image.state); !valid)
+        // A device has no image behind a TestImage; rejecting it before tracking leaves the swap chain state alone.
+        const std::optional<TrackedImage> image = tracked(barrier.target);
+        if (!image)
+        {
+            device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
+            return;
+        }
+        if (auto valid = validate(barrier, *image->state); !valid)
         {
             device_.report(Severity::Error, valid.error().message);
             return;
         }
-        transition(image, barrier.after);
+        transition(*image, barrier.after);
     }
 
     void VulkanCommandList::beginRendering(const ColorTarget &target)
@@ -176,7 +196,7 @@ namespace ngen::rhi::vulkan
         // Render passes start with their image a colour attachment and never change its layout.
         if (imageState_ != ResourceState::ColorAttachment)
         {
-            transition(tracked(SwapChainImage{}), ResourceState::ColorAttachment);
+            transition(alternativeImage(SwapChainImage{}), ResourceState::ColorAttachment);
         }
 
         VkClearValue clear{};

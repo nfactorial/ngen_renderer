@@ -19,10 +19,37 @@ namespace ngen::renderer
             bool written = false;
         };
 
-        // Whether a pass's shaders may read the target. A target added to the variant is a compile error here.
+        // Whether a pass's shaders may read the target. A different name from the variant entry point, so a
+        // target added to the variant has no viable overload and is a compile error here.
+        bool alternativeShaderReadable(const rhi::SwapChainImage &)
+        {
+            return false;
+        }
+
+        bool alternativeShaderReadable(const rhi::TestImage &)
+        {
+            return true;
+        }
+
         bool shaderReadable(const rhi::BarrierTarget &target)
         {
-            return std::visit([](const rhi::SwapChainImage &) { return false; }, target);
+            return std::visit([](const auto &alternative) { return alternativeShaderReadable(alternative); }, target);
+        }
+
+        // Whether a device has an image behind the target, so a pass may record against it.
+        bool alternativeHasDeviceImage(const rhi::SwapChainImage &)
+        {
+            return true;
+        }
+
+        bool alternativeHasDeviceImage(const rhi::TestImage &)
+        {
+            return false;
+        }
+
+        bool hasDeviceImage(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeHasDeviceImage(alternative); }, target);
         }
 
         bool hasDefinedContents(const ResourceTrack &track)
@@ -172,7 +199,18 @@ namespace ngen::renderer
             return std::unexpected(compiled.error());
         }
 
+        // Nothing is recorded unless every pass can be: no device has an image behind a TestImage.
         const std::vector<size_t> order = runOrder();
+        const auto onDeviceImage = [this](const ResourceId id) { return hasDeviceImage(resources_[id.index].target); };
+        for (const size_t index : order)
+        {
+            const PassDescription &pass = passes_[index];
+            if (!onDeviceImage(pass.color.target) || !std::ranges::all_of(pass.reads, onDeviceImage))
+            {
+                return invalid(pass.name, "writes or reads a TestImage, which no device has an image behind");
+            }
+        }
+
         for (size_t i = 0; i < order.size(); ++i)
         {
             const CompiledPass &pass = compiled->passes[i];

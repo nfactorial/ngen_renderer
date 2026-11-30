@@ -10,6 +10,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -91,7 +92,9 @@ namespace ngen::rhi::vulkan
             ResourceState *state;
         };
 
-        [[nodiscard]] TrackedImage tracked(const BarrierTarget &target);
+        [[nodiscard]] std::optional<TrackedImage> tracked(const BarrierTarget &target);
+        [[nodiscard]] TrackedImage alternativeImage(const SwapChainImage &);
+        [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &);
 
         // Records one vkCmdPipelineBarrier with one image barrier moving the image from before to after, and
         // leaves the tracked state in after.

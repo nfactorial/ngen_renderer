@@ -47,13 +47,18 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "barrier: called inside beginRendering and endRendering");
                 return;
             }
-            ResourceState &state = trackedState(barrier.target);
-            if (auto valid = validate(barrier, state); !valid)
+            ResourceState *const state = trackedState(barrier.target);
+            if (state == nullptr)
+            {
+                device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
+                return;
+            }
+            if (auto valid = validate(barrier, *state); !valid)
             {
                 device_.report(Severity::Error, valid.error().message);
                 return;
             }
-            state = barrier.after;
+            *state = barrier.after;
             commands_.push_back(barrier);
         }
 
@@ -164,10 +169,22 @@ namespace ngen::rhi
         }
 
     private:
-        ResourceState &trackedState(const BarrierTarget &target)
+        // The state tracked for a target, or null for one with no image behind it. One overload per BarrierTarget
+        // alternative (alternativeState, named apart from this entry point so an unhandled target has no
+        // viable overload), so a target added later fails to compile here.
+        ResourceState *trackedState(const BarrierTarget &target)
         {
-            return std::visit([this](const SwapChainImage &) -> ResourceState & { return swapChainImageState_; },
-                              target);
+            return std::visit([this](const auto &alternative) { return alternativeState(alternative); }, target);
+        }
+
+        ResourceState *alternativeState(const SwapChainImage &)
+        {
+            return &swapChainImageState_;
+        }
+
+        ResourceState *alternativeState(const TestImage &)
+        {
+            return nullptr;
         }
 
         bool requireRecording(const char *const command)

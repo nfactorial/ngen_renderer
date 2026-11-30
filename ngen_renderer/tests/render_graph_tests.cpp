@@ -330,3 +330,117 @@ TEST(RenderGraphTest, ExecuteRecordsNothingWhenCompileFails)
     EXPECT_FALSE(called);
     EXPECT_TRUE(device.frames()[0].empty());
 }
+
+namespace
+{
+    // "w" (order 1) writes the test image; "r" (order 2) writes the swap chain image and reads the test image.
+    RenderGraph testImageGraph(const ResourceState testImageState = ResourceState::Undefined)
+    {
+        RenderGraph graph;
+        const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+        const ResourceId test = graph.importTarget(TestImage{1}, testImageState);
+        graph.addPass(pass("w", 1, test));
+        PassDescription r = pass("r", 2, swapChain);
+        r.reads = {test};
+        graph.addPass(std::move(r));
+        return graph;
+    }
+} // namespace
+
+TEST(RenderGraphTest, ATestImageImportMayBeReadByAPassButTheSwapChainImageMayNot)
+{
+    const auto compiled = testImageGraph().compile();
+    ASSERT_TRUE(compiled.has_value());
+    ASSERT_EQ(compiled->passes.size(), 2u);
+    EXPECT_EQ(compiled->passes[0].name, "w");
+    EXPECT_EQ(compiled->passes[0].barriers,
+              (std::vector<Barrier>{{TestImage{1}, ResourceState::Undefined, ResourceState::ColorAttachment}}));
+    EXPECT_EQ(compiled->passes[1].name, "r");
+    EXPECT_EQ(compiled->passes[1].barriers,
+              (std::vector<Barrier>{{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+                                    {TestImage{1}, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
+}
+
+TEST(RenderGraphTest, ReadingATestImageAlreadyShaderReadNeedsNoBarrier)
+{
+    RenderGraph graph;
+    const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    for (const char *const name : {"first", "second"})
+    {
+        PassDescription p = pass(name, 0, swapChain);
+        p.reads = {test};
+        graph.addPass(std::move(p));
+    }
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    ASSERT_EQ(compiled->passes.size(), 2u);
+    for (const CompiledPass &compiledPass : compiled->passes)
+    {
+        for (const Barrier &barrier : compiledPass.barriers)
+        {
+            EXPECT_NE(barrier.target, BarrierTarget{TestImage{1}}) << compiledPass.name;
+        }
+    }
+}
+
+TEST(RenderGraphTest, ReadingATestImageItWritesIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    PassDescription p = pass("self", 0, test);
+    p.reads = {test};
+    graph.addPass(std::move(p));
+    expectInvalidNaming(graph, "self");
+}
+
+TEST(RenderGraphTest, ReadingTheSwapChainImageImportedAsColorAttachmentIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::ColorAttachment);
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    PassDescription p = pass("sampler", 0, test);
+    p.reads = {image};
+    graph.addPass(std::move(p));
+    expectInvalidNaming(graph, "sampler", "swap chain");
+}
+
+TEST(RenderGraphTest, ExecuteOfAGraphUsingATestImageIsInvalidArgumentNamingTheFirstPassAndRecordsNothing)
+{
+    FakeDevice device;
+    ASSERT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, {640, 480}).has_value());
+    auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+
+    const auto result = testImageGraph().execute(**frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "\"w\"")) << result.error().message;
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames()[0].empty());
+}
+
+TEST(RenderGraphTest, ExecuteNamesAPassThatOnlyReadsATestImage)
+{
+    FakeDevice device;
+    ASSERT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, {640, 480}).has_value());
+    auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+
+    RenderGraph graph;
+    const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    graph.addPass(pass("ok", 0, swapChain));
+    PassDescription reader = pass("reader", 1, swapChain);
+    reader.reads = {test};
+    graph.addPass(std::move(reader));
+
+    const auto result = graph.execute(**frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "\"reader\"")) << result.error().message;
+    EXPECT_FALSE(mentions(result.error(), "\"ok\""));
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames()[0].empty());
+}

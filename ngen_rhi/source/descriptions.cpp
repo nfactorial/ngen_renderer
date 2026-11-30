@@ -31,6 +31,19 @@ namespace ngen::rhi
             }
             return "an unknown state";
         }
+
+        // One overload per BarrierTarget alternative, named apart from the visit that calls them so a target added
+        // later has no viable overload and fails to compile here.
+        // The swap chain image is only ever rendered to and presented.
+        bool alternativeMayBeShaderRead(const SwapChainImage &)
+        {
+            return false;
+        }
+
+        bool alternativeMayBeShaderRead(const TestImage &)
+        {
+            return true;
+        }
     } // namespace
 
     std::expected<void, ngen::Error> validate(const BufferDescription &description)
@@ -100,8 +113,8 @@ namespace ngen::rhi
 
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)
     {
-        // The swap chain image is only ever rendered to and presented.
-        const bool shaderReadAllowed = std::visit([](const SwapChainImage &) { return false; }, barrier.target);
+        const bool shaderReadAllowed =
+            std::visit([](const auto &target) { return alternativeMayBeShaderRead(target); }, barrier.target);
         if (!shaderReadAllowed &&
             (barrier.before == ResourceState::ShaderRead || barrier.after == ResourceState::ShaderRead))
         {

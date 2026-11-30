@@ -65,7 +65,8 @@ namespace ngen::renderer
         [[nodiscard]] std::expected<CompiledGraph, ngen::Error> compile() const;
 
         // Compiles, then records each pass's barriers, beginRendering, its callback and endRendering. When
-        // compiling fails nothing is recorded.
+        // compiling fails nothing is recorded. A pass that writes or reads a TestImage import is
+        // InvalidArgument naming the first such pass in run order, and nothing is recorded.
         [[nodiscard]] std::expected<void, ngen::Error> execute(rhi::CommandList &commands) const;
 
         // Removes every pass and resource.

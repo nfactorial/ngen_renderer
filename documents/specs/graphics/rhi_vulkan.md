@@ -91,6 +91,8 @@ also be created with no window, for tests.
   shader read; `Present` → `PRESENT_SRC_KHR` (`COLOR_ATTACHMENT_OPTIMAL` on a
   `WindowSupport::None` device), `BOTTOM_OF_PIPE`, none. A barrier from `Undefined` waits on
   `COLOR_ATTACHMENT_OUTPUT`, because the acquire semaphore's wait is at that stage.
+- A `barrier` on a `TestImage` records nothing and sends an `Error` message naming the
+  test-only target.
 - `VulkanDevice` and its command list are `final` and derive directly from `ngen::rhi::Device`
   and `ngen::rhi::CommandList`.
 - The swap chain prefers `B8G8R8A8_UNORM` with sRGB non-linear colour space, else the first
@@ -180,7 +182,9 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   test pipeline presents with no `Warning` or `Error` message; so does a frame that records
   `beginRendering` with no barrier first, one that records no pass, and, in a later frame than
   the first, a `Load` pass recorded while the image is `Undefined`.
+- In a frame, `barrier({TestImage{1}, Undefined, ShaderRead})` sends one `Error` message naming
+  the test-only target and records no pipeline barrier; a following
+  `barrier({SwapChainImage, Undefined, ColorAttachment})` is accepted and records one.
 
 ## Pending changes
 
-### Test image barrier target  (in [RHI](rhi.md))

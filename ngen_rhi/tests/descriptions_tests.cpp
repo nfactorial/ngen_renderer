@@ -152,3 +152,30 @@ TEST(Barrier, TheSwapChainImageIsNeverShaderRead)
                                  ResourceState::ShaderRead),
                         "ShaderRead");
 }
+
+TEST(Barrier, ATestImageMayBeShaderRead)
+{
+    EXPECT_TRUE(validate(Barrier{TestImage{1}, ResourceState::Undefined, ResourceState::ShaderRead},
+                         ResourceState::Undefined)
+                    .has_value());
+    EXPECT_TRUE(validate(Barrier{TestImage{1}, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+                         ResourceState::ShaderRead)
+                    .has_value());
+}
+
+TEST(Barrier, ATestImageHasTheBeforeAndAfterRulesOfAnyTarget)
+{
+    expectInvalidNaming(validate(Barrier{TestImage{1}, ResourceState::Present, ResourceState::ShaderRead},
+                                 ResourceState::ColorAttachment),
+                        "Present");
+    expectInvalidNaming(validate(Barrier{TestImage{1}, ResourceState::ColorAttachment, ResourceState::Undefined},
+                                 ResourceState::ColorAttachment),
+                        "Undefined");
+}
+
+TEST(TestImageTarget, ComparesByIdAndIsDistinctFromTheSwapChainImage)
+{
+    EXPECT_EQ(TestImage{1}, TestImage{1});
+    EXPECT_NE(TestImage{1}, TestImage{2});
+    EXPECT_NE(BarrierTarget{TestImage{1}}, BarrierTarget{SwapChainImage{}});
+}

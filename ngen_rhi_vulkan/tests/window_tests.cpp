@@ -572,6 +572,31 @@ TEST_F(VulkanDeviceWindowTest, AnImageAlreadyPresentIsNotMovedAgainByEndFrame)
     EXPECT_EQ(log_.problems(), "");
 }
 
+TEST_F(VulkanDeviceWindowTest, BarrierOnATestImageIsSkippedWithOneErrorAndLeavesTheSwapChainImageUntracked)
+{
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    const auto &recorded = static_cast<const VulkanCommandList &>(commands);
+
+    commands.barrier(Barrier{TestImage{1}, ResourceState::Undefined, ResourceState::ShaderRead});
+    ASSERT_EQ(log_.messages().size(), 1u) << log_.problems();
+    EXPECT_EQ(log_.messages()[0].severity, Severity::Error);
+    EXPECT_NE(log_.messages()[0].text.find("TestImage"), std::string::npos) << log_.messages()[0].text;
+    EXPECT_EQ(recorded.pipelineBarrierCount(), 0u);
+    log_.clear();
+
+    // The rejected barrier left the swap chain image Undefined, so this one is accepted and recorded.
+    commands.barrier(swapChainBarrier(ResourceState::Undefined, ResourceState::ColorAttachment));
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+    EXPECT_EQ(recorded.pipelineBarrierCount(), 1u);
+
+    ASSERT_TRUE(device_->endFrame().has_value());
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
 TEST_F(VulkanDeviceWindowTest, BarrierMisuseIsSkippedWithOneErrorMessageEach)
 {
     const auto frame = device_->beginFrame();

@@ -598,6 +598,23 @@ TEST_F(FakeDeviceTest, BarrierMovingTheSwapChainImageToOrFromShaderReadIsSkipped
     }
 }
 
+TEST_F(FakeDeviceTest, BarrierOnATestImageRecordsNothingAndSendsOneErrorNamingIt)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->barrier(Barrier{TestImage{1}, ResourceState::Undefined, ResourceState::ShaderRead});
+    // The swap chain image's tracked state is untouched by the rejected barrier.
+    commands->barrier(swapChainBarrier(ResourceState::Undefined, ResourceState::ColorAttachment));
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("TestImage"), std::string::npos) << messages[0].text;
+    EXPECT_EQ(device.frames()[0],
+              (std::vector<RecordedCommand>{swapChainBarrier(ResourceState::Undefined, ResourceState::ColorAttachment)}));
+}
+
 TEST_F(FakeDeviceTest, EachBarrierLeavesTheImageInItsAfterState)
 {
     attach();
