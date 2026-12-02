@@ -481,6 +481,10 @@ binding a pipeline.
   - In a layout, binding numbers are unique.
   - `pushConstantSize` is a multiple of 4 and at most 128, because 128 bytes is the size every
     Vulkan device supports.
+  - Across a pipeline's three layouts together there are at most 12 `UniformBuffer`, 16
+    `SampledTexture` and 16 `Sampler` bindings, because those are Vulkan 1.1's guaranteed
+    per-stage limits and every binding is visible to both stages. A breach returns
+    `InvalidArgument` naming the kind. A single layout stays within the same counts.
   - A bind group has exactly one entry for each layout binding and no other entry, and each
     entry's resource is of the binding's kind: a `BufferHandle` for `UniformBuffer`, a
     `TextureHandle` for `SampledTexture`, a `SamplerHandle` for `Sampler`.
@@ -489,6 +493,8 @@ binding a pipeline.
 - **Add** (Device › Requirements):
   - `createBindGroup` returns `InvalidArgument` naming the binding when an entry names a null
     or stale handle, or a `UniformBuffer` buffer lacks `BufferUsage::Uniform`.
+  - `createBindGroup` may be called while a frame is being recorded, and the group may be bound
+    later in that frame.
   - A bind group keeps the handles it was made from. Destroying one of those resources leaves
     the group alive; binding the group afterwards is misuse (see *CommandList*).
 - **Add** (CommandList › Interface):
@@ -504,7 +510,7 @@ binding a pipeline.
     `pushConstants` outside a pass or with no pipeline bound; `bindGroup` with a null or stale
     group, or a group one of whose resources has been destroyed (the message names the
     binding); `bindGroup` whose group layout differs from the bound pipeline's layout at that
-    slot; `pushConstants` larger than the bound pipeline's `pushConstantSize`, or empty;
+    slot; `pushConstants` whose size is not exactly the bound pipeline's `pushConstantSize`;
     `draw` while a slot whose pipeline layout is non-empty has no group bound, or while the
     pipeline's `pushConstantSize` is above 0 and no push constants were set since it was bound.
 - **Add** (FakeDevice › Interface): recorded commands `BindGroupCommand { BindingSlot slot; BindGroupHandle group; }`
@@ -517,6 +523,11 @@ binding a pipeline.
     so does `bindGroup(Material, g)` after the texture `g` was made from is destroyed.
   - `createBindGroup` with layout `{0: SampledTexture}` and an entry giving a `SamplerHandle`
     at binding 0 returns `InvalidArgument` naming binding 0.
+  - A bind group created after `beginFrame` is accepted by `bindGroup` in that frame's pass.
+  - With that pipeline bound, `pushConstants` of 4 bytes records nothing and sends one `Error`
+    message.
+  - A pipeline with 13 `UniformBuffer` bindings across its layouts makes `createPipeline` return
+    `InvalidArgument`.
   - A bind group destroyed during frame 1 is counted by `liveBindGroups()` until
     `completeFrames()` and the next `beginFrame`.
 - **Add** (rhi-vulkan › Scope › Out): "Descriptor indexing."
@@ -537,7 +548,9 @@ binding a pipeline.
 - **Add** (rhi-vulkan › Acceptance (window test)): a test shader module with a `Frame` group
   holding a uniform buffer, a `Material` group of a texture and a sampler, and an 8-byte push
   constant draws a textured quad (a `TriangleStrip` of 4 vertices) in 3 presented frames, and
-  sends no `Warning` or `Error` message.
+  sends no `Warning` or `Error` message. The shader's vertex stage reads the uniform buffer and
+  the push constants, and its fragment stage samples the texture with the sampler, and the test
+  binds and fills all of them before the draw.
 
 **Read first:** [RHI Vulkan backend](rhi_vulkan.md) as the map; `ngen_rhi_vulkan/source/pipeline.cpp`,
 `command_list.cpp`, `device_impl.cpp`; `ngen_rhi/source/fake_device.cpp`.
