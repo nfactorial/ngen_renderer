@@ -67,3 +67,51 @@ and shuts down in reverse order.
 - Started with the compiled shader missing, the example prints an error naming
   `shaders/triangle.spv` and exits with status 1.
 - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
+
+## Pending changes
+
+### Sprites in the example  [ready]
+
+**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Sprite path`
+**Milestone:** [Sprites](../README.md)
+
+**Brief:** The example also draws textured sprites in layered order, batched, alongside the
+triangle. Its textures are generated in code, so it loads no image file.
+
+**Changes:**
+- **Replace** (Goal): "a window that draws a vertex-coloured triangle through ngen" → "a window
+  that draws a vertex-coloured triangle and textured sprites through ngen"
+- **Replace** (Scope › Out): "Any rendering feature beyond the triangle." → "Any rendering
+  feature beyond the triangle and the sprites. Loading images from files."
+- **Add** (Constraints):
+  - At start-up, after the triangle, the example creates two 8 × 8 `R8G8B8A8Unorm` textures,
+    generated in code: a checkerboard of 1-pixel white and grey (128, 128, 128) squares, and
+    vertical stripes alternating opaque red and transparent (alpha 0) columns, each 1 pixel
+    wide. Both use one sampler with `Nearest` filters and `Repeat` addressing.
+  - Each frame adds, after the triangle, sprites in the stage `stage("UI")` returns, in this
+    order: S1, stripes, layer 1, at (64, 64), 192 × 192, uv (0, 0, 2, 2); S2, checkerboard,
+    layer 0, at (32, 32), 128 × 128; S3, checkerboard, layer 0, at (480, 32), 128 × 128, tint
+    (1, 1, 1, 0.5). The renderer having no UI stage is a start-up failure like a missing Opaque
+    stage.
+  - Shutdown destroys the textures and sampler with the triangle's resources, before the
+    device.
+
+**Read first:** [Example application](example.md); `example/render.cpp`, `example/main.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/render.h, render.cpp, main.cpp | modify | code |
+
+**Free:** whether the sprites live beside `Triangle` or in a class of their own.
+
+**Done when:**
+- *Agent-checkable:* the build and the example's existing test pass.
+- *Human check:* run the example. Over the black background: the two grey-and-white
+  checkerboards at the top left and top right, the right one half-transparent; red stripes over
+  the left checkerboard, with the checkerboard showing between them; the triangle under the
+  sprites where they overlap. Resizing keeps the sprites the same size in pixels. No validation
+  message is printed.
+
+**Delegation:** Sonnet implementer, light review. Composition-root code only.

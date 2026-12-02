@@ -28,9 +28,6 @@ Check: install the example on an Android phone: the triangle draws, and survives
 
 Check: run the example: textured sprites draw in layered order, batched, alongside the triangle.
 
-- Textures and uploads (change to `rhi` and `rhi-vulkan`): textures, samplers and device-local uploads.
-- Descriptor sets (change to `rhi` and `rhi-vulkan`): set slots by update frequency (frame, pass, material, draw).
-- Sprite path (change to `ngen_renderer`): batched sprite draw items.
 
 ### Milestone: Lit meshes (forward)
 
@@ -58,3 +55,4 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Shared target state lookup (change to `rhi` and `rhi-vulkan`): one lookup giving a barrier target's tracked state, used by `beginRendering`, `barrier` and `endFrame` in both `FakeCommandList` and the Vulkan command list, in place of their repeated swap-chain-only tracking.
 - Barrier target traits (change to `rhi`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
 - `Barrier` defaults (change to `rhi`): default member initialisers for `Barrier`'s `before` and `after`, as plain data has.
+- Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.

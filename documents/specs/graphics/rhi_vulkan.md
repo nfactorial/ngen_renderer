@@ -188,3 +188,9 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 
 ## Pending changes
 
+
+### Textures and uploads  (in [RHI](rhi.md))
+
+### Blend modes  (in [RHI](rhi.md))
+
+### Descriptor sets  (in [RHI](rhi.md))
