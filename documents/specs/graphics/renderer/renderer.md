@@ -196,8 +196,8 @@ frame group's layout and their shaders apply it too. Sprites stay placed in wind
 - **Add** (RenderList, Interface, after `DrawItem`): a draw item's pipeline declares
   `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader applies the frame's
   rotation (set 0, binding 0) to its clip position.
-- **Add** (Renderer, Requirements): for each frame that begins, after `beginFrame` returns a
-  command list, `render` creates one 16-byte host-visible uniform buffer holding the frame's
+- **Add** (Renderer, Requirements): for each frame that begins with at least one draw item or
+  sprite, after `beginFrame` returns a command list, `render` creates one 16-byte host-visible uniform buffer holding the frame's
   rotation and one bind group of `frameGroupLayout()` over it, and destroys both after
   `endFrame`, as it does the sprites' buffer. After every `bindPipeline` (a draw item's, or the
   sprite pipeline) it binds that group at `BindingSlot::Frame` before any draw. A failure to
@@ -215,6 +215,9 @@ frame group's layout and their shaders apply it too. Sprites stay placed in wind
   with the same group `f` both times; the sprite's push constants are 640 and 480 as floats; and
   the frame's uniform buffer is created with `BufferUsage::Uniform` and 16 bytes. With `Identity`
   the push constants are the same and the rotation written is (1, 0, 0, 1).
+- **Add** (Renderer, Acceptance): a gpu test draws a draw item whose pipeline declares
+  `frameGroupLayout()` at `BindingSlot::Frame` and whose vertex shader reads it; no warning or
+  error reaches the message sink.
 - **Add** (Renderer, Acceptance): a frame with no items and no sprites creates no uniform buffer
   and no bind group.
 - **Add** (Renderer, Acceptance): the rotation for each `SurfaceTransform` is as stated in
@@ -224,6 +227,9 @@ frame group's layout and their shaders apply it too. Sprites stay placed in wind
   shader is `example/shaders/triangle.slang`, with entry points `vertexMain` and `fragmentMain`;
   its pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader
   rotates its clip position by the frame's rotation,"
+- **Replace** (Example application, `Triangle::create`), `create(shaderBytes)` with
+  `create(shaderBytes, frameGroupLayout)`: it takes the renderer's `frameGroupLayout()`, and
+  `main` passes `renderer.frameGroupLayout()`.
 
 **Read first:** `ngen_renderer/source/renderer.cpp`, `ngen_renderer/source/sprite_path.cpp`,
 `ngen_renderer/shaders/sprite.slang`, `example/render.cpp`, `example/shaders/triangle.slang`, and
@@ -237,7 +243,7 @@ the RHI spec's *Binding state* as a map to the binding rules.
 | ngen_renderer/source/renderer.cpp, sprite_path.cpp | modify | code |
 | ngen_renderer/shaders/sprite.slang | modify | code |
 | ngen_renderer/tests (renderer and gpu tests) | modify | code |
-| example/render.cpp, example/shaders/triangle.slang | modify | code |
+| example/render.h `Triangle::create`, example/render.cpp, example/main.cpp, example/shaders/triangle.slang | modify | code |
 
 **Fixed:** `frameGroupLayout()` and its 16-byte block; the frame group is set 0, binding 0 in
 Slang (`[[vk::binding(0, 0)]]`); the rotation values above.
