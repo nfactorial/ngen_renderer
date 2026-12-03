@@ -48,11 +48,9 @@ namespace ngen::rhi::vulkan
         target_ = target;
         recording_ = true;
         rendering_ = false;
-        pipelineBound_ = false;
         pipelineBindings_.clear();
         boundBindings_.clear();
-        pipelineBoundInPass_ = false;
-        clearPassBindings();
+        bindingState_.beginFrame();
         // The image keeps no record of being rendered across frames: whatever it holds may be discarded.
         imageState_ = ResourceState::Undefined;
         pipelineBarrierCount_ = 0;
@@ -149,22 +147,6 @@ namespace ngen::rhi::vulkan
         return false;
     }
 
-    bool VulkanCommandList::requirePipelineInPass(const char *const command)
-    {
-        if (pipelineBoundInPass_)
-        {
-            return true;
-        }
-        device_.report(Severity::Error, std::string(command) + ": no pipeline is bound in this pass");
-        return false;
-    }
-
-    void VulkanCommandList::clearPassBindings()
-    {
-        groupBound_.fill(false);
-        pushConstantsSet_ = false;
-    }
-
     void VulkanCommandList::barrier(const Barrier &barrier)
     {
         if (!requireRecording("barrier"))
@@ -237,8 +219,7 @@ namespace ngen::rhi::vulkan
         applyScissor(VkRect2D{{0, 0}, target_.extent});
 
         rendering_ = true;
-        pipelineBoundInPass_ = false;
-        clearPassBindings();
+        bindingState_.beginPass();
     }
 
     void VulkanCommandList::endRendering()
@@ -302,73 +283,45 @@ namespace ngen::rhi::vulkan
         }
         vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *variant);
 
-        pipelineBound_ = true;
         pipelineBindings_.clear();
         for (const VertexBinding &binding : target->description().bindings)
         {
             pipelineBindings_.push_back(binding.binding);
         }
         pipelineLayout_ = target->layout();
-        pipelineGroups_ = target->description().groups;
-        pushConstantSize_ = target->description().pushConstantSize;
-        pipelineBoundInPass_ = true;
-        clearPassBindings();
+        bindingState_.bindPipeline(target->description());
     }
 
     void VulkanCommandList::bindGroup(const BindingSlot slot, const BindGroupHandle group)
     {
-        if (!requireRecording("bindGroup") || !requireRendering("bindGroup") || !requirePipelineInPass("bindGroup"))
+        if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
         {
             return;
         }
-        const auto index = static_cast<uint32_t>(slot);
-        if (index >= kBindingSlotCount)
-        {
-            device_.report(Severity::Error, "bindGroup: slot " + std::to_string(index) + " is not a BindingSlot");
-            return;
-        }
+        // A group whose resource was destroyed is rejected: its set still names that resource's Vulkan object, which
+        // may already be freed.
         const BindGroup *target = device_.findBindGroup(group);
-        if (target == nullptr)
+        if (auto bound = bindingState_.bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_);
+            !bound)
         {
-            device_.report(Severity::Error, "bindGroup: the bind group handle is null or stale");
-            return;
-        }
-        // The set still names a destroyed resource's Vulkan object, which may already be freed.
-        for (const BindGroupEntry &entry : target->description().entries)
-        {
-            if (!device_.isLive(entry))
-            {
-                device_.report(Severity::Error, "bindGroup: the resource at binding " + std::to_string(entry.binding) +
-                                                    " has been destroyed");
-                return;
-            }
-        }
-        if (target->description().layout != pipelineGroups_[index])
-        {
-            device_.report(Severity::Error, "bindGroup: the group's layout differs from the bound pipeline's layout "
-                                            "at slot " +
-                                                std::to_string(index));
+            device_.report(Severity::Error, bound.error().message);
             return;
         }
 
         const VkDescriptorSet set = target->set();
-        vkCmdBindDescriptorSets(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, index, 1, &set,
-                                0, nullptr);
-        groupBound_[index] = true;
+        vkCmdBindDescriptorSets(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_,
+                                static_cast<uint32_t>(slot), 1, &set, 0, nullptr);
     }
 
     void VulkanCommandList::pushConstants(const std::span<const std::byte> data)
     {
-        if (!requireRecording("pushConstants") || !requireRendering("pushConstants") ||
-            !requirePipelineInPass("pushConstants"))
+        if (!requireRecording("pushConstants") || !requireRendering("pushConstants"))
         {
             return;
         }
-        if (data.size() != pushConstantSize_)
+        if (auto set = bindingState_.pushConstants(data.size()); !set)
         {
-            device_.report(Severity::Error, "pushConstants: " + std::to_string(data.size()) +
-                                                " bytes, but the bound pipeline's pushConstantSize is " +
-                                                std::to_string(pushConstantSize_));
+            device_.report(Severity::Error, set.error().message);
             return;
         }
         // A pipeline with no push constants has no range to push to; setting none is still allowed.
@@ -377,7 +330,6 @@ namespace ngen::rhi::vulkan
             vkCmdPushConstants(target_.commandBuffer, pipelineLayout_, kBindingStages, 0,
                                static_cast<uint32_t>(data.size()), data.data());
         }
-        pushConstantsSet_ = true;
     }
 
     void VulkanCommandList::bindVertexBuffer(const uint32_t binding, const BufferHandle buffer, const uint64_t offset)
@@ -425,7 +377,7 @@ namespace ngen::rhi::vulkan
             return;
         }
         // Drawing with no pipeline, or without a buffer on a binding the pipeline reads, is invalid in Vulkan.
-        if (!pipelineBound_)
+        if (!bindingState_.pipelineBound())
         {
             device_.report(Severity::Error, "draw: no pipeline is bound");
             return;
@@ -439,20 +391,9 @@ namespace ngen::rhi::vulkan
                 return;
             }
         }
-        for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
+        if (auto ready = bindingState_.draw(); !ready)
         {
-            if (!pipelineGroups_[slot].bindings.empty() && !groupBound_[slot])
-            {
-                device_.report(Severity::Error, "draw: the bound pipeline's layout at slot " + std::to_string(slot) +
-                                                    " has bindings, but no group is bound there in this pass");
-                return;
-            }
-        }
-        if (pushConstantSize_ > 0 && !pushConstantsSet_)
-        {
-            device_.report(Severity::Error,
-                           "draw: the bound pipeline has push constants, but none were set in this pass since it was "
-                           "bound");
+            device_.report(Severity::Error, ready.error().message);
             return;
         }
         vkCmdDraw(target_.commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);

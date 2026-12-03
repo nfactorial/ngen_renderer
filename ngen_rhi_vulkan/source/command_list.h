@@ -3,13 +3,13 @@
 
 #include "swap_chain.h"
 
+#include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/command_list.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
 #include <vulkan/vulkan.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -111,10 +111,6 @@ namespace ngen::rhi::vulkan
 
         bool requireRecording(const char *command);
         bool requireRendering(const char *command);
-        bool requirePipelineInPass(const char *command);
-
-        // Groups and push constants last until the end of their pass, and bindPipeline clears them.
-        void clearPassBindings();
 
         DeviceImpl &device_;
         FrameTarget target_;
@@ -127,16 +123,10 @@ namespace ngen::rhi::vulkan
 
         // Bound pipeline and vertex buffers last the whole frame (Vulkan keeps them across render passes in a
         // command buffer). What draw needs of the pipeline is copied, as the pipeline may be destroyed while bound.
-        bool pipelineBound_ = false;
         std::vector<uint32_t> pipelineBindings_; // the vertex bindings the bound pipeline reads
         std::vector<uint32_t> boundBindings_;    // the bindings a vertex buffer is bound to
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-        std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_; // the bound pipeline's layouts
-        uint32_t pushConstantSize_ = 0;                                 // the bound pipeline's
-
-        // Bind groups and push constants need a pipeline bound in their pass, and last until its end.
-        bool pipelineBoundInPass_ = false;
-        std::array<bool, kBindingSlotCount> groupBound_{};
-        bool pushConstantsSet_ = false;
+        // Whether a pipeline is bound, and its bind groups and push constants.
+        BindingState bindingState_;
     };
 } // namespace ngen::rhi::vulkan

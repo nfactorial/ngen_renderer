@@ -12,6 +12,7 @@
 
 #include <ngen/error.h>
 #include <ngen/platform/window.h>
+#include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
@@ -50,14 +51,15 @@ namespace ngen::rhi::vulkan
         uint64_t retiredAt; // the number of frames begun when it was destroyed
     };
 
-    // Everything VulkanDevice does. VulkanDevice forwards to it so the public header names no Vulkan type.
-    class DeviceImpl
+    // Everything VulkanDevice does. VulkanDevice forwards to it so the public header names no Vulkan type. It answers
+    // the command list's bind group checks for its own handle pools.
+    class DeviceImpl final : public ResourceLiveness
     {
     public:
         [[nodiscard]] static std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> create(
             const DeviceDescription &description, WindowSupport windowSupport);
 
-        ~DeviceImpl();
+        ~DeviceImpl() override;
         DeviceImpl(const DeviceImpl &) = delete;
         DeviceImpl &operator=(const DeviceImpl &) = delete;
 
@@ -100,8 +102,9 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] Buffer *findBuffer(BufferHandle buffer);
         [[nodiscard]] Pipeline *findPipeline(PipelineHandle pipeline);
         [[nodiscard]] BindGroup *findBindGroup(BindGroupHandle group);
-        // Whether the entry's handle names a resource not yet destroyed.
-        [[nodiscard]] bool isLive(const BindGroupEntry &entry) const;
+        [[nodiscard]] bool isLive(BufferHandle buffer) const override;
+        [[nodiscard]] bool isLive(TextureHandle texture) const override;
+        [[nodiscard]] bool isLive(SamplerHandle sampler) const override;
 
     private:
         explicit DeviceImpl(std::unique_ptr<VulkanContext> context);
@@ -109,11 +112,6 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<void, ngen::Error> createFrameSlots();
         [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
-
-        // One overload per alternative of BindGroupEntry::resource, for isLive(const BindGroupEntry &).
-        [[nodiscard]] bool isLive(BufferHandle buffer) const;
-        [[nodiscard]] bool isLive(TextureHandle texture) const;
-        [[nodiscard]] bool isLive(SamplerHandle sampler) const;
 
         // The descriptor for a bind group entry's resource; InvalidArgument naming the binding when the handle is
         // null or stale, or the buffer cannot be a uniform buffer. One overload per alternative of

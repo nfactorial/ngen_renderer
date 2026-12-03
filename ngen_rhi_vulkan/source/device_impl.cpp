@@ -212,11 +212,6 @@ namespace ngen::rhi::vulkan
         return bindGroups_.get(group);
     }
 
-    bool DeviceImpl::isLive(const BindGroupEntry &entry) const
-    {
-        return std::visit([this](const auto handle) { return isLive(handle); }, entry.resource);
-    }
-
     std::expected<BufferHandle, ngen::Error> DeviceImpl::createBuffer(const BufferDescription &description)
     {
         if (auto valid = validate(description); !valid)

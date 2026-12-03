@@ -99,6 +99,7 @@ namespace ngen::rhi
                      PushConstantsCommand>;
 
     class FakeCommandList;
+    class FakeResourceLiveness;
 
     // A Device that keeps resources in handle pools and records commands as values, for testing code built
     // on the RHI. It keeps every requirement of Device and CommandList. Frames "execute" until
@@ -167,6 +168,7 @@ namespace ngen::rhi
 
     private:
         friend class FakeCommandList;
+        friend class FakeResourceLiveness;
 
         // Only the size and usage are kept: writes are range-checked and not stored.
         struct FakeBuffer
@@ -184,14 +186,6 @@ namespace ngen::rhi
         using Retired = std::vector<uint64_t>;
 
         void report(Severity severity, std::string_view message) const;
-
-        // Whether the handle names a resource not yet destroyed. One overload per alternative of
-        // BindGroupEntry::resource.
-        [[nodiscard]] bool isLive(BufferHandle buffer) const;
-        [[nodiscard]] bool isLive(TextureHandle texture) const;
-        [[nodiscard]] bool isLive(SamplerHandle sampler) const;
-        [[nodiscard]] bool isLive(const BindGroupEntry &entry) const;
-
         void freeFinishedResources();
 
         MessageSink sink_;
