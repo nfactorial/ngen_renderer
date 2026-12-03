@@ -179,3 +179,35 @@ TEST(TestImageTarget, ComparesByIdAndIsDistinctFromTheSwapChainImage)
     EXPECT_NE(TestImage{1}, TestImage{2});
     EXPECT_NE(BarrierTarget{TestImage{1}}, BarrierTarget{SwapChainImage{}});
 }
+
+TEST(TextureDescription, WidthAndHeightFrom1To4096AreValid)
+{
+    EXPECT_TRUE(validate(TextureDescription{1, 1}).has_value());
+    EXPECT_TRUE(validate(TextureDescription{4096, 4096}).has_value());
+}
+
+TEST(TextureDescription, WidthOutOfRangeIsInvalidNamingWidth)
+{
+    expectInvalidNaming(validate(TextureDescription{0, 4}), "width");
+    expectInvalidNaming(validate(TextureDescription{4097, 4}), "width");
+}
+
+TEST(TextureDescription, HeightOutOfRangeIsInvalidNamingHeight)
+{
+    expectInvalidNaming(validate(TextureDescription{4, 0}), "height");
+    expectInvalidNaming(validate(TextureDescription{4, 4097}), "height");
+}
+
+TEST(TextureDescription, DefaultsToR8G8B8A8Unorm)
+{
+    EXPECT_EQ((TextureDescription{4, 4}.format), TextureFormat::R8G8B8A8Unorm);
+}
+
+TEST(SamplerDescription, DefaultsToLinearFiltersAndClampToEdge)
+{
+    const SamplerDescription description;
+    EXPECT_EQ(description.minFilter, Filter::Linear);
+    EXPECT_EQ(description.magFilter, Filter::Linear);
+    EXPECT_EQ(description.addressU, AddressMode::ClampToEdge);
+    EXPECT_EQ(description.addressV, AddressMode::ClampToEdge);
+}

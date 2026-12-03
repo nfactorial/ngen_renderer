@@ -46,6 +46,32 @@ namespace ngen::rhi::vulkan
         return impl_->createPipeline(description);
     }
 
+    std::expected<TextureHandle, ngen::Error> VulkanDevice::createTexture(const TextureDescription &description)
+    {
+        return impl_->createTexture(description);
+    }
+
+    std::expected<void, ngen::Error> VulkanDevice::writeTexture(const TextureHandle texture,
+                                                                const std::span<const std::byte> pixels)
+    {
+        return impl_->writeTexture(texture, pixels);
+    }
+
+    std::expected<SamplerHandle, ngen::Error> VulkanDevice::createSampler(const SamplerDescription &description)
+    {
+        return impl_->createSampler(description);
+    }
+
+    void VulkanDevice::destroy(const TextureHandle texture)
+    {
+        impl_->destroy(texture);
+    }
+
+    void VulkanDevice::destroy(const SamplerHandle sampler)
+    {
+        impl_->destroy(sampler);
+    }
+
     void VulkanDevice::destroy(const BufferHandle buffer)
     {
         impl_->destroy(buffer);

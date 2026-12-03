@@ -273,3 +273,84 @@ TEST(VulkanDeviceSmoke, EveryPipelineStateCreatesAValidPipeline)
     }
     EXPECT_EQ(log.problems(), "");
 }
+
+// Acceptance: creating a 4 x 4 R8G8B8A8Unorm texture and a 4 x 4 R8G8B8A8Srgb texture, writing 64 bytes to each,
+// creating a sampler of each filter and address mode, then destroying them all and the device, sends no Warning
+// or Error; a 63-byte writeTexture returns InvalidArgument.
+TEST(VulkanDeviceSmoke, TexturesAndSamplersCreateWriteAndDestroyWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+
+        std::vector<TextureHandle> textures;
+        const std::vector<std::byte> pixels(64, std::byte{0x7f});
+        for (const TextureFormat format : {TextureFormat::R8G8B8A8Unorm, TextureFormat::R8G8B8A8Srgb})
+        {
+            const auto texture = device->createTexture({4, 4, format});
+            ASSERT_TRUE(texture.has_value()) << texture.error().message;
+            textures.push_back(*texture);
+
+            const auto written = device->writeTexture(*texture, pixels);
+            ASSERT_TRUE(written.has_value()) << written.error().message;
+            // A second write checks the texture is back in its between-uploads layout.
+            ASSERT_TRUE(device->writeTexture(*texture, pixels).has_value());
+
+            const auto tooShort = device->writeTexture(*texture, std::span(pixels).first(63));
+            ASSERT_FALSE(tooShort.has_value());
+            EXPECT_EQ(tooShort.error().code, ErrorCode::InvalidArgument);
+        }
+
+        std::vector<SamplerHandle> samplers;
+        for (const Filter filter : {Filter::Nearest, Filter::Linear})
+        {
+            for (const AddressMode mode : {AddressMode::ClampToEdge, AddressMode::Repeat})
+            {
+                const auto sampler = device->createSampler({filter, filter, mode, mode});
+                ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+                samplers.push_back(*sampler);
+            }
+        }
+
+        for (const TextureHandle texture : textures)
+        {
+            device->destroy(texture);
+        }
+        for (const SamplerHandle sampler : samplers)
+        {
+            device->destroy(sampler);
+        }
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+TEST(VulkanDeviceSmoke, InvalidTextureUsesAreInvalidArgument)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+
+    for (const uint32_t width : {0u, 4097u})
+    {
+        const auto texture = device->createTexture({width, 4});
+        ASSERT_FALSE(texture.has_value());
+        EXPECT_EQ(texture.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(texture.error().message.find("width"), std::string::npos) << texture.error().message;
+    }
+
+    const std::vector<std::byte> pixels(64);
+    const auto texture = device->createTexture({4, 4});
+    ASSERT_TRUE(texture.has_value());
+    const auto nullWrite = device->writeTexture(TextureHandle{}, pixels);
+    ASSERT_FALSE(nullWrite.has_value());
+    EXPECT_EQ(nullWrite.error().code, ErrorCode::InvalidArgument);
+    device->destroy(*texture);
+    const auto staleWrite = device->writeTexture(*texture, pixels);
+    ASSERT_FALSE(staleWrite.has_value());
+    EXPECT_EQ(staleWrite.error().code, ErrorCode::InvalidArgument);
+    device->destroy(*texture);
+    device->destroy(TextureHandle{});
+    device->destroy(SamplerHandle{});
+    EXPECT_EQ(log.problems(), "");
+}

@@ -52,6 +52,10 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(created.error()));
         }
+        if (auto created = device->createUploader(); !created)
+        {
+            return std::unexpected(std::move(created.error()));
+        }
         return device;
     }
 
@@ -69,6 +73,10 @@ namespace ngen::rhi::vulkan
         // Reverse order of creation: resources and the swap chain were made after the frame slots, and render
         // passes on first use after them.
         commandList_.reset();
+        retiredSamplers_.clear();
+        samplers_ = {};
+        retiredTextures_.clear();
+        textures_ = {};
         retiredPipelines_.clear();
         pipelines_ = {};
         shaders_ = {};
@@ -76,6 +84,7 @@ namespace ngen::rhi::vulkan
         buffers_ = {};
         destroySwapChainAndSurface();
         renderPasses_.reset();
+        uploader_.reset();
         destroyFrameSlots();
         context_.reset();
     }
@@ -128,6 +137,18 @@ namespace ngen::rhi::vulkan
                 return std::unexpected(vulkanError("vkCreateFence", result));
             }
         }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> DeviceImpl::createUploader()
+    {
+        auto uploader =
+            Uploader::create(context_->device(), context_->queue(), context_->queueFamily(), context_->allocator());
+        if (!uploader)
+        {
+            return std::unexpected(std::move(uploader.error()));
+        }
+        uploader_.emplace(std::move(*uploader));
         return {};
     }
 
@@ -258,6 +279,77 @@ namespace ngen::rhi::vulkan
         return pipelines_.insert(std::move(*pipeline));
     }
 
+    std::expected<TextureHandle, ngen::Error> DeviceImpl::createTexture(const TextureDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+        auto texture = Texture::create(context_->device(), context_->allocator(), description);
+        if (!texture)
+        {
+            return std::unexpected(std::move(texture.error()));
+        }
+        // Frames being recorded are not submitted yet, so this upload's submit comes first on the queue.
+        if (auto cleared = uploader_->clear(*texture); !cleared)
+        {
+            return frameFailure(std::move(cleared.error()));
+        }
+        return textures_.insert(std::move(*texture));
+    }
+
+    std::expected<void, ngen::Error> DeviceImpl::writeTexture(const TextureHandle texture,
+                                                              const std::span<const std::byte> pixels)
+    {
+        const Texture *target = textures_.get(texture);
+        if (target == nullptr)
+        {
+            return invalid("writeTexture: the texture handle is null or stale");
+        }
+        if (pixels.size() != target->byteSize())
+        {
+            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
+                           " bytes, but width x height x 4 is " + std::to_string(target->byteSize()));
+        }
+
+        // No frame in flight may sample the texture while it is in TRANSFER_DST_OPTIMAL.
+        if (auto waited = waitForGpu(); !waited)
+        {
+            return frameFailure(std::move(waited.error()));
+        }
+        if (auto written = uploader_->write(*target, pixels); !written)
+        {
+            return frameFailure(std::move(written.error()));
+        }
+        return {};
+    }
+
+    std::expected<SamplerHandle, ngen::Error> DeviceImpl::createSampler(const SamplerDescription &description)
+    {
+        auto sampler = Sampler::create(context_->device(), description);
+        if (!sampler)
+        {
+            return std::unexpected(std::move(sampler.error()));
+        }
+        return samplers_.insert(std::move(*sampler));
+    }
+
+    void DeviceImpl::destroy(const TextureHandle texture)
+    {
+        if (auto removed = textures_.remove(texture); removed.has_value())
+        {
+            retiredTextures_.push_back(Retired<Texture>{std::move(*removed), framesBegun_});
+        }
+    }
+
+    void DeviceImpl::destroy(const SamplerHandle sampler)
+    {
+        if (auto removed = samplers_.remove(sampler); removed.has_value())
+        {
+            retiredSamplers_.push_back(Retired<Sampler>{std::move(*removed), framesBegun_});
+        }
+    }
+
     void DeviceImpl::destroy(const BufferHandle buffer)
     {
         if (auto removed = buffers_.remove(buffer); removed.has_value())
@@ -321,6 +413,8 @@ namespace ngen::rhi::vulkan
         }
         freeFinished(retiredPipelines_, finishedThrough);
         freeFinished(retiredBuffers_, finishedThrough);
+        freeFinished(retiredTextures_, finishedThrough);
+        freeFinished(retiredSamplers_, finishedThrough);
     }
 
     std::expected<VkSurfaceKHR, ngen::Error> DeviceImpl::createPresentableSurface(

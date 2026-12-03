@@ -306,6 +306,40 @@ namespace ngen::rhi
         return pipelines_.insert(description);
     }
 
+    std::expected<TextureHandle, ngen::Error> FakeDevice::createTexture(const TextureDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+        return textures_.insert(description);
+    }
+
+    std::expected<void, ngen::Error> FakeDevice::writeTexture(const TextureHandle texture,
+                                                              const std::span<const std::byte> pixels)
+    {
+        const TextureDescription *target = textures_.get(texture);
+        if (target == nullptr)
+        {
+            return invalid("writeTexture: the texture handle is null or stale");
+        }
+        // 4 bytes per pixel in both formats; computed in 64 bits, as 4096 x 4096 x 4 fits.
+        const uint64_t expected = uint64_t{target->width} * target->height * 4;
+        if (pixels.size() != expected)
+        {
+            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) + " bytes, but width x height x 4 is " +
+                           std::to_string(expected));
+        }
+        // Like the GPU wait: every submitted frame is finished once the pixels are in.
+        completeFrames();
+        return {};
+    }
+
+    std::expected<SamplerHandle, ngen::Error> FakeDevice::createSampler(const SamplerDescription &description)
+    {
+        return samplers_.insert(description);
+    }
+
     void FakeDevice::destroy(const BufferHandle buffer)
     {
         retire(buffers_, buffer, framesBegun_, retiredBuffers_);
@@ -319,6 +353,16 @@ namespace ngen::rhi
     void FakeDevice::destroy(const PipelineHandle pipeline)
     {
         retire(pipelines_, pipeline, framesBegun_, retiredPipelines_);
+    }
+
+    void FakeDevice::destroy(const TextureHandle texture)
+    {
+        retire(textures_, texture, framesBegun_, retiredTextures_);
+    }
+
+    void FakeDevice::destroy(const SamplerHandle sampler)
+    {
+        retire(samplers_, sampler, framesBegun_, retiredSamplers_);
     }
 
     std::expected<void, ngen::Error> FakeDevice::attachWindow(const ngen::platform::NativeWindow &,
@@ -460,6 +504,16 @@ namespace ngen::rhi
         return pipelines_.size() + retiredPipelines_.size();
     }
 
+    size_t FakeDevice::liveTextures() const
+    {
+        return textures_.size() + retiredTextures_.size();
+    }
+
+    size_t FakeDevice::liveSamplers() const
+    {
+        return samplers_.size() + retiredSamplers_.size();
+    }
+
     void FakeDevice::completeFrames()
     {
         framesFinished_ = framesEnded_;
@@ -481,5 +535,7 @@ namespace ngen::rhi
         std::erase_if(retiredBuffers_, isFinished);
         std::erase_if(retiredShaders_, isFinished);
         std::erase_if(retiredPipelines_, isFinished);
+        std::erase_if(retiredTextures_, isFinished);
+        std::erase_if(retiredSamplers_, isFinished);
     }
 } // namespace ngen::rhi

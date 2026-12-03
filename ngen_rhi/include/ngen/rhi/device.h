@@ -63,11 +63,26 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 
+        // The texture starts as transparent black (every byte 0), ready to be sampled.
+        [[nodiscard]] virtual std::expected<TextureHandle, ngen::Error> createTexture(
+            const TextureDescription &description) = 0;
+
+        // Replaces the whole texture's pixels (width x height x 4 bytes). Waits until the GPU has finished every
+        // submitted frame, copies, and returns once the texture holds the new pixels. May be called whether or not
+        // a frame is being recorded; that frame sees the new pixels.
+        [[nodiscard]] virtual std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                            std::span<const std::byte> pixels) = 0;
+
+        [[nodiscard]] virtual std::expected<SamplerHandle, ngen::Error> createSampler(
+            const SamplerDescription &description) = 0;
+
         // Retire the handle at once and free the resource after every frame begun before the call has
         // finished. A null or stale handle is ignored.
         virtual void destroy(BufferHandle buffer) = 0;
         virtual void destroy(ShaderHandle shader) = 0;
         virtual void destroy(PipelineHandle pipeline) = 0;
+        virtual void destroy(TextureHandle texture) = 0;
+        virtual void destroy(SamplerHandle sampler) = 0;
 
         // Creates the swap chain; a device holds at most one.
         [[nodiscard]] virtual std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,

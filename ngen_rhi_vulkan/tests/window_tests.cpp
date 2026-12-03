@@ -635,3 +635,32 @@ TEST_F(VulkanDeviceWindowTest, BarrierMisuseIsSkippedWithOneErrorMessageEach)
     device_.reset();
     EXPECT_EQ(log_.problems(), "");
 }
+
+// Acceptance (window test): writeTexture between beginFrame and endFrame succeeds, and the frame presents with no
+// Warning or Error.
+TEST_F(VulkanDeviceWindowTest, WriteTextureWhileRecordingSucceedsAndTheFramePresentsCleanly)
+{
+    const auto texture = device_->createTexture({4, 4});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::vector<std::byte> pixels(64, std::byte{0x40});
+
+    // A frame already submitted and still executing when the upload waits for it.
+    ASSERT_TRUE(presentFrames(1));
+
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    commands.beginRendering(ColorTarget{});
+    commands.bindPipeline(pipeline_);
+    commands.bindVertexBuffer(0, buffer_);
+    commands.draw(3);
+    commands.endRendering();
+    const auto written = device_->writeTexture(*texture, pixels);
+    ASSERT_TRUE(written.has_value()) << written.error().message;
+    ASSERT_TRUE(device_->endFrame().has_value());
+
+    device_->destroy(*texture);
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}

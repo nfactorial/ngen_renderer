@@ -7,6 +7,7 @@ add_library(ngen_rhi_vulkan STATIC
     source/render_pass_cache.cpp
     source/surface.cpp
     source/swap_chain.cpp
+    source/texture.cpp
     source/vma.cpp
     source/vulkan_context.cpp
     source/vulkan_device.cpp

@@ -101,10 +101,18 @@ namespace ngen::rhi
             const ShaderDescription &description) override;
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) override;
+        [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(
+            const TextureDescription &description) override;
+        [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                    std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
+            const SamplerDescription &description) override;
 
         void destroy(BufferHandle buffer) override;
         void destroy(ShaderHandle shader) override;
         void destroy(PipelineHandle pipeline) override;
+        void destroy(TextureHandle texture) override;
+        void destroy(SamplerHandle sampler) override;
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size) override;
@@ -125,6 +133,8 @@ namespace ngen::rhi
         [[nodiscard]] size_t liveBuffers() const;
         [[nodiscard]] size_t liveShaders() const;
         [[nodiscard]] size_t livePipelines() const;
+        [[nodiscard]] size_t liveTextures() const;
+        [[nodiscard]] size_t liveSamplers() const;
 
         // Marks every submitted frame as finished on the "GPU".
         void completeFrames();
@@ -160,9 +170,14 @@ namespace ngen::rhi
         HandlePool<BufferTag, FakeBuffer> buffers_;
         HandlePool<ShaderTag, FakeShader> shaders_;
         HandlePool<PipelineTag, GraphicsPipelineDescription> pipelines_;
+        // A texture keeps its description but not its pixels; a sampler keeps its description.
+        HandlePool<TextureTag, TextureDescription> textures_;
+        HandlePool<SamplerTag, SamplerDescription> samplers_;
         Retired retiredBuffers_;
         Retired retiredShaders_;
         Retired retiredPipelines_;
+        Retired retiredTextures_;
+        Retired retiredSamplers_;
 
         bool attached_ = false;
         bool suspended_ = false;

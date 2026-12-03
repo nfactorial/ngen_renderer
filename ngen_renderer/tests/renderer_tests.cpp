@@ -110,9 +110,24 @@ namespace
         {
             return inner_.createPipeline(d);
         }
+        std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &d) override
+        {
+            return inner_.createTexture(d);
+        }
+        std::expected<void, ngen::Error> writeTexture(const TextureHandle t,
+                                                      const std::span<const std::byte> pixels) override
+        {
+            return inner_.writeTexture(t, pixels);
+        }
+        std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &d) override
+        {
+            return inner_.createSampler(d);
+        }
         void destroy(const BufferHandle h) override { inner_.destroy(h); }
         void destroy(const ShaderHandle h) override { inner_.destroy(h); }
         void destroy(const PipelineHandle h) override { inner_.destroy(h); }
+        void destroy(const TextureHandle h) override { inner_.destroy(h); }
+        void destroy(const SamplerHandle h) override { inner_.destroy(h); }
         std::expected<void, ngen::Error> attachWindow(const NativeWindow &window, const PixelSize size) override
         {
             return inner_.attachWindow(window, size);

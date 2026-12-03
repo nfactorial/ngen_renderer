@@ -946,3 +946,129 @@ TEST_F(FakeDeviceTest, PendingFailureDoesNotAffectOtherCalls)
     EXPECT_FALSE(device.endFrame().has_value());
     EXPECT_TRUE(messages.empty());
 }
+
+// Textures and samplers
+
+TEST_F(FakeDeviceTest, WriteTextureAcceptsExactlyWidthTimesHeightTimes4Bytes)
+{
+    const auto texture = device.createTexture(TextureDescription{4, 2});
+    ASSERT_TRUE(texture.has_value());
+
+    EXPECT_TRUE(device.writeTexture(*texture, std::vector<std::byte>(32)).has_value());
+    for (const size_t size : {31u, 33u, 0u})
+    {
+        const auto result = device.writeTexture(*texture, std::vector<std::byte>(size));
+        ASSERT_FALSE(result.has_value()) << size;
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    }
+}
+
+TEST_F(FakeDeviceTest, WriteTextureToNullOrStaleHandleIsInvalidArgument)
+{
+    const std::vector<std::byte> pixels(4);
+    const auto null = device.writeTexture(TextureHandle{}, pixels);
+    ASSERT_FALSE(null.has_value());
+    EXPECT_EQ(null.error().code, ngen::ErrorCode::InvalidArgument);
+
+    const auto texture = device.createTexture(TextureDescription{1, 1});
+    ASSERT_TRUE(texture.has_value());
+    device.destroy(*texture);
+    const auto stale = device.writeTexture(*texture, pixels);
+    ASSERT_FALSE(stale.has_value());
+    EXPECT_EQ(stale.error().code, ngen::ErrorCode::InvalidArgument);
+}
+
+TEST_F(FakeDeviceTest, CreateTextureOutOfRangeIsInvalidArgumentNamingWidth)
+{
+    for (const uint32_t width : {0u, 4097u})
+    {
+        const auto result = device.createTexture(TextureDescription{width, 4});
+        ASSERT_FALSE(result.has_value()) << width;
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_NE(result.error().message.find("width"), std::string::npos) << result.error().message;
+    }
+    EXPECT_EQ(device.liveTextures(), 0u);
+}
+
+TEST_F(FakeDeviceTest, TextureAndSamplerDestroyedDuringFrameAreFreedByNextBeginFrameAfterCompletion)
+{
+    attach();
+    const auto texture = device.createTexture(TextureDescription{2, 2});
+    const auto sampler = device.createSampler(SamplerDescription{});
+    ASSERT_TRUE(texture.has_value());
+    ASSERT_TRUE(sampler.has_value());
+    EXPECT_EQ(device.liveTextures(), 1u);
+    EXPECT_EQ(device.liveSamplers(), 1u);
+
+    (void)begin();
+    device.destroy(*texture);
+    device.destroy(*sampler);
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveTextures(), 1u);
+    EXPECT_EQ(device.liveSamplers(), 1u);
+
+    device.completeFrames();
+    (void)begin();
+    EXPECT_EQ(device.liveTextures(), 0u);
+    EXPECT_EQ(device.liveSamplers(), 0u);
+}
+
+TEST_F(FakeDeviceTest, DestroyingNullOrStaleTextureAndSamplerIsIgnored)
+{
+    const auto texture = device.createTexture(TextureDescription{2, 2});
+    ASSERT_TRUE(texture.has_value());
+    const auto sampler = device.createSampler(SamplerDescription{});
+    ASSERT_TRUE(sampler.has_value());
+    device.destroy(*texture);
+    device.destroy(*texture);
+    device.destroy(*sampler);
+    device.destroy(*sampler);
+    device.destroy(TextureHandle{});
+    device.destroy(SamplerHandle{});
+    EXPECT_EQ(device.liveTextures(), 1u); // retired once, still waiting for beginFrame
+    EXPECT_EQ(device.liveSamplers(), 1u);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, WriteTextureWhileRecordingSucceedsWithNoMessage)
+{
+    attach();
+    const auto texture = device.createTexture(TextureDescription{2, 2});
+    ASSERT_TRUE(texture.has_value());
+    (void)begin();
+    EXPECT_TRUE(device.writeTexture(*texture, std::vector<std::byte>(16)).has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, WriteTextureFinishesSubmittedFramesSoDestroyedResourcesAreFreedByNextBeginFrame)
+{
+    attach();
+    const auto texture = device.createTexture(TextureDescription{2, 2});
+    ASSERT_TRUE(texture.has_value());
+    const BufferHandle buffer = makeBuffer();
+    (void)begin();
+    device.destroy(buffer);
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), 1u);
+
+    ASSERT_TRUE(device.writeTexture(*texture, std::vector<std::byte>(16)).has_value());
+    (void)begin();
+    EXPECT_EQ(device.liveBuffers(), 0u);
+}
+
+TEST_F(FakeDeviceTest, FailedWriteTextureDoesNotFinishSubmittedFrames)
+{
+    attach();
+    const auto texture = device.createTexture(TextureDescription{2, 2});
+    ASSERT_TRUE(texture.has_value());
+    const BufferHandle buffer = makeBuffer();
+    (void)begin();
+    device.destroy(buffer);
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_FALSE(device.writeTexture(*texture, std::vector<std::byte>(15)).has_value());
+    EXPECT_FALSE(device.writeTexture(TextureHandle{}, std::vector<std::byte>(16)).has_value());
+    (void)begin();
+    EXPECT_EQ(device.liveBuffers(), 1u);
+}

@@ -119,6 +119,44 @@ namespace ngen::rhi
         PolygonMode polygonMode = PolygonMode::Fill;
     };
 
+    // 4 bytes per pixel, rows top to bottom, tightly packed.
+    enum class TextureFormat
+    {
+        R8G8B8A8Unorm,
+        R8G8B8A8Srgb,
+    };
+
+    // A 2D texture with one mip level, sampled by shaders. width and height are each 1 to 4096.
+    struct TextureDescription
+    {
+        uint32_t width;
+        uint32_t height;
+        TextureFormat format = TextureFormat::R8G8B8A8Unorm;
+    };
+
+    enum class Filter
+    {
+        Nearest,
+        Linear,
+    };
+
+    enum class AddressMode
+    {
+        ClampToEdge,
+        Repeat,
+    };
+
+    struct SamplerDescription
+    {
+        Filter minFilter = Filter::Linear;
+        Filter magFilter = Filter::Linear;
+        AddressMode addressU = AddressMode::ClampToEdge;
+        AddressMode addressV = AddressMode::ClampToEdge;
+    };
+
+    // The largest texture width or height: the 2D size every Vulkan 1.1 device supports.
+    constexpr uint32_t kMaxTextureSize = 4096;
+
     enum class LoadOp
     {
         Load,
@@ -185,6 +223,7 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const ShaderDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const GraphicsPipelineDescription &description);
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
 
     // Checks a barrier against its target's tracked state, for every command list to share: `before` must be
     // the tracked state, `after` must not be Undefined, and the swap chain image is never ShaderRead (a TestImage

@@ -6,6 +6,7 @@
 #include "pipeline.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
+#include "texture.h"
 #include "vulkan_context.h"
 
 #include <ngen/error.h>
@@ -22,6 +23,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -64,10 +66,16 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<ShaderHandle, ngen::Error> createShader(const ShaderDescription &description);
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description);
+        [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &description);
+        [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                    std::span<const std::byte> pixels);
+        [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &description);
 
         void destroy(BufferHandle buffer);
         void destroy(ShaderHandle shader);
         void destroy(PipelineHandle pipeline);
+        void destroy(TextureHandle texture);
+        void destroy(SamplerHandle sampler);
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size);
@@ -92,6 +100,7 @@ namespace ngen::rhi::vulkan
         explicit DeviceImpl(std::unique_ptr<VulkanContext> context);
 
         [[nodiscard]] std::expected<void, ngen::Error> createFrameSlots();
+        [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
 
         // Waits for every submitted frame; DeviceLost if the device was lost.
@@ -132,8 +141,13 @@ namespace ngen::rhi::vulkan
         HandlePool<BufferTag, Buffer> buffers_;
         HandlePool<ShaderTag, VulkanShader> shaders_;
         HandlePool<PipelineTag, Pipeline> pipelines_;
+        HandlePool<TextureTag, Texture> textures_;
+        HandlePool<SamplerTag, Sampler> samplers_;
         std::vector<Retired<Buffer>> retiredBuffers_;
         std::vector<Retired<Pipeline>> retiredPipelines_;
+        std::vector<Retired<Texture>> retiredTextures_;
+        std::vector<Retired<Sampler>> retiredSamplers_;
+        std::optional<Uploader> uploader_; // set by create; the device's own upload batch, apart from the frame slots
 
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;
         std::unique_ptr<SwapChain> swapChain_;

@@ -44,10 +44,18 @@ namespace ngen::rhi::vulkan
             const ShaderDescription &description) override;
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) override;
+        [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(
+            const TextureDescription &description) override;
+        [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                    std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
+            const SamplerDescription &description) override;
 
         void destroy(BufferHandle buffer) override;
         void destroy(ShaderHandle shader) override;
         void destroy(PipelineHandle pipeline) override;
+        void destroy(TextureHandle texture) override;
+        void destroy(SamplerHandle sampler) override;
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size) override;

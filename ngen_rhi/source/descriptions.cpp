@@ -111,6 +111,19 @@ namespace ngen::rhi
         return {};
     }
 
+    std::expected<void, ngen::Error> validate(const TextureDescription &description)
+    {
+        if (description.width == 0 || description.width > kMaxTextureSize)
+        {
+            return invalid("TextureDescription.width must be 1 to " + std::to_string(kMaxTextureSize));
+        }
+        if (description.height == 0 || description.height > kMaxTextureSize)
+        {
+            return invalid("TextureDescription.height must be 1 to " + std::to_string(kMaxTextureSize));
+        }
+        return {};
+    }
+
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)
     {
         const bool shaderReadAllowed =
