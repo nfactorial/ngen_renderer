@@ -359,6 +359,39 @@ TEST_F(VulkanDeviceWindowTest, LoadAndFramesWithoutRenderingPresentCleanly)
     EXPECT_EQ(log_.problems(), "");
 }
 
+// Acceptance (window test): an Alpha-blended pipeline draws in a Load pass after a Clear pass with no Warning or
+// Error. Validation is on, so a blend state the format cannot do would be reported.
+TEST_F(VulkanDeviceWindowTest, AnAlphaBlendedPipelineDrawsInALoadPassAfterAClearPass)
+{
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+    description.blend = BlendMode::Alpha;
+    const auto blended = device_->createPipeline(description);
+    ASSERT_TRUE(blended.has_value()) << blended.error().message;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        commands.endRendering();
+        commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+        commands.bindPipeline(*blended);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+    }
+    device_->destroy(*blended);
+    device_->destroy(*shader);
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
 TEST_F(VulkanDeviceWindowTest, TheDestructorFreesResourcesRetiredByFramesStillInFlight)
 {
     const auto buffer = device_->createBuffer({256, BufferUsage::Vertex});

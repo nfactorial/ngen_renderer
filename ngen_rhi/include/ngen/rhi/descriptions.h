@@ -106,6 +106,14 @@ namespace ngen::rhi
         Line,
     };
 
+    // Opaque writes the fragment's colour as it is. Alpha is straight alpha blending: colour is
+    // src.rgb * src.a + dst.rgb * (1 - src.a), alpha is src.a + dst.a * (1 - src.a).
+    enum class BlendMode
+    {
+        Opaque,
+        Alpha,
+    };
+
     // The pipeline renders to the swap chain's colour format; viewport and scissor are set while recording.
     struct GraphicsPipelineDescription
     {
@@ -117,6 +125,7 @@ namespace ngen::rhi
         CullMode cull = CullMode::Back;
         FrontFace frontFace = FrontFace::Clockwise;
         PolygonMode polygonMode = PolygonMode::Fill;
+        BlendMode blend = BlendMode::Opaque;
     };
 
     // 4 bytes per pixel, rows top to bottom, tightly packed.

@@ -105,6 +105,7 @@ TEST(GraphicsPipelineDescription, DefaultsMatchTheSpec)
     EXPECT_EQ(description.cull, CullMode::Back);
     EXPECT_EQ(description.frontFace, FrontFace::Clockwise);
     EXPECT_EQ(description.polygonMode, PolygonMode::Fill);
+    EXPECT_EQ(description.blend, BlendMode::Opaque);
 }
 
 TEST(ColorTarget, DefaultsMatchTheSpec)
