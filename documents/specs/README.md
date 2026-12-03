@@ -24,11 +24,6 @@ Check: install the example on an Android phone: the triangle draws, and survives
 - Android build (change to `platform`): the SDL implementation handles Android surface loss, restoration and rotation (pre-transform).
 - Android packaging (change to `example`): a Gradle project building the example as an APK, with its compiled shaders in the package.
 
-### Milestone: Sprites
-
-Check: run the example: textured sprites draw in layered order, batched, alongside the triangle.
-
-
 ### Milestone: Lit meshes (forward)
 
 Check: run the example: a rotating, lit 3D mesh draws with depth beside the sprites.
