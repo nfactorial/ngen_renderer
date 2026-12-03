@@ -23,8 +23,10 @@ struct VertexOutput {
     float4 tint : COLOR0;
 };
 
+// SV_VulkanVertexID is the raw vertex index: SV_VertexID would subtract the base vertex and need the DrawParameters
+// capability, which a Vulkan 1.1 device only has with an optional feature.
 [shader("vertex")]
-VertexOutput vertexMain(InstanceInput instance, uint vertexId : SV_VertexID) {
+VertexOutput vertexMain(InstanceInput instance, uint vertexId : SV_VulkanVertexID) {
     const float2 corner = float2(vertexId & 1, vertexId >> 1);
     const float2 pixel = instance.positionSize.xy + corner * instance.positionSize.zw;
 

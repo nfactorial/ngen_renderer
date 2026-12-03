@@ -62,11 +62,13 @@ namespace ngen::renderer
     } // namespace
 
     Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
-        : device_(device), configuration_(std::move(configuration)), sprites_(std::move(sprites))
+        : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites))
     {
     }
 
     Renderer::~Renderer() = default;
+    Renderer::Renderer(Renderer &&) noexcept = default;
+    Renderer &Renderer::operator=(Renderer &&) noexcept = default;
 
     std::expected<std::unique_ptr<Renderer>, ngen::Error> Renderer::create(rhi::Device &device,
                                                                            RendererConfiguration configuration)
@@ -138,7 +140,7 @@ namespace ngen::renderer
             }
         }
 
-        auto frame = device_.beginFrame();
+        auto frame = device_->beginFrame();
         if (!frame)
         {
             return std::unexpected(std::move(frame.error()));
@@ -153,7 +155,7 @@ namespace ngen::renderer
         auto spriteFrame = sprites_->prepare(sprites, configuration_.stages.size());
         if (!spriteFrame)
         {
-            [[maybe_unused]] const auto closed = device_.endFrame();
+            [[maybe_unused]] const auto closed = device_->endFrame();
             return std::unexpected(std::move(spriteFrame.error()));
         }
 
@@ -200,10 +202,10 @@ namespace ngen::renderer
         if (auto executed = graph.execute(*commands); !executed)
         {
             // Close the frame so the device is not left recording; the execute error is the one reported.
-            [[maybe_unused]] const auto closed = device_.endFrame();
+            [[maybe_unused]] const auto closed = device_->endFrame();
             return std::unexpected(std::move(executed.error()));
         }
-        if (auto ended = device_.endFrame(); !ended)
+        if (auto ended = device_->endFrame(); !ended)
         {
             return std::unexpected(std::move(ended.error()));
         }

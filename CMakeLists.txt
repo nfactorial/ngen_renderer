@@ -13,6 +13,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Vulkan REQUIRED)
 
 include(cmake/dependencies.cmake)
+include(cmake/shaders.cmake)
 
 if (NGEN_BUILD_TESTS)
     enable_testing()

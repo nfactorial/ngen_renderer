@@ -30,6 +30,8 @@ namespace ngen::renderer
         ~Renderer();
         Renderer(const Renderer &) = delete;
         Renderer &operator=(const Renderer &) = delete;
+        Renderer(Renderer &&) noexcept;
+        Renderer &operator=(Renderer &&) noexcept;
 
         // Validates the configuration first.
         [[nodiscard]] static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(
@@ -45,8 +47,8 @@ namespace ngen::renderer
     private:
         Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites);
 
-        rhi::Device &device_;
-        const RendererConfiguration configuration_;
+        rhi::Device *device_;
+        RendererConfiguration configuration_;
         std::unique_ptr<SpritePath> sprites_;
     };
 } // namespace ngen::renderer
