@@ -9,8 +9,12 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstddef>
+#include <expected>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
@@ -359,6 +363,39 @@ TEST_F(VulkanDeviceWindowTest, LoadAndFramesWithoutRenderingPresentCleanly)
     EXPECT_EQ(log_.problems(), "");
 }
 
+// Acceptance (window test): an Alpha-blended pipeline draws in a Load pass after a Clear pass with no Warning or
+// Error. Validation is on, so a blend state the format cannot do would be reported.
+TEST_F(VulkanDeviceWindowTest, AnAlphaBlendedPipelineDrawsInALoadPassAfterAClearPass)
+{
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+    description.blend = BlendMode::Alpha;
+    const auto blended = device_->createPipeline(description);
+    ASSERT_TRUE(blended.has_value()) << blended.error().message;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        commands.endRendering();
+        commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+        commands.bindPipeline(*blended);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+    }
+    device_->destroy(*blended);
+    device_->destroy(*shader);
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
 TEST_F(VulkanDeviceWindowTest, TheDestructorFreesResourcesRetiredByFramesStillInFlight)
 {
     const auto buffer = device_->createBuffer({256, BufferUsage::Vertex});
@@ -630,6 +667,289 @@ TEST_F(VulkanDeviceWindowTest, BarrierMisuseIsSkippedWithOneErrorMessageEach)
 
     commands.barrier(swapChainBarrier(ResourceState::Undefined, ResourceState::ColorAttachment));
     expectOneError("barrier after endFrame");
+
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// Acceptance (window test): writeTexture between beginFrame and endFrame succeeds, and the frame presents with no
+// Warning or Error.
+TEST_F(VulkanDeviceWindowTest, WriteTextureWhileRecordingSucceedsAndTheFramePresentsCleanly)
+{
+    const auto texture = device_->createTexture({4, 4});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::vector<std::byte> pixels(64, std::byte{0x40});
+
+    // A frame already submitted and still executing when the upload waits for it.
+    ASSERT_TRUE(presentFrames(1));
+
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    commands.beginRendering(ColorTarget{});
+    commands.bindPipeline(pipeline_);
+    commands.bindVertexBuffer(0, buffer_);
+    commands.draw(3);
+    commands.endRendering();
+    const auto written = device_->writeTexture(*texture, pixels);
+    ASSERT_TRUE(written.has_value()) << written.error().message;
+    ASSERT_TRUE(device_->endFrame().has_value());
+
+    device_->destroy(*texture);
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+namespace
+{
+    // The window test's device with the textured shader's pipeline, a quad's vertex buffer, and the Frame group (a
+    // uniform buffer of the quad's scale) and Material group (a 4 x 4 texture and a sampler) it reads.
+    class VulkanDeviceTexturedTest : public VulkanDeviceWindowTest
+    {
+    protected:
+        void SetUp() override
+        {
+            VulkanDeviceWindowTest::SetUp();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+
+            const std::vector<std::byte> code = test_support::loadTexturedShader();
+            ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+            const auto shader = device_->createShader({code});
+            ASSERT_TRUE(shader.has_value()) << shader.error().message;
+            const auto pipeline = device_->createPipeline(test_support::texturedPipelineDescription(*shader));
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            texturedPipeline_ = *pipeline;
+            device_->destroy(*shader);
+
+            const auto quad = device_->createBuffer({64, BufferUsage::Vertex});
+            ASSERT_TRUE(quad.has_value()) << quad.error().message;
+            quad_ = *quad;
+            ASSERT_TRUE(device_->writeBuffer(quad_, 0, test_support::quadVertices()).has_value());
+
+            const auto uniform = device_->createBuffer({256, BufferUsage::Uniform});
+            ASSERT_TRUE(uniform.has_value()) << uniform.error().message;
+            uniform_ = *uniform;
+            const float scale[] = {1.5f, 1.5f};
+            ASSERT_TRUE(device_->writeBuffer(uniform_, 0, std::as_bytes(std::span(scale))).has_value());
+
+            const auto texture = device_->createTexture({4, 4});
+            ASSERT_TRUE(texture.has_value()) << texture.error().message;
+            texture_ = *texture;
+            std::vector<std::byte> pixels(64);
+            for (size_t i = 0; i < pixels.size(); ++i)
+            {
+                pixels[i] = static_cast<std::byte>(i * 4);
+            }
+            ASSERT_TRUE(device_->writeTexture(texture_, pixels).has_value());
+
+            const auto sampler = device_->createSampler({Filter::Nearest, Filter::Nearest});
+            ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+            sampler_ = *sampler;
+
+            const auto frameGroup = device_->createBindGroup(
+                BindGroupDescription{test_support::texturedFrameLayout(), {{0, uniform_}}});
+            ASSERT_TRUE(frameGroup.has_value()) << frameGroup.error().message;
+            frameGroup_ = *frameGroup;
+            const auto materialGroup = makeMaterialGroup();
+            ASSERT_TRUE(materialGroup.has_value()) << materialGroup.error().message;
+            materialGroup_ = *materialGroup;
+        }
+
+        [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> makeMaterialGroup() const
+        {
+            return device_->createBindGroup(
+                BindGroupDescription{test_support::texturedMaterialLayout(), {{0, texture_}, {1, sampler_}}});
+        }
+
+        // Binds the textured pipeline and the quad, both groups and the push constants (inside a pass).
+        void bindEverything(CommandList &commands, const BindGroupHandle materialGroup) const
+        {
+            commands.bindPipeline(texturedPipeline_);
+            commands.bindVertexBuffer(0, quad_);
+            commands.bindGroup(BindingSlot::Frame, frameGroup_);
+            commands.bindGroup(BindingSlot::Material, materialGroup);
+            commands.pushConstants(std::as_bytes(std::span(offset_)));
+        }
+
+        const float offset_[2] = {0.1f, -0.1f};
+        PipelineHandle texturedPipeline_;
+        BufferHandle quad_;
+        BufferHandle uniform_;
+        TextureHandle texture_;
+        SamplerHandle sampler_;
+        BindGroupHandle frameGroup_;
+        BindGroupHandle materialGroup_;
+    };
+} // namespace
+
+// Acceptance (window test): the textured shader, with a Frame group holding a uniform buffer, a Material group of a
+// texture and a sampler, and an 8-byte push constant, draws a textured quad (a TriangleStrip of 4 vertices) in 3
+// presented frames with no Warning or Error. Validation checks each draw has every set and push constant the
+// shader reads.
+TEST_F(VulkanDeviceTexturedTest, ATexturedQuadDrawsInThreePresentedFramesWithNoValidationMessages)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        (void)pumpEvents();
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value()) << frame.error().message;
+        ASSERT_NE(*frame, nullptr);
+        CommandList &commands = **frame;
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        bindEverything(commands, materialGroup_);
+        commands.draw(4);
+        commands.endRendering();
+        const auto ended = device_->endFrame();
+        ASSERT_TRUE(ended.has_value()) << ended.error().message;
+    }
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+TEST_F(VulkanDeviceTexturedTest, BindGroupAndPushConstantsMisuseIsSkippedWithOneErrorMessageEach)
+{
+    const auto otherTexture = device_->createTexture({2, 2});
+    ASSERT_TRUE(otherTexture.has_value());
+    const auto orphaned = device_->createBindGroup(
+        BindGroupDescription{test_support::texturedMaterialLayout(), {{0, *otherTexture}, {1, sampler_}}});
+    ASSERT_TRUE(orphaned.has_value());
+    device_->destroy(*otherTexture);
+    const auto stale = makeMaterialGroup();
+    ASSERT_TRUE(stale.has_value());
+    device_->destroy(*stale);
+
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    const auto expectOneError = [this](const char *const what) {
+        ASSERT_EQ(log_.messages().size(), 1u) << what << ":\n" << log_.problems();
+        EXPECT_EQ(log_.messages()[0].severity, Severity::Error) << what;
+        log_.clear();
+    };
+    const auto offset = std::as_bytes(std::span(offset_));
+
+    commands.bindGroup(BindingSlot::Material, materialGroup_);
+    expectOneError("bindGroup outside a pass");
+    commands.pushConstants(offset);
+    expectOneError("pushConstants outside a pass");
+
+    commands.beginRendering(ColorTarget{});
+    commands.bindGroup(BindingSlot::Material, materialGroup_);
+    expectOneError("bindGroup with no pipeline bound");
+    commands.pushConstants(offset);
+    expectOneError("pushConstants with no pipeline bound");
+
+    commands.bindPipeline(texturedPipeline_);
+    commands.bindVertexBuffer(0, quad_);
+    commands.bindGroup(BindingSlot::Material, BindGroupHandle{});
+    expectOneError("bindGroup with a null group");
+    commands.bindGroup(BindingSlot::Material, *stale);
+    expectOneError("bindGroup with a stale group");
+    commands.bindGroup(BindingSlot::Material, *orphaned);
+    ASSERT_EQ(log_.messages().size(), 1u) << log_.problems();
+    EXPECT_NE(log_.messages()[0].text.find("binding 0"), std::string::npos) << log_.messages()[0].text;
+    expectOneError("bindGroup with a destroyed texture");
+    commands.bindGroup(BindingSlot::Pass, materialGroup_);
+    expectOneError("bindGroup whose layout differs from the pipeline's at the slot");
+    commands.pushConstants(offset.first(4));
+    expectOneError("pushConstants of the wrong size");
+
+    commands.bindGroup(BindingSlot::Frame, frameGroup_);
+    commands.pushConstants(offset);
+    commands.draw(4);
+    expectOneError("draw with no Material group bound");
+    const auto expectOneErrorNaming = [this, &expectOneError](const std::string &text, const char *const what) {
+        ASSERT_EQ(log_.messages().size(), 1u) << what << ":\n" << log_.problems();
+        EXPECT_NE(log_.messages()[0].text.find(text), std::string::npos) << what << ": " << log_.messages()[0].text;
+        expectOneError(what);
+    };
+
+    // bindPipeline clears the groups: with the Frame group and push constants set again, the draw lacks only the
+    // Material group.
+    commands.bindGroup(BindingSlot::Material, materialGroup_);
+    commands.bindPipeline(texturedPipeline_);
+    commands.bindGroup(BindingSlot::Frame, frameGroup_);
+    commands.pushConstants(offset);
+    commands.draw(4);
+    expectOneErrorNaming("slot 2", "draw with the Material group cleared by bindPipeline");
+
+    // bindPipeline clears the push constants: with both groups bound again, the draw lacks only them.
+    commands.bindPipeline(texturedPipeline_);
+    commands.bindGroup(BindingSlot::Frame, frameGroup_);
+    commands.bindGroup(BindingSlot::Material, materialGroup_);
+    commands.draw(4);
+    expectOneErrorNaming("push constants", "draw with the push constants cleared by bindPipeline");
+    commands.pushConstants(offset);
+    commands.draw(4);
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+    commands.endRendering();
+
+    // The groups ended with the pass; the pipeline is still bound. A group is checked before the push constants.
+    commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands.draw(4);
+    expectOneErrorNaming("slot 0", "draw in a later pass with no group bound in it");
+    commands.endRendering();
+
+    // The push constants end with the pass too: a pipeline with push constants and no groups shows it.
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value());
+    GraphicsPipelineDescription pushOnlyDescription = test_support::testPipelineDescription(*shader);
+    pushOnlyDescription.pushConstantSize = 8;
+    const auto pushOnly = device_->createPipeline(pushOnlyDescription);
+    ASSERT_TRUE(pushOnly.has_value()) << pushOnly.error().message;
+    device_->destroy(*shader);
+    commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands.bindPipeline(*pushOnly);
+    commands.bindVertexBuffer(0, buffer_);
+    commands.pushConstants(offset);
+    commands.draw(3);
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+    commands.endRendering();
+    commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands.draw(3);
+    expectOneErrorNaming("push constants", "draw in a later pass with no push constants set in it");
+    commands.endRendering();
+    ASSERT_TRUE(device_->endFrame().has_value());
+    device_->destroy(*pushOnly);
+
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// A group created while recording is bound in that frame; a group destroyed while a frame uses it, with the
+// texture it holds, lives until that frame finishes (validation reports a set freed while in use).
+TEST_F(VulkanDeviceTexturedTest, GroupsCreatedAndDestroyedWhileRecordingAreUsedSafely)
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+
+        const auto texture = device_->createTexture({4, 4});
+        ASSERT_TRUE(texture.has_value());
+        const auto group = device_->createBindGroup(
+            BindGroupDescription{test_support::texturedMaterialLayout(), {{0, *texture}, {1, sampler_}}});
+        ASSERT_TRUE(group.has_value()) << group.error().message;
+
+        commands.beginRendering(ColorTarget{});
+        bindEverything(commands, *group);
+        device_->destroy(*group);
+        device_->destroy(*texture);
+        commands.draw(4);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+        EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+    }
 
     ASSERT_TRUE(presentFrames(3));
     device_.reset();

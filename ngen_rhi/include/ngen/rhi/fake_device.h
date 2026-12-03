@@ -78,11 +78,28 @@ namespace ngen::rhi
         friend bool operator==(const DrawCommand &, const DrawCommand &) = default;
     };
 
+    struct BindGroupCommand
+    {
+        BindingSlot slot;
+        BindGroupHandle group;
+
+        friend bool operator==(const BindGroupCommand &, const BindGroupCommand &) = default;
+    };
+
+    struct PushConstantsCommand
+    {
+        std::vector<std::byte> data;
+
+        friend bool operator==(const PushConstantsCommand &, const PushConstantsCommand &) = default;
+    };
+
     using RecordedCommand =
         std::variant<Barrier, BeginRenderingCommand, EndRenderingCommand, SetViewportCommand, SetScissorCommand,
-                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand>;
+                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand, BindGroupCommand,
+                     PushConstantsCommand>;
 
     class FakeCommandList;
+    class FakeResourceLiveness;
 
     // A Device that keeps resources in handle pools and records commands as values, for testing code built
     // on the RHI. It keeps every requirement of Device and CommandList. Frames "execute" until
@@ -101,10 +118,21 @@ namespace ngen::rhi
             const ShaderDescription &description) override;
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) override;
+        [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(
+            const TextureDescription &description) override;
+        [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                    std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
+            const SamplerDescription &description) override;
+        [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
+            const BindGroupDescription &description) override;
 
         void destroy(BufferHandle buffer) override;
         void destroy(ShaderHandle shader) override;
         void destroy(PipelineHandle pipeline) override;
+        void destroy(TextureHandle texture) override;
+        void destroy(SamplerHandle sampler) override;
+        void destroy(BindGroupHandle group) override;
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size) override;
@@ -125,6 +153,9 @@ namespace ngen::rhi
         [[nodiscard]] size_t liveBuffers() const;
         [[nodiscard]] size_t liveShaders() const;
         [[nodiscard]] size_t livePipelines() const;
+        [[nodiscard]] size_t liveTextures() const;
+        [[nodiscard]] size_t liveSamplers() const;
+        [[nodiscard]] size_t liveBindGroups() const;
 
         // Marks every submitted frame as finished on the "GPU".
         void completeFrames();
@@ -137,6 +168,7 @@ namespace ngen::rhi
 
     private:
         friend class FakeCommandList;
+        friend class FakeResourceLiveness;
 
         // Only the size and usage are kept: writes are range-checked and not stored.
         struct FakeBuffer
@@ -160,9 +192,17 @@ namespace ngen::rhi
         HandlePool<BufferTag, FakeBuffer> buffers_;
         HandlePool<ShaderTag, FakeShader> shaders_;
         HandlePool<PipelineTag, GraphicsPipelineDescription> pipelines_;
+        // A texture keeps its description but not its pixels; a sampler keeps its description.
+        HandlePool<TextureTag, TextureDescription> textures_;
+        HandlePool<SamplerTag, SamplerDescription> samplers_;
+        // A bind group keeps its description, and so the handles it was made from.
+        HandlePool<BindGroupTag, BindGroupDescription> bindGroups_;
         Retired retiredBuffers_;
         Retired retiredShaders_;
         Retired retiredPipelines_;
+        Retired retiredTextures_;
+        Retired retiredSamplers_;
+        Retired retiredBindGroups_;
 
         bool attached_ = false;
         bool suspended_ = false;

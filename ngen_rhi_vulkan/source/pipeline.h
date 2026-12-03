@@ -8,6 +8,7 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -34,11 +35,13 @@ namespace ngen::rhi::vulkan
     class Pipeline
     {
     public:
-        // Makes the layout and the variant for initialFormat.
-        [[nodiscard]] static std::expected<Pipeline, ngen::Error> create(VkDevice device, RenderPassCache &renderPasses,
-                                                                         GraphicsPipelineDescription description,
-                                                                         PipelineStage vertex, PipelineStage fragment,
-                                                                         VkFormat initialFormat);
+        // Makes the layout, from the set layouts of description.groups (indexed by BindingSlot, so set numbers
+        // match the slots) and one push-constant range when pushConstantSize is above 0, and the variant for
+        // initialFormat. The set layouts outlive the pipeline.
+        [[nodiscard]] static std::expected<Pipeline, ngen::Error> create(
+            VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
+            PipelineStage vertex, PipelineStage fragment,
+            const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, VkFormat initialFormat);
 
         Pipeline(Pipeline &&other) noexcept;
         Pipeline &operator=(Pipeline &&other) noexcept;
@@ -52,6 +55,11 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] const GraphicsPipelineDescription &description() const
         {
             return description_;
+        }
+
+        [[nodiscard]] VkPipelineLayout layout() const
+        {
+            return layout_;
         }
 
     private:

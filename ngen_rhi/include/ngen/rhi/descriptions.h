@@ -106,6 +106,49 @@ namespace ngen::rhi
         Line,
     };
 
+    // Opaque writes the fragment's colour as it is. Alpha is straight alpha blending: colour is
+    // src.rgb * src.a + dst.rgb * (1 - src.a), alpha is src.a + dst.a * (1 - src.a).
+    enum class BlendMode
+    {
+        Opaque,
+        Alpha,
+    };
+
+    // The three bind group slots, ordered by how often their groups change. A slot's value indexes
+    // GraphicsPipelineDescription::groups.
+    enum class BindingSlot : uint32_t
+    {
+        Frame = 0,
+        Pass = 1,
+        Material = 2,
+    };
+
+    constexpr uint32_t kBindingSlotCount = 3;
+
+    enum class BindingKind
+    {
+        UniformBuffer,
+        SampledTexture,
+        Sampler,
+    };
+
+    // One resource a shader reads through a bind group. Every binding is visible to the vertex and fragment stages.
+    struct LayoutBinding
+    {
+        uint32_t binding;
+        BindingKind kind;
+
+        friend bool operator==(const LayoutBinding &, const LayoutBinding &) = default;
+    };
+
+    // The resources one slot's bind group holds. Binding numbers are unique.
+    struct BindGroupLayout
+    {
+        std::vector<LayoutBinding> bindings;
+
+        friend bool operator==(const BindGroupLayout &, const BindGroupLayout &) = default;
+    };
+
     // The pipeline renders to the swap chain's colour format; viewport and scissor are set while recording.
     struct GraphicsPipelineDescription
     {
@@ -117,7 +160,66 @@ namespace ngen::rhi
         CullMode cull = CullMode::Back;
         FrontFace frontFace = FrontFace::Clockwise;
         PolygonMode polygonMode = PolygonMode::Fill;
+        BlendMode blend = BlendMode::Opaque;
+        // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts
+        // there are at most 12 UniformBuffer, 16 SampledTexture and 16 Sampler bindings.
+        std::array<BindGroupLayout, kBindingSlotCount> groups;
+        // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
+        uint32_t pushConstantSize = 0;
     };
+
+    // 4 bytes per pixel, rows top to bottom, tightly packed.
+    enum class TextureFormat
+    {
+        R8G8B8A8Unorm,
+        R8G8B8A8Srgb,
+    };
+
+    // A 2D texture with one mip level, sampled by shaders. width and height are each 1 to 4096.
+    struct TextureDescription
+    {
+        uint32_t width;
+        uint32_t height;
+        TextureFormat format = TextureFormat::R8G8B8A8Unorm;
+    };
+
+    enum class Filter
+    {
+        Nearest,
+        Linear,
+    };
+
+    enum class AddressMode
+    {
+        ClampToEdge,
+        Repeat,
+    };
+
+    struct SamplerDescription
+    {
+        Filter minFilter = Filter::Linear;
+        Filter magFilter = Filter::Linear;
+        AddressMode addressU = AddressMode::ClampToEdge;
+        AddressMode addressV = AddressMode::ClampToEdge;
+    };
+
+    // One resource of a bind group: a BufferHandle for a UniformBuffer binding, a TextureHandle for SampledTexture,
+    // a SamplerHandle for Sampler.
+    struct BindGroupEntry
+    {
+        uint32_t binding;
+        std::variant<BufferHandle, TextureHandle, SamplerHandle> resource;
+    };
+
+    // An immutable set of resources matching one slot's layout: exactly one entry for each layout binding.
+    struct BindGroupDescription
+    {
+        BindGroupLayout layout;
+        std::vector<BindGroupEntry> entries;
+    };
+
+    // The largest texture width or height: the 2D size every Vulkan 1.1 device supports.
+    constexpr uint32_t kMaxTextureSize = 4096;
 
     enum class LoadOp
     {
@@ -185,6 +287,9 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const ShaderDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const GraphicsPipelineDescription &description);
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
+    // Whether the entries' handles are live, and a uniform buffer's usage, are the device's to check.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
 
     // Checks a barrier against its target's tracked state, for every command list to share: `before` must be
     // the tracked state, `after` must not be Undefined, and the swap chain image is never ShaderRead (a TestImage

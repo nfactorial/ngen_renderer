@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "pipeline.h"
 
+#include "bind_group.h"
 #include "vulkan_result.h"
 
 #include <array>
@@ -62,6 +63,26 @@ namespace ngen::rhi::vulkan
             return mode == PolygonMode::Fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE;
         }
 
+        // Opaque leaves blending off. Alpha is straight alpha: the colour is weighted by source alpha, and the
+        // alpha channel accumulates coverage.
+        VkPipelineColorBlendAttachmentState toVulkan(const BlendMode mode)
+        {
+            VkPipelineColorBlendAttachmentState state{};
+            state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                                   VK_COLOR_COMPONENT_A_BIT;
+            if (mode == BlendMode::Alpha)
+            {
+                state.blendEnable = VK_TRUE;
+                state.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+                state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                state.colorBlendOp = VK_BLEND_OP_ADD;
+                state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+                state.alphaBlendOp = VK_BLEND_OP_ADD;
+            }
+            return state;
+        }
+
         // A shader module that lives only while a variant is being created.
         class ShaderModule
         {
@@ -107,16 +128,22 @@ namespace ngen::rhi::vulkan
         };
     } // namespace
 
-    std::expected<Pipeline, ngen::Error> Pipeline::create(const VkDevice device, RenderPassCache &renderPasses,
-                                                          GraphicsPipelineDescription description,
-                                                          PipelineStage vertex, PipelineStage fragment,
-                                                          const VkFormat initialFormat)
+    std::expected<Pipeline, ngen::Error> Pipeline::create(
+        const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
+        PipelineStage vertex, PipelineStage fragment,
+        const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, const VkFormat initialFormat)
     {
+        const VkPushConstantRange pushConstants{kBindingStages, 0, description.pushConstantSize};
+        const bool hasPushConstants = description.pushConstantSize > 0;
         Pipeline pipeline(device, std::move(description), std::move(vertex), std::move(fragment));
 
-        // No descriptor sets or push constants in this milestone.
+        // All three set layouts, empty ones included, so set numbers match BindingSlot whichever slots are used.
         VkPipelineLayoutCreateInfo layoutInfo{};
         layoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        layoutInfo.setLayoutCount = static_cast<uint32_t>(setLayouts.size());
+        layoutInfo.pSetLayouts = setLayouts.data();
+        layoutInfo.pushConstantRangeCount = hasPushConstants ? 1 : 0;
+        layoutInfo.pPushConstantRanges = hasPushConstants ? &pushConstants : nullptr;
         if (const VkResult result = vkCreatePipelineLayout(device, &layoutInfo, nullptr, &pipeline.layout_);
             result != VK_SUCCESS)
         {
@@ -261,9 +288,7 @@ namespace ngen::rhi::vulkan
         multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-        VkPipelineColorBlendAttachmentState blendAttachment{};
-        blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+        const VkPipelineColorBlendAttachmentState blendAttachment = toVulkan(description_.blend);
 
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;

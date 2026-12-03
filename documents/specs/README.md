@@ -13,7 +13,7 @@ backend) and renderer.
 - [RHI](graphics/rhi.md): the backend-neutral device, handles, resource descriptions, command lists and the fake backend for tests.
 - [RHI Vulkan backend](graphics/rhi_vulkan.md): the Vulkan implementation of the RHI.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle drawn through ngen, the visual check.
+- [Example application](examples/example.md): the triangle and textured sprites drawn through ngen, the visual check.
 
 ## Not yet planned
 
@@ -35,6 +35,7 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 
 - Meshes and cameras (change to `ngen_renderer`): mesh draw items, cameras and depth.
 - Materials and forward lighting (change to `ngen_renderer`): the shared Slang surface model and the forward lighting path.
+- Separate examples (change to `example`): several small executables (triangle, sprites, later mesh) over a shared example support library, in place of the one example that draws everything; planned before the mesh example is added.
 
 ### Later
 
@@ -56,3 +57,4 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Barrier target traits (change to `rhi`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
 - `Barrier` defaults (change to `rhi`): default member initialisers for `Barrier`'s `before` and `after`, as plain data has.
 - Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
+- Shared resource retirement (change to `rhi` and `rhi-vulkan`): one `RetiringPool<Tag, T>` holding a handle pool and its retired list, in place of the per-resource pool, retired list, `destroy` overload and free-on-completion code repeated in `DeviceImpl` and `FakeDevice` (Sprites item 1.F2).

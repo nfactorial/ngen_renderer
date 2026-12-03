@@ -19,11 +19,20 @@ namespace ngen::renderer
         Skipped,
     };
 
-    // Turns a render list into a frame on the device: one render graph pass per stage that has items, in stage
-    // order. Uses the device it was created with, does not own it, and must be destroyed before it.
+    class SpritePath;
+
+    // Turns a render list into a frame on the device: one render graph pass per stage that has items or sprites,
+    // in stage order. Uses the device it was created with, does not own it, and must be destroyed before it. It
+    // owns the sprite shader and pipeline it created on the device and destroys them with itself.
     class Renderer
     {
     public:
+        ~Renderer();
+        Renderer(const Renderer &) = delete;
+        Renderer &operator=(const Renderer &) = delete;
+        Renderer(Renderer &&) noexcept;
+        Renderer &operator=(Renderer &&) noexcept;
+
         // Validates the configuration first.
         [[nodiscard]] static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(
             rhi::Device &device, RendererConfiguration configuration);
@@ -36,9 +45,10 @@ namespace ngen::renderer
         [[nodiscard]] const RendererConfiguration &configuration() const;
 
     private:
-        Renderer(rhi::Device &device, RendererConfiguration configuration);
+        Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites);
 
-        rhi::Device &device_;
-        const RendererConfiguration configuration_;
+        rhi::Device *device_;
+        RendererConfiguration configuration_;
+        std::unique_ptr<SpritePath> sprites_;
     };
 } // namespace ngen::renderer

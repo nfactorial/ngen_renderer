@@ -21,12 +21,14 @@ also be created with no window, for tests.
   and validation.
 - Surface creation from `Win32Handles`, `AndroidHandles` and `AppleHandles`.
 - Swap chain creation and recreation.
-- VMA for buffer memory.
+- VMA for buffer and texture memory. Textures, samplers and immediate texture uploads.
+- Bind groups (descriptor sets) and push constants.
 - A smoke test on a real device with validation on.
 
 **Out (non-goals):**
 - Dynamic rendering and synchronization2: this milestone uses the Vulkan 1.1 path only.
-- Textures, descriptor sets, index buffers, compute.
+- Index buffers, compute.
+- Descriptor indexing.
 - Choosing among several GPUs by any rule beyond the one in *Constraints*.
 
 ## Constraints and key decisions
@@ -58,6 +60,45 @@ also be created with no window, for tests.
   `attachWindow` and `onResumed` confirm with `vkGetPhysicalDeviceSurfaceSupportKHR`.
 - Memory for buffers comes from VMA (VulkanMemoryAllocator, fetched with `FetchContent`, pinned
   to tag `v3.3.0`), host-visible and coherent.
+- A texture is a `VK_IMAGE_TYPE_2D` image with one mip level and one layer, optimal tiling,
+  usage `SAMPLED | TRANSFER_DST`, in device-local memory from VMA, with one image view.
+  `R8G8B8A8Unorm` is `VK_FORMAT_R8G8B8A8_UNORM` and `R8G8B8A8Srgb` is
+  `VK_FORMAT_R8G8B8A8_SRGB`; both are mandatory sampled formats, so no format check is made.
+  Between uploads a texture is in `SHADER_READ_ONLY_OPTIMAL`.
+- **Uploads:** the device has its own upload command pool, command buffer and fence, apart from
+  the frame slots. `createTexture` records `UNDEFINED → TRANSFER_DST_OPTIMAL`,
+  `vkCmdClearColorImage` to zero, then `TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL`.
+  `writeTexture` first waits for every submitted frame, then copies the pixels into a staging
+  buffer (host-visible, from VMA), and records `SHADER_READ_ONLY_OPTIMAL → TRANSFER_DST_OPTIMAL`
+  (vertex and fragment shader read → transfer write), `vkCmdCopyBufferToImage`, and
+  `TRANSFER_DST_OPTIMAL → SHADER_READ_ONLY_OPTIMAL` (transfer write → vertex and fragment shader
+  read), because every binding is visible to the vertex stage too. Each submits to the device's
+  one queue, waits on the upload fence, and frees the staging buffer before returning. A frame
+  being recorded is not submitted yet, so the upload's submit comes first on the queue.
+- A sampler uses the description's filters and address modes for U and V (W is clamp to edge),
+  nearest mipmap mode, and no anisotropy or compare.
+- Destroyed textures, samplers and bind groups are retired like buffers and freed by the same
+  rule.
+- `Opaque` disables blending on the colour attachment; `Alpha` enables it with colour factors
+  `SRC_ALPHA`, `ONE_MINUS_SRC_ALPHA` and alpha factors `ONE`, `ONE_MINUS_SRC_ALPHA`, both with
+  `ADD`. All four channels are written.
+- Each `BindingSlot` is that descriptor set number. `UniformBuffer` is
+  `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER`, `SampledTexture` is `SAMPLED_IMAGE` (layout
+  `SHADER_READ_ONLY_OPTIMAL`), `Sampler` is `SAMPLER`; stages are vertex and fragment.
+- A `VkDescriptorSetLayout` is made once per distinct `BindGroupLayout` and cached for the
+  device's life; an empty layout is a set layout with no bindings. A pipeline's
+  `VkPipelineLayout` has all three set layouts, empty ones included, so set numbers match
+  `BindingSlot` whichever slots a pipeline uses, and one push-constant range of
+  `pushConstantSize` bytes when that is above 0.
+- A bind group's set is allocated from descriptor pools created with
+  `FREE_DESCRIPTOR_SET_BIT`, each holding 256 sets and 256 descriptors of each kind. When
+  allocation returns `VK_ERROR_OUT_OF_POOL_MEMORY` or `VK_ERROR_FRAGMENTED_POOL`, a new pool is
+  added and the allocation tried once more. A destroyed group is retired, and its set freed to
+  its pool, by the same rule as buffers: only after every frame begun before its `destroy` has
+  finished.
+- A uniform buffer entry covers the whole buffer, so `createBindGroup` returns
+  `InvalidArgument` naming the binding for a buffer larger than the device's
+  `maxUniformBufferRange`.
 - Each frame slot has a command pool and buffer, an image-available semaphore and an in-flight
   fence; each swap chain image has its own render-finished semaphore.
 - Rendering uses a `VkRenderPass` per distinct (colour format, `LoadOp`, `StoreOp`), created on
@@ -156,7 +197,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   `InvalidArgument`.
 - **Device loss:** `VK_ERROR_DEVICE_LOST` from any Vulkan call on the frame path (fence wait,
   acquire, submit, present) is returned as `DeviceLost`, and every later `beginFrame` returns
-  `DeviceLost`.
+  `DeviceLost`. `VK_ERROR_DEVICE_LOST` during a texture upload is returned as `DeviceLost` too,
+  and the device is then treated as lost.
 - **Surface loss:** `VK_ERROR_SURFACE_LOST_KHR` from acquire or present destroys the swap chain
   and surface (after the GPU finishes its frames in flight) and is returned as `SurfaceLost`;
   `beginFrame` then returns `nullptr` until `onResumed` succeeds.
@@ -168,6 +210,10 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   test's own Slang module (a vertex and a fragment entry point, `vertexMain` and
   `fragmentMain`, compiled by the build to SPIR-V 1.3), and a pipeline using both entries, then destroying them and the device, sends no `Warning` or `Error` message to the sink.
 - `writeBuffer` of 2 KB into the 1 KB buffer returns `InvalidArgument`.
+- Creating a 4 × 4 `R8G8B8A8Unorm` texture and a 4 × 4 `R8G8B8A8Srgb` texture, writing 64 bytes
+  to each, creating a sampler of each filter and address mode, then destroying them all and the
+  device, sends no `Warning` or `Error` message to the sink; a 63-byte `writeTexture` returns
+  `InvalidArgument`.
 - `attachWindow` returns `Unsupported`.
 
 **Acceptance (window test, real Vulkan, validation on, `WindowSupport::Expected`):**
@@ -185,12 +231,14 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - In a frame, `barrier({TestImage{1}, Undefined, ShaderRead})` sends one `Error` message naming
   the test-only target and records no pipeline barrier; a following
   `barrier({SwapChainImage, Undefined, ColorAttachment})` is accepted and records one.
+- A pipeline made from the test shader with `BlendMode::Alpha` draws in a `Load` pass after a
+  `Clear` pass with no `Warning` or `Error` message.
+- `writeTexture` called between `beginFrame` and `endFrame` returns success, and the frame
+  presents with no `Warning` or `Error` message.
+- A test shader module with a `Frame` group holding a uniform buffer, a `Material` group of a
+  texture and a sampler, and an 8-byte push constant draws a textured quad (a `TriangleStrip` of
+  4 vertices) in 3 presented frames, and sends no `Warning` or `Error` message. The shader's
+  vertex stage reads the uniform buffer and the push constants, its fragment stage samples the
+  texture with the sampler, and the test binds and fills all of them before the draw.
 
 ## Pending changes
-
-
-### Textures and uploads  (in [RHI](rhi.md))
-
-### Blend modes  (in [RHI](rhi.md))
-
-### Descriptor sets  (in [RHI](rhi.md))

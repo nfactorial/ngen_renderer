@@ -62,8 +62,11 @@ already guarantees instead of re-checking it defensively.
   that owns a resource is move-only: it deletes its copy operations and has `noexcept` move
   operations that leave the source empty (`std::exchange` with a null value).
 - Types that own nothing follow the rule of zero: no user-declared copy, move or destructor. This
-  includes public concrete classes (such as `Renderer`); the deleted copies below are for
-  interfaces only.
+  includes public concrete classes; the deleted copies below are for interfaces only.
+- A public class that forwards to a hidden implementation (`unique_ptr<Impl>`, the type only
+  forward-declared in the header) declares its destructor and move operations in the header and
+  defaults them in the `.cpp`, where `Impl` is complete. It deletes its copies. That is the only
+  reason such a class declares any of them.
 - Ownership is `std::unique_ptr` or a value member; non-owning access is a reference, or a raw
   pointer when it may be null. No `shared_ptr` unless ownership is truly shared, and no bare `new`
   outside a private-constructor factory that wraps it at once in a `unique_ptr`.

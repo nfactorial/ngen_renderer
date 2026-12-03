@@ -1,12 +1,41 @@
 // Spec: rhi. Behaviour changes go through it.
 #include <ngen/rhi/fake_device.h>
 
+#include <ngen/rhi/binding_state.h>
+
 #include <string>
 #include <utility>
 #include <variant>
 
 namespace ngen::rhi
 {
+    // Answers for a FakeDevice's handle pools.
+    class FakeResourceLiveness final : public ResourceLiveness
+    {
+    public:
+        explicit FakeResourceLiveness(const FakeDevice &device) : device_(device)
+        {
+        }
+
+        [[nodiscard]] bool isLive(const BufferHandle buffer) const override
+        {
+            return device_.buffers_.get(buffer) != nullptr;
+        }
+
+        [[nodiscard]] bool isLive(const TextureHandle texture) const override
+        {
+            return device_.textures_.get(texture) != nullptr;
+        }
+
+        [[nodiscard]] bool isLive(const SamplerHandle sampler) const override
+        {
+            return device_.samplers_.get(sampler) != nullptr;
+        }
+
+    private:
+        const FakeDevice &device_;
+    };
+
     // Records its calls as RecordedCommand values, after checking call order and handles.
     class FakeCommandList final : public CommandList
     {
@@ -21,6 +50,7 @@ namespace ngen::rhi
             rendering_ = false;
             recording_ = true;
             swapChainImageState_ = ResourceState::Undefined;
+            bindingState_.beginFrame();
         }
 
         // Hands over the recorded commands; reports a rendering pass left open. The image's move to Present is
@@ -89,6 +119,7 @@ namespace ngen::rhi
                 swapChainImageState_ = ResourceState::ColorAttachment;
             }
             rendering_ = true;
+            bindingState_.beginPass();
             commands_.push_back(BeginRenderingCommand{target});
         }
 
@@ -132,11 +163,13 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (device_.pipelines_.get(pipeline) == nullptr)
+            const GraphicsPipelineDescription *target = device_.pipelines_.get(pipeline);
+            if (target == nullptr)
             {
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
+            bindingState_.bindPipeline(*target);
             commands_.push_back(BindPipelineCommand{pipeline});
         }
 
@@ -166,11 +199,45 @@ namespace ngen::rhi
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});
         }
 
+        void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
+        {
+            if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
+            {
+                return;
+            }
+            if (auto bound = bindingState_.bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_));
+                !bound)
+            {
+                device_.report(Severity::Error, bound.error().message);
+                return;
+            }
+            commands_.push_back(BindGroupCommand{slot, group});
+        }
+
+        void pushConstants(const std::span<const std::byte> data) override
+        {
+            if (!requireRecording("pushConstants") || !requireRendering("pushConstants"))
+            {
+                return;
+            }
+            if (auto set = bindingState_.pushConstants(data.size()); !set)
+            {
+                device_.report(Severity::Error, set.error().message);
+                return;
+            }
+            commands_.push_back(PushConstantsCommand{std::vector<std::byte>(data.begin(), data.end())});
+        }
+
         void draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                   const uint32_t firstInstance) override
         {
             if (!requireRecording("draw") || !requireRendering("draw"))
             {
+                return;
+            }
+            if (auto ready = bindingState_.draw(); !ready)
+            {
+                device_.report(Severity::Error, ready.error().message);
                 return;
             }
             commands_.push_back(DrawCommand{vertexCount, instanceCount, firstVertex, firstInstance});
@@ -220,6 +287,7 @@ namespace ngen::rhi
         bool rendering_ = false;
         bool recording_ = false;
         ResourceState swapChainImageState_ = ResourceState::Undefined;
+        BindingState bindingState_;
     };
 
     namespace
@@ -306,6 +374,62 @@ namespace ngen::rhi
         return pipelines_.insert(description);
     }
 
+    std::expected<TextureHandle, ngen::Error> FakeDevice::createTexture(const TextureDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+        return textures_.insert(description);
+    }
+
+    std::expected<void, ngen::Error> FakeDevice::writeTexture(const TextureHandle texture,
+                                                              const std::span<const std::byte> pixels)
+    {
+        const TextureDescription *target = textures_.get(texture);
+        if (target == nullptr)
+        {
+            return invalid("writeTexture: the texture handle is null or stale");
+        }
+        // 4 bytes per pixel in both formats; computed in 64 bits, as 4096 x 4096 x 4 fits.
+        const uint64_t expected = uint64_t{target->width} * target->height * 4;
+        if (pixels.size() != expected)
+        {
+            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) + " bytes, but width x height x 4 is " +
+                           std::to_string(expected));
+        }
+        // Like the GPU wait: every submitted frame is finished once the pixels are in.
+        completeFrames();
+        return {};
+    }
+
+    std::expected<SamplerHandle, ngen::Error> FakeDevice::createSampler(const SamplerDescription &description)
+    {
+        return samplers_.insert(description);
+    }
+
+    std::expected<BindGroupHandle, ngen::Error> FakeDevice::createBindGroup(const BindGroupDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+        for (const BindGroupEntry &entry : description.entries)
+        {
+            const std::string binding = "BindGroupDescription.entries: binding " + std::to_string(entry.binding);
+            if (!isLive(FakeResourceLiveness(*this), entry))
+            {
+                return invalid(binding + " names a null or stale handle");
+            }
+            if (const BufferHandle *buffer = std::get_if<BufferHandle>(&entry.resource);
+                buffer != nullptr && (buffers_.get(*buffer)->usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
+            {
+                return invalid(binding + " is a buffer not created with BufferUsage::Uniform");
+            }
+        }
+        return bindGroups_.insert(description);
+    }
+
     void FakeDevice::destroy(const BufferHandle buffer)
     {
         retire(buffers_, buffer, framesBegun_, retiredBuffers_);
@@ -319,6 +443,21 @@ namespace ngen::rhi
     void FakeDevice::destroy(const PipelineHandle pipeline)
     {
         retire(pipelines_, pipeline, framesBegun_, retiredPipelines_);
+    }
+
+    void FakeDevice::destroy(const TextureHandle texture)
+    {
+        retire(textures_, texture, framesBegun_, retiredTextures_);
+    }
+
+    void FakeDevice::destroy(const SamplerHandle sampler)
+    {
+        retire(samplers_, sampler, framesBegun_, retiredSamplers_);
+    }
+
+    void FakeDevice::destroy(const BindGroupHandle group)
+    {
+        retire(bindGroups_, group, framesBegun_, retiredBindGroups_);
     }
 
     std::expected<void, ngen::Error> FakeDevice::attachWindow(const ngen::platform::NativeWindow &,
@@ -460,6 +599,21 @@ namespace ngen::rhi
         return pipelines_.size() + retiredPipelines_.size();
     }
 
+    size_t FakeDevice::liveTextures() const
+    {
+        return textures_.size() + retiredTextures_.size();
+    }
+
+    size_t FakeDevice::liveSamplers() const
+    {
+        return samplers_.size() + retiredSamplers_.size();
+    }
+
+    size_t FakeDevice::liveBindGroups() const
+    {
+        return bindGroups_.size() + retiredBindGroups_.size();
+    }
+
     void FakeDevice::completeFrames()
     {
         framesFinished_ = framesEnded_;
@@ -481,5 +635,8 @@ namespace ngen::rhi
         std::erase_if(retiredBuffers_, isFinished);
         std::erase_if(retiredShaders_, isFinished);
         std::erase_if(retiredPipelines_, isFinished);
+        std::erase_if(retiredTextures_, isFinished);
+        std::erase_if(retiredSamplers_, isFinished);
+        std::erase_if(retiredBindGroups_, isFinished);
     }
 } // namespace ngen::rhi

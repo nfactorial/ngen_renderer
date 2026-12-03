@@ -1,4 +1,5 @@
 add_library(ngen_rhi_vulkan STATIC
+    source/bind_group.cpp
     source/buffer.cpp
     source/command_list.cpp
     source/device_impl.cpp
@@ -7,6 +8,7 @@ add_library(ngen_rhi_vulkan STATIC
     source/render_pass_cache.cpp
     source/surface.cpp
     source/swap_chain.cpp
+    source/texture.cpp
     source/vma.cpp
     source/vulkan_context.cpp
     source/vulkan_device.cpp

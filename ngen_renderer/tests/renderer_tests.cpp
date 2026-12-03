@@ -5,6 +5,10 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <cstring>
+#include <span>
+#include <optional>
 #include <string_view>
 #include <string>
 #include <utility>
@@ -74,6 +78,29 @@ namespace
             return draw;
         }
 
+        Sprite sprite(const char *const stageName, const TextureHandle texture, const SamplerHandle sampler,
+                      const int32_t layer = 0)
+        {
+            Sprite result;
+            result.stage = renderer->stage(stageName).value();
+            result.layer = layer;
+            result.texture = texture;
+            result.sampler = sampler;
+            result.position = {10, 20};
+            result.size = {30, 40};
+            return result;
+        }
+
+        TextureHandle makeTexture()
+        {
+            return device.createTexture(TextureDescription{4, 4}).value();
+        }
+
+        SamplerHandle makeSampler()
+        {
+            return device.createSampler(SamplerDescription{}).value();
+        }
+
         const std::vector<RecordedCommand> &onlyFrame() const
         {
             EXPECT_EQ(device.frames().size(), 1u);
@@ -87,32 +114,82 @@ namespace
     };
 
 
-    // Forwards to a FakeDevice, except that endFrame fails.
-    class FailingEndFrameDevice final : public Device
+    // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
+    // A failing call returns DeviceLost and does not reach the FakeDevice.
+    class ForwardingDevice final : public Device
     {
     public:
-        explicit FailingEndFrameDevice(FakeDevice &inner) : inner_(inner) {}
+        explicit ForwardingDevice(FakeDevice &inner) : inner_(inner) {}
+
+        bool failCreateShader = false;
+        bool failCreatePipeline = false;
+        bool failCreateBuffer = false;
+        bool failEndFrame = false;
+
+        std::optional<GraphicsPipelineDescription> lastPipeline;
+        std::vector<BufferDescription> bufferDescriptions;
+        std::vector<std::vector<std::byte>> bufferWrites;
+
+        static ngen::Error lost(const char *const what)
+        {
+            return ngen::makeError(ngen::ErrorCode::DeviceLost, what);
+        }
 
         std::expected<BufferHandle, ngen::Error> createBuffer(const BufferDescription &d) override
         {
+            if (failCreateBuffer)
+            {
+                return std::unexpected(lost("createBuffer failed for the test"));
+            }
+            bufferDescriptions.push_back(d);
             return inner_.createBuffer(d);
         }
         std::expected<void, ngen::Error> writeBuffer(const BufferHandle b, const uint64_t offset,
                                                      const std::span<const std::byte> data) override
         {
+            bufferWrites.emplace_back(data.begin(), data.end());
             return inner_.writeBuffer(b, offset, data);
         }
         std::expected<ShaderHandle, ngen::Error> createShader(const ShaderDescription &d) override
         {
+            if (failCreateShader)
+            {
+                return std::unexpected(lost("createShader failed for the test"));
+            }
             return inner_.createShader(d);
         }
         std::expected<PipelineHandle, ngen::Error> createPipeline(const GraphicsPipelineDescription &d) override
         {
+            if (failCreatePipeline)
+            {
+                return std::unexpected(lost("createPipeline failed for the test"));
+            }
+            lastPipeline = d;
             return inner_.createPipeline(d);
+        }
+        std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &d) override
+        {
+            return inner_.createTexture(d);
+        }
+        std::expected<void, ngen::Error> writeTexture(const TextureHandle t,
+                                                      const std::span<const std::byte> pixels) override
+        {
+            return inner_.writeTexture(t, pixels);
+        }
+        std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &d) override
+        {
+            return inner_.createSampler(d);
+        }
+        std::expected<BindGroupHandle, ngen::Error> createBindGroup(const BindGroupDescription &d) override
+        {
+            return inner_.createBindGroup(d);
         }
         void destroy(const BufferHandle h) override { inner_.destroy(h); }
         void destroy(const ShaderHandle h) override { inner_.destroy(h); }
         void destroy(const PipelineHandle h) override { inner_.destroy(h); }
+        void destroy(const TextureHandle h) override { inner_.destroy(h); }
+        void destroy(const SamplerHandle h) override { inner_.destroy(h); }
+        void destroy(const BindGroupHandle h) override { inner_.destroy(h); }
         std::expected<void, ngen::Error> attachWindow(const NativeWindow &window, const PixelSize size) override
         {
             return inner_.attachWindow(window, size);
@@ -126,7 +203,11 @@ namespace
         std::expected<CommandList *, ngen::Error> beginFrame() override { return inner_.beginFrame(); }
         std::expected<void, ngen::Error> endFrame() override
         {
-            return std::unexpected(ngen::makeError(ngen::ErrorCode::DeviceLost, "endFrame failed for the test"));
+            if (failEndFrame)
+            {
+                return std::unexpected(lost("endFrame failed for the test"));
+            }
+            return inner_.endFrame();
         }
         PixelSize swapChainSize() const override { return inner_.swapChainSize(); }
         void waitIdle() override { inner_.waitIdle(); }
@@ -475,7 +556,8 @@ TEST_F(RendererTest, RenderReturnsBeginFrameErrorUnchangedWhenAFrameIsAlreadyOpe
 
 TEST_F(RendererTest, RenderReturnsEndFrameErrorUnchangedWhenEndFrameFails)
 {
-    FailingEndFrameDevice failing(device);
+    ForwardingDevice failing(device);
+    failing.failEndFrame = true;
     auto created = Renderer::create(failing, RendererConfiguration{});
     ASSERT_TRUE(created.has_value());
 
@@ -483,4 +565,495 @@ TEST_F(RendererTest, RenderReturnsEndFrameErrorUnchangedWhenEndFrameFails)
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::DeviceLost);
     EXPECT_EQ(result.error().message, "endFrame failed for the test");
+}
+
+namespace
+{
+    std::vector<BindGroupHandle> boundGroups(const std::vector<RecordedCommand> &frame)
+    {
+        std::vector<BindGroupHandle> groups;
+        for (const RecordedCommand &command : frame)
+        {
+            if (const auto *bind = std::get_if<BindGroupCommand>(&command))
+            {
+                groups.push_back(bind->group);
+            }
+        }
+        return groups;
+    }
+
+    std::vector<std::byte> floatBytes(const std::array<float, 2> &values)
+    {
+        const auto bytes = std::as_bytes(std::span(values));
+        return {bytes.begin(), bytes.end()};
+    }
+} // namespace
+
+TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextureAndSampler)
+{
+    const TextureHandle t = makeTexture();
+    const TextureHandle u = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    RenderList list;
+    list.add(sprite("UI", t, s, 1)); // A
+    list.add(sprite("UI", t, s, 0)); // B
+    list.add(sprite("UI", u, s, 0)); // C
+    list.add(sprite("UI", u, s, 0)); // D
+    const auto result = renderer->render(list);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, FrameResult::Presented);
+
+    const std::vector<RecordedCommand> &frame = onlyFrame();
+    const std::vector<BindGroupHandle> groups = boundGroups(frame);
+    ASSERT_EQ(groups.size(), 3u);
+    EXPECT_EQ(groups[0], groups[2]); // t+s is one group, reused
+    EXPECT_NE(groups[0], groups[1]);
+
+    // Frame: barrier, beginRendering, then the sprite pass.
+    ASSERT_EQ(frame.size(), 12u);
+    EXPECT_EQ(frame[11], RecordedCommand(EndRenderingCommand{}));
+    const auto *pipeline = std::get_if<BindPipelineCommand>(&frame[2]);
+    const auto *instances = std::get_if<BindVertexBufferCommand>(&frame[3]);
+    ASSERT_NE(pipeline, nullptr);
+    ASSERT_NE(instances, nullptr);
+    EXPECT_EQ(instances->binding, 0u);
+    EXPECT_EQ(instances->offset, 0u);
+    EXPECT_EQ(frame[4], RecordedCommand(PushConstantsCommand{floatBytes({640, 480})}));
+    EXPECT_EQ(frame[5], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[0]}));
+    EXPECT_EQ(frame[6], RecordedCommand(DrawCommand{4, 1, 0, 0}));
+    EXPECT_EQ(frame[7], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[1]}));
+    EXPECT_EQ(frame[8], RecordedCommand(DrawCommand{4, 2, 0, 1}));
+    EXPECT_EQ(frame[9], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[2]}));
+    EXPECT_EQ(frame[10], RecordedCommand(DrawCommand{4, 1, 0, 3}));
+}
+
+TEST_F(RendererTest, RenderDoesNotBatchSpritesThatDifferInTheSamplerOrAreNotNeighbours)
+{
+    const TextureHandle t = makeTexture();
+    const TextureHandle u = makeTexture();
+    const SamplerHandle s = makeSampler();
+    const SamplerHandle r = makeSampler();
+
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    list.add(sprite("UI", t, r));
+    list.add(sprite("UI", u, r));
+    list.add(sprite("UI", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    size_t draws = 0;
+    for (const RecordedCommand &command : onlyFrame())
+    {
+        if (const auto *draw = std::get_if<DrawCommand>(&command))
+        {
+            EXPECT_EQ(draw->instanceCount, 1u);
+            EXPECT_EQ(draw->firstInstance, draws);
+            ++draws;
+        }
+    }
+    EXPECT_EQ(draws, 4u);
+}
+
+TEST_F(RendererTest, RenderDrawsNeighboursSharingATextureAndSamplerAsOneBatch)
+{
+    // Same texture and sampler, all neighbours: one batch, one bindGroup.
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    list.add(sprite("UI", t, s));
+    list.add(sprite("UI", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_EQ(boundGroups(onlyFrame()).size(), 1u);
+    EXPECT_EQ(onlyFrame().back(), RecordedCommand(EndRenderingCommand{}));
+    EXPECT_EQ(onlyFrame()[onlyFrame().size() - 2], RecordedCommand(DrawCommand{4, 3, 0, 0}));
+}
+
+TEST_F(RendererTest, RenderDrawsTheItemsOfAStageBeforeItsSpritesInOnePass)
+{
+    const PipelineHandle p = makePipeline();
+    const BufferHandle b = makeBuffer();
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    RenderList list;
+    list.add(sprite("Opaque", t, s));
+    list.add(item("Opaque", p, b, 3));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const std::vector<RecordedCommand> &frame = onlyFrame();
+    ASSERT_EQ(frame.size(), 11u);
+    EXPECT_EQ(frame[0], RecordedCommand(kInitial));
+    EXPECT_EQ(frame[1], RecordedCommand(BeginRenderingCommand{kClear}));
+    EXPECT_EQ(frame[2], RecordedCommand(BindPipelineCommand{p}));
+    EXPECT_EQ(frame[3], RecordedCommand(BindVertexBufferCommand{0, b, 0}));
+    EXPECT_EQ(frame[4], RecordedCommand(DrawCommand{3, 1, 0, 0}));
+    EXPECT_TRUE(std::holds_alternative<BindPipelineCommand>(frame[5]));
+    EXPECT_NE(std::get<BindPipelineCommand>(frame[5]).pipeline, p);
+    EXPECT_TRUE(std::holds_alternative<BindVertexBufferCommand>(frame[6]));
+    EXPECT_TRUE(std::holds_alternative<PushConstantsCommand>(frame[7]));
+    EXPECT_TRUE(std::holds_alternative<BindGroupCommand>(frame[8]));
+    EXPECT_EQ(frame[9], RecordedCommand(DrawCommand{4, 1, 0, 0}));
+    EXPECT_EQ(frame[10], RecordedCommand(EndRenderingCommand{}));
+}
+
+TEST_F(RendererTest, RenderAddsAPassForAStageWithSpritesAndNoItems)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    RenderList list;
+    list.add(sprite("Transparent", t, s));
+    list.add(sprite("Opaque", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    size_t begins = 0;
+    for (const RecordedCommand &command : onlyFrame())
+    {
+        if (const auto *begin = std::get_if<BeginRenderingCommand>(&command))
+        {
+            EXPECT_EQ(begin->target.load, begins == 0 ? LoadOp::Clear : LoadOp::Load);
+            ++begins;
+        }
+    }
+    EXPECT_EQ(begins, 2u);
+}
+
+TEST_F(RendererTest, RenderNumbersSpriteInstancesInDrawOrderAcrossStages)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    list.add(sprite("Opaque", t, s));
+    list.add(sprite("Opaque", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    std::vector<DrawCommand> draws;
+    for (const RecordedCommand &command : onlyFrame())
+    {
+        if (const auto *draw = std::get_if<DrawCommand>(&command))
+        {
+            draws.push_back(*draw);
+        }
+    }
+    ASSERT_EQ(draws.size(), 2u);
+    EXPECT_EQ(draws[0], (DrawCommand{4, 2, 0, 0})); // Opaque
+    EXPECT_EQ(draws[1], (DrawCommand{4, 1, 0, 2})); // UI
+}
+
+TEST_F(RendererTest, RenderNamesTheSpriteAndBeginsNoFrameWhenItsWidthIsZero)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    RenderList list;
+    Sprite flat = sprite("UI", t, s);
+    flat.size = {0, 40};
+    list.add(flat);
+
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "sprite 0")) << result.error().message;
+    EXPECT_TRUE(device.frames().empty());
+    EXPECT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+}
+
+TEST_F(RendererTest, RenderNamesTheSpriteAndBeginsNoFrameWhenItsHeightIsZeroOrItsStageIsUnknown)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    RenderList tall;
+    tall.add(sprite("UI", t, s));
+    Sprite flat = sprite("UI", t, s);
+    flat.size = {10, 0};
+    tall.add(flat);
+    auto result = renderer->render(tall);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(mentions(result.error(), "sprite 1")) << result.error().message;
+
+    RenderList stray;
+    Sprite lost = sprite("UI", t, s);
+    lost.stage = StageId{9};
+    stray.add(lost);
+    result = renderer->render(stray);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "sprite 0")) << result.error().message;
+    EXPECT_TRUE(device.frames().empty());
+}
+
+TEST_F(RendererTest, RenderFreesTheFramesBufferAndBindGroupsOnceTheFrameHasFinished)
+{
+    const TextureHandle t = makeTexture();
+    const TextureHandle u = makeTexture();
+    const SamplerHandle s = makeSampler();
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    list.add(sprite("UI", u, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderKeepsTheFramesBufferAndBindGroupsAliveWhileTheFrameIsInFlight)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers + 1);
+    EXPECT_EQ(device.liveBindGroups(), groups + 1);
+}
+
+TEST_F(RendererTest, RenderCreatesNoSpriteResourcesWhenTheListHasNoSprites)
+{
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+    ASSERT_TRUE(renderer->render(RenderList{}).has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, DestroyingTheRendererFreesItsShaderAndPipelineOnceFramesHaveFinished)
+{
+    const size_t shaders = device.liveShaders();
+    const size_t pipelines = device.livePipelines();
+    {
+        auto created = Renderer::create(device, RendererConfiguration{});
+        ASSERT_TRUE(created.has_value());
+        EXPECT_GT(device.liveShaders(), shaders);
+        EXPECT_GT(device.livePipelines(), pipelines);
+    }
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveShaders(), shaders);
+    EXPECT_EQ(device.livePipelines(), pipelines);
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenABindGroupCannotBeCreated)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    device.destroy(t); // a stale texture makes createBindGroup fail
+
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+
+    // The frame was closed, so the device can begin another.
+    EXPECT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+}
+
+TEST_F(RendererTest, ClearRemovesSpritesAsWellAsItems)
+{
+    RenderList list;
+    list.add(sprite("UI", makeTexture(), makeSampler()));
+    list.add(item("UI", makePipeline(), makeBuffer(), 3));
+    ASSERT_EQ(list.sprites().size(), 1u);
+    list.clear();
+    EXPECT_TRUE(list.sprites().empty());
+    EXPECT_TRUE(list.items().empty());
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameWhenSpritesAreDrawnAndEndFrameFails)
+{
+    ForwardingDevice failing(device);
+    failing.failEndFrame = true;
+    auto created = Renderer::create(failing, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    RenderList list;
+    list.add(sprite("UI", makeTexture(), makeSampler()));
+    const auto result = (*created)->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::DeviceLost);
+}
+
+namespace
+{
+    std::vector<float> floatsOf(const std::vector<std::byte> &bytes)
+    {
+        std::vector<float> values(bytes.size() / sizeof(float));
+        std::memcpy(values.data(), bytes.data(), bytes.size());
+        return values;
+    }
+} // namespace
+
+TEST_F(RendererTest, CreateReturnsTheCreateShaderErrorUnchangedAndCreatesNothing)
+{
+    ForwardingDevice failing(device);
+    failing.failCreateShader = true;
+    const size_t pipelines = device.livePipelines();
+    const size_t shaders = device.liveShaders();
+
+    const auto created = Renderer::create(failing, RendererConfiguration{});
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(created.error().message, "createShader failed for the test");
+    EXPECT_EQ(device.livePipelines(), pipelines);
+    EXPECT_EQ(device.liveShaders(), shaders);
+}
+
+TEST_F(RendererTest, CreateReturnsTheCreatePipelineErrorUnchangedAndDestroysTheShader)
+{
+    ForwardingDevice failing(device);
+    failing.failCreatePipeline = true;
+    const size_t shaders = device.liveShaders();
+
+    const auto created = Renderer::create(failing, RendererConfiguration{});
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(created.error().message, "createPipeline failed for the test");
+
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveShaders(), shaders);
+}
+
+TEST_F(RendererTest, CreateMakesTheSpritePipelineTheSpecDescribes)
+{
+    ForwardingDevice forwarding(device);
+    const auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    ASSERT_TRUE(forwarding.lastPipeline.has_value());
+    const GraphicsPipelineDescription &d = *forwarding.lastPipeline;
+
+    EXPECT_EQ(d.vertex.entryPoint, "vertexMain");
+    EXPECT_EQ(d.fragment.entryPoint, "fragmentMain");
+    EXPECT_FALSE(d.vertex.shader.isNull());
+    EXPECT_EQ(d.vertex.shader, d.fragment.shader);
+    EXPECT_EQ(d.topology, Topology::TriangleStrip);
+    EXPECT_EQ(d.cull, CullMode::None);
+    EXPECT_EQ(d.blend, BlendMode::Alpha);
+    ASSERT_EQ(d.bindings.size(), 1u);
+    EXPECT_EQ(d.bindings[0].binding, 0u);
+    EXPECT_EQ(d.bindings[0].stride, 48u);
+    EXPECT_TRUE(d.bindings[0].perInstance);
+    ASSERT_EQ(d.attributes.size(), 3u);
+    for (uint32_t i = 0; i < 3; ++i)
+    {
+        EXPECT_EQ(d.attributes[i].location, i);
+        EXPECT_EQ(d.attributes[i].binding, 0u);
+        EXPECT_EQ(d.attributes[i].format, Format::R32G32B32A32Float);
+        EXPECT_EQ(d.attributes[i].offset, i * 16u);
+    }
+    EXPECT_TRUE(d.groups[static_cast<size_t>(BindingSlot::Frame)].bindings.empty());
+    EXPECT_TRUE(d.groups[static_cast<size_t>(BindingSlot::Pass)].bindings.empty());
+    const BindGroupLayout material{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
+    EXPECT_EQ(d.groups[static_cast<size_t>(BindingSlot::Material)], material);
+    EXPECT_EQ(d.pushConstantSize, 8u);
+}
+
+TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    Sprite ui = sprite("UI", t, s);
+    ui.position = {1, 2};
+    ui.size = {3, 4};
+    ui.uv = {0.1f, 0.2f, 0.3f, 0.4f};
+    ui.tint = {0.5f, 0.6f, 0.7f, 0.8f};
+    Sprite high = sprite("Opaque", t, s, 5);
+    high.position = {11, 12};
+    Sprite low = sprite("Opaque", t, s, -5);
+    low.position = {21, 22};
+
+    RenderList list;
+    list.add(ui);
+    list.add(high);
+    list.add(low);
+    ASSERT_TRUE((*created)->render(list).has_value());
+
+    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 3u * 48u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Vertex);
+    ASSERT_EQ(forwarding.bufferWrites.size(), 1u);
+    const std::vector<float> data = floatsOf(forwarding.bufferWrites[0]);
+    ASSERT_EQ(data.size(), 36u);
+    const std::vector<float> lowFloats{21, 22, 30, 40, 0, 0, 1, 1, 1, 1, 1, 1};
+    const std::vector<float> highFloats{11, 12, 30, 40, 0, 0, 1, 1, 1, 1, 1, 1};
+    const std::vector<float> uiFloats{1, 2, 3, 4, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
+    EXPECT_EQ(std::vector<float>(data.begin(), data.begin() + 12), lowFloats);
+    EXPECT_EQ(std::vector<float>(data.begin() + 12, data.begin() + 24), highFloats);
+    EXPECT_EQ(std::vector<float>(data.begin() + 24, data.end()), uiFloats);
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheInstanceBufferCannotBeCreated)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    const size_t groups = device.liveBindGroups();
+
+    forwarding.failCreateBuffer = true;
+    RenderList list;
+    list.add(sprite("UI", t, s));
+    const auto result = (*created)->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "createBuffer failed for the test");
+
+    forwarding.failCreateBuffer = false;
+    EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderPushesTheSwapChainSizeAtThatFrame)
+{
+    device.onResized(PixelSize{800, 600});
+    RenderList list;
+    list.add(sprite("UI", makeTexture(), makeSampler()));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    bool found = false;
+    for (const RecordedCommand &command : onlyFrame())
+    {
+        if (const auto *push = std::get_if<PushConstantsCommand>(&command))
+        {
+            EXPECT_EQ(push->data, floatBytes({800, 600}));
+            found = true;
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+TEST_F(RendererTest, RenderCreatesOneBindGroupForAPairUsedInTwoStages)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+    const size_t groups = device.liveBindGroups();
+
+    RenderList list;
+    list.add(sprite("Opaque", t, s));
+    list.add(sprite("UI", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    EXPECT_EQ(device.liveBindGroups(), groups + 1);
+    const std::vector<BindGroupHandle> bound = boundGroups(onlyFrame());
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_EQ(bound[0], bound[1]);
 }

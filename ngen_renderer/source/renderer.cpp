@@ -1,8 +1,11 @@
 // Spec: renderer. Behaviour changes go through it.
 #include <ngen/renderer/renderer.h>
 
+#include "sprite_path.h"
+
 #include <ngen/renderer/render_graph.h>
 
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -15,14 +18,25 @@ namespace ngen::renderer
         items_.push_back(std::move(item));
     }
 
+    void RenderList::add(Sprite sprite)
+    {
+        sprites_.push_back(std::move(sprite));
+    }
+
     void RenderList::clear()
     {
         items_.clear();
+        sprites_.clear();
     }
 
     std::span<const DrawItem> RenderList::items() const
     {
         return items_;
+    }
+
+    std::span<const Sprite> RenderList::sprites() const
+    {
+        return sprites_;
     }
 
     namespace
@@ -47,10 +61,14 @@ namespace ngen::renderer
         }
     } // namespace
 
-    Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration)
-        : device_(device), configuration_(std::move(configuration))
+    Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
+        : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites))
     {
     }
+
+    Renderer::~Renderer() = default;
+    Renderer::Renderer(Renderer &&) noexcept = default;
+    Renderer &Renderer::operator=(Renderer &&) noexcept = default;
 
     std::expected<std::unique_ptr<Renderer>, ngen::Error> Renderer::create(rhi::Device &device,
                                                                            RendererConfiguration configuration)
@@ -59,7 +77,13 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(valid.error()));
         }
-        return std::unique_ptr<Renderer>(new Renderer(device, std::move(configuration)));
+        auto sprites = SpritePath::create(device);
+        if (!sprites)
+        {
+            return std::unexpected(std::move(sprites.error()));
+        }
+        return std::unique_ptr<Renderer>(new Renderer(
+            device, std::move(configuration), std::make_unique<SpritePath>(std::move(*sprites))));
     }
 
     std::optional<StageId> Renderer::stage(const std::string_view name) const
@@ -82,6 +106,7 @@ namespace ngen::renderer
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list)
     {
         const std::span<const DrawItem> items = list.items();
+        const std::span<const Sprite> sprites = list.sprites();
         for (size_t i = 0; i < items.size(); ++i)
         {
             if (items[i].stage.index >= configuration_.stages.size())
@@ -98,7 +123,24 @@ namespace ngen::renderer
             }
         }
 
-        auto frame = device_.beginFrame();
+        for (size_t i = 0; i < sprites.size(); ++i)
+        {
+            if (sprites[i].stage.index >= configuration_.stages.size())
+            {
+                return std::unexpected(makeError(
+                    ErrorCode::InvalidArgument, "render: sprite " + std::to_string(i) + " names stage " +
+                                                    std::to_string(sprites[i].stage.index) +
+                                                    ", which is not configured"));
+            }
+            // Written so a NaN component is rejected too.
+            if (!(sprites[i].size[0] > 0) || !(sprites[i].size[1] > 0))
+            {
+                return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                 "render: sprite " + std::to_string(i) + " has a width or height that is not above 0"));
+            }
+        }
+
+        auto frame = device_->beginFrame();
         if (!frame)
         {
             return std::unexpected(std::move(frame.error()));
@@ -107,6 +149,14 @@ namespace ngen::renderer
         if (commands == nullptr)
         {
             return FrameResult::Skipped;
+        }
+
+        // The frame's sprite buffer and bind groups live until render returns, so after endFrame has been called.
+        auto spriteFrame = sprites_->prepare(sprites, configuration_.stages.size());
+        if (!spriteFrame)
+        {
+            [[maybe_unused]] const auto closed = device_->endFrame();
+            return std::unexpected(std::move(spriteFrame.error()));
         }
 
         // Items of each stage, in list order. The graph runs its passes before render returns.
@@ -121,7 +171,7 @@ namespace ngen::renderer
         bool addedPass = false;
         for (size_t i = 0; i < byStage.size(); ++i)
         {
-            if (byStage[i].empty())
+            if (byStage[i].empty() && !spriteFrame->hasSprites(i))
             {
                 continue;
             }
@@ -134,8 +184,9 @@ namespace ngen::renderer
                 pass.color.clear = configuration_.clearColor;
                 addedPass = true;
             }
-            pass.record = [stageItems = &byStage[i]](rhi::CommandList &recorder) {
+            pass.record = [stageItems = &byStage[i], stage = i, &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
                 recordItems(recorder, *stageItems);
+                frameSprites.record(stage, recorder);
             };
             graph.addPass(std::move(pass));
         }
@@ -151,10 +202,10 @@ namespace ngen::renderer
         if (auto executed = graph.execute(*commands); !executed)
         {
             // Close the frame so the device is not left recording; the execute error is the one reported.
-            [[maybe_unused]] const auto closed = device_.endFrame();
+            [[maybe_unused]] const auto closed = device_->endFrame();
             return std::unexpected(std::move(executed.error()));
         }
-        if (auto ended = device_.endFrame(); !ended)
+        if (auto ended = device_->endFrame(); !ended)
         {
             return std::unexpected(std::move(ended.error()));
         }

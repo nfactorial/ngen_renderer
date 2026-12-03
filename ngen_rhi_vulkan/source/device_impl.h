@@ -1,15 +1,18 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include "bind_group.h"
 #include "buffer.h"
 #include "command_list.h"
 #include "pipeline.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
+#include "texture.h"
 #include "vulkan_context.h"
 
 #include <ngen/error.h>
 #include <ngen/platform/window.h>
+#include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
@@ -22,6 +25,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -47,14 +51,15 @@ namespace ngen::rhi::vulkan
         uint64_t retiredAt; // the number of frames begun when it was destroyed
     };
 
-    // Everything VulkanDevice does. VulkanDevice forwards to it so the public header names no Vulkan type.
-    class DeviceImpl
+    // Everything VulkanDevice does. VulkanDevice forwards to it so the public header names no Vulkan type. It answers
+    // the command list's bind group checks for its own handle pools.
+    class DeviceImpl final : public ResourceLiveness
     {
     public:
         [[nodiscard]] static std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> create(
             const DeviceDescription &description, WindowSupport windowSupport);
 
-        ~DeviceImpl();
+        ~DeviceImpl() override;
         DeviceImpl(const DeviceImpl &) = delete;
         DeviceImpl &operator=(const DeviceImpl &) = delete;
 
@@ -64,10 +69,19 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<ShaderHandle, ngen::Error> createShader(const ShaderDescription &description);
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description);
+        [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &description);
+        [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                    std::span<const std::byte> pixels);
+        [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &description);
+        [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
+            const BindGroupDescription &description);
 
         void destroy(BufferHandle buffer);
         void destroy(ShaderHandle shader);
         void destroy(PipelineHandle pipeline);
+        void destroy(TextureHandle texture);
+        void destroy(SamplerHandle sampler);
+        void destroy(BindGroupHandle group);
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size);
@@ -87,12 +101,27 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] RenderPassCache &renderPasses();
         [[nodiscard]] Buffer *findBuffer(BufferHandle buffer);
         [[nodiscard]] Pipeline *findPipeline(PipelineHandle pipeline);
+        [[nodiscard]] BindGroup *findBindGroup(BindGroupHandle group);
+        [[nodiscard]] bool isLive(BufferHandle buffer) const override;
+        [[nodiscard]] bool isLive(TextureHandle texture) const override;
+        [[nodiscard]] bool isLive(SamplerHandle sampler) const override;
 
     private:
         explicit DeviceImpl(std::unique_ptr<VulkanContext> context);
 
         [[nodiscard]] std::expected<void, ngen::Error> createFrameSlots();
+        [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
+
+        // The descriptor for a bind group entry's resource; InvalidArgument naming the binding when the handle is
+        // null or stale, or the buffer cannot be a uniform buffer. One overload per alternative of
+        // BindGroupEntry::resource.
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+                                                                                  BufferHandle buffer) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+                                                                                  TextureHandle texture) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+                                                                                  SamplerHandle sampler) const;
 
         // Waits for every submitted frame; DeviceLost if the device was lost.
         [[nodiscard]] std::expected<void, ngen::Error> waitForGpu();
@@ -127,13 +156,22 @@ namespace ngen::rhi::vulkan
 
         std::unique_ptr<VulkanContext> context_;
         std::unique_ptr<RenderPassCache> renderPasses_;
+        std::unique_ptr<SetLayoutCache> setLayouts_;
+        std::unique_ptr<DescriptorPools> descriptorPools_;
         std::array<FrameSlot, kMaxFramesInFlight> slots_{};
 
         HandlePool<BufferTag, Buffer> buffers_;
         HandlePool<ShaderTag, VulkanShader> shaders_;
         HandlePool<PipelineTag, Pipeline> pipelines_;
+        HandlePool<TextureTag, Texture> textures_;
+        HandlePool<SamplerTag, Sampler> samplers_;
+        HandlePool<BindGroupTag, BindGroup> bindGroups_;
         std::vector<Retired<Buffer>> retiredBuffers_;
         std::vector<Retired<Pipeline>> retiredPipelines_;
+        std::vector<Retired<Texture>> retiredTextures_;
+        std::vector<Retired<Sampler>> retiredSamplers_;
+        std::vector<Retired<BindGroup>> retiredBindGroups_;
+        std::optional<Uploader> uploader_; // set by create; the device's own upload batch, apart from the frame slots
 
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;
         std::unique_ptr<SwapChain> swapChain_;

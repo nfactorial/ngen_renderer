@@ -63,11 +63,34 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 
+        // The texture starts as transparent black (every byte 0), ready to be sampled.
+        [[nodiscard]] virtual std::expected<TextureHandle, ngen::Error> createTexture(
+            const TextureDescription &description) = 0;
+
+        // Replaces the whole texture's pixels (width x height x 4 bytes). Waits until the GPU has finished every
+        // submitted frame, copies, and returns once the texture holds the new pixels. May be called whether or not
+        // a frame is being recorded; that frame sees the new pixels.
+        [[nodiscard]] virtual std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
+                                                                            std::span<const std::byte> pixels) = 0;
+
+        [[nodiscard]] virtual std::expected<SamplerHandle, ngen::Error> createSampler(
+            const SamplerDescription &description) = 0;
+
+        // An immutable group of the given resources, keeping their handles. InvalidArgument naming the binding when
+        // an entry names a null or stale handle, or a UniformBuffer entry's buffer lacks BufferUsage::Uniform. May
+        // be called while a frame is being recorded, and the group bound later in that frame. Destroying one of its
+        // resources leaves the group alive, but binding it afterwards is misuse.
+        [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(
+            const BindGroupDescription &description) = 0;
+
         // Retire the handle at once and free the resource after every frame begun before the call has
         // finished. A null or stale handle is ignored.
         virtual void destroy(BufferHandle buffer) = 0;
         virtual void destroy(ShaderHandle shader) = 0;
         virtual void destroy(PipelineHandle pipeline) = 0;
+        virtual void destroy(TextureHandle texture) = 0;
+        virtual void destroy(SamplerHandle sampler) = 0;
+        virtual void destroy(BindGroupHandle group) = 0;
 
         // Creates the swap chain; a device holds at most one.
         [[nodiscard]] virtual std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,

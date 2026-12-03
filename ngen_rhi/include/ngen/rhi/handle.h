@@ -27,6 +27,9 @@ namespace ngen::rhi
     using BufferHandle = Handle<struct BufferTag>;
     using ShaderHandle = Handle<struct ShaderTag>;
     using PipelineHandle = Handle<struct PipelineTag>;
+    using TextureHandle = Handle<struct TextureTag>;
+    using SamplerHandle = Handle<struct SamplerTag>;
+    using BindGroupHandle = Handle<struct BindGroupTag>;
 
     // Issues handles for values and tells a live handle from a stale one.
     template <typename Tag, typename T>
