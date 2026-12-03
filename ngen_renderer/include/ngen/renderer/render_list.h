@@ -3,6 +3,7 @@
 
 #include <ngen/rhi/handle.h>
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -34,15 +35,34 @@ namespace ngen::renderer
         uint32_t firstInstance = 0;
     };
 
-    // One frame's request: the draw items, in the order the game added them.
+    // A textured, tinted rectangle. `position` is its top-left corner in window pixels, from the window's top-left,
+    // y down; `size` is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners. The
+    // texture's colour is multiplied by `tint`.
+    struct Sprite
+    {
+        StageId stage;
+        int32_t layer = 0;
+        rhi::TextureHandle texture;
+        rhi::SamplerHandle sampler;
+        std::array<float, 2> position;
+        std::array<float, 2> size;
+        std::array<float, 4> uv = {0, 0, 1, 1};
+        std::array<float, 4> tint = {1, 1, 1, 1};
+    };
+
+    // One frame's request: the draw items and the sprites, each in the order the game added them.
     class RenderList
     {
     public:
         void add(DrawItem item);
+        void add(Sprite sprite);
+        // Removes the sprites too.
         void clear();
         [[nodiscard]] std::span<const DrawItem> items() const;
+        [[nodiscard]] std::span<const Sprite> sprites() const;
 
     private:
         std::vector<DrawItem> items_;
+        std::vector<Sprite> sprites_;
     };
 } // namespace ngen::renderer
