@@ -899,12 +899,14 @@ TEST_F(RendererTest, CreateReturnsTheCreateShaderErrorUnchangedAndCreatesNothing
     ForwardingDevice failing(device);
     failing.failCreateShader = true;
     const size_t pipelines = device.livePipelines();
+    const size_t shaders = device.liveShaders();
 
     const auto created = Renderer::create(failing, RendererConfiguration{});
     ASSERT_FALSE(created.has_value());
     EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
     EXPECT_EQ(created.error().message, "createShader failed for the test");
     EXPECT_EQ(device.livePipelines(), pipelines);
+    EXPECT_EQ(device.liveShaders(), shaders);
 }
 
 TEST_F(RendererTest, CreateReturnsTheCreatePipelineErrorUnchangedAndDestroysTheShader)
