@@ -210,6 +210,8 @@ namespace
             return inner_.endFrame();
         }
         PixelSize swapChainSize() const override { return inner_.swapChainSize(); }
+        SurfaceTransform swapChainTransform() const override { return inner_.swapChainTransform(); }
+        PixelSize swapChainWindowSize() const override { return inner_.swapChainWindowSize(); }
         void waitIdle() override { inner_.waitIdle(); }
 
     private:

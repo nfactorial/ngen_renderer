@@ -177,7 +177,7 @@ accepted by Vulkan.
 
 ### Pre-rotation  [ready]
 
-**Blocked by:** [RHI](../rhi.md) › `Pre-rotated swap chain`, [Example application](../../examples/example.md)
+**Blocked by:** [RHI](../rhi.md), [Example application](../../examples/example.md)
 **Milestone:** [Android triangle](../../README.md)
 
 **Brief:** The renderer draws every frame pre-rotated to the swap chain's transform. Each frame

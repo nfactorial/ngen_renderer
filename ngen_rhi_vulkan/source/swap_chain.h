@@ -6,6 +6,7 @@
 
 #include <ngen/error.h>
 #include <ngen/platform/window.h>
+#include <ngen/rhi/descriptions.h>
 
 #include <vulkan/vulkan.h>
 
@@ -24,10 +25,19 @@ namespace ngen::rhi::vulkan
     // driver leaves FIFO out.
     [[nodiscard]] VkPresentModeKHR choosePresentMode(std::span<const VkPresentModeKHR> modes);
 
-    // The surface's current extent, or the window size clamped to the surface's limits when the surface lets
-    // the swap chain decide.
+    // The image extent, in native orientation: the surface's current extent, or the window size when the
+    // surface lets the swap chain decide, rotated for the transform; the window size is clamped to the surface's
+    // limits after rotating, as they apply to native-orientation images.
     [[nodiscard]] VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR &capabilities,
-                                          ngen::platform::PixelSize windowSize);
+                                          ngen::platform::PixelSize windowSize, ngen::rhi::SurfaceTransform transform);
+
+    // The RHI transform for a surface's currentTransform. A mirrored transform is applied as reported by the
+    // swap chain but maps to Identity.
+    [[nodiscard]] ngen::rhi::SurfaceTransform toSurfaceTransform(VkSurfaceTransformFlagBitsKHR transform);
+
+    // An extent with width and height exchanged when the transform is Rotate90 or Rotate270. Converts between
+    // window orientation and native orientation (it is its own inverse).
+    [[nodiscard]] VkExtent2D rotateExtent(VkExtent2D extent, ngen::rhi::SurfaceTransform transform);
 
     // One more than the minimum, within the maximum (0 means none).
     [[nodiscard]] uint32_t chooseImageCount(const VkSurfaceCapabilitiesKHR &capabilities);
@@ -72,9 +82,15 @@ namespace ngen::rhi::vulkan
             return format_;
         }
 
+        // The image extent, in the display's native orientation.
         [[nodiscard]] VkExtent2D extent() const
         {
             return extent_;
+        }
+
+        [[nodiscard]] ngen::rhi::SurfaceTransform transform() const
+        {
+            return transform_;
         }
 
         [[nodiscard]] std::vector<SwapChainImageResources> &images()
@@ -89,6 +105,7 @@ namespace ngen::rhi::vulkan
         VkSwapchainKHR swapChain_ = VK_NULL_HANDLE;
         VkFormat format_ = VK_FORMAT_UNDEFINED;
         VkExtent2D extent_{0, 0};
+        ngen::rhi::SurfaceTransform transform_ = ngen::rhi::SurfaceTransform::Identity;
         std::vector<SwapChainImageResources> images_;
     };
 } // namespace ngen::rhi::vulkan

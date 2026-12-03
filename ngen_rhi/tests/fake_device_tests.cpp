@@ -232,9 +232,53 @@ TEST_F(FakeDeviceTest, ResizeAppliesAtTheNextBeginFrame)
     EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
 
     device.onResized({800, 600});
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{640, 480}));
     (void)begin();
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{800, 600}));
     EXPECT_EQ(device.swapChainSize(), (PixelSize{800, 600}));
     ASSERT_TRUE(device.endFrame().has_value());
+}
+
+TEST_F(FakeDeviceTest, SurfaceTransformAppliesAtTheNextBeginFrameAndSwapsTheImageSize)
+{
+    attach({640, 480});
+    device.setSurfaceTransform(SurfaceTransform::Rotate90);
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Identity);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{640, 480}));
+
+    (void)begin();
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Rotate90);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{480, 640}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{640, 480}));
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(errorCount(), 0u);
+}
+
+TEST_F(FakeDeviceTest, Rotate180KeepsTheImageSizeAndRotate270SwapsIt)
+{
+    attach({640, 480});
+    device.setSurfaceTransform(SurfaceTransform::Rotate180);
+    (void)begin();
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Rotate180);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    device.setSurfaceTransform(SurfaceTransform::Rotate270);
+    (void)begin();
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Rotate270);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{480, 640}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{640, 480}));
+    ASSERT_TRUE(device.endFrame().has_value());
+}
+
+TEST_F(FakeDeviceTest, WithNoWindowThereIsNoTransformAndBothSizesAreZero)
+{
+    device.setSurfaceTransform(SurfaceTransform::Rotate90);
+    (void)device.beginFrame();
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Identity);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{0, 0}));
 }
 
 TEST_F(FakeDeviceTest, WindowWithOneZeroDimensionHasNoSwapChain)

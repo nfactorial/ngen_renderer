@@ -50,4 +50,5 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Barrier target traits (change to `rhi`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
 - `Barrier` defaults (change to `rhi`): default member initialisers for `Barrier`'s `before` and `after`, as plain data has.
 - Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
+- Shared quarter-turn swap (change to `rhi` and `rhi-vulkan`): one helper exchanging width and height for `Rotate90` and `Rotate270`, in place of the copies in `FakeDevice` and the Vulkan swap chain.
 - Shared resource retirement (change to `rhi` and `rhi-vulkan`): one `RetiringPool<Tag, T>` holding a handle pool and its retired list, in place of the per-resource pool, retired list, `destroy` overload and free-on-completion code repeated in `DeviceImpl` and `FakeDevice` (Sprites item 1.F2).

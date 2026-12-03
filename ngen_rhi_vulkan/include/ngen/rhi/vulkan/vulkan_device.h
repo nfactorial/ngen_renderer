@@ -70,6 +70,8 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<CommandList *, ngen::Error> beginFrame() override;
         [[nodiscard]] std::expected<void, ngen::Error> endFrame() override;
         [[nodiscard]] ngen::platform::PixelSize swapChainSize() const override;
+        [[nodiscard]] SurfaceTransform swapChainTransform() const override;
+        [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         void waitIdle() override;
 
     private:

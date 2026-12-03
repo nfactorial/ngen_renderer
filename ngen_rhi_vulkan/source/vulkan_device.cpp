@@ -134,6 +134,16 @@ namespace ngen::rhi::vulkan
         return impl_->swapChainSize();
     }
 
+    SurfaceTransform VulkanDevice::swapChainTransform() const
+    {
+        return impl_->swapChainTransform();
+    }
+
+    ngen::platform::PixelSize VulkanDevice::swapChainWindowSize() const
+    {
+        return impl_->swapChainWindowSize();
+    }
+
     void VulkanDevice::waitIdle()
     {
         impl_->waitIdle();

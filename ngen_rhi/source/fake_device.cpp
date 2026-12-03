@@ -522,6 +522,10 @@ namespace ngen::rhi
             size_ = *pendingSize_;
             pendingSize_.reset();
         }
+        if (attached_ && !suspended_)
+        {
+            transform_ = surfaceTransform_;
+        }
         if (!attached_ || suspended_ || size_.width == 0 || size_.height == 0)
         {
             return nullptr;
@@ -564,7 +568,7 @@ namespace ngen::rhi
         return {};
     }
 
-    ngen::platform::PixelSize FakeDevice::swapChainSize() const
+    ngen::platform::PixelSize FakeDevice::swapChainWindowSize() const
     {
         // No swap chain while suspended or while either dimension is 0.
         if (!attached_ || suspended_ || size_.width == 0 || size_.height == 0)
@@ -572,6 +576,31 @@ namespace ngen::rhi
             return ngen::platform::PixelSize{0, 0};
         }
         return size_;
+    }
+
+    ngen::platform::PixelSize FakeDevice::swapChainSize() const
+    {
+        const ngen::platform::PixelSize windowSize = swapChainWindowSize();
+        if (transform_ == SurfaceTransform::Rotate90 || transform_ == SurfaceTransform::Rotate270)
+        {
+            return ngen::platform::PixelSize{windowSize.height, windowSize.width};
+        }
+        return windowSize;
+    }
+
+    SurfaceTransform FakeDevice::swapChainTransform() const
+    {
+        const ngen::platform::PixelSize windowSize = swapChainWindowSize();
+        if (windowSize.width == 0 || windowSize.height == 0)
+        {
+            return SurfaceTransform::Identity;
+        }
+        return transform_;
+    }
+
+    void FakeDevice::setSurfaceTransform(const SurfaceTransform transform)
+    {
+        surfaceTransform_ = transform;
     }
 
     void FakeDevice::waitIdle()

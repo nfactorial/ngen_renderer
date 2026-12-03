@@ -138,8 +138,17 @@ also be created with no window, for tests.
   and `ngen::rhi::CommandList`.
 - The swap chain prefers `B8G8R8A8_UNORM` with sRGB non-linear colour space, else the first
   offered format; it prefers `FIFO` presentation (always available, so frame pacing follows the
-  display). It applies the surface's current transform. Composite alpha is opaque when the
+  display). It applies the surface's current transform (`currentTransform`), and reports it
+  through `swapChainTransform()`. The image extent is in native orientation: the
+  window-orientation extent (the surface's `currentExtent`, or the window size when that is
+  undefined) with width and height exchanged when the transform is a 90° or 270° rotation; when
+  `currentExtent` is undefined, that native-orientation extent is then clamped to the surface's
+  limits, because Vulkan checks the image extent against them. A defined `currentExtent` is
+  taken as window orientation. Composite alpha is opaque when the
   surface supports it, else the first mode it offers.
+- `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR` maps to `Identity`, `ROTATE_90` to `Rotate90`,
+  `ROTATE_180` to `Rotate180` and `ROTATE_270` to `Rotate270`; any other (mirrored) transform is
+  applied as reported and maps to `Identity`.
 - Vulkan results map to `ngen::ErrorCode`: incompatible driver, a missing layer, extension or
   feature, and an unsupported format are `Unsupported`; out-of-memory results are
   `OutOfMemory`; device and surface loss are `DeviceLost` and `SurfaceLost`; any other failure is
@@ -176,7 +185,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - `attachWindow` with a `NativeWindow` of a kind the build's platform does not use, or whose
   surface the device's queue family cannot present to, returns `Unsupported`.
 - **Swap chain recreation:** the swap chain is recreated, after the GPU finishes its frames in
-  flight, when `onResized` reports a size different from the swap chain's, when acquiring or
+  flight, when `onResized` reports a size different from the swap chain's window-orientation size
+  (`swapChainWindowSize()`), when acquiring or
   presenting returns `VK_ERROR_OUT_OF_DATE_KHR`, and when presenting returns `VK_SUBOPTIMAL_KHR`.
   An acquire returning `VK_SUBOPTIMAL_KHR` still renders that frame. Recreation passes the old
   swap chain as `oldSwapchain` and rebuilds the framebuffers. Recreation for a new size happens
@@ -222,7 +232,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   800 × 600 and the resulting `onResized`, it presents 3 frames at 800 × 600
   (`swapChainSize()`); after `onSuspended`, `beginFrame` returns `nullptr`; after `onResumed`
   with the window's handles, it presents 3 more frames. No `Warning` or `Error` message reaches
-  the sink.
+  the sink. On the desktop test machine, `swapChainTransform()` is `Identity` and
+  `swapChainWindowSize()` equals `swapChainSize()` at every size the test presents.
 - A frame that records `barrier({SwapChainImage, Undefined, ColorAttachment})`, a `Clear` pass,
   `barrier({SwapChainImage, ColorAttachment, ColorAttachment})` and a `Load` pass that draws the
   test pipeline presents with no `Warning` or `Error` message; so does a frame that records
@@ -243,4 +254,3 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 
 ## Pending changes
 
-### Pre-rotated swap chain  (in [RHI](rhi.md))

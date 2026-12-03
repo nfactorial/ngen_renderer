@@ -252,6 +252,16 @@ namespace ngen::rhi
         Present,
     };
 
+    // The clockwise rotation, as the viewer sees it, that content must be drawn with so that it appears upright
+    // once presented on a swap chain whose images are in the display's native orientation.
+    enum class SurfaceTransform
+    {
+        Identity,
+        Rotate90,
+        Rotate180,
+        Rotate270,
+    };
+
     // Names this frame's swap chain image.
     struct SwapChainImage
     {

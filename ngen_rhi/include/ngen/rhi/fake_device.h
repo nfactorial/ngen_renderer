@@ -144,7 +144,13 @@ namespace ngen::rhi
         [[nodiscard]] std::expected<CommandList *, ngen::Error> beginFrame() override;
         [[nodiscard]] std::expected<void, ngen::Error> endFrame() override;
         [[nodiscard]] ngen::platform::PixelSize swapChainSize() const override;
+        [[nodiscard]] SurfaceTransform swapChainTransform() const override;
+        [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         void waitIdle() override;
+
+        // The transform the fake surface reports, Identity until called. Takes effect at the next beginFrame,
+        // as a resize does.
+        void setSurfaceTransform(SurfaceTransform transform);
 
         // The commands of each frame ended so far, in order.
         [[nodiscard]] const std::vector<std::vector<RecordedCommand>> &frames() const;
@@ -208,6 +214,9 @@ namespace ngen::rhi
         bool suspended_ = false;
         ngen::platform::PixelSize size_{0, 0};
         std::optional<ngen::platform::PixelSize> pendingSize_;
+        // size_ is in window orientation; the transform swaps it for swapChainSize().
+        SurfaceTransform transform_ = SurfaceTransform::Identity;
+        SurfaceTransform surfaceTransform_ = SurfaceTransform::Identity;
 
         std::unique_ptr<FakeCommandList> commandList_;
         bool recording_ = false;

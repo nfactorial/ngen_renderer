@@ -10,6 +10,7 @@
 #include <vector>
 
 using namespace ngen::rhi::vulkan;
+using ngen::rhi::SurfaceTransform;
 
 namespace
 {
@@ -140,13 +141,61 @@ TEST(SwapChainChoice, TheExtentIsTheSurfacesUnlessTheSurfaceLetsTheSwapChainDeci
     capabilities.currentExtent = {1024, 768};
     capabilities.minImageExtent = {1, 1};
     capabilities.maxImageExtent = {4096, 4096};
-    EXPECT_EQ(chooseExtent(capabilities, {800, 600}).width, 1024u);
-    EXPECT_EQ(chooseExtent(capabilities, {800, 600}).height, 768u);
+    EXPECT_EQ(chooseExtent(capabilities, {800, 600}, SurfaceTransform::Identity).width, 1024u);
+    EXPECT_EQ(chooseExtent(capabilities, {800, 600}, SurfaceTransform::Identity).height, 768u);
 
     capabilities.currentExtent = {std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint32_t>::max()};
-    EXPECT_EQ(chooseExtent(capabilities, {800, 600}).width, 800u);
-    EXPECT_EQ(chooseExtent(capabilities, {800, 600}).height, 600u);
-    EXPECT_EQ(chooseExtent(capabilities, {8000, 600}).width, 4096u);
+    EXPECT_EQ(chooseExtent(capabilities, {800, 600}, SurfaceTransform::Identity).width, 800u);
+    EXPECT_EQ(chooseExtent(capabilities, {800, 600}, SurfaceTransform::Identity).height, 600u);
+    EXPECT_EQ(chooseExtent(capabilities, {8000, 600}, SurfaceTransform::Identity).width, 4096u);
+}
+
+TEST(SwapChainChoice, SurfaceTransformsMapToTheRhiTransforms)
+{
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR), SurfaceTransform::Identity);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR), SurfaceTransform::Rotate90);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR), SurfaceTransform::Rotate180);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR), SurfaceTransform::Rotate270);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_BIT_KHR), SurfaceTransform::Identity);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90_BIT_KHR),
+              SurfaceTransform::Identity);
+    EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR), SurfaceTransform::Identity);
+}
+
+TEST(SwapChainChoice, TheImageExtentIsInNativeOrientationForQuarterTurns)
+{
+    const VkExtent2D window{640, 480};
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Identity).width, 640u);
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate180).height, 480u);
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate90).width, 480u);
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate90).height, 640u);
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate270).width, 480u);
+    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate270).height, 640u);
+}
+
+TEST(SwapChainChoice, TheWindowSizeIsRotatedBeforeItIsClampedToTheSurfacesLimits)
+{
+    VkSurfaceCapabilitiesKHR capabilities{};
+    capabilities.currentExtent = {std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint32_t>::max()};
+    capabilities.minImageExtent = {1, 1};
+    capabilities.maxImageExtent = {1000, 2000}; // asymmetric: native images are at most 1000 wide, 2000 tall
+
+    // A 1500 x 800 window at Rotate90 is a 800 x 1500 image, within the limits. Clamping first would give
+    // 1000 x 800 and then 800 x 1000.
+    const VkExtent2D rotated = chooseExtent(capabilities, {1500, 800}, SurfaceTransform::Rotate90);
+    EXPECT_EQ(rotated.width, 800u);
+    EXPECT_EQ(rotated.height, 1500u);
+
+    // Unrotated, the width is clamped to 1000.
+    const VkExtent2D identity = chooseExtent(capabilities, {1500, 800}, SurfaceTransform::Identity);
+    EXPECT_EQ(identity.width, 1000u);
+    EXPECT_EQ(identity.height, 800u);
+
+    // A defined current extent is rotated, not clamped.
+    capabilities.currentExtent = {640, 480};
+    const VkExtent2D current = chooseExtent(capabilities, {1, 1}, SurfaceTransform::Rotate270);
+    EXPECT_EQ(current.width, 480u);
+    EXPECT_EQ(current.height, 640u);
 }
 
 TEST(SwapChainChoice, TheImageCountIsOneAboveTheMinimumWithinTheMaximum)

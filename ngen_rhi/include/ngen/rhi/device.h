@@ -110,8 +110,18 @@ namespace ngen::rhi
         // Ends recording, submits and presents. Called only after a beginFrame that returned a command list.
         [[nodiscard]] virtual std::expected<void, ngen::Error> endFrame() = 0;
 
-        // The size of the images being presented; {0, 0} with no swap chain.
+        // The size of the images being presented, in the display's native orientation; viewports and scissors
+        // are in these image pixels. {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainSize() const = 0;
+
+        // The swap chain's transform: the rotation content must be drawn with. Identity with no swap chain.
+        // This and swapChainWindowSize() change only when the swap chain is created or recreated, and a
+        // CommandList from beginFrame records for the values they return during that frame.
+        [[nodiscard]] virtual SurfaceTransform swapChainTransform() const = 0;
+
+        // The swap chain's size in window orientation: swapChainSize() with width and height exchanged when
+        // the transform is Rotate90 or Rotate270, else equal to it; {0, 0} with no swap chain.
+        [[nodiscard]] virtual ngen::platform::PixelSize swapChainWindowSize() const = 0;
 
         // Blocks until the GPU has finished all submitted work.
         virtual void waitIdle() = 0;

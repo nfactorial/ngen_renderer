@@ -109,6 +109,13 @@ namespace
                            << "frame " << i << " presents at " << size.width << " x " << size.height << ", not "
                            << expectedSize->width << " x " << expectedSize->height;
                 }
+                // The desktop test machine reports no pre-rotation.
+                if (device_->swapChainTransform() != SurfaceTransform::Identity ||
+                    device_->swapChainWindowSize() != device_->swapChainSize())
+                {
+                    (void)device_->endFrame();
+                    return ::testing::AssertionFailure() << "frame " << i << " has a transform or a rotated size";
+                }
                 CommandList &commands = **frame;
                 commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
                 commands.bindPipeline(pipeline_);
@@ -165,6 +172,8 @@ TEST_F(VulkanDeviceWindowTest, PresentsAcrossAResizeAndASuspension)
     ASSERT_TRUE(suspended.has_value()) << suspended.error().message;
     EXPECT_EQ(*suspended, nullptr);
     EXPECT_EQ(device_->swapChainSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device_->swapChainTransform(), SurfaceTransform::Identity);
+    EXPECT_EQ(device_->swapChainWindowSize(), (PixelSize{0, 0}));
 
     const auto handles = window_->nativeWindow();
     ASSERT_TRUE(handles.has_value()) << handles.error().message;
@@ -185,6 +194,8 @@ TEST_F(VulkanDeviceWindowTest, AZeroSizeHasNoSwapChainUntilTheFirstNonZeroSize)
     ASSERT_TRUE(minimised.has_value()) << minimised.error().message;
     EXPECT_EQ(*minimised, nullptr);
     EXPECT_EQ(device_->swapChainSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device_->swapChainTransform(), SurfaceTransform::Identity);
+    EXPECT_EQ(device_->swapChainWindowSize(), (PixelSize{0, 0}));
 
     device_->onResized(window_->pixelSize());
     ASSERT_TRUE(presentFrames(2));
@@ -444,6 +455,8 @@ TEST_F(VulkanDeviceWindowTest, SuspendingWhileRecordingTakesEffectAfterEndFrame)
     ASSERT_TRUE(suspended.has_value());
     EXPECT_EQ(*suspended, nullptr);
     EXPECT_EQ(device_->swapChainSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device_->swapChainTransform(), SurfaceTransform::Identity);
+    EXPECT_EQ(device_->swapChainWindowSize(), (PixelSize{0, 0}));
 
     ASSERT_TRUE(device_->onResumed(*handles, window_->pixelSize()).has_value());
     ASSERT_TRUE(presentFrames(2));

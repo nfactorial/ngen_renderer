@@ -30,15 +30,42 @@ namespace ngen::rhi::vulkan
         return modes.front();
     }
 
-    VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR &capabilities, const ngen::platform::PixelSize windowSize)
+    VkExtent2D chooseExtent(const VkSurfaceCapabilitiesKHR &capabilities, const ngen::platform::PixelSize windowSize,
+                            const ngen::rhi::SurfaceTransform transform)
     {
         if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
         {
-            return capabilities.currentExtent;
+            return rotateExtent(capabilities.currentExtent, transform);
         }
-        return VkExtent2D{
-            std::clamp(windowSize.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
-            std::clamp(windowSize.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)};
+        // Rotated first: the surface's limits are on native-orientation images.
+        const VkExtent2D native = rotateExtent(VkExtent2D{windowSize.width, windowSize.height}, transform);
+        return VkExtent2D{std::clamp(native.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+                          std::clamp(native.height, capabilities.minImageExtent.height,
+                                     capabilities.maxImageExtent.height)};
+    }
+
+    ngen::rhi::SurfaceTransform toSurfaceTransform(const VkSurfaceTransformFlagBitsKHR transform)
+    {
+        switch (transform)
+        {
+        case VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR:
+            return ngen::rhi::SurfaceTransform::Rotate90;
+        case VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR:
+            return ngen::rhi::SurfaceTransform::Rotate180;
+        case VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR:
+            return ngen::rhi::SurfaceTransform::Rotate270;
+        default:
+            return ngen::rhi::SurfaceTransform::Identity;
+        }
+    }
+
+    VkExtent2D rotateExtent(const VkExtent2D extent, const ngen::rhi::SurfaceTransform transform)
+    {
+        if (transform == ngen::rhi::SurfaceTransform::Rotate90 || transform == ngen::rhi::SurfaceTransform::Rotate270)
+        {
+            return VkExtent2D{extent.height, extent.width};
+        }
+        return extent;
     }
 
     uint32_t chooseImageCount(const VkSurfaceCapabilitiesKHR &capabilities)
@@ -103,7 +130,8 @@ namespace ngen::rhi::vulkan
         }
         modes.resize(modeCount);
 
-        const VkExtent2D extent = chooseExtent(capabilities, windowSize);
+        const ngen::rhi::SurfaceTransform transform = toSurfaceTransform(capabilities.currentTransform);
+        const VkExtent2D extent = chooseExtent(capabilities, windowSize, transform);
         if (extent.width == 0 || extent.height == 0)
         {
             return std::unique_ptr<SwapChain>();
@@ -136,6 +164,7 @@ namespace ngen::rhi::vulkan
         }
         swapChain->format_ = format.format;
         swapChain->extent_ = extent;
+        swapChain->transform_ = transform;
 
         const auto renderPass = renderPasses.compatible(format.format);
         if (!renderPass)

@@ -93,6 +93,8 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<CommandList *, ngen::Error> beginFrame();
         [[nodiscard]] std::expected<void, ngen::Error> endFrame();
         [[nodiscard]] ngen::platform::PixelSize swapChainSize() const;
+        [[nodiscard]] SurfaceTransform swapChainTransform() const;
+        [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const;
         void waitIdle();
 
         // For the command list.

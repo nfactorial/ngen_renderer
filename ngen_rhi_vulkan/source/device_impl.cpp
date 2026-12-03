@@ -677,8 +677,7 @@ namespace ngen::rhi::vulkan
         // With no swap chain, beginFrame makes one for the first non-zero size.
         if (swapChain_ != nullptr)
         {
-            const VkExtent2D extent = swapChain_->extent();
-            if (size.width != extent.width || size.height != extent.height)
+            if (size != swapChainWindowSize())
             {
                 recreatePending_ = true;
             }
@@ -965,6 +964,21 @@ namespace ngen::rhi::vulkan
             return ngen::platform::PixelSize{0, 0};
         }
         const VkExtent2D extent = swapChain_->extent();
+        return ngen::platform::PixelSize{extent.width, extent.height};
+    }
+
+    SurfaceTransform DeviceImpl::swapChainTransform() const
+    {
+        return swapChain_ != nullptr ? swapChain_->transform() : SurfaceTransform::Identity;
+    }
+
+    ngen::platform::PixelSize DeviceImpl::swapChainWindowSize() const
+    {
+        if (swapChain_ == nullptr)
+        {
+            return ngen::platform::PixelSize{0, 0};
+        }
+        const VkExtent2D extent = rotateExtent(swapChain_->extent(), swapChain_->transform());
         return ngen::platform::PixelSize{extent.width, extent.height};
     }
 
