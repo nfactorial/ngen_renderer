@@ -65,7 +65,7 @@ namespace
         return running;
     }
 
-    // Everything lives in this scope, so the triangle and renderer are destroyed before the device and the device
+    // Everything lives in this scope, so the sprites, triangle and renderer are destroyed before the device and the device
     // before the window; the caller runs SDL_Quit after.
     std::expected<void, ngen::Error> runExample(const std::vector<std::byte> &shaderBytes)
     {
@@ -105,8 +105,19 @@ namespace
             return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no Opaque stage"));
         }
 
+        const auto ui = (*renderer)->stage("UI");
+        if (!ui)
+        {
+            return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no UI stage"));
+        }
+
         example::Triangle triangle(**device);
         if (auto created = triangle.create(shaderBytes); !created)
+        {
+            return std::unexpected(std::move(created.error()));
+        }
+        example::Sprites sprites(**device);
+        if (auto created = sprites.create(); !created)
         {
             return std::unexpected(std::move(created.error()));
         }
@@ -138,6 +149,7 @@ namespace
 
             list.clear();
             triangle.draw(list, *opaque);
+            sprites.draw(list, *ui);
             const auto frame = (*renderer)->render(list);
             if (!frame)
             {

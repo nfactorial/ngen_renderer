@@ -40,4 +40,27 @@ namespace example
         ngen::rhi::ShaderHandle shader_;
         ngen::rhi::PipelineHandle pipeline_;
     };
+
+    // The sprites' GPU resources: two generated textures and the sampler they share. Like Triangle, it destroys
+    // what it created on destruction, so it must be destroyed before the device it was created with.
+    class Sprites
+    {
+    public:
+        explicit Sprites(ngen::rhi::Device &device);
+        ~Sprites();
+        Sprites(const Sprites &) = delete;
+        Sprites &operator=(const Sprites &) = delete;
+
+        // Creates the checkerboard and stripes textures, fills them, and creates the sampler.
+        [[nodiscard]] std::expected<void, ngen::Error> create();
+
+        // Adds the three sprites to the list, in the given stage.
+        void draw(ngen::renderer::RenderList &list, ngen::renderer::StageId stage) const;
+
+    private:
+        ngen::rhi::Device &device_;
+        ngen::rhi::TextureHandle checkerboard_;
+        ngen::rhi::TextureHandle stripes_;
+        ngen::rhi::SamplerHandle sampler_;
+    };
 } // namespace example

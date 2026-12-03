@@ -1,5 +1,5 @@
 # example
-An application that draws a vertex-coloured triangle through ngen: ngen's visual check.
+An application that draws a vertex-coloured triangle and textured sprites through ngen: ngen's visual check.
 
 - **Spec:** [documents/specs/examples/example.md](../documents/specs/examples/example.md), the application's definition.
 - **Target:** `example`, built when `NGEN_BUILD_EXAMPLE` is on. Run it from its build folder, as the root readme says.
