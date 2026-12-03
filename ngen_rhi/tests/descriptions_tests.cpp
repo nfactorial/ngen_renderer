@@ -212,3 +212,160 @@ TEST(SamplerDescription, DefaultsToLinearFiltersAndClampToEdge)
     EXPECT_EQ(description.addressU, AddressMode::ClampToEdge);
     EXPECT_EQ(description.addressV, AddressMode::ClampToEdge);
 }
+
+namespace
+{
+    // A layout of count bindings of one kind, numbered from first.
+    BindGroupLayout layoutOf(const BindingKind kind, const uint32_t count, const uint32_t first = 0)
+    {
+        BindGroupLayout layout;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            layout.bindings.push_back({first + i, kind});
+        }
+        return layout;
+    }
+
+    // The Material layout the fake device tests use: a texture at 0 and a sampler at 1.
+    BindGroupLayout textureAndSampler()
+    {
+        return BindGroupLayout{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
+    }
+} // namespace
+
+TEST(BindingSlot, SlotsAreTheirSetNumbersAndThereAreThree)
+{
+    EXPECT_EQ(static_cast<uint32_t>(BindingSlot::Frame), 0u);
+    EXPECT_EQ(static_cast<uint32_t>(BindingSlot::Pass), 1u);
+    EXPECT_EQ(static_cast<uint32_t>(BindingSlot::Material), 2u);
+    EXPECT_EQ(kBindingSlotCount, 3u);
+}
+
+TEST(BindGroupLayout, ComparesItsBindingsInOrder)
+{
+    EXPECT_EQ((LayoutBinding{0, BindingKind::Sampler}), (LayoutBinding{0, BindingKind::Sampler}));
+    EXPECT_NE((LayoutBinding{0, BindingKind::Sampler}), (LayoutBinding{1, BindingKind::Sampler}));
+    EXPECT_NE((LayoutBinding{0, BindingKind::Sampler}), (LayoutBinding{0, BindingKind::SampledTexture}));
+    EXPECT_EQ(textureAndSampler(), textureAndSampler());
+    EXPECT_NE(textureAndSampler(), BindGroupLayout{});
+    EXPECT_NE(textureAndSampler(), layoutOf(BindingKind::SampledTexture, 2));
+}
+
+TEST(GraphicsPipelineDescription, GroupsAreEmptyAndThereAreNoPushConstantsByDefault)
+{
+    const GraphicsPipelineDescription description;
+    ASSERT_EQ(description.groups.size(), 3u);
+    for (const BindGroupLayout &layout : description.groups)
+    {
+        EXPECT_TRUE(layout.bindings.empty());
+    }
+    EXPECT_EQ(description.pushConstantSize, 0u);
+}
+
+TEST(GraphicsPipelineDescription, DuplicateBindingNumberInAGroupLayoutIsInvalidNamingTheGroup)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.groups[2] = BindGroupLayout{{{0, BindingKind::SampledTexture}, {0, BindingKind::Sampler}}};
+    expectInvalidNaming(validate(description), "groups[2].bindings[1].binding");
+
+    // The same number in different slots is not a duplicate.
+    description.groups[2] = textureAndSampler();
+    description.groups[0] = layoutOf(BindingKind::UniformBuffer, 1);
+    EXPECT_TRUE(validate(description).has_value());
+}
+
+TEST(GraphicsPipelineDescription, PushConstantSizeIsAMultipleOf4UpTo128)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    for (const uint32_t size : {4u, 8u, 128u})
+    {
+        description.pushConstantSize = size;
+        EXPECT_TRUE(validate(description).has_value()) << size;
+    }
+    for (const uint32_t size : {2u, 6u, 132u, 256u})
+    {
+        description.pushConstantSize = size;
+        expectInvalidNaming(validate(description), "pushConstantSize");
+    }
+}
+
+TEST(GraphicsPipelineDescription, AtMost12UniformBuffersAcrossTheLayouts)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.groups[0] = layoutOf(BindingKind::UniformBuffer, 6);
+    description.groups[1] = layoutOf(BindingKind::UniformBuffer, 4);
+    description.groups[2] = layoutOf(BindingKind::UniformBuffer, 2);
+    EXPECT_TRUE(validate(description).has_value());
+
+    description.groups[2] = layoutOf(BindingKind::UniformBuffer, 3);
+    expectInvalidNaming(validate(description), "UniformBuffer");
+}
+
+TEST(GraphicsPipelineDescription, AtMost16SampledTexturesAndSamplersAcrossTheLayouts)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.groups[1] = layoutOf(BindingKind::SampledTexture, 8);
+    description.groups[2] = layoutOf(BindingKind::SampledTexture, 8);
+    EXPECT_TRUE(validate(description).has_value());
+    description.groups[0] = layoutOf(BindingKind::SampledTexture, 1);
+    expectInvalidNaming(validate(description), "SampledTexture");
+
+    description = validPipeline();
+    description.groups[1] = layoutOf(BindingKind::Sampler, 8);
+    description.groups[2] = layoutOf(BindingKind::Sampler, 8);
+    EXPECT_TRUE(validate(description).has_value());
+    description.groups[0] = layoutOf(BindingKind::Sampler, 1);
+    expectInvalidNaming(validate(description), "Sampler");
+}
+
+TEST(BindGroupDescription, AnEntryOfTheRightKindForEachBindingIsValid)
+{
+    const BindGroupDescription description{
+        BindGroupLayout{{{0, BindingKind::UniformBuffer}, {1, BindingKind::SampledTexture}, {2, BindingKind::Sampler}}},
+        {{2, SamplerHandle{0, 1}}, {0, BufferHandle{0, 1}}, {1, TextureHandle{0, 1}}}};
+    EXPECT_TRUE(validate(description).has_value());
+    EXPECT_TRUE(validate(BindGroupDescription{}).has_value());
+}
+
+TEST(BindGroupDescription, AnEntryOfTheWrongKindIsInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{layoutOf(BindingKind::SampledTexture, 1), {{0, SamplerHandle{0, 1}}}};
+    expectInvalidNaming(validate(description), "binding 0");
+}
+
+TEST(BindGroupDescription, ALayoutBindingWithNoEntryIsInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{textureAndSampler(), {{0, TextureHandle{0, 1}}}};
+    expectInvalidNaming(validate(description), "binding 1");
+}
+
+TEST(BindGroupDescription, AnEntryForABindingNotInTheLayoutIsInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{
+        layoutOf(BindingKind::Sampler, 1), {{0, SamplerHandle{0, 1}}, {5, SamplerHandle{0, 1}}}};
+    expectInvalidNaming(validate(description), "binding 5");
+}
+
+TEST(BindGroupDescription, TwoEntriesForOneBindingAreInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{
+        textureAndSampler(), {{0, TextureHandle{0, 1}}, {1, SamplerHandle{0, 1}}, {1, SamplerHandle{1, 1}}}};
+    expectInvalidNaming(validate(description), "binding 1");
+}
+
+TEST(BindGroupDescription, DuplicateBindingNumberInTheLayoutIsInvalid)
+{
+    const BindGroupDescription description{
+        BindGroupLayout{{{0, BindingKind::Sampler}, {0, BindingKind::Sampler}}}, {{0, SamplerHandle{0, 1}}}};
+    expectInvalidNaming(validate(description), "layout.bindings[1].binding");
+}
+
+TEST(BindGroupDescription, ALayoutPastAKindsLimitIsInvalidNamingTheKind)
+{
+    BindGroupDescription description{layoutOf(BindingKind::UniformBuffer, 13), {}};
+    for (uint32_t binding = 0; binding < 13; ++binding)
+    {
+        description.entries.push_back({binding, BufferHandle{binding, 1}});
+    }
+    expectInvalidNaming(validate(description), "UniformBuffer");
+}

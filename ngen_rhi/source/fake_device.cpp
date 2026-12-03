@@ -1,6 +1,8 @@
 // Spec: rhi. Behaviour changes go through it.
 #include <ngen/rhi/fake_device.h>
 
+#include <array>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -21,6 +23,9 @@ namespace ngen::rhi
             rendering_ = false;
             recording_ = true;
             swapChainImageState_ = ResourceState::Undefined;
+            pipeline_.reset();
+            pipelineBoundInPass_ = false;
+            clearPassBindings();
         }
 
         // Hands over the recorded commands; reports a rendering pass left open. The image's move to Present is
@@ -89,6 +94,9 @@ namespace ngen::rhi
                 swapChainImageState_ = ResourceState::ColorAttachment;
             }
             rendering_ = true;
+            // Groups and push constants last until the end of their pass; a group needs a pipeline bound in its pass.
+            pipelineBoundInPass_ = false;
+            clearPassBindings();
             commands_.push_back(BeginRenderingCommand{target});
         }
 
@@ -132,11 +140,16 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (device_.pipelines_.get(pipeline) == nullptr)
+            const GraphicsPipelineDescription *target = device_.pipelines_.get(pipeline);
+            if (target == nullptr)
             {
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
+            // A copy, as the pipeline may be destroyed while it is bound.
+            pipeline_ = BoundPipeline{target->groups, target->pushConstantSize};
+            pipelineBoundInPass_ = true;
+            clearPassBindings();
             commands_.push_back(BindPipelineCommand{pipeline});
         }
 
@@ -166,10 +179,67 @@ namespace ngen::rhi
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});
         }
 
+        void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
+        {
+            if (!requireRecording("bindGroup") || !requireRendering("bindGroup") ||
+                !requirePipelineInPass("bindGroup"))
+            {
+                return;
+            }
+            const auto index = static_cast<uint32_t>(slot);
+            if (index >= kBindingSlotCount)
+            {
+                device_.report(Severity::Error, "bindGroup: slot " + std::to_string(index) + " is not a BindingSlot");
+                return;
+            }
+            const BindGroupDescription *target = device_.bindGroups_.get(group);
+            if (target == nullptr)
+            {
+                device_.report(Severity::Error, "bindGroup: the bind group handle is null or stale");
+                return;
+            }
+            for (const BindGroupEntry &entry : target->entries)
+            {
+                if (!device_.isLive(entry))
+                {
+                    device_.report(Severity::Error, "bindGroup: the resource at binding " +
+                                                        std::to_string(entry.binding) + " has been destroyed");
+                    return;
+                }
+            }
+            if (target->layout != pipeline_->groups[index])
+            {
+                device_.report(Severity::Error, "bindGroup: the group's layout differs from the bound pipeline's "
+                                                "layout at slot " +
+                                                    std::to_string(index));
+                return;
+            }
+            groupBound_[index] = true;
+            commands_.push_back(BindGroupCommand{slot, group});
+        }
+
+        void pushConstants(const std::span<const std::byte> data) override
+        {
+            if (!requireRecording("pushConstants") || !requireRendering("pushConstants") ||
+                !requirePipelineInPass("pushConstants"))
+            {
+                return;
+            }
+            if (data.size() != pipeline_->pushConstantSize)
+            {
+                device_.report(Severity::Error, "pushConstants: " + std::to_string(data.size()) +
+                                                    " bytes, but the bound pipeline's pushConstantSize is " +
+                                                    std::to_string(pipeline_->pushConstantSize));
+                return;
+            }
+            pushConstantsSet_ = true;
+            commands_.push_back(PushConstantsCommand{std::vector<std::byte>(data.begin(), data.end())});
+        }
+
         void draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                   const uint32_t firstInstance) override
         {
-            if (!requireRecording("draw") || !requireRendering("draw"))
+            if (!requireRecording("draw") || !requireRendering("draw") || !requireBindings())
             {
                 return;
             }
@@ -177,6 +247,55 @@ namespace ngen::rhi
         }
 
     private:
+        // What the bound pipeline needs bound before a draw.
+        struct BoundPipeline
+        {
+            std::array<BindGroupLayout, kBindingSlotCount> groups;
+            uint32_t pushConstantSize;
+        };
+
+        void clearPassBindings()
+        {
+            groupBound_.fill(false);
+            pushConstantsSet_ = false;
+        }
+
+        bool requirePipelineInPass(const char *const command)
+        {
+            if (pipelineBoundInPass_)
+            {
+                return true;
+            }
+            device_.report(Severity::Error, std::string(command) + ": no pipeline is bound in this pass");
+            return false;
+        }
+
+        // Every slot the bound pipeline's layout uses has a group, and its push constants are set.
+        bool requireBindings()
+        {
+            if (!pipeline_.has_value())
+            {
+                return true;
+            }
+            for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
+            {
+                if (!pipeline_->groups[slot].bindings.empty() && !groupBound_[slot])
+                {
+                    device_.report(Severity::Error, "draw: the bound pipeline's layout at slot " +
+                                                        std::to_string(slot) + " has bindings, but no group is "
+                                                                               "bound there in this pass");
+                    return false;
+                }
+            }
+            if (pipeline_->pushConstantSize > 0 && !pushConstantsSet_)
+            {
+                device_.report(Severity::Error, "draw: the bound pipeline has push constants, but none were set in "
+                                                "this pass since it was bound");
+                return false;
+            }
+            return true;
+        }
+
         // The state tracked for a target, or null for one with no image behind it. One overload per BarrierTarget
         // alternative (alternativeState, named apart from this entry point so an unhandled target has no
         // viable overload), so a target added later fails to compile here.
@@ -220,6 +339,12 @@ namespace ngen::rhi
         bool rendering_ = false;
         bool recording_ = false;
         ResourceState swapChainImageState_ = ResourceState::Undefined;
+
+        // The bound pipeline lasts the frame, as it does in a GPU backend; groups and push constants last their pass.
+        std::optional<BoundPipeline> pipeline_;
+        bool pipelineBoundInPass_ = false;
+        std::array<bool, kBindingSlotCount> groupBound_{};
+        bool pushConstantsSet_ = false;
     };
 
     namespace
@@ -340,6 +465,48 @@ namespace ngen::rhi
         return samplers_.insert(description);
     }
 
+    std::expected<BindGroupHandle, ngen::Error> FakeDevice::createBindGroup(const BindGroupDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+        for (const BindGroupEntry &entry : description.entries)
+        {
+            const std::string binding = "BindGroupDescription.entries: binding " + std::to_string(entry.binding);
+            if (!isLive(entry))
+            {
+                return invalid(binding + " names a null or stale handle");
+            }
+            if (const BufferHandle *buffer = std::get_if<BufferHandle>(&entry.resource);
+                buffer != nullptr && (buffers_.get(*buffer)->usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
+            {
+                return invalid(binding + " is a buffer not created with BufferUsage::Uniform");
+            }
+        }
+        return bindGroups_.insert(description);
+    }
+
+    bool FakeDevice::isLive(const BufferHandle buffer) const
+    {
+        return buffers_.get(buffer) != nullptr;
+    }
+
+    bool FakeDevice::isLive(const TextureHandle texture) const
+    {
+        return textures_.get(texture) != nullptr;
+    }
+
+    bool FakeDevice::isLive(const SamplerHandle sampler) const
+    {
+        return samplers_.get(sampler) != nullptr;
+    }
+
+    bool FakeDevice::isLive(const BindGroupEntry &entry) const
+    {
+        return std::visit([this](const auto handle) { return isLive(handle); }, entry.resource);
+    }
+
     void FakeDevice::destroy(const BufferHandle buffer)
     {
         retire(buffers_, buffer, framesBegun_, retiredBuffers_);
@@ -363,6 +530,11 @@ namespace ngen::rhi
     void FakeDevice::destroy(const SamplerHandle sampler)
     {
         retire(samplers_, sampler, framesBegun_, retiredSamplers_);
+    }
+
+    void FakeDevice::destroy(const BindGroupHandle group)
+    {
+        retire(bindGroups_, group, framesBegun_, retiredBindGroups_);
     }
 
     std::expected<void, ngen::Error> FakeDevice::attachWindow(const ngen::platform::NativeWindow &,
@@ -514,6 +686,11 @@ namespace ngen::rhi
         return samplers_.size() + retiredSamplers_.size();
     }
 
+    size_t FakeDevice::liveBindGroups() const
+    {
+        return bindGroups_.size() + retiredBindGroups_.size();
+    }
+
     void FakeDevice::completeFrames()
     {
         framesFinished_ = framesEnded_;
@@ -537,5 +714,6 @@ namespace ngen::rhi
         std::erase_if(retiredPipelines_, isFinished);
         std::erase_if(retiredTextures_, isFinished);
         std::erase_if(retiredSamplers_, isFinished);
+        std::erase_if(retiredBindGroups_, isFinished);
     }
 } // namespace ngen::rhi

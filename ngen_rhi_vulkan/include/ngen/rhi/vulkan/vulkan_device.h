@@ -50,12 +50,15 @@ namespace ngen::rhi::vulkan
                                                                     std::span<const std::byte> pixels) override;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) override;
+        [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
+            const BindGroupDescription &description) override;
 
         void destroy(BufferHandle buffer) override;
         void destroy(ShaderHandle shader) override;
         void destroy(PipelineHandle pipeline) override;
         void destroy(TextureHandle texture) override;
         void destroy(SamplerHandle sampler) override;
+        void destroy(BindGroupHandle group) override;
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size) override;

@@ -4,7 +4,9 @@
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace ngen::rhi
 {
@@ -36,9 +38,21 @@ namespace ngen::rhi
                                  float maxDepth = 1) = 0;
         virtual void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
 
-        // bindPipeline, bindVertexBuffer and draw are recorded only between beginRendering and endRendering.
+        // bindPipeline, bindVertexBuffer, bindGroup, pushConstants and draw are recorded only between
+        // beginRendering and endRendering. bindPipeline clears every bound group and the push constants.
         virtual void bindPipeline(PipelineHandle pipeline) = 0;
         virtual void bindVertexBuffer(uint32_t binding, BufferHandle buffer, uint64_t offset = 0) = 0;
+
+        // Binds the group at the slot for the draws that follow in the pass. Needs a pipeline bound in this pass
+        // whose layout at the slot is the group's, and a group none of whose resources has been destroyed.
+        virtual void bindGroup(BindingSlot slot, BindGroupHandle group) = 0;
+
+        // Sets the push constants from offset 0 for the draws that follow in the pass. Needs a pipeline bound in
+        // this pass, and exactly its pushConstantSize bytes.
+        virtual void pushConstants(std::span<const std::byte> data) = 0;
+
+        // Skipped while a slot whose pipeline layout is non-empty has no group bound in the pass, or while the
+        // pipeline has push constants and none were set in the pass since it was bound.
         virtual void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0,
                           uint32_t firstInstance = 0) = 0;
     };

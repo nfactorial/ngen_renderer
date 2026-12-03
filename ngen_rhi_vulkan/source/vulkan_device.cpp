@@ -62,6 +62,16 @@ namespace ngen::rhi::vulkan
         return impl_->createSampler(description);
     }
 
+    std::expected<BindGroupHandle, ngen::Error> VulkanDevice::createBindGroup(const BindGroupDescription &description)
+    {
+        return impl_->createBindGroup(description);
+    }
+
+    void VulkanDevice::destroy(const BindGroupHandle group)
+    {
+        impl_->destroy(group);
+    }
+
     void VulkanDevice::destroy(const TextureHandle texture)
     {
         impl_->destroy(texture);

@@ -3,7 +3,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1071,4 +1073,501 @@ TEST_F(FakeDeviceTest, FailedWriteTextureDoesNotFinishSubmittedFrames)
     EXPECT_FALSE(device.writeTexture(TextureHandle{}, std::vector<std::byte>(16)).has_value());
     (void)begin();
     EXPECT_EQ(device.liveBuffers(), 1u);
+}
+
+// Bind groups and push constants
+
+namespace
+{
+    BindGroupLayout textureAndSampler()
+    {
+        return BindGroupLayout{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
+    }
+
+    // A pipeline whose Material layout is {0: SampledTexture, 1: Sampler}, with 8 bytes of push constants, and a
+    // Material group of a texture and a sampler for it.
+    class FakeDeviceBindGroupTest : public FakeDeviceTest
+    {
+    protected:
+        FakeDeviceBindGroupTest()
+        {
+            texture = device.createTexture(TextureDescription{2, 2}).value();
+            sampler = device.createSampler(SamplerDescription{}).value();
+            pipeline = makePipeline(materialPipeline());
+            group = makeMaterialGroup();
+        }
+
+        GraphicsPipelineDescription materialPipeline()
+        {
+            GraphicsPipelineDescription description;
+            description.vertex = {makeShader(), "main"};
+            description.fragment = {makeShader(), "main"};
+            description.groups[static_cast<uint32_t>(BindingSlot::Material)] = textureAndSampler();
+            description.pushConstantSize = 8;
+            return description;
+        }
+
+        PipelineHandle makePipeline(const GraphicsPipelineDescription &description)
+        {
+            const auto created = device.createPipeline(description);
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            return created.value_or(PipelineHandle{});
+        }
+
+        BindGroupHandle makeMaterialGroup()
+        {
+            const auto created =
+                device.createBindGroup(BindGroupDescription{textureAndSampler(), {{0, texture}, {1, sampler}}});
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            return created.value_or(BindGroupHandle{});
+        }
+
+        // Begins a frame and a pass with the material pipeline bound.
+        CommandList *beginPassWithPipeline()
+        {
+            attach();
+            CommandList *const commands = begin();
+            if (commands != nullptr)
+            {
+                commands->beginRendering(ColorTarget{});
+                commands->bindPipeline(pipeline);
+            }
+            return commands;
+        }
+
+        // The commands of the only frame after the barrier, beginRendering and bindPipeline, and before
+        // endRendering.
+        std::vector<RecordedCommand> afterBindPipeline() const
+        {
+            EXPECT_EQ(device.frames().size(), 1u);
+            const std::vector<RecordedCommand> &frame = device.frames().front();
+            EXPECT_GE(frame.size(), 4u);
+            return std::vector<RecordedCommand>(frame.begin() + 3, frame.end() - 1);
+        }
+
+        const std::array<std::byte, 8> eightBytes{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
+                                                  std::byte{5}, std::byte{6}, std::byte{7}, std::byte{8}};
+        TextureHandle texture;
+        SamplerHandle sampler;
+        PipelineHandle pipeline;
+        BindGroupHandle group;
+    };
+} // namespace
+
+// Acceptance: bindPipeline, bindGroup(Material, g), pushConstants(8 bytes), draw(4) records those four commands with
+// those arguments.
+TEST_F(FakeDeviceBindGroupTest, APassBindingAGroupAndPushConstantsRecordsThemWithTheirArguments)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    ASSERT_EQ(device.frames().size(), 1u);
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        BeginRenderingCommand{ColorTarget{}},
+        BindPipelineCommand{pipeline},
+        BindGroupCommand{BindingSlot::Material, group},
+        PushConstantsCommand{std::vector<std::byte>(eightBytes.begin(), eightBytes.end())},
+        DrawCommand{4, 1, 0, 0},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+// Acceptance: in that pass, draw(4) with no group bound records nothing and sends one Error.
+TEST_F(FakeDeviceBindGroupTest, DrawWithNoGroupBoundRecordsNothingAndSendsOneError)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(afterBindPipeline(), (std::vector<RecordedCommand>{PushConstantsCommand{
+                                       std::vector<std::byte>(eightBytes.begin(), eightBytes.end())}}));
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+}
+
+// Acceptance: bindGroup(Material, g) after the texture g was made from is destroyed records nothing and sends one
+// Error, naming the binding.
+TEST_F(FakeDeviceBindGroupTest, BindingAGroupWhoseTextureWasDestroyedRecordsNothingAndSendsOneErrorNamingTheBinding)
+{
+    device.destroy(texture);
+    EXPECT_EQ(device.liveBindGroups(), 1u); // the group stays alive
+
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(afterBindPipeline().empty());
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("binding 0"), std::string::npos) << messages[0].text;
+}
+
+TEST_F(FakeDeviceBindGroupTest, BindingAGroupWhoseSamplerWasDestroyedNamesItsBinding)
+{
+    device.destroy(sampler);
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(afterBindPipeline().empty());
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_NE(messages[0].text.find("binding 1"), std::string::npos) << messages[0].text;
+}
+
+// Acceptance: createBindGroup with layout {0: SampledTexture} and a SamplerHandle at binding 0 returns
+// InvalidArgument naming binding 0.
+TEST_F(FakeDeviceBindGroupTest, CreateBindGroupWithAnEntryOfTheWrongKindIsInvalidArgumentNamingTheBinding)
+{
+    const auto created = device.createBindGroup(
+        BindGroupDescription{BindGroupLayout{{{0, BindingKind::SampledTexture}}}, {{0, sampler}}});
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(created.error().message.find("binding 0"), std::string::npos) << created.error().message;
+    EXPECT_EQ(device.liveBindGroups(), 1u); // only the fixture's
+}
+
+// Acceptance: a bind group created after beginFrame is accepted by bindGroup in that frame's pass.
+TEST_F(FakeDeviceBindGroupTest, AGroupCreatedWhileRecordingIsAcceptedInThatFramesPass)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const BindGroupHandle late = makeMaterialGroup();
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pipeline);
+    commands->bindGroup(BindingSlot::Material, late);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(afterBindPipeline(), (std::vector<RecordedCommand>{BindGroupCommand{BindingSlot::Material, late}}));
+    EXPECT_TRUE(messages.empty());
+}
+
+// Acceptance: with that pipeline bound, pushConstants of 4 bytes records nothing and sends one Error.
+TEST_F(FakeDeviceBindGroupTest, PushConstantsOfTheWrongSizeRecordNothingAndSendOneError)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->pushConstants(std::span(eightBytes).first(4));
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    commands->pushConstants(std::vector<std::byte>(12));
+    EXPECT_EQ(messages.size(), 2u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(afterBindPipeline().empty());
+}
+
+// Acceptance: a pipeline with 13 UniformBuffer bindings across its layouts makes createPipeline return
+// InvalidArgument.
+TEST_F(FakeDeviceBindGroupTest, APipelineWith13UniformBuffersIsInvalidArgument)
+{
+    GraphicsPipelineDescription description = materialPipeline();
+    for (uint32_t binding = 0; binding < 7; ++binding)
+    {
+        description.groups[0].bindings.push_back({binding, BindingKind::UniformBuffer});
+    }
+    for (uint32_t binding = 0; binding < 6; ++binding)
+    {
+        description.groups[1].bindings.push_back({binding, BindingKind::UniformBuffer});
+    }
+    const auto created = device.createPipeline(description);
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(created.error().message.find("UniformBuffer"), std::string::npos) << created.error().message;
+    EXPECT_EQ(device.livePipelines(), 1u); // only the fixture's
+}
+
+// Acceptance: a bind group destroyed during frame 1 is counted by liveBindGroups() until completeFrames() and the
+// next beginFrame.
+TEST_F(FakeDeviceBindGroupTest, AGroupDestroyedDuringAFrameIsFreedByTheNextBeginFrameAfterCompletion)
+{
+    attach();
+    EXPECT_EQ(device.liveBindGroups(), 1u);
+    (void)begin();
+    device.destroy(group);
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBindGroups(), 1u);
+
+    (void)begin();
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBindGroups(), 1u); // frame 1 has not finished
+
+    device.completeFrames();
+    (void)begin();
+    EXPECT_EQ(device.liveBindGroups(), 0u);
+}
+
+TEST_F(FakeDeviceBindGroupTest, DestroyingANullOrStaleGroupIsIgnored)
+{
+    device.destroy(group);
+    device.destroy(group);
+    device.destroy(BindGroupHandle{});
+    EXPECT_EQ(device.liveBindGroups(), 1u); // retired once, still waiting for beginFrame
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceBindGroupTest, CreateBindGroupNamingANullOrStaleHandleIsInvalidArgumentNamingTheBinding)
+{
+    const auto stale = device.createSampler(SamplerDescription{}).value();
+    device.destroy(stale);
+    for (const SamplerHandle bad : {SamplerHandle{}, stale})
+    {
+        const auto created =
+            device.createBindGroup(BindGroupDescription{textureAndSampler(), {{0, texture}, {1, bad}}});
+        ASSERT_FALSE(created.has_value());
+        EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_NE(created.error().message.find("binding 1"), std::string::npos) << created.error().message;
+    }
+    EXPECT_EQ(device.liveBindGroups(), 1u);
+}
+
+TEST_F(FakeDeviceBindGroupTest, AUniformBufferEntryNeedsUniformUsage)
+{
+    const BindGroupLayout layout{{{3, BindingKind::UniformBuffer}}};
+    const auto vertexOnly = device.createBindGroup(BindGroupDescription{layout, {{3, makeBuffer(64, BufferUsage::Vertex)}}});
+    ASSERT_FALSE(vertexOnly.has_value());
+    EXPECT_EQ(vertexOnly.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(vertexOnly.error().message.find("binding 3"), std::string::npos) << vertexOnly.error().message;
+
+    const auto uniform = device.createBindGroup(
+        BindGroupDescription{layout, {{3, makeBuffer(64, BufferUsage::Vertex | BufferUsage::Uniform)}}});
+    EXPECT_TRUE(uniform.has_value());
+}
+
+TEST_F(FakeDeviceBindGroupTest, BindGroupAndPushConstantsOutsideAPassOrWithNoPipelineInThePassAreSkipped)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    EXPECT_EQ(errorCount(), 2u) << "outside a pass";
+
+    commands->beginRendering(ColorTarget{});
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    EXPECT_EQ(errorCount(), 4u) << "no pipeline bound";
+    commands->bindPipeline(pipeline);
+    commands->endRendering();
+
+    // A pipeline bound in an earlier pass is not bound in this one.
+    commands->beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    EXPECT_EQ(errorCount(), 6u) << "pipeline bound in an earlier pass";
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<BindGroupCommand>(command));
+        EXPECT_FALSE(std::holds_alternative<PushConstantsCommand>(command));
+    }
+}
+
+TEST_F(FakeDeviceBindGroupTest, BindingANullOrStaleGroupIsSkippedWithAnError)
+{
+    const BindGroupHandle stale = makeMaterialGroup();
+    device.destroy(stale);
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, BindGroupHandle{});
+    commands->bindGroup(BindingSlot::Material, stale);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(afterBindPipeline().empty());
+    EXPECT_EQ(errorCount(), 2u);
+}
+
+TEST_F(FakeDeviceBindGroupTest, BindingAGroupWhoseLayoutDiffersFromThePipelinesAtThatSlotIsSkipped)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    // The right layout at the wrong slot, where the pipeline's layout is empty.
+    commands->bindGroup(BindingSlot::Frame, group);
+    EXPECT_EQ(errorCount(), 1u);
+
+    // A different layout at the right slot.
+    const auto textureOnly =
+        device.createBindGroup(BindGroupDescription{BindGroupLayout{{{0, BindingKind::SampledTexture}}}, {{0, texture}}});
+    ASSERT_TRUE(textureOnly.has_value());
+    commands->bindGroup(BindingSlot::Material, *textureOnly);
+    EXPECT_EQ(errorCount(), 2u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(afterBindPipeline().empty());
+}
+
+TEST_F(FakeDeviceBindGroupTest, DrawWithPushConstantsUnsetRecordsNothingAndSendsOneError)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->draw(4);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(afterBindPipeline(), (std::vector<RecordedCommand>{BindGroupCommand{BindingSlot::Material, group}}));
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+}
+
+namespace
+{
+    bool namesMissingMaterialGroup(const std::string &text)
+    {
+        return text.find("slot 2") != std::string::npos && text.find("group") != std::string::npos;
+    }
+
+    bool namesMissingPushConstants(const std::string &text)
+    {
+        return text.find("push constants") != std::string::npos && text.find("slot") == std::string::npos;
+    }
+} // namespace
+
+TEST_F(FakeDeviceBindGroupTest, BindPipelineClearsEveryBoundGroup)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    commands->bindPipeline(pipeline);
+    // The push constants are set again, so only the cleared group stands between this draw and recording.
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_TRUE(namesMissingMaterialGroup(messages[0].text)) << messages[0].text;
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : afterBindPipeline())
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
+}
+
+TEST_F(FakeDeviceBindGroupTest, BindPipelineClearsThePushConstants)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    commands->bindPipeline(pipeline);
+    // The group is bound again, so only the cleared push constants stand between this draw and recording.
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->draw(4);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_TRUE(namesMissingPushConstants(messages[0].text)) << messages[0].text;
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    EXPECT_EQ(messages.size(), 1u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> commandsAfter = afterBindPipeline();
+    ASSERT_FALSE(commandsAfter.empty());
+    EXPECT_EQ(commandsAfter.back(), (RecordedCommand{DrawCommand{4, 1, 0, 0}}));
+    EXPECT_EQ(std::ranges::count_if(commandsAfter,
+                                    [](const RecordedCommand &c) { return std::holds_alternative<DrawCommand>(c); }),
+              1);
+}
+
+TEST_F(FakeDeviceBindGroupTest, GroupsLastUntilTheEndOfTheirPass)
+{
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    commands->endRendering();
+    EXPECT_TRUE(messages.empty());
+
+    // The pipeline is still bound in the next pass, but its group is not. (Nothing can be bound in this pass
+    // without binding the pipeline again, which clears everything itself, so the draw's message tells which is
+    // missing: a group is checked before the push constants.)
+    commands->beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands->draw(4);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_TRUE(namesMissingMaterialGroup(messages[0].text)) << messages[0].text;
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+}
+
+TEST_F(FakeDeviceBindGroupTest, PushConstantsLastUntilTheEndOfTheirPass)
+{
+    // A pipeline with push constants and no groups, so only the push constants can be missing.
+    GraphicsPipelineDescription description = materialPipeline();
+    description.groups = {};
+    const PipelineHandle pushOnly = makePipeline(description);
+
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pushOnly);
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    commands->endRendering();
+    EXPECT_TRUE(messages.empty());
+
+    commands->beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands->draw(4);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_TRUE(namesMissingPushConstants(messages[0].text)) << messages[0].text;
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+}
+
+TEST_F(FakeDeviceBindGroupTest, APipelineWithEmptyLayoutsAndNoPushConstantsDrawsWithNoGroupBound)
+{
+    attach();
+    const PipelineHandle plain = FakeDeviceTest::makePipeline();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(plain);
+    commands->pushConstants({});
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(afterBindPipeline(),
+              (std::vector<RecordedCommand>{PushConstantsCommand{}, DrawCommand{3, 1, 0, 0}}));
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceBindGroupTest, DestroyingTheBoundPipelineLeavesItsBindingRulesInPlace)
+{
+    // Destroying the pipeline while it is bound leaves what draw needs of it in place.
+    CommandList *const commands = beginPassWithPipeline();
+    ASSERT_NE(commands, nullptr);
+    device.destroy(pipeline);
+    commands->bindGroup(BindingSlot::Material, group);
+    commands->pushConstants(eightBytes);
+    commands->draw(4);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(afterBindPipeline().size(), 3u);
+    EXPECT_TRUE(messages.empty());
 }

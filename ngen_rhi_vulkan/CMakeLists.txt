@@ -1,4 +1,5 @@
 add_library(ngen_rhi_vulkan STATIC
+    source/bind_group.cpp
     source/buffer.cpp
     source/command_list.cpp
     source/device_impl.cpp

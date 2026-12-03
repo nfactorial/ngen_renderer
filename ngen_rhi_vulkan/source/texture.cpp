@@ -34,7 +34,7 @@ namespace ngen::rhi::vulkan
                                                : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         }
 
-        // Shaders read a texture in both stages once descriptor sets exist, so a write waits for both.
+        // Bind groups make a texture visible to both shader stages, so a write waits for both.
         constexpr VkPipelineStageFlags kShaderStages =
             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 

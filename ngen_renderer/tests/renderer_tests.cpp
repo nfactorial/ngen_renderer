@@ -123,11 +123,16 @@ namespace
         {
             return inner_.createSampler(d);
         }
+        std::expected<BindGroupHandle, ngen::Error> createBindGroup(const BindGroupDescription &d) override
+        {
+            return inner_.createBindGroup(d);
+        }
         void destroy(const BufferHandle h) override { inner_.destroy(h); }
         void destroy(const ShaderHandle h) override { inner_.destroy(h); }
         void destroy(const PipelineHandle h) override { inner_.destroy(h); }
         void destroy(const TextureHandle h) override { inner_.destroy(h); }
         void destroy(const SamplerHandle h) override { inner_.destroy(h); }
+        void destroy(const BindGroupHandle h) override { inner_.destroy(h); }
         std::expected<void, ngen::Error> attachWindow(const NativeWindow &window, const PixelSize size) override
         {
             return inner_.attachWindow(window, size);

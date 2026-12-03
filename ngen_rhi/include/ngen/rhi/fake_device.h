@@ -78,9 +78,25 @@ namespace ngen::rhi
         friend bool operator==(const DrawCommand &, const DrawCommand &) = default;
     };
 
+    struct BindGroupCommand
+    {
+        BindingSlot slot;
+        BindGroupHandle group;
+
+        friend bool operator==(const BindGroupCommand &, const BindGroupCommand &) = default;
+    };
+
+    struct PushConstantsCommand
+    {
+        std::vector<std::byte> data;
+
+        friend bool operator==(const PushConstantsCommand &, const PushConstantsCommand &) = default;
+    };
+
     using RecordedCommand =
         std::variant<Barrier, BeginRenderingCommand, EndRenderingCommand, SetViewportCommand, SetScissorCommand,
-                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand>;
+                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand, BindGroupCommand,
+                     PushConstantsCommand>;
 
     class FakeCommandList;
 
@@ -107,12 +123,15 @@ namespace ngen::rhi
                                                                     std::span<const std::byte> pixels) override;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) override;
+        [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
+            const BindGroupDescription &description) override;
 
         void destroy(BufferHandle buffer) override;
         void destroy(ShaderHandle shader) override;
         void destroy(PipelineHandle pipeline) override;
         void destroy(TextureHandle texture) override;
         void destroy(SamplerHandle sampler) override;
+        void destroy(BindGroupHandle group) override;
 
         [[nodiscard]] std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                     ngen::platform::PixelSize size) override;
@@ -135,6 +154,7 @@ namespace ngen::rhi
         [[nodiscard]] size_t livePipelines() const;
         [[nodiscard]] size_t liveTextures() const;
         [[nodiscard]] size_t liveSamplers() const;
+        [[nodiscard]] size_t liveBindGroups() const;
 
         // Marks every submitted frame as finished on the "GPU".
         void completeFrames();
@@ -164,6 +184,14 @@ namespace ngen::rhi
         using Retired = std::vector<uint64_t>;
 
         void report(Severity severity, std::string_view message) const;
+
+        // Whether the handle names a resource not yet destroyed. One overload per alternative of
+        // BindGroupEntry::resource.
+        [[nodiscard]] bool isLive(BufferHandle buffer) const;
+        [[nodiscard]] bool isLive(TextureHandle texture) const;
+        [[nodiscard]] bool isLive(SamplerHandle sampler) const;
+        [[nodiscard]] bool isLive(const BindGroupEntry &entry) const;
+
         void freeFinishedResources();
 
         MessageSink sink_;
@@ -173,11 +201,14 @@ namespace ngen::rhi
         // A texture keeps its description but not its pixels; a sampler keeps its description.
         HandlePool<TextureTag, TextureDescription> textures_;
         HandlePool<SamplerTag, SamplerDescription> samplers_;
+        // A bind group keeps its description, and so the handles it was made from.
+        HandlePool<BindGroupTag, BindGroupDescription> bindGroups_;
         Retired retiredBuffers_;
         Retired retiredShaders_;
         Retired retiredPipelines_;
         Retired retiredTextures_;
         Retired retiredSamplers_;
+        Retired retiredBindGroups_;
 
         bool attached_ = false;
         bool suspended_ = false;

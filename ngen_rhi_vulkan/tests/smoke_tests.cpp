@@ -1,5 +1,6 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
+#include "bind_group.h"
 #include "test_support.h"
 #include "vulkan_context.h"
 
@@ -7,8 +8,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <expected>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
@@ -352,5 +356,176 @@ TEST(VulkanDeviceSmoke, InvalidTextureUsesAreInvalidArgument)
     device->destroy(*texture);
     device->destroy(TextureHandle{});
     device->destroy(SamplerHandle{});
+    EXPECT_EQ(log.problems(), "");
+}
+
+namespace
+{
+    // A texture, a sampler and a uniform buffer to make the textured shader's groups from.
+    struct GroupResources
+    {
+        TextureHandle texture;
+        SamplerHandle sampler;
+        BufferHandle uniform;
+    };
+
+    GroupResources makeGroupResources(Device &device)
+    {
+        GroupResources resources;
+        resources.texture = device.createTexture({4, 4}).value();
+        resources.sampler = device.createSampler({}).value();
+        resources.uniform = device.createBuffer({256, BufferUsage::Uniform}).value();
+        return resources;
+    }
+
+    BindGroupDescription materialGroup(const GroupResources &resources)
+    {
+        return BindGroupDescription{test_support::texturedMaterialLayout(),
+                                    {{0, resources.texture}, {1, resources.sampler}}};
+    }
+} // namespace
+
+// A pipeline with groups in two slots and push constants, and groups of every kind, including more than one
+// descriptor pool holds, create and destroy with no Warning or Error: pools are added as they fill, and freed sets
+// are reused.
+TEST(VulkanDeviceSmoke, BindGroupsAndTheirPipelineCreateAndDestroyWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+
+        const std::vector<std::byte> code = test_support::loadTexturedShader();
+        ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        const auto pipeline = device->createPipeline(test_support::texturedPipelineDescription(*shader));
+        ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+
+        const GroupResources resources = makeGroupResources(*device);
+        const auto frame = device->createBindGroup(
+            BindGroupDescription{test_support::texturedFrameLayout(), {{0, resources.uniform}}});
+        ASSERT_TRUE(frame.has_value()) << frame.error().message;
+        const auto empty = device->createBindGroup(BindGroupDescription{});
+        ASSERT_TRUE(empty.has_value()) << empty.error().message;
+
+        // 256 sets fit in a pool, so these need three pools.
+        std::vector<BindGroupHandle> groups;
+        for (int i = 0; i < 600; ++i)
+        {
+            const auto group = device->createBindGroup(materialGroup(resources));
+            ASSERT_TRUE(group.has_value()) << i << ": " << group.error().message;
+            groups.push_back(*group);
+        }
+        // Retired groups are freed by the next beginFrame (there is no frame in flight), and their sets reused.
+        for (size_t i = 0; i < groups.size(); i += 2)
+        {
+            device->destroy(groups[i]);
+        }
+        EXPECT_EQ(device->beginFrame().value_or(nullptr), nullptr);
+        for (int i = 0; i < 300; ++i)
+        {
+            const auto group = device->createBindGroup(materialGroup(resources));
+            ASSERT_TRUE(group.has_value()) << i << ": " << group.error().message;
+        }
+
+        device->destroy(*frame);
+        device->destroy(*pipeline);
+        device->destroy(*shader);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+TEST(VulkanDeviceSmoke, InvalidBindGroupsAreInvalidArgumentNamingTheBinding)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const GroupResources resources = makeGroupResources(*device);
+
+    const auto expectInvalidNamingBinding = [](const std::expected<BindGroupHandle, ngen::Error> &group,
+                                               const std::string &binding) {
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find(binding), std::string::npos) << group.error().message;
+    };
+
+    // A sampler given for a texture binding.
+    expectInvalidNamingBinding(device->createBindGroup(BindGroupDescription{
+                                   test_support::texturedMaterialLayout(), {{0, resources.sampler}, {1, resources.sampler}}}),
+                               "binding 0");
+    // Null and stale handles.
+    expectInvalidNamingBinding(device->createBindGroup(BindGroupDescription{
+                                   test_support::texturedMaterialLayout(), {{0, resources.texture}, {1, SamplerHandle{}}}}),
+                               "binding 1");
+    const auto stale = device->createTexture({4, 4}).value();
+    device->destroy(stale);
+    expectInvalidNamingBinding(device->createBindGroup(BindGroupDescription{
+                                   test_support::texturedMaterialLayout(), {{0, stale}, {1, resources.sampler}}}),
+                               "binding 0");
+    // A buffer without BufferUsage::Uniform.
+    const auto vertexOnly = device->createBuffer({256, BufferUsage::Vertex}).value();
+    expectInvalidNamingBinding(
+        device->createBindGroup(BindGroupDescription{test_support::texturedFrameLayout(), {{0, vertexOnly}}}),
+        "binding 0");
+    EXPECT_EQ(log.problems(), "");
+}
+
+// The descriptor covers the whole buffer, so a buffer larger than a uniform buffer descriptor may cover is rejected
+// rather than left for validation to report.
+TEST(VulkanDeviceSmoke, AUniformBufferPastMaxUniformBufferRangeIsInvalidArgumentNamingTheBinding)
+{
+    const MessageLog log;
+    uint32_t maxRange = 0;
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", false, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        maxRange = (*context)->limits().maxUniformBufferRange;
+    }
+    if (maxRange > 64u * 1024u * 1024u)
+    {
+        GTEST_SKIP() << "maxUniformBufferRange is " << maxRange << ", too large a buffer to make for the test";
+    }
+
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const auto fits = device->createBuffer({maxRange, BufferUsage::Uniform}).value();
+    EXPECT_TRUE(
+        device->createBindGroup(BindGroupDescription{test_support::texturedFrameLayout(), {{0, fits}}}).has_value());
+
+    const auto tooLarge = device->createBuffer({uint64_t{maxRange} + 4, BufferUsage::Uniform}).value();
+    const auto group =
+        device->createBindGroup(BindGroupDescription{test_support::texturedFrameLayout(), {{0, tooLarge}}});
+    ASSERT_FALSE(group.has_value());
+    EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+    EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+    EXPECT_EQ(log.problems(), "");
+}
+
+// A VkDescriptorSetLayout is made once per distinct BindGroupLayout: equal layouts share one, different layouts
+// (including the empty one) get their own.
+TEST(VulkanDeviceSmoke, TheSetLayoutCacheMakesOneSetLayoutPerDistinctLayout)
+{
+    const MessageLog log;
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        SetLayoutCache cache((*context)->device());
+
+        const auto material = cache.get(test_support::texturedMaterialLayout());
+        ASSERT_TRUE(material.has_value()) << material.error().message;
+        const auto again = cache.get(test_support::texturedMaterialLayout());
+        ASSERT_TRUE(again.has_value()) << again.error().message;
+        EXPECT_EQ(*again, *material);
+
+        const auto frame = cache.get(test_support::texturedFrameLayout());
+        ASSERT_TRUE(frame.has_value()) << frame.error().message;
+        EXPECT_NE(*frame, *material);
+        const auto empty = cache.get(BindGroupLayout{});
+        ASSERT_TRUE(empty.has_value()) << empty.error().message;
+        EXPECT_NE(*empty, *material);
+        EXPECT_NE(*empty, *frame);
+        EXPECT_EQ(cache.get(BindGroupLayout{}).value_or(VK_NULL_HANDLE), *empty);
+    }
     EXPECT_EQ(log.problems(), "");
 }

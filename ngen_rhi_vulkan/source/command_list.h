@@ -9,8 +9,11 @@
 
 #include <vulkan/vulkan.h>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -64,6 +67,8 @@ namespace ngen::rhi::vulkan
         void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
         void bindPipeline(PipelineHandle pipeline) override;
         void bindVertexBuffer(uint32_t binding, BufferHandle buffer, uint64_t offset) override;
+        void bindGroup(BindingSlot slot, BindGroupHandle group) override;
+        void pushConstants(std::span<const std::byte> data) override;
         void draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) override;
 
         // The viewport and scissor most recently recorded into the command buffer (for tests).
@@ -106,6 +111,10 @@ namespace ngen::rhi::vulkan
 
         bool requireRecording(const char *command);
         bool requireRendering(const char *command);
+        bool requirePipelineInPass(const char *command);
+
+        // Groups and push constants last until the end of their pass, and bindPipeline clears them.
+        void clearPassBindings();
 
         DeviceImpl &device_;
         FrameTarget target_;
@@ -116,9 +125,18 @@ namespace ngen::rhi::vulkan
         ResourceState imageState_ = ResourceState::Undefined; // the swap chain image's tracked state
         uint32_t pipelineBarrierCount_ = 0;
 
-        // Bound state lasts the whole frame (Vulkan keeps it across render passes in a command buffer).
+        // Bound pipeline and vertex buffers last the whole frame (Vulkan keeps them across render passes in a
+        // command buffer). What draw needs of the pipeline is copied, as the pipeline may be destroyed while bound.
         bool pipelineBound_ = false;
         std::vector<uint32_t> pipelineBindings_; // the vertex bindings the bound pipeline reads
         std::vector<uint32_t> boundBindings_;    // the bindings a vertex buffer is bound to
+        VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+        std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_; // the bound pipeline's layouts
+        uint32_t pushConstantSize_ = 0;                                 // the bound pipeline's
+
+        // Bind groups and push constants need a pipeline bound in their pass, and last until its end.
+        bool pipelineBoundInPass_ = false;
+        std::array<bool, kBindingSlotCount> groupBound_{};
+        bool pushConstantsSet_ = false;
     };
 } // namespace ngen::rhi::vulkan

@@ -5,9 +5,11 @@
 #include "vulkan_result.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace ngen::rhi::vulkan
 {
@@ -62,6 +64,8 @@ namespace ngen::rhi::vulkan
     DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context)
         : context_(std::move(context)),
           renderPasses_(std::make_unique<RenderPassCache>(context_->device())),
+          setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
+          descriptorPools_(std::make_unique<DescriptorPools>(context_->device())),
           commandList_(std::make_unique<VulkanCommandList>(*this))
     {
     }
@@ -73,6 +77,8 @@ namespace ngen::rhi::vulkan
         // Reverse order of creation: resources and the swap chain were made after the frame slots, and render
         // passes on first use after them.
         commandList_.reset();
+        retiredBindGroups_.clear();
+        bindGroups_ = {};
         retiredSamplers_.clear();
         samplers_ = {};
         retiredTextures_.clear();
@@ -83,6 +89,8 @@ namespace ngen::rhi::vulkan
         retiredBuffers_.clear();
         buffers_ = {};
         destroySwapChainAndSurface();
+        descriptorPools_.reset();
+        setLayouts_.reset();
         renderPasses_.reset();
         uploader_.reset();
         destroyFrameSlots();
@@ -199,6 +207,16 @@ namespace ngen::rhi::vulkan
         return pipelines_.get(pipeline);
     }
 
+    BindGroup *DeviceImpl::findBindGroup(const BindGroupHandle group)
+    {
+        return bindGroups_.get(group);
+    }
+
+    bool DeviceImpl::isLive(const BindGroupEntry &entry) const
+    {
+        return std::visit([this](const auto handle) { return isLive(handle); }, entry.resource);
+    }
+
     std::expected<BufferHandle, ngen::Error> DeviceImpl::createBuffer(const BufferDescription &description)
     {
         if (auto valid = validate(description); !valid)
@@ -268,10 +286,22 @@ namespace ngen::rhi::vulkan
                                              "fillModeNonSolid feature, which this device lacks"));
         }
 
+        std::array<VkDescriptorSetLayout, kBindingSlotCount> setLayouts{};
+        for (size_t slot = 0; slot < setLayouts.size(); ++slot)
+        {
+            const auto setLayout = setLayouts_->get(description.groups[slot]);
+            if (!setLayout)
+            {
+                return std::unexpected(setLayout.error());
+            }
+            setLayouts[slot] = *setLayout;
+        }
+
         const VkFormat format = swapChain_ != nullptr ? swapChain_->format() : kDefaultColorFormat;
         auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description,
                                          PipelineStage{vertex->code, description.vertex.entryPoint},
-                                         PipelineStage{fragment->code, description.fragment.entryPoint}, format);
+                                         PipelineStage{fragment->code, description.fragment.entryPoint}, setLayouts,
+                                         format);
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
@@ -332,6 +362,123 @@ namespace ngen::rhi::vulkan
             return std::unexpected(std::move(sampler.error()));
         }
         return samplers_.insert(std::move(*sampler));
+    }
+
+    std::expected<BindGroupHandle, ngen::Error> DeviceImpl::createBindGroup(const BindGroupDescription &description)
+    {
+        if (auto valid = validate(description); !valid)
+        {
+            return std::unexpected(std::move(valid.error()));
+        }
+
+        std::vector<DescriptorWrite> writes;
+        writes.reserve(description.entries.size());
+        for (const BindGroupEntry &entry : description.entries)
+        {
+            auto write = std::visit([this, &entry](const auto handle) { return descriptorWrite(entry.binding, handle); },
+                                    entry.resource);
+            if (!write)
+            {
+                return std::unexpected(std::move(write.error()));
+            }
+            writes.push_back(*write);
+        }
+
+        const auto setLayout = setLayouts_->get(description.layout);
+        if (!setLayout)
+        {
+            return std::unexpected(setLayout.error());
+        }
+        // Nothing being recorded can use the new set yet, so it is written at once, whether or not a frame is open.
+        auto group = BindGroup::create(context_->device(), *descriptorPools_, *setLayout, description, writes);
+        if (!group)
+        {
+            return std::unexpected(std::move(group.error()));
+        }
+        return bindGroups_.insert(std::move(*group));
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+                                                                            const BufferHandle buffer) const
+    {
+        const std::string field = "BindGroupDescription.entries: binding " + std::to_string(binding);
+        const Buffer *target = buffers_.get(buffer);
+        if (target == nullptr)
+        {
+            return invalid(field + " names a null or stale BufferHandle");
+        }
+        if ((target->usage() & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
+        {
+            return invalid(field + " is a buffer not created with BufferUsage::Uniform");
+        }
+        // The descriptor covers the whole buffer, which a uniform buffer descriptor's range limits.
+        if (target->size() > context_->limits().maxUniformBufferRange)
+        {
+            return invalid(field + " is a buffer of " + std::to_string(target->size()) +
+                           " bytes, past the device's maxUniformBufferRange of " +
+                           std::to_string(context_->limits().maxUniformBufferRange));
+        }
+        DescriptorWrite write;
+        write.binding = binding;
+        write.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        write.buffer = VkDescriptorBufferInfo{target->handle(), 0, VK_WHOLE_SIZE};
+        return write;
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+                                                                            const TextureHandle texture) const
+    {
+        const Texture *target = textures_.get(texture);
+        if (target == nullptr)
+        {
+            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +
+                           " names a null or stale TextureHandle");
+        }
+        // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
+        DescriptorWrite write;
+        write.binding = binding;
+        write.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        write.image = VkDescriptorImageInfo{VK_NULL_HANDLE, target->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        return write;
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+                                                                            const SamplerHandle sampler) const
+    {
+        const Sampler *target = samplers_.get(sampler);
+        if (target == nullptr)
+        {
+            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +
+                           " names a null or stale SamplerHandle");
+        }
+        DescriptorWrite write;
+        write.binding = binding;
+        write.type = VK_DESCRIPTOR_TYPE_SAMPLER;
+        write.image = VkDescriptorImageInfo{target->handle(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+        return write;
+    }
+
+    bool DeviceImpl::isLive(const BufferHandle buffer) const
+    {
+        return buffers_.get(buffer) != nullptr;
+    }
+
+    bool DeviceImpl::isLive(const TextureHandle texture) const
+    {
+        return textures_.get(texture) != nullptr;
+    }
+
+    bool DeviceImpl::isLive(const SamplerHandle sampler) const
+    {
+        return samplers_.get(sampler) != nullptr;
+    }
+
+    void DeviceImpl::destroy(const BindGroupHandle group)
+    {
+        if (auto removed = bindGroups_.remove(group); removed.has_value())
+        {
+            retiredBindGroups_.push_back(Retired<BindGroup>{std::move(*removed), framesBegun_});
+        }
     }
 
     void DeviceImpl::destroy(const TextureHandle texture)
@@ -411,6 +558,7 @@ namespace ngen::rhi::vulkan
             }
             finishedThrough = std::min(finishedThrough, slot.frameNumber - 1);
         }
+        freeFinished(retiredBindGroups_, finishedThrough);
         freeFinished(retiredPipelines_, finishedThrough);
         freeFinished(retiredBuffers_, finishedThrough);
         freeFinished(retiredTextures_, finishedThrough);
