@@ -35,6 +35,7 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 
 - Meshes and cameras (change to `ngen_renderer`): mesh draw items, cameras and depth.
 - Materials and forward lighting (change to `ngen_renderer`): the shared Slang surface model and the forward lighting path.
+- Separate examples (change to `example`): several small executables (triangle, sprites, later mesh) over a shared example support library, in place of the one example that draws everything; planned before the mesh example is added.
 
 ### Later
 

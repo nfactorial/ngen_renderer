@@ -8,21 +8,23 @@
 ## Goal
 
 The renderer is what a game draws through. It is created once with a configuration: the
-lighting path and the ordered stages. Each frame it takes a render list of draw items,
-builds that frame's render graph (one pass for each stage that has draw items), records it
-and presents. It keeps no game state between frames.
+lighting path and the ordered stages. Each frame it takes a render list of draw items and sprites,
+builds that frame's render graph (one pass for each stage that has draw items or sprites),
+records it and presents. It keeps no game state between frames.
 
 ## Scope
 
 **In:**
 - `RendererConfiguration`, its stages and the default stage set.
-- `DrawItem` and `RenderList`.
+- `DrawItem`, `Sprite` and `RenderList`. The sprite path: its built-in shader and pipeline,
+  layer order and batching.
 - `Renderer`: creation, and rendering a frame on an RHI `Device`.
 
 **Out (non-goals):**
-- Meshes, sprites, materials, cameras and transforms: a draw item in this spec names a
-  pipeline and vertex buffers directly.
-- Sorting or batching beyond keeping list order within a stage.
+- Meshes, materials, cameras and transforms: a draw item names a pipeline and vertex buffers
+  directly, and a sprite is placed in window pixels. Sprite rotation. A sprite path tuned for
+  large sprite counts (persistent buffers, cached bind groups, sorting by texture).
+- Sorting or batching of draw items beyond keeping list order within a stage.
 - A stage's own camera or render target: every stage draws to the swap chain image.
 - Deferred lighting.
 - Forwarding window events: the application still forwards them to the device.
@@ -37,6 +39,15 @@ and presents. It keeps no game state between frames.
   before that device.
 - A stage with no draw items in a frame adds no pass.
 - The renderer writes no barrier and chooses no load op: its render graph does both.
+- The sprite path is simple, not tuned for performance; `sprite_path.cpp` opens, after its spec
+  line, with a comment saying so and naming its per-frame buffer and bind groups and its
+  neighbours-only batching, because a reader must not mistake it for the intended fast path.
+- The sprite shader is `ngen_renderer/shaders/sprite.slang`, with entry points `vertexMain` and
+  `fragmentMain`, compiled by the build with `slangc` to SPIR-V 1.3 (through the build's shared
+  shader rule, as the example's shader is) and embedded in `ngen_renderer` as a byte array, so
+  the renderer reads no file. It reads the vertex index as `SV_VulkanVertexID`, because
+  `SV_VertexID` needs the `DrawParameters` capability, which a Vulkan 1.1 device has only with an
+  optional feature.
 
 ## Modules and interfaces
 
@@ -58,44 +69,76 @@ The fixed description of a renderer: its lighting path and its stages, in order.
 
 ### RenderList  (ngen_renderer/include/ngen/renderer/render_list.h)
 
-One frame's request: the draw items, in the order the game added them.
+One frame's request: the draw items and the sprites, each in the order the game added them.
 
 **Interface:**
 - `struct StageId { uint32_t index; }`, comparable with `==`.
 - `struct VertexBufferBinding { uint32_t binding; rhi::BufferHandle buffer; uint64_t offset = 0; }`
 - `struct DrawItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; uint32_t vertexCount; uint32_t instanceCount = 1; uint32_t firstVertex = 0; uint32_t firstInstance = 0; }`
-- `class RenderList`: `void add(DrawItem)`, `void clear()`,
-  `std::span<const DrawItem> items() const`.
+- `struct Sprite { StageId stage; int32_t layer = 0; rhi::TextureHandle texture; rhi::SamplerHandle sampler; std::array<float, 2> position; std::array<float, 2> size; std::array<float, 4> uv = {0, 0, 1, 1}; std::array<float, 4> tint = {1, 1, 1, 1}; }`:
+  `position` is the top-left corner in window pixels, from the window's top-left, y down; `size`
+  is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners; the
+  texture's colour is multiplied by `tint`.
+- `class RenderList`: `void add(DrawItem)`, `void add(Sprite)`, `void clear()` (which removes
+  sprites too), `std::span<const DrawItem> items() const` and
+  `std::span<const Sprite> sprites() const`, each in the order added.
 
 ### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
 
 Turns a render list into a frame on the device: one render graph pass per stage that has
-items, in stage order.
+items or sprites, in stage order.
 
 **Interface:**
 - `enum class FrameResult { Presented, Skipped }`
 - `class Renderer`:
   - `static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(rhi::Device&, RendererConfiguration)`:
-    validates the configuration first.
+    validates the configuration first. A `Renderer` is movable and not copyable.
   - `std::optional<StageId> stage(std::string_view name) const`: the stage of that name.
   - `std::expected<FrameResult, ngen::Error> render(const RenderList&)`
   - `const RendererConfiguration &configuration() const`
 
 **Requirements:**
+- `create` creates the sprite shader and pipeline on the device, returning any error from that
+  (and leaving no shader live), and the renderer destroys them when it is destroyed.
+- The sprite pipeline: `TriangleStrip`, no culling, `BlendMode::Alpha`; one per-instance vertex
+  binding 0 of stride 48 with attributes `position`+`size` at location 0 (`R32G32B32A32Float`,
+  offset 0), `uv` at location 1 (offset 16) and `tint` at location 2 (offset 32); a `Material`
+  group `{0: SampledTexture, 1: Sampler}`; and an 8-byte push constant holding the target's
+  width and height in pixels as two floats.
+- The shader places corner `c` of a sprite (c = (0, 0), (1, 0), (0, 1), (1, 1) for vertices 0 to
+  3) at pixel `position + c × size`, which maps to clip space as `pixel / targetSize × 2 − 1` in
+  x and y; it samples at `uv0 + c × (uv1 − uv0)` and outputs the sample times `tint`.
 - `render` first checks every item: its `StageId` names a configured stage and its
   `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in the
   list, and begins no frame.
+- `render` also checks every sprite before beginning a frame: its stage is configured and both
+  `size` components are above 0 (a NaN component fails). A breach returns `InvalidArgument`
+  naming the sprite's index in the list. Texture and sampler handles are checked by the device.
 - `render` then calls `beginFrame`. When it returns no command list, `render` returns
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
-- The frame's graph imports the swap chain image as `Undefined`. Each stage with items adds one
+- The frame's graph imports the swap chain image as `Undefined`. Each stage with items or sprites adds one
   pass named after the stage, with `order` equal to the stage's index, writing the swap chain
   image. The first such pass in stage order clears to `clearColor`; the others take what the
-  graph decides. A list with no items adds one pass named "Clear", clearing to `clearColor`
-  and drawing nothing, so every presented frame is cleared.
+  graph decides. A list with no items and no sprites adds one pass named "Clear", clearing to
+  `clearColor` and drawing nothing, so every presented frame is cleared. A stage with sprites and
+  no draw items adds a pass as one with draw items does.
 - Within a pass, items are drawn in list order. For each item the renderer binds its pipeline
   (skipping the bind when it is the pipeline already bound in that pass), binds each of its
   vertex buffers, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
+  Then the stage's sprites are drawn. Sprites are sorted by `layer`, lowest first, keeping list
+  order among equal layers. Each run of neighbouring sprites, in that order, with the same
+  texture and sampler is one batch, drawn as `draw(4, n, 0, first)` where `n` is the run's length
+  and `first` its first sprite's index in the frame's instance buffer.
+- For each frame with sprites, after `beginFrame` returns a command list, `render` creates one
+  host-visible vertex buffer holding every sprite's instance data, in draw order across the
+  stages, and one bind group per distinct (texture, sampler) pair, shared by every stage; it
+  destroys them after `endFrame`, so the device frees them once the frame has finished. The push
+  constant is `swapChainSize()` at that frame. In each pass with sprites, the renderer binds the
+  sprite pipeline, the instance buffer at binding 0, and the push constants once, then a batch's
+  group before its draw when it differs from the group bound.
+- When creating the frame's buffer or a bind group, or writing the buffer, fails, `render` still
+  calls `endFrame` and returns that error.
 - After recording, `render` calls `endFrame` and returns `Presented`. When executing the graph
   fails, `render` still calls `endFrame`, so the device is never left recording, and returns
   the execution error.
@@ -111,123 +154,23 @@ items, in stage order.
   `Presented`.
 - An empty list records `Barrier{SwapChainImage, Undefined, ColorAttachment}`,
   `beginRendering(Clear)` and `endRendering`.
+- A list with UI sprites A (texture t, layer 1), B (texture t, layer 0), C (texture u, layer 0)
+  and D (texture u, layer 0), all with sampler s, records in the UI pass: `bindPipeline(sprite)`,
+  `bindVertexBuffer(0, instances)`, `pushConstants(width, height)`, `bindGroup(Material, t+s)`,
+  `draw(4, 1, 0, 0)` (B), `bindGroup(Material, u+s)`, `draw(4, 2, 0, 1)` (C, D),
+  `bindGroup(Material, t+s)`, `draw(4, 1, 0, 3)` (A). It returns `Presented`.
+- An Opaque draw item and an Opaque sprite in one list give one Opaque pass: the draw item's
+  commands, then the sprite's.
+- A sprite of width 0 makes `render` return `InvalidArgument` naming sprite 0, and begins no
+  frame.
+- After a frame with sprites, `liveBuffers()` and `liveBindGroups()` return to their values
+  before it once `completeFrames()` and the next `beginFrame` have run.
+- Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
+  was created, after `completeFrames()` and a `beginFrame`.
 
+**Acceptance (a `gpu` test: real Vulkan device, validation on, a window attached):** creating a `Renderer` and
+rendering a list holding one sprite for 3 frames returns `Presented` each time and sends no
+`Warning` or `Error` message to the sink; this proves the sprite shader and pipeline are
+accepted by Vulkan.
 
 ## Pending changes
-
-### Sprite path  [ready]
-
-**Blocked by:** [RHI](../rhi.md) › `Descriptor sets`, [RHI](../rhi.md) › `Blend modes`
-**Milestone:** [Sprites](../../README.md)
-
-**Brief:** A render list also holds sprites: textured, tinted rectangles placed in window pixels.
-The renderer draws a stage's sprites after its draw items, sorted by layer, and batches
-neighbouring sprites that share a texture and sampler into one instanced draw, with a sprite
-pipeline it owns and a shader built into `ngen_renderer`. This is a simple sprite path, not a
-performance-tuned one: each frame it creates a new instance buffer and new bind groups and
-destroys them after the frame, and it batches only sprites already next to each other after the
-layer sort.
-
-**Changes:**
-- **Replace** (Goal): "builds that frame's render graph (one pass for each stage that has draw
-  items), records it and presents." → "builds that frame's render graph (one pass for each stage
-  that has draw items or sprites), records it and presents."
-- **Replace** (Scope › In): "`DrawItem` and `RenderList`." → "`DrawItem`, `Sprite` and
-  `RenderList`. The sprite path: its built-in shader and pipeline, layer order and batching."
-- **Replace** (Scope › Out): "Meshes, sprites, materials, cameras and transforms: a draw item
-  in this spec names a pipeline and vertex buffers directly." → "Meshes, materials, cameras and
-  transforms: a draw item names a pipeline and vertex buffers directly, and a sprite is placed in
-  window pixels. Sprite rotation. A sprite path tuned for large sprite counts (persistent
-  buffers, cached bind groups, sorting by texture)."
-- **Replace** (Scope › Out): "Sorting or batching beyond keeping list order within a stage." →
-  "Sorting or batching of draw items beyond keeping list order within a stage."
-- **Add** (Constraints):
-  - The sprite path is simple, not tuned for performance; `sprite_path.cpp` opens, after its
-    spec line, with a comment saying so and naming its per-frame buffer and bind groups and its
-    neighbours-only batching, because a reader must not mistake it for the intended fast path.
-  - The sprite shader is `ngen_renderer/shaders/sprite.slang`, with entry points `vertexMain`
-    and `fragmentMain`, compiled by the build with `slangc` to SPIR-V 1.3 (as the example's
-    shader is) and embedded in `ngen_renderer` as a byte array, so the renderer reads no file.
-- **Add** (RenderList › Interface):
-  - `struct Sprite { StageId stage; int32_t layer = 0; rhi::TextureHandle texture; rhi::SamplerHandle sampler; std::array<float, 2> position; std::array<float, 2> size; std::array<float, 4> uv = {0, 0, 1, 1}; std::array<float, 4> tint = {1, 1, 1, 1}; }`:
-    `position` is the top-left corner in window pixels, from the window's top-left, y down;
-    `size` is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right
-    corners; the texture's colour is multiplied by `tint`.
-  - `RenderList` gains `void add(Sprite)` and `std::span<const Sprite> sprites() const`, in the
-    order added; `clear()` removes sprites too.
-- **Add** (Renderer › Requirements):
-  - `create` creates the sprite shader and pipeline on the device, returning any error from
-    that, and the renderer destroys them when it is destroyed.
-  - The sprite pipeline: `TriangleStrip`, no culling, `BlendMode::Alpha`; one per-instance
-    vertex binding 0 of stride 48 with attributes `position`+`size` at location 0
-    (`R32G32B32A32Float`, offset 0), `uv` at location 1 (offset 16) and `tint` at location 2
-    (offset 32); a `Material` group `{0: SampledTexture, 1: Sampler}`; and an 8-byte push
-    constant holding the target's width and height in pixels as two floats.
-  - The shader places corner `c` of a sprite (c = (0, 0), (1, 0), (0, 1), (1, 1) for vertices
-    0 to 3) at pixel `position + c × size`, which maps to clip space as
-    `pixel / targetSize × 2 − 1` in x and y; it samples at `uv0 + c × (uv1 − uv0)` and outputs
-    the sample times `tint`.
-  - `render` also checks every sprite before beginning a frame: its stage is configured and
-    both `size` components are above 0. A breach returns `InvalidArgument` naming the sprite's
-    index in the list. Texture and sampler handles are checked by the device.
-  - A stage with sprites and no draw items adds a pass as one with draw items does.
-  - Within a pass, draw items are drawn first, as before, then the stage's sprites. Sprites are
-    sorted by `layer`, lowest first, keeping list order among equal layers. Each run of
-    neighbouring sprites, in that order, with the same texture and sampler is one batch, drawn
-    as `draw(4, n, 0, first)` where `n` is the run's length and `first` its first sprite's
-    index in the frame's instance buffer.
-  - For each frame with sprites, after `beginFrame` returns a command list, `render` creates one
-    host-visible vertex buffer holding every sprite's instance data, in draw order across the
-    stages, and one bind group per distinct (texture, sampler) pair; it destroys them after
-    `endFrame`, so the device frees them once the frame has finished. The push constant is
-    `swapChainSize()` at that frame. In each pass with sprites, the renderer binds the sprite
-    pipeline, the instance buffer at binding 0, and the push constants once, then a batch's
-    group before its draw when it differs from the group bound.
-  - When creating the frame's buffer or a bind group fails, `render` still calls `endFrame`
-    and returns that error.
-- **Add** (Renderer › Acceptance (against `FakeDevice` with a window attached)):
-  - A list with UI sprites A (texture t, layer 1), B (texture t, layer 0), C (texture u,
-    layer 0) and D (texture u, layer 0), all with sampler s, records in the UI pass:
-    `bindPipeline(sprite)`, `bindVertexBuffer(0, instances)`, `pushConstants(width, height)`,
-    `bindGroup(Material, t+s)`, `draw(4, 1, 0, 0)` (B), `bindGroup(Material, u+s)`,
-    `draw(4, 2, 0, 1)` (C, D), `bindGroup(Material, t+s)`, `draw(4, 1, 0, 3)` (A). It returns
-    `Presented`.
-  - An Opaque draw item and an Opaque sprite in one list give one Opaque pass: the draw item's
-    commands, then the sprite's.
-  - A sprite of width 0 makes `render` return `InvalidArgument` naming sprite 0, and begins no
-    frame.
-  - After a frame with sprites, `liveBuffers()` and `liveBindGroups()` return to their values
-    before it once `completeFrames()` and the next `beginFrame` have run.
-  - Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
-    was created, after `completeFrames()` and a `beginFrame`.
-
-**Read first:** [Renderer](renderer.md) and [Render graph](render_graph/render_graph.md) as the
-map; `ngen_renderer/source/renderer.cpp`; `example/CMakeLists.txt` for the `slangc` command.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/render_list.h, renderer.h | modify | code |
-| ngen_renderer/source/renderer.cpp | modify | code |
-| ngen_renderer/source/sprite_path.h, sprite_path.cpp | create | code |
-| ngen_renderer/shaders/sprite.slang | create | code |
-| ngen_renderer/CMakeLists.txt | modify | config |
-| ngen_renderer/tests/renderer_tests.cpp | modify | code |
-
-**Fixed:** the names above; `sprite_path.h` and `sprite_path.cpp` open with
-`// Spec: renderer. Behaviour changes go through it.`, and `sprite.slang` with the same line as a
-Slang comment; `Renderer` deletes its copy operations, since it now owns device handles.
-**Free:** how the SPIR-V is embedded (a generated header or source), the sprite path's internal
-structure, and the tests.
-**Guardrails:** the instance buffer and bind groups of a frame are destroyed after `endFrame`,
-never before, so the frame's commands still name live handles when recorded.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test ·
-  the Windows build and tests pass, existing ones each checking what it checked · a grep shows
-  the simplicity comment in `sprite_path.cpp`.
-- *Human check:* none beyond the tests: sprites show on screen in *Sprites in the example*.
-
-**Delegation:** Sonnet implementer, full review. It adds public renderer types and owned GPU
-resources.
