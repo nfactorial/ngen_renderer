@@ -411,3 +411,88 @@ code built on the RHI.
 
 
 ## Pending changes
+
+### Pre-rotated swap chain  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [Android triangle](../README.md)
+
+**Brief:** The swap chain keeps its images in the display's native orientation and reports the
+rotation the content must be drawn with, so the compositor never rotates a presented frame. The
+device gains `swapChainTransform()` and the window-orientation size beside the image size;
+`FakeDevice` can be told which transform its surface reports. The Vulkan backend sizes its
+images in native orientation and compares resizes against the window-orientation size.
+
+**Changes:**
+- **Add** (Descriptions): `enum class SurfaceTransform { Identity, Rotate90, Rotate180, Rotate270 }`:
+  the clockwise rotation, as the viewer sees it, that content must be drawn with so that it
+  appears upright once presented.
+- **Add** (Device, Interface):
+  - `SurfaceTransform swapChainTransform() const`: the swap chain's transform; `Identity` with
+    no swap chain.
+  - `ngen::platform::PixelSize swapChainWindowSize() const`: the swap chain's size in window
+    orientation: `swapChainSize()` with width and height exchanged when the transform is
+    `Rotate90` or `Rotate270`, else equal to it; `{0, 0}` with no swap chain.
+- **Replace** (Device, Interface), "`ngen::platform::PixelSize swapChainSize() const`: the size of
+  the images being presented;" with "`ngen::platform::PixelSize swapChainSize() const`: the size
+  of the images being presented, in the display's native orientation; viewports and scissors are
+  in these image pixels;"
+- **Add** (Device, Requirements): `swapChainTransform()` and `swapChainWindowSize()` change only
+  when the swap chain is created or recreated, and a `CommandList` from `beginFrame` records for
+  the values they return during that frame.
+- **Add** (FakeDevice, Interface): `void setSurfaceTransform(SurfaceTransform)`: the transform
+  the fake surface reports, `Identity` until called. It takes effect at the next `beginFrame`,
+  as a resize does: from then `swapChainTransform()` returns it, and `swapChainSize()` is the
+  window size with width and height exchanged for `Rotate90` and `Rotate270`.
+- **Add** (FakeDevice, Acceptance): with a window of 640 × 480 attached, after
+  `setSurfaceTransform(Rotate90)` and a `beginFrame`, `swapChainTransform()` is `Rotate90`,
+  `swapChainSize()` is 480 × 640 and `swapChainWindowSize()` is 640 × 480; before that
+  `beginFrame` they are `Identity`, 640 × 480 and 640 × 480. With no window attached,
+  `swapChainTransform()` is `Identity` and both sizes are `{0, 0}`.
+- **Replace** (RHI Vulkan backend › Constraints and key decisions), "It applies the surface's
+  current transform." with "It applies the surface's current transform (`currentTransform`), and
+  reports it through `swapChainTransform()`. The image extent is in native orientation: the
+  window-orientation extent (the surface's `currentExtent`, or the window size when that is
+  undefined, clamped to the surface's limits) with width and height exchanged when the
+  transform is a 90° or 270° rotation."
+- **Add** (RHI Vulkan backend › Constraints and key decisions): `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR`
+  maps to `Identity`, `ROTATE_90` to `Rotate90`, `ROTATE_180` to `Rotate180` and `ROTATE_270` to
+  `Rotate270`; any other (mirrored) transform is applied as reported and maps to `Identity`.
+- **Replace** (RHI Vulkan backend › VulkanDevice, Requirements, *Swap chain recreation*), "when
+  `onResized` reports a size different from the swap chain's," with "when `onResized` reports a
+  size different from the swap chain's window-orientation size (`swapChainWindowSize()`),"
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance, window test): on the desktop test
+  machine, `swapChainTransform()` is `Identity` and `swapChainWindowSize()` equals
+  `swapChainSize()` at every size the test presents.
+
+**Read first:** `ngen_rhi/include/ngen/rhi/device.h`, `ngen_rhi/include/ngen/rhi/fake_device.h`,
+`ngen_rhi_vulkan/source/swap_chain.cpp` (`chooseExtent`, `create`), and the RHI Vulkan backend
+spec as a map to its swap chain code.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_rhi/include/ngen/rhi/descriptions.h `SurfaceTransform` | modify | code |
+| ngen_rhi/include/ngen/rhi/device.h `Device` | modify | code |
+| ngen_rhi/include/ngen/rhi/fake_device.h, ngen_rhi/source/fake_device.cpp | modify | code |
+| ngen_rhi_vulkan/source/swap_chain.cpp, swap_chain.h | modify | code |
+| ngen_rhi_vulkan/source/ vulkan device implementation (`swapChainSize`, `onResized`) | modify | code |
+| ngen_rhi/tests, ngen_rhi_vulkan/tests | modify | code |
+| Every other `Device` implementation (e.g. `ForwardingDevice` in `ngen_renderer/tests/renderer_tests.cpp`) | modify | code |
+
+**Fixed:** the names `SurfaceTransform`, `swapChainTransform`, `swapChainWindowSize`,
+`setSurfaceTransform`, and the enumerator order above.
+**Free:** how the backend stores the transform; the tests.
+**Guardrails:** the swap chain's `preTransform` is the surface's `currentTransform`, never
+`Identity` in its place; the viewport the backend sets at `beginRendering` stays the full image
+in image pixels.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test ·
+  the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none of its own: desktops report `Identity`, so the rotation shows only on a
+  phone, at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. A public RHI interface every backend and the
+renderer rely on.

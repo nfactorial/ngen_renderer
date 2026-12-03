@@ -174,3 +174,84 @@ rendering a list holding one sprite for 3 frames returns `Presented` each time a
 accepted by Vulkan.
 
 ## Pending changes
+
+### Pre-rotation  [ready]
+
+**Blocked by:** [RHI](../rhi.md) › `Pre-rotated swap chain`, [Example application](../../examples/example.md)
+**Milestone:** [Android triangle](../../README.md)
+
+**Brief:** The renderer draws every frame pre-rotated to the swap chain's transform. Each frame
+it fills a frame group at `BindingSlot::Frame` holding the rotation, binds it for every draw
+item and for the sprites, and the sprite shader applies it; draw items' pipelines declare the
+frame group's layout and their shaders apply it too. Sprites stay placed in window pixels.
+
+**Changes:**
+- **Add** (Constraints and key decisions): every frame is drawn pre-rotated: a vertex's clip
+  position (x, y) is rotated to (a·x + b·y, c·x + d·y), where (a, b, c, d) is (1, 0, 0, 1) for
+  `Identity`, (0, −1, 1, 0) for `Rotate90`, (−1, 0, 0, −1) for `Rotate180` and (0, 1, −1, 0) for
+  `Rotate270` of the frame's `swapChainTransform()`.
+- **Add** (Renderer, Interface): `rhi::BindGroupLayout frameGroupLayout()`: the frame group's
+  layout, `{0: UniformBuffer}`. The uniform block is 16 bytes: `float4 rotation` holding
+  (a, b, c, d).
+- **Add** (RenderList, Interface, after `DrawItem`): a draw item's pipeline declares
+  `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader applies the frame's
+  rotation (set 0, binding 0) to its clip position.
+- **Add** (Renderer, Requirements): for each frame that begins, after `beginFrame` returns a
+  command list, `render` creates one 16-byte host-visible uniform buffer holding the frame's
+  rotation and one bind group of `frameGroupLayout()` over it, and destroys both after
+  `endFrame`, as it does the sprites' buffer. After every `bindPipeline` (a draw item's, or the
+  sprite pipeline) it binds that group at `BindingSlot::Frame` before any draw. A failure to
+  create or write them is handled as a failure of the sprites' buffer is.
+- **Add** (Renderer, Requirements): the sprite pipeline also declares a `Frame` group of
+  `frameGroupLayout()`.
+- **Replace** (Renderer, Requirements), "which maps to clip space as `pixel / targetSize × 2 − 1` in
+  x and y;" with "which maps to clip space as `pixel / targetSize × 2 − 1` in x and y, then is
+  rotated by the frame's rotation;"
+- **Replace** (Renderer, Requirements), "The push constant is `swapChainSize()` at that frame." with
+  "The push constant is `swapChainWindowSize()` at that frame."
+- **Add** (Renderer, Acceptance): on a `FakeDevice` with `setSurfaceTransform(Rotate90)` and a
+  640 × 480 window, a frame with one draw item and one sprite records, in the item's pass,
+  `bindPipeline(item)`, `bindGroup(Frame, f)`, …, `bindPipeline(sprite)`, `bindGroup(Frame, f)`,
+  with the same group `f` both times; the sprite's push constants are 640 and 480 as floats; and
+  the frame's uniform buffer is created with `BufferUsage::Uniform` and 16 bytes. With `Identity`
+  the push constants are the same and the rotation written is (1, 0, 0, 1).
+- **Add** (Renderer, Acceptance): a frame with no items and no sprites creates no uniform buffer
+  and no bind group.
+- **Add** (Renderer, Acceptance): the rotation for each `SurfaceTransform` is as stated in
+  *Constraints*; in particular `Rotate90` takes clip (1, 0) to (0, 1).
+- **Replace** (Example application › Constraints and key decisions), "Its shader is
+  `example/shaders/triangle.slang`, with entry points `vertexMain` and `fragmentMain`," with "Its
+  shader is `example/shaders/triangle.slang`, with entry points `vertexMain` and `fragmentMain`;
+  its pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader
+  rotates its clip position by the frame's rotation,"
+
+**Read first:** `ngen_renderer/source/renderer.cpp`, `ngen_renderer/source/sprite_path.cpp`,
+`ngen_renderer/shaders/sprite.slang`, `example/render.cpp`, `example/shaders/triangle.slang`, and
+the RHI spec's *Binding state* as a map to the binding rules.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/include/ngen/renderer/renderer.h `frameGroupLayout` | modify | code |
+| ngen_renderer/source/renderer.cpp, sprite_path.cpp | modify | code |
+| ngen_renderer/shaders/sprite.slang | modify | code |
+| ngen_renderer/tests (renderer and gpu tests) | modify | code |
+| example/render.cpp, example/shaders/triangle.slang | modify | code |
+
+**Fixed:** `frameGroupLayout()` and its 16-byte block; the frame group is set 0, binding 0 in
+Slang (`[[vk::binding(0, 0)]]`); the rotation values above.
+**Free:** where the frame-group code lives inside `ngen_renderer`; the tests.
+**Guardrails:** the rotation is applied to the clip position after the pixel-to-clip mapping;
+sprite positions and `targetSize` stay in window orientation. The frame group is bound again
+after each `bindPipeline`, because binding a pipeline clears every group.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test ·
+  the Windows build and tests pass, gpu tests included, existing ones each checking what it
+  checked.
+- *Human check:* run the example on Windows: the triangle and the three sprites draw as before.
+  The rotated cases are proven on a phone at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. It changes the contract every draw item's
+pipeline must meet.

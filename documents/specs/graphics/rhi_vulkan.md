@@ -242,3 +242,5 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   texture with the sampler, and the test binds and fills all of them before the draw.
 
 ## Pending changes
+
+### Pre-rotated swap chain  (in [RHI](rhi.md))

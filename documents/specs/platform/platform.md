@@ -146,3 +146,44 @@ A `Window` whose state and events a test sets directly.
 - After `suspend()`, `nativeWindow()` returns `SurfaceLost`; after `resume(h)`, it returns `h`, and
   `pollEvents` delivers `Suspended` then `Resumed` carrying the current size.
 - A second `pollEvents` call with nothing new appends nothing.
+
+
+## Pending changes
+
+### Android packaging  (in [Example application](../examples/example.md))
+
+### Android lifecycle  [draft]
+
+**Blocked by:** [Example application](../examples/example.md) › `Android packaging`
+**Milestone:** [Android triangle](../README.md)
+
+**Brief:** `SdlWindow` delivers `Suspended` on Android before the `ANativeWindow` is destroyed,
+`Resumed` with the new window once one exists, and `Resized` when a rotation changes the
+drawable size, so the example survives backgrounding, foregrounding and rotation with no
+validation message. Which SDL3 events carry these, and in what order relative to the
+surface's destruction and creation, is learned by a spike on the phone first.
+
+**Changes:**
+- **Replace** (SdlWindow, Requirements): the event mapping, to be written from the spike's
+  findings, with any acceptance criteria a `FakeWindow` or unit test can state.
+
+**Read first:** `ngen_platform/source/sdl_window.cpp`, and SDL `release-3.2.30`'s
+`src/video/android/` and `SDLActivity.java` (surface callbacks and pause handling).
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* the milestone check, on your phone.
+
+**Delegation:** Sonnet implementer, full review. Platform event timing that the device and
+example rely on.
+
+**Unanswered questions:**
+- **Spike (`L-spike`), on the phone, with the packaged example logging every SDL event and the
+  device calls it makes:** for pressing Home and returning, locking and unlocking the screen,
+  and rotating by 90° and by 180°: which SDL3 events arrive and in what order; whether
+  `SDL_EVENT_WILL_ENTER_BACKGROUND` (or another event) arrives while the `ANativeWindow` is still
+  valid, so `onSuspended` can destroy the `VkSurfaceKHR` first; whether
+  `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER` is the new window at `SDL_EVENT_DID_ENTER_FOREGROUND`;
+  and whether a 180° rotation sends any event, or only `VK_SUBOPTIMAL_KHR` from present. The
+  evidence goes to the technical doc, and the answers become this change's *Changes*.

@@ -21,8 +21,6 @@ backend) and renderer.
 
 Check: install the example on an Android phone: the triangle draws, and survives backgrounding, foregrounding and rotation with no validation messages.
 
-- Android build (change to `platform`): the SDL implementation handles Android surface loss, restoration and rotation (pre-transform).
-- Android packaging (change to `example`): a Gradle project building the example as an APK, with its compiled shaders in the package.
 
 ### Milestone: Lit meshes (forward)
 
