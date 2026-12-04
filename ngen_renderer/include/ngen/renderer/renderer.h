@@ -44,6 +44,12 @@ namespace ngen::renderer
 
         [[nodiscard]] const RendererConfiguration &configuration() const;
 
+        // The layout of the Frame group (`BindingSlot::Frame`) the renderer binds after every bindPipeline: {0:
+        // UniformBuffer}, 16 bytes holding a float4 `rotation` (a, b, c, d). A draw item's pipeline declares it at
+        // that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
+        // c*x + d*y), so the frame is drawn pre-rotated to the swap chain's transform.
+        [[nodiscard]] static rhi::BindGroupLayout frameGroupLayout();
+
     private:
         Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites);
 

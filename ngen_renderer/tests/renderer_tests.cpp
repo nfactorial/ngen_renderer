@@ -59,6 +59,7 @@ namespace
             description.fragment = {device.createShader(ShaderDescription{kBytecode}).value(), "main"};
             description.bindings = {{0, 12}};
             description.attributes = {{0, 0, Format::R32G32B32Float, 0}};
+            description.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
             return device.createPipeline(description).value();
         }
 
@@ -125,10 +126,15 @@ namespace
         bool failCreatePipeline = false;
         bool failCreateBuffer = false;
         bool failEndFrame = false;
+        bool failWriteBuffer = false;
+        // createBuffer / createBindGroup fail once this many have succeeded, so a test can reach the second one.
+        size_t buffersAllowed = SIZE_MAX;
+        size_t bindGroupsAllowed = SIZE_MAX;
 
         std::optional<GraphicsPipelineDescription> lastPipeline;
         std::vector<BufferDescription> bufferDescriptions;
         std::vector<std::vector<std::byte>> bufferWrites;
+        size_t bindGroupsCreated = 0;
 
         static ngen::Error lost(const char *const what)
         {
@@ -137,7 +143,7 @@ namespace
 
         std::expected<BufferHandle, ngen::Error> createBuffer(const BufferDescription &d) override
         {
-            if (failCreateBuffer)
+            if (failCreateBuffer || bufferDescriptions.size() >= buffersAllowed)
             {
                 return std::unexpected(lost("createBuffer failed for the test"));
             }
@@ -147,6 +153,10 @@ namespace
         std::expected<void, ngen::Error> writeBuffer(const BufferHandle b, const uint64_t offset,
                                                      const std::span<const std::byte> data) override
         {
+            if (failWriteBuffer)
+            {
+                return std::unexpected(lost("writeBuffer failed for the test"));
+            }
             bufferWrites.emplace_back(data.begin(), data.end());
             return inner_.writeBuffer(b, offset, data);
         }
@@ -182,6 +192,10 @@ namespace
         }
         std::expected<BindGroupHandle, ngen::Error> createBindGroup(const BindGroupDescription &d) override
         {
+            if (bindGroupsCreated++ >= bindGroupsAllowed)
+            {
+                return std::unexpected(lost("createBindGroup failed for the test"));
+            }
             return inner_.createBindGroup(d);
         }
         void destroy(const BufferHandle h) override { inner_.destroy(h); }
@@ -222,6 +236,20 @@ namespace
     constexpr Barrier kBetween{SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment};
     const ColorTarget kClear{LoadOp::Clear, StoreOp::Store, {0, 0, 0, 1}};
     const ColorTarget kLoad{LoadOp::Load, StoreOp::Store, {0, 0, 0, 1}};
+
+    // The group the renderer bound at BindingSlot::Frame first in the frame; null when it bound none.
+    BindGroupHandle frameGroupIn(const std::vector<RecordedCommand> &frame)
+    {
+        for (const RecordedCommand &command : frame)
+        {
+            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr &&
+                                                                          bind->slot == BindingSlot::Frame)
+            {
+                return bind->group;
+            }
+        }
+        return {};
+    }
 
     bool mentions(const ngen::Error &error, const std::string &text)
     {
@@ -326,16 +354,20 @@ TEST_F(RendererTest, RenderRecordsStagesInConfigurationOrderWhenListOrderDiffers
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, FrameResult::Presented);
 
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    EXPECT_FALSE(f.isNull());
     const std::vector<RecordedCommand> expected{
         kInitial,
         BeginRenderingCommand{kClear},
         BindPipelineCommand{q},
+        BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, c, 0},
         DrawCommand{6, 1, 0, 0},
         EndRenderingCommand{},
         kBetween,
         BeginRenderingCommand{kLoad},
         BindPipelineCommand{p},
+        BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, b, 0},
         DrawCommand{3, 1, 0, 0},
         EndRenderingCommand{},
@@ -354,10 +386,13 @@ TEST_F(RendererTest, RenderBindsPipelineOnceWhenConsecutiveItemsShareIt)
     list.add(item("Opaque", p, c, 6));
     ASSERT_TRUE(renderer->render(list).has_value());
 
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    EXPECT_FALSE(f.isNull());
     const std::vector<RecordedCommand> expected{
         kInitial,
         BeginRenderingCommand{kClear},
         BindPipelineCommand{p},
+        BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, b, 0},
         DrawCommand{3, 1, 0, 0},
         BindVertexBufferCommand{0, c, 0},
@@ -420,10 +455,13 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
     list.add(draw);
     ASSERT_TRUE(renderer->render(list).has_value());
 
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    EXPECT_FALSE(f.isNull());
     const std::vector<RecordedCommand> expected{
         kInitial,
         BeginRenderingCommand{kClear},
         BindPipelineCommand{p},
+        BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, b, 16},
         BindVertexBufferCommand{1, c, 8},
         DrawCommand{9, 4, 2, 3},
@@ -540,7 +578,21 @@ TEST_F(RendererTest, RenderRecordsTheSameFrameTwiceWhenGivenTheSameListTwice)
     ASSERT_TRUE(renderer->render(list).has_value());
     ASSERT_TRUE(renderer->render(list).has_value());
     ASSERT_EQ(device.frames().size(), 2u);
-    EXPECT_EQ(device.frames()[0], device.frames()[1]);
+    // Each frame makes its own frame group, so the two differ only in that handle.
+    std::vector<RecordedCommand> first = device.frames()[0];
+    std::vector<RecordedCommand> second = device.frames()[1];
+    EXPECT_NE(frameGroupIn(first), frameGroupIn(second));
+    for (std::vector<RecordedCommand> *frame : {&first, &second})
+    {
+        for (RecordedCommand &command : *frame)
+        {
+            if (auto *bind = std::get_if<BindGroupCommand>(&command))
+            {
+                bind->group = {};
+            }
+        }
+    }
+    EXPECT_EQ(first, second);
 }
 
 TEST_F(RendererTest, RenderReturnsBeginFrameErrorUnchangedWhenAFrameIsAlreadyOpen)
@@ -571,12 +623,14 @@ TEST_F(RendererTest, RenderReturnsEndFrameErrorUnchangedWhenEndFrameFails)
 
 namespace
 {
-    std::vector<BindGroupHandle> boundGroups(const std::vector<RecordedCommand> &frame)
+    // The groups bound at BindingSlot::Material, in order.
+    std::vector<BindGroupHandle> materialGroups(const std::vector<RecordedCommand> &frame)
     {
         std::vector<BindGroupHandle> groups;
         for (const RecordedCommand &command : frame)
         {
-            if (const auto *bind = std::get_if<BindGroupCommand>(&command))
+            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr &&
+                                                                          bind->slot == BindingSlot::Material)
             {
                 groups.push_back(bind->group);
             }
@@ -607,27 +661,30 @@ TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextur
     EXPECT_EQ(*result, FrameResult::Presented);
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    const std::vector<BindGroupHandle> groups = boundGroups(frame);
+    const BindGroupHandle f = frameGroupIn(frame);
+    EXPECT_FALSE(f.isNull());
+    const std::vector<BindGroupHandle> groups = materialGroups(frame);
     ASSERT_EQ(groups.size(), 3u);
     EXPECT_EQ(groups[0], groups[2]); // t+s is one group, reused
     EXPECT_NE(groups[0], groups[1]);
 
     // Frame: barrier, beginRendering, then the sprite pass.
-    ASSERT_EQ(frame.size(), 12u);
-    EXPECT_EQ(frame[11], RecordedCommand(EndRenderingCommand{}));
+    ASSERT_EQ(frame.size(), 13u);
+    EXPECT_EQ(frame[12], RecordedCommand(EndRenderingCommand{}));
     const auto *pipeline = std::get_if<BindPipelineCommand>(&frame[2]);
-    const auto *instances = std::get_if<BindVertexBufferCommand>(&frame[3]);
+    const auto *instances = std::get_if<BindVertexBufferCommand>(&frame[4]);
     ASSERT_NE(pipeline, nullptr);
+    EXPECT_EQ(frame[3], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
     ASSERT_NE(instances, nullptr);
     EXPECT_EQ(instances->binding, 0u);
     EXPECT_EQ(instances->offset, 0u);
-    EXPECT_EQ(frame[4], RecordedCommand(PushConstantsCommand{floatBytes({640, 480})}));
-    EXPECT_EQ(frame[5], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[0]}));
-    EXPECT_EQ(frame[6], RecordedCommand(DrawCommand{4, 1, 0, 0}));
-    EXPECT_EQ(frame[7], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[1]}));
-    EXPECT_EQ(frame[8], RecordedCommand(DrawCommand{4, 2, 0, 1}));
-    EXPECT_EQ(frame[9], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[2]}));
-    EXPECT_EQ(frame[10], RecordedCommand(DrawCommand{4, 1, 0, 3}));
+    EXPECT_EQ(frame[5], RecordedCommand(PushConstantsCommand{floatBytes({640, 480})}));
+    EXPECT_EQ(frame[6], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[0]}));
+    EXPECT_EQ(frame[7], RecordedCommand(DrawCommand{4, 1, 0, 0}));
+    EXPECT_EQ(frame[8], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[1]}));
+    EXPECT_EQ(frame[9], RecordedCommand(DrawCommand{4, 2, 0, 1}));
+    EXPECT_EQ(frame[10], RecordedCommand(BindGroupCommand{BindingSlot::Material, groups[2]}));
+    EXPECT_EQ(frame[11], RecordedCommand(DrawCommand{4, 1, 0, 3}));
 }
 
 TEST_F(RendererTest, RenderDoesNotBatchSpritesThatDifferInTheSamplerOrAreNotNeighbours)
@@ -667,7 +724,7 @@ TEST_F(RendererTest, RenderDrawsNeighboursSharingATextureAndSamplerAsOneBatch)
     list.add(sprite("UI", t, s));
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
-    EXPECT_EQ(boundGroups(onlyFrame()).size(), 1u);
+    EXPECT_EQ(materialGroups(onlyFrame()).size(), 1u);
     EXPECT_EQ(onlyFrame().back(), RecordedCommand(EndRenderingCommand{}));
     EXPECT_EQ(onlyFrame()[onlyFrame().size() - 2], RecordedCommand(DrawCommand{4, 3, 0, 0}));
 }
@@ -685,19 +742,23 @@ TEST_F(RendererTest, RenderDrawsTheItemsOfAStageBeforeItsSpritesInOnePass)
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    ASSERT_EQ(frame.size(), 11u);
+    const BindGroupHandle f = frameGroupIn(frame);
+    EXPECT_FALSE(f.isNull());
+    ASSERT_EQ(frame.size(), 13u);
     EXPECT_EQ(frame[0], RecordedCommand(kInitial));
     EXPECT_EQ(frame[1], RecordedCommand(BeginRenderingCommand{kClear}));
     EXPECT_EQ(frame[2], RecordedCommand(BindPipelineCommand{p}));
-    EXPECT_EQ(frame[3], RecordedCommand(BindVertexBufferCommand{0, b, 0}));
-    EXPECT_EQ(frame[4], RecordedCommand(DrawCommand{3, 1, 0, 0}));
-    EXPECT_TRUE(std::holds_alternative<BindPipelineCommand>(frame[5]));
-    EXPECT_NE(std::get<BindPipelineCommand>(frame[5]).pipeline, p);
-    EXPECT_TRUE(std::holds_alternative<BindVertexBufferCommand>(frame[6]));
-    EXPECT_TRUE(std::holds_alternative<PushConstantsCommand>(frame[7]));
-    EXPECT_TRUE(std::holds_alternative<BindGroupCommand>(frame[8]));
-    EXPECT_EQ(frame[9], RecordedCommand(DrawCommand{4, 1, 0, 0}));
-    EXPECT_EQ(frame[10], RecordedCommand(EndRenderingCommand{}));
+    EXPECT_EQ(frame[3], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_EQ(frame[4], RecordedCommand(BindVertexBufferCommand{0, b, 0}));
+    EXPECT_EQ(frame[5], RecordedCommand(DrawCommand{3, 1, 0, 0}));
+    EXPECT_TRUE(std::holds_alternative<BindPipelineCommand>(frame[6]));
+    EXPECT_NE(std::get<BindPipelineCommand>(frame[6]).pipeline, p);
+    EXPECT_EQ(frame[7], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_TRUE(std::holds_alternative<BindVertexBufferCommand>(frame[8]));
+    EXPECT_TRUE(std::holds_alternative<PushConstantsCommand>(frame[9]));
+    EXPECT_TRUE(std::holds_alternative<BindGroupCommand>(frame[10]));
+    EXPECT_EQ(frame[11], RecordedCommand(DrawCommand{4, 1, 0, 0}));
+    EXPECT_EQ(frame[12], RecordedCommand(EndRenderingCommand{}));
 }
 
 TEST_F(RendererTest, RenderAddsAPassForAStageWithSpritesAndNoItems)
@@ -816,8 +877,8 @@ TEST_F(RendererTest, RenderKeepsTheFramesBufferAndBindGroupsAliveWhileTheFrameIs
     RenderList list;
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
-    EXPECT_EQ(device.liveBuffers(), buffers + 1);
-    EXPECT_EQ(device.liveBindGroups(), groups + 1);
+    EXPECT_EQ(device.liveBuffers(), buffers + 2); // the instance buffer and the frame group's uniform buffer
+    EXPECT_EQ(device.liveBindGroups(), groups + 2); // the (texture, sampler) group and the frame group
 }
 
 TEST_F(RendererTest, RenderCreatesNoSpriteResourcesWhenTheListHasNoSprites)
@@ -955,7 +1016,7 @@ TEST_F(RendererTest, CreateMakesTheSpritePipelineTheSpecDescribes)
         EXPECT_EQ(d.attributes[i].format, Format::R32G32B32A32Float);
         EXPECT_EQ(d.attributes[i].offset, i * 16u);
     }
-    EXPECT_TRUE(d.groups[static_cast<size_t>(BindingSlot::Frame)].bindings.empty());
+    EXPECT_EQ(d.groups[static_cast<size_t>(BindingSlot::Frame)], Renderer::frameGroupLayout());
     EXPECT_TRUE(d.groups[static_cast<size_t>(BindingSlot::Pass)].bindings.empty());
     const BindGroupLayout material{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
     EXPECT_EQ(d.groups[static_cast<size_t>(BindingSlot::Material)], material);
@@ -986,11 +1047,12 @@ TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
     list.add(low);
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 3u * 48u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Vertex);
-    ASSERT_EQ(forwarding.bufferWrites.size(), 1u);
-    const std::vector<float> data = floatsOf(forwarding.bufferWrites[0]);
+    // The frame group's uniform buffer is created and written first, then the instance buffer.
+    ASSERT_EQ(forwarding.bufferDescriptions.size(), 2u);
+    EXPECT_EQ(forwarding.bufferDescriptions[1].size, 3u * 48u);
+    EXPECT_EQ(forwarding.bufferDescriptions[1].usage, BufferUsage::Vertex);
+    ASSERT_EQ(forwarding.bufferWrites.size(), 2u);
+    const std::vector<float> data = floatsOf(forwarding.bufferWrites[1]);
     ASSERT_EQ(data.size(), 36u);
     const std::vector<float> lowFloats{21, 22, 30, 40, 0, 0, 1, 1, 1, 1, 1, 1};
     const std::vector<float> highFloats{11, 12, 30, 40, 0, 0, 1, 1, 1, 1, 1, 1};
@@ -1008,23 +1070,25 @@ TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheInstanceBufferCa
     const TextureHandle t = makeTexture();
     const SamplerHandle s = makeSampler();
     const size_t groups = device.liveBindGroups();
+    const size_t buffers = device.liveBuffers();
 
-    forwarding.failCreateBuffer = true;
+    forwarding.buffersAllowed = 1; // the frame group's uniform buffer is made first
     RenderList list;
     list.add(sprite("UI", t, s));
     const auto result = (*created)->render(list);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().message, "createBuffer failed for the test");
 
-    forwarding.failCreateBuffer = false;
+    forwarding.buffersAllowed = SIZE_MAX;
     EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
     device.completeFrames();
     ASSERT_TRUE(device.beginFrame().has_value());
     ASSERT_TRUE(device.endFrame().has_value());
     EXPECT_EQ(device.liveBindGroups(), groups);
+    EXPECT_EQ(device.liveBuffers(), buffers);
 }
 
-TEST_F(RendererTest, RenderPushesTheSwapChainSizeAtThatFrame)
+TEST_F(RendererTest, RenderPushesTheSwapChainWindowSizeAtThatFrame)
 {
     device.onResized(PixelSize{800, 600});
     RenderList list;
@@ -1054,8 +1118,233 @@ TEST_F(RendererTest, RenderCreatesOneBindGroupForAPairUsedInTwoStages)
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
 
-    EXPECT_EQ(device.liveBindGroups(), groups + 1);
-    const std::vector<BindGroupHandle> bound = boundGroups(onlyFrame());
+    EXPECT_EQ(device.liveBindGroups(), groups + 2); // the pair's group, and the frame group
+    const std::vector<BindGroupHandle> bound = materialGroups(onlyFrame());
     ASSERT_EQ(bound.size(), 2u);
     EXPECT_EQ(bound[0], bound[1]);
+}
+
+namespace
+{
+    // The rotation the renderer wrote into the frame's uniform buffer: the 16-byte write.
+    std::vector<float> writtenRotation(const ForwardingDevice &forwarding)
+    {
+        for (const std::vector<std::byte> &write : forwarding.bufferWrites)
+        {
+            if (write.size() == 16)
+            {
+                return floatsOf(write);
+            }
+        }
+        return {};
+    }
+
+    // Where a clip position (x, y) lands under the rotation (a, b, c, d), as the shaders compute it.
+    std::array<float, 2> rotated(const std::vector<float> &r, const float x, const float y)
+    {
+        return {r[0] * x + r[1] * y, r[2] * x + r[3] * y};
+    }
+} // namespace
+
+TEST_F(RendererTest, FrameGroupLayoutIsOneUniformBufferAtBindingZero)
+{
+    const BindGroupLayout expected{{{0, BindingKind::UniformBuffer}}};
+    EXPECT_EQ(Renderer::frameGroupLayout(), expected);
+}
+
+TEST_F(RendererTest, RenderBindsTheSameFrameGroupAfterEachPipelineAndPushesWindowSizeWhenTheSurfaceIsRotated)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    device.setSurfaceTransform(SurfaceTransform::Rotate90);
+
+    const PipelineHandle p = makePipeline();
+    const BufferHandle b = makeBuffer();
+    RenderList list;
+    list.add(item("Opaque", p, b, 3));
+    list.add(sprite("Opaque", makeTexture(), makeSampler()));
+    const auto result = (*created)->render(list);
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(*result, FrameResult::Presented);
+
+    const std::vector<RecordedCommand> &frame = onlyFrame();
+    const BindGroupHandle f = frameGroupIn(frame);
+    EXPECT_FALSE(f.isNull());
+    ASSERT_EQ(frame.size(), 13u);
+    EXPECT_EQ(frame[2], RecordedCommand(BindPipelineCommand{p}));
+    EXPECT_EQ(frame[3], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_TRUE(std::holds_alternative<BindPipelineCommand>(frame[6]));
+    EXPECT_NE(std::get<BindPipelineCommand>(frame[6]).pipeline, p); // the sprite pipeline
+    EXPECT_EQ(frame[7], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_EQ(frame[9], RecordedCommand(PushConstantsCommand{floatBytes({640, 480})}));
+
+    ASSERT_GE(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Uniform);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 16u);
+    EXPECT_EQ(writtenRotation(forwarding), (std::vector<float>{0, -1, 1, 0}));
+}
+
+TEST_F(RendererTest, RenderWritesTheIdentityRotationAndPushesTheSameSizeWhenTheSurfaceIsNotRotated)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+
+    RenderList list;
+    list.add(sprite("UI", makeTexture(), makeSampler()));
+    ASSERT_TRUE((*created)->render(list).has_value());
+
+    EXPECT_EQ(writtenRotation(forwarding), (std::vector<float>{1, 0, 0, 1}));
+    bool found = false;
+    for (const RecordedCommand &command : onlyFrame())
+    {
+        if (const auto *push = std::get_if<PushConstantsCommand>(&command))
+        {
+            EXPECT_EQ(push->data, floatBytes({640, 480}));
+            found = true;
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+TEST_F(RendererTest, RenderWritesTheRotationOfEachSurfaceTransform)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+
+    struct Case
+    {
+        SurfaceTransform transform;
+        std::vector<float> rotation;
+    };
+    const std::vector<Case> cases{
+        {SurfaceTransform::Identity, {1, 0, 0, 1}},
+        {SurfaceTransform::Rotate90, {0, -1, 1, 0}},
+        {SurfaceTransform::Rotate180, {-1, 0, 0, -1}},
+        {SurfaceTransform::Rotate270, {0, 1, -1, 0}},
+    };
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    for (const Case &c : cases)
+    {
+        forwarding.bufferWrites.clear();
+        device.setSurfaceTransform(c.transform);
+        ASSERT_TRUE((*created)->render(list).has_value());
+        EXPECT_EQ(writtenRotation(forwarding), c.rotation);
+    }
+
+    // Rotate90 takes clip (1, 0) to (0, 1).
+    const std::array<float, 2> point = rotated(cases[1].rotation, 1, 0);
+    EXPECT_EQ(point, (std::array<float, 2>{0, 1}));
+}
+
+TEST_F(RendererTest, RenderBindsTheFrameGroupForDrawItemsWhenThereAreNoSprites)
+{
+    const PipelineHandle p = makePipeline();
+    RenderList list;
+    list.add(item("Opaque", p, makeBuffer(), 3));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_FALSE(frameGroupIn(onlyFrame()).isNull());
+}
+
+TEST_F(RendererTest, RenderCreatesNoUniformBufferOrBindGroupWhenThereAreNoItemsAndNoSprites)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+
+    ASSERT_TRUE((*created)->render(RenderList{}).has_value());
+
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderFreesTheFrameGroupOnceTheFrameHasFinished)
+{
+    const size_t groups = device.liveBindGroups();
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    const size_t buffersWithItem = device.liveBuffers();
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_EQ(device.liveBuffers(), buffersWithItem + 1); // in flight
+    EXPECT_EQ(device.liveBindGroups(), groups + 1);
+
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), buffersWithItem);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheFrameBufferCannotBeCreated)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+
+    forwarding.failCreateBuffer = true;
+    const auto result = (*created)->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "createBuffer failed for the test");
+
+    forwarding.failCreateBuffer = false;
+    EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameFreesTheBufferAndReturnsTheErrorWhenTheFrameGroupCannotBeCreated)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+
+    forwarding.bindGroupsAllowed = 0;
+    const auto result = (*created)->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "createBindGroup failed for the test");
+
+    // The frame was closed, and the uniform buffer made before the failure is freed once the frame finishes.
+    forwarding.bindGroupsAllowed = SIZE_MAX;
+    EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderEndsTheFrameFreesTheBufferAndReturnsTheErrorWhenTheFrameBufferCannotBeWritten)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+
+    forwarding.failWriteBuffer = true;
+    const auto result = (*created)->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "writeBuffer failed for the test");
+
+    // The frame was closed, and the uniform buffer made before the failure is freed once the frame finishes.
+    forwarding.failWriteBuffer = false;
+    EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
 }

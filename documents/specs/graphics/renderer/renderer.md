@@ -48,6 +48,11 @@ records it and presents. It keeps no game state between frames.
   the renderer reads no file. It reads the vertex index as `SV_VulkanVertexID`, because
   `SV_VertexID` needs the `DrawParameters` capability, which a Vulkan 1.1 device has only with an
   optional feature.
+- Every frame is drawn pre-rotated to the swap chain's transform: a vertex's clip position
+  (x, y) is rotated to (a·x + b·y, c·x + d·y), where (a, b, c, d) is (1, 0, 0, 1) for `Identity`,
+  (0, −1, 1, 0) for `Rotate90`, (−1, 0, 0, −1) for `Rotate180` and (0, 1, −1, 0) for `Rotate270`
+  of the frame's `swapChainTransform()`. The rotation is applied after the pixel-to-clip
+  mapping, so sprite positions and target sizes stay in window orientation.
 
 ## Modules and interfaces
 
@@ -82,6 +87,9 @@ One frame's request: the draw items and the sprites, each in the order the game 
 - `class RenderList`: `void add(DrawItem)`, `void add(Sprite)`, `void clear()` (which removes
   sprites too), `std::span<const DrawItem> items() const` and
   `std::span<const Sprite> sprites() const`, each in the order added.
+- A draw item's pipeline declares the renderer's `frameGroupLayout()` at `BindingSlot::Frame`,
+  and its vertex shader applies the frame's rotation (set 0, binding 0, `[[vk::binding(0, 0)]]`
+  in Slang) to its clip position.
 
 ### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
 
@@ -96,6 +104,8 @@ items or sprites, in stage order.
   - `std::optional<StageId> stage(std::string_view name) const`: the stage of that name.
   - `std::expected<FrameResult, ngen::Error> render(const RenderList&)`
   - `const RendererConfiguration &configuration() const`
+  - `static rhi::BindGroupLayout frameGroupLayout()`: the frame group's layout,
+    `{0: UniformBuffer}`. Its uniform block is 16 bytes: `float4 rotation` holding (a, b, c, d).
 
 **Requirements:**
 - `create` creates the sprite shader and pipeline on the device, returning any error from that
@@ -104,10 +114,12 @@ items or sprites, in stage order.
   binding 0 of stride 48 with attributes `position`+`size` at location 0 (`R32G32B32A32Float`,
   offset 0), `uv` at location 1 (offset 16) and `tint` at location 2 (offset 32); a `Material`
   group `{0: SampledTexture, 1: Sampler}`; and an 8-byte push constant holding the target's
-  width and height in pixels as two floats.
+  width and height in pixels as two floats. It also declares a `Frame` group of
+  `frameGroupLayout()`.
 - The shader places corner `c` of a sprite (c = (0, 0), (1, 0), (0, 1), (1, 1) for vertices 0 to
   3) at pixel `position + c × size`, which maps to clip space as `pixel / targetSize × 2 − 1` in
-  x and y; it samples at `uv0 + c × (uv1 − uv0)` and outputs the sample times `tint`.
+  x and y, then is rotated by the frame's rotation; it samples at `uv0 + c × (uv1 − uv0)` and
+  outputs the sample times `tint`.
 - `render` first checks every item: its `StageId` names a configured stage and its
   `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in the
   list, and begins no frame.
@@ -130,15 +142,22 @@ items or sprites, in stage order.
   order among equal layers. Each run of neighbouring sprites, in that order, with the same
   texture and sampler is one batch, drawn as `draw(4, n, 0, first)` where `n` is the run's length
   and `first` its first sprite's index in the frame's instance buffer.
+- For each frame with at least one draw item or sprite, after `beginFrame` returns a command
+  list, `render` creates one 16-byte host-visible uniform buffer holding the frame's rotation and
+  one bind group of `frameGroupLayout()` over it, before the sprites' resources, and destroys both
+  after `endFrame`. After every `bindPipeline` (a draw item's, or the sprite pipeline) it binds
+  that group at `BindingSlot::Frame` before any draw, because binding a pipeline clears every
+  group.
 - For each frame with sprites, after `beginFrame` returns a command list, `render` creates one
   host-visible vertex buffer holding every sprite's instance data, in draw order across the
   stages, and one bind group per distinct (texture, sampler) pair, shared by every stage; it
   destroys them after `endFrame`, so the device frees them once the frame has finished. The push
-  constant is `swapChainSize()` at that frame. In each pass with sprites, the renderer binds the
+  constant is `swapChainWindowSize()` at that frame. In each pass with sprites, the renderer binds the
   sprite pipeline, the instance buffer at binding 0, and the push constants once, then a batch's
   group before its draw when it differs from the group bound.
-- When creating the frame's buffer or a bind group, or writing the buffer, fails, `render` still
-  calls `endFrame` and returns that error.
+- When creating or writing the frame's uniform buffer or its group, or creating the sprites'
+  buffer or a bind group, or writing that buffer, fails, `render` frees what it created for the
+  frame, still calls `endFrame` and returns that error.
 - After recording, `render` calls `endFrame` and returns `Presented`. When executing the graph
   fails, `render` still calls `endFrame`, so the device is never left recording, and returns
   the execution error.
@@ -148,15 +167,21 @@ items or sprites, in stage order.
 - A list holding a UI item (pipeline p, buffer b at binding 0, 3 vertices), then an Opaque item
   (pipeline q, buffer c, 6 vertices), records one frame:
   `Barrier{SwapChainImage, Undefined, ColorAttachment}`, `beginRendering(Clear (0, 0, 0, 1))`,
-  `bindPipeline(q)`, `bindVertexBuffer(0, c)`, `draw(6)`, `endRendering`,
+  `bindPipeline(q)`, `bindGroup(Frame, f)`, `bindVertexBuffer(0, c)`, `draw(6)`, `endRendering`,
   `Barrier{SwapChainImage, ColorAttachment, ColorAttachment}`, `beginRendering(Load)`,
-  `bindPipeline(p)`, `bindVertexBuffer(0, b)`, `draw(3)`, `endRendering`. It returns
-  `Presented`.
+  `bindPipeline(p)`, `bindGroup(Frame, f)`, `bindVertexBuffer(0, b)`, `draw(3)`,
+  `endRendering`, where `f` is the frame's group. It returns `Presented`.
 - An empty list records `Barrier{SwapChainImage, Undefined, ColorAttachment}`,
-  `beginRendering(Clear)` and `endRendering`.
+  `beginRendering(Clear)` and `endRendering`, and creates no uniform buffer and no bind group.
+- With `setSurfaceTransform(Rotate90)` and a 640 × 480 window, a frame with one draw item and one
+  sprite records, in the item's pass, `bindPipeline(item)`, `bindGroup(Frame, f)`, …,
+  `bindPipeline(sprite)`, `bindGroup(Frame, f)`, with the same group `f` both times; the sprite's
+  push constants are 640 and 480 as floats; the frame's uniform buffer is created with
+  `BufferUsage::Uniform` and 16 bytes and holds (0, −1, 1, 0). With `Identity` the push constants
+  are the same and the rotation written is (1, 0, 0, 1). `Rotate90` takes clip (1, 0) to (0, 1).
 - A list with UI sprites A (texture t, layer 1), B (texture t, layer 0), C (texture u, layer 0)
   and D (texture u, layer 0), all with sampler s, records in the UI pass: `bindPipeline(sprite)`,
-  `bindVertexBuffer(0, instances)`, `pushConstants(width, height)`, `bindGroup(Material, t+s)`,
+  `bindGroup(Frame, f)`, `bindVertexBuffer(0, instances)`, `pushConstants(width, height)`, `bindGroup(Material, t+s)`,
   `draw(4, 1, 0, 0)` (B), `bindGroup(Material, u+s)`, `draw(4, 2, 0, 1)` (C, D),
   `bindGroup(Material, t+s)`, `draw(4, 1, 0, 3)` (A). It returns `Presented`.
 - An Opaque draw item and an Opaque sprite in one list give one Opaque pass: the draw item's
@@ -171,93 +196,5 @@ items or sprites, in stage order.
 **Acceptance (a `gpu` test: real Vulkan device, validation on, a window attached):** creating a `Renderer` and
 rendering a list holding one sprite for 3 frames returns `Presented` each time and sends no
 `Warning` or `Error` message to the sink; this proves the sprite shader and pipeline are
-accepted by Vulkan.
-
-## Pending changes
-
-### Pre-rotation  [ready]
-
-**Blocked by:** [RHI](../rhi.md), [Example application](../../examples/example.md)
-**Milestone:** [Android triangle](../../README.md)
-
-**Brief:** The renderer draws every frame pre-rotated to the swap chain's transform. Each frame
-it fills a frame group at `BindingSlot::Frame` holding the rotation, binds it for every draw
-item and for the sprites, and the sprite shader applies it; draw items' pipelines declare the
-frame group's layout and their shaders apply it too. Sprites stay placed in window pixels.
-
-**Changes:**
-- **Add** (Constraints and key decisions): every frame is drawn pre-rotated: a vertex's clip
-  position (x, y) is rotated to (a·x + b·y, c·x + d·y), where (a, b, c, d) is (1, 0, 0, 1) for
-  `Identity`, (0, −1, 1, 0) for `Rotate90`, (−1, 0, 0, −1) for `Rotate180` and (0, 1, −1, 0) for
-  `Rotate270` of the frame's `swapChainTransform()`.
-- **Add** (Renderer, Interface): `rhi::BindGroupLayout frameGroupLayout()`: the frame group's
-  layout, `{0: UniformBuffer}`. The uniform block is 16 bytes: `float4 rotation` holding
-  (a, b, c, d).
-- **Add** (RenderList, Interface, after `DrawItem`): a draw item's pipeline declares
-  `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader applies the frame's
-  rotation (set 0, binding 0) to its clip position.
-- **Add** (Renderer, Requirements): for each frame that begins with at least one draw item or
-  sprite, after `beginFrame` returns a command list, `render` creates one 16-byte host-visible uniform buffer holding the frame's
-  rotation and one bind group of `frameGroupLayout()` over it, and destroys both after
-  `endFrame`, as it does the sprites' buffer. After every `bindPipeline` (a draw item's, or the
-  sprite pipeline) it binds that group at `BindingSlot::Frame` before any draw. A failure to
-  create or write them is handled as a failure of the sprites' buffer is.
-- **Add** (Renderer, Requirements): the sprite pipeline also declares a `Frame` group of
-  `frameGroupLayout()`.
-- **Replace** (Renderer, Requirements), "which maps to clip space as `pixel / targetSize × 2 − 1` in
-  x and y;" with "which maps to clip space as `pixel / targetSize × 2 − 1` in x and y, then is
-  rotated by the frame's rotation;"
-- **Replace** (Renderer, Requirements), "The push constant is `swapChainSize()` at that frame." with
-  "The push constant is `swapChainWindowSize()` at that frame."
-- **Add** (Renderer, Acceptance): on a `FakeDevice` with `setSurfaceTransform(Rotate90)` and a
-  640 × 480 window, a frame with one draw item and one sprite records, in the item's pass,
-  `bindPipeline(item)`, `bindGroup(Frame, f)`, …, `bindPipeline(sprite)`, `bindGroup(Frame, f)`,
-  with the same group `f` both times; the sprite's push constants are 640 and 480 as floats; and
-  the frame's uniform buffer is created with `BufferUsage::Uniform` and 16 bytes. With `Identity`
-  the push constants are the same and the rotation written is (1, 0, 0, 1).
-- **Add** (Renderer, Acceptance): a gpu test draws a draw item whose pipeline declares
-  `frameGroupLayout()` at `BindingSlot::Frame` and whose vertex shader reads it; no warning or
-  error reaches the message sink.
-- **Add** (Renderer, Acceptance): a frame with no items and no sprites creates no uniform buffer
-  and no bind group.
-- **Add** (Renderer, Acceptance): the rotation for each `SurfaceTransform` is as stated in
-  *Constraints*; in particular `Rotate90` takes clip (1, 0) to (0, 1).
-- **Replace** (Example application › Constraints and key decisions), "Its shader is
-  `example/shaders/triangle.slang`, with entry points `vertexMain` and `fragmentMain`," with "Its
-  shader is `example/shaders/triangle.slang`, with entry points `vertexMain` and `fragmentMain`;
-  its pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`, and its vertex shader
-  rotates its clip position by the frame's rotation,"
-- **Replace** (Example application, `Triangle::create`), `create(shaderBytes)` with
-  `create(shaderBytes, frameGroupLayout)`: it takes the renderer's `frameGroupLayout()`, and
-  `main` passes `renderer.frameGroupLayout()`.
-
-**Read first:** `ngen_renderer/source/renderer.cpp`, `ngen_renderer/source/sprite_path.cpp`,
-`ngen_renderer/shaders/sprite.slang`, `example/render.cpp`, `example/shaders/triangle.slang`, and
-the RHI spec's *Binding state* as a map to the binding rules.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/renderer.h `frameGroupLayout` | modify | code |
-| ngen_renderer/source/renderer.cpp, sprite_path.cpp | modify | code |
-| ngen_renderer/shaders/sprite.slang | modify | code |
-| ngen_renderer/tests (renderer and gpu tests) | modify | code |
-| example/render.h `Triangle::create`, example/render.cpp, example/main.cpp, example/shaders/triangle.slang | modify | code |
-
-**Fixed:** `frameGroupLayout()` and its 16-byte block; the frame group is set 0, binding 0 in
-Slang (`[[vk::binding(0, 0)]]`); the rotation values above.
-**Free:** where the frame-group code lives inside `ngen_renderer`; the tests.
-**Guardrails:** the rotation is applied to the clip position after the pixel-to-clip mapping;
-sprite positions and `targetSize` stay in window orientation. The frame group is bound again
-after each `bindPipeline`, because binding a pipeline clears every group.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test ·
-  the Windows build and tests pass, gpu tests included, existing ones each checking what it
-  checked.
-- *Human check:* run the example on Windows: the triangle and the three sprites draw as before.
-  The rotated cases are proven on a phone at the milestone check.
-
-**Delegation:** Sonnet implementer, full review. It changes the contract every draw item's
-pipeline must meet.
+accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLayout()` at
+`BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`.

@@ -1,11 +1,13 @@
 // Spec: renderer. Behaviour changes go through it.
 #include <ngen/renderer/renderer.h>
 
+#include "frame_group.h"
 #include "sprite_path.h"
 
 #include <ngen/renderer/render_graph.h>
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -41,8 +43,10 @@ namespace ngen::renderer
 
     namespace
     {
-        // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass.
-        void recordItems(rhi::CommandList &commands, const std::span<const DrawItem *const> items)
+        // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass. Binding a
+        // pipeline clears every group, so the frame group is bound after each one.
+        void recordItems(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
+                         const std::span<const DrawItem *const> items)
         {
             std::optional<rhi::PipelineHandle> bound;
             for (const DrawItem *item : items)
@@ -50,6 +54,7 @@ namespace ngen::renderer
                 if (!bound || !(*bound == item->pipeline))
                 {
                     commands.bindPipeline(item->pipeline);
+                    commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
                     bound = item->pipeline;
                 }
                 for (const VertexBufferBinding &vertexBuffer : item->vertexBuffers)
@@ -96,6 +101,11 @@ namespace ngen::renderer
             }
         }
         return std::nullopt;
+    }
+
+    rhi::BindGroupLayout Renderer::frameGroupLayout()
+    {
+        return ngen::renderer::frameGroupLayout();
     }
 
     const RendererConfiguration &Renderer::configuration() const
@@ -151,7 +161,21 @@ namespace ngen::renderer
             return FrameResult::Skipped;
         }
 
-        // The frame's sprite buffer and bind groups live until render returns, so after endFrame has been called.
+        // The frame group, and the sprite buffer and bind groups, live until render returns, so after endFrame has
+        // been called. A frame with nothing to draw binds no pipeline, so it needs no frame group.
+        std::optional<FrameGroup> frameGroup;
+        if (!items.empty() || !sprites.empty())
+        {
+            auto created = FrameGroup::create(*device_);
+            if (!created)
+            {
+                [[maybe_unused]] const auto closed = device_->endFrame();
+                return std::unexpected(std::move(created.error()));
+            }
+            frameGroup.emplace(std::move(*created));
+        }
+        const rhi::BindGroupHandle frameGroupHandle = frameGroup ? frameGroup->handle() : rhi::BindGroupHandle{};
+
         auto spriteFrame = sprites_->prepare(sprites, configuration_.stages.size());
         if (!spriteFrame)
         {
@@ -184,9 +208,10 @@ namespace ngen::renderer
                 pass.color.clear = configuration_.clearColor;
                 addedPass = true;
             }
-            pass.record = [stageItems = &byStage[i], stage = i, &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
-                recordItems(recorder, *stageItems);
-                frameSprites.record(stage, recorder);
+            pass.record = [stageItems = &byStage[i], stage = i, frameGroupHandle,
+                           &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
+                recordItems(recorder, frameGroupHandle, *stageItems);
+                frameSprites.record(stage, frameGroupHandle, recorder);
             };
             graph.addPass(std::move(pass));
         }

@@ -4,6 +4,7 @@
 // and a new bind group per distinct (texture, sampler) pair, and destroys them after the frame. It batches only
 // sprites that are already neighbours after the layer sort: it never reorders by texture. Do not mistake it for a
 // path tuned for large sprite counts.
+#include "frame_group.h"
 #include "sprite_path.h"
 
 #include <algorithm>
@@ -40,6 +41,7 @@ namespace ngen::renderer
             description.topology = rhi::Topology::TriangleStrip;
             description.cull = rhi::CullMode::None;
             description.blend = rhi::BlendMode::Alpha;
+            description.groups[static_cast<size_t>(rhi::BindingSlot::Frame)] = frameGroupLayout();
             description.groups[static_cast<size_t>(rhi::BindingSlot::Material)] = materialLayout();
             description.pushConstantSize = sizeof(float) * 2;
             return description;
@@ -114,13 +116,15 @@ namespace ngen::renderer
         return stage < stages_.size() && !stages_[stage].empty();
     }
 
-    void SpriteFrame::record(const size_t stage, rhi::CommandList &commands) const
+    void SpriteFrame::record(const size_t stage, const rhi::BindGroupHandle frameGroup,
+                             rhi::CommandList &commands) const
     {
         if (!hasSprites(stage))
         {
             return;
         }
         commands.bindPipeline(pipeline_);
+        commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
         commands.bindVertexBuffer(0, instances_);
         commands.pushConstants(std::as_bytes(std::span(targetSize_)));
 
@@ -276,7 +280,8 @@ namespace ngen::renderer
             return std::unexpected(std::move(written.error()));
         }
 
-        const ngen::platform::PixelSize size = device_->swapChainSize();
+        // Sprites are placed in window pixels; the frame group's rotation turns them to the swap chain's orientation.
+        const ngen::platform::PixelSize size = device_->swapChainWindowSize();
         frame.targetSize_ = {static_cast<float>(size.width), static_cast<float>(size.height)};
         return frame;
     }

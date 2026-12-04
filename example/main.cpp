@@ -112,7 +112,7 @@ namespace
         }
 
         example::Triangle triangle(**device);
-        if (auto created = triangle.create(shaderBytes); !created)
+        if (auto created = triangle.create(shaderBytes, (*renderer)->frameGroupLayout()); !created)
         {
             return std::unexpected(std::move(created.error()));
         }

@@ -101,7 +101,8 @@ namespace example
         device_.destroy(vertexBuffer_);
     }
 
-    std::expected<void, ngen::Error> Triangle::create(const std::vector<std::byte> &shaderBytes)
+    std::expected<void, ngen::Error> Triangle::create(const std::vector<std::byte> &shaderBytes,
+                                                       const ngen::rhi::BindGroupLayout &frameGroupLayout)
     {
         using namespace ngen::rhi;
 
@@ -133,6 +134,7 @@ namespace example
             {1, 0, Format::R32G32B32Float, offsetof(Vertex, color)},
         };
         description.cull = CullMode::None;
+        description.groups[static_cast<size_t>(BindingSlot::Frame)] = frameGroupLayout;
 
         auto pipeline = device_.createPipeline(description);
         if (!pipeline)

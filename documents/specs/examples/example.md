@@ -34,7 +34,9 @@ ties them together. Its code is `example/`: `main.cpp` holds start-up, the frame
   (`R32G32B32Float`, location 1), interleaved and packed in binding 0 (position at offset 0,
   colour at offset 8, stride 20): (0, −0.5) red, (0.5, 0.5) green,
   (−0.5, 0.5) blue. Its shader is `example/shaders/triangle.slang`, with entry points
-  `vertexMain` and `fragmentMain`, compiled to `shaders/triangle.spv` beside the executable as
+  `vertexMain` and `fragmentMain`; its pipeline declares `frameGroupLayout()` at
+  `BindingSlot::Frame`, taken from the renderer when the triangle is created, and its vertex
+  shader rotates its clip position by the frame's rotation, compiled to `shaders/triangle.spv` beside the executable as
   the build does today. The pipeline culls nothing, so the winding has no effect.
 - Each frame submits a render list holding one draw item: the triangle's pipeline and vertex
   buffer at binding 0, 3 vertices, in the stage `stage("Opaque")` returns. The renderer clears
@@ -82,11 +84,9 @@ runs the frame loop, and shuts down in reverse order.
 
 ## Pending changes
 
-### Pre-rotation  (in [Renderer](../graphics/renderer/renderer.md))
-
 ### Android packaging  [ready]
 
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Pre-rotation`, [Platform](../platform/platform.md)
+**Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Platform](../platform/platform.md)
 **Milestone:** [Android triangle](../README.md)
 
 **Brief:** The example builds as an Android APK for arm64 phones: a Gradle project drives the

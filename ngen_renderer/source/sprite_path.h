@@ -31,9 +31,10 @@ namespace ngen::renderer
         // Whether the stage has sprites to draw.
         [[nodiscard]] bool hasSprites(size_t stage) const;
 
-        // Records the stage's sprites inside a pass: the pipeline, the instance buffer and the push constants
-        // once, then each batch's group (when it differs from the one bound) and its draw.
-        void record(size_t stage, rhi::CommandList &commands) const;
+        // Records the stage's sprites inside a pass: the pipeline, the frame group at BindingSlot::Frame, the instance
+        // buffer and the push constants once, then each batch's group (when it differs from the one bound) and its
+        // draw.
+        void record(size_t stage, rhi::BindGroupHandle frameGroup, rhi::CommandList &commands) const;
 
     private:
         friend class SpritePath;
@@ -53,7 +54,7 @@ namespace ngen::renderer
         rhi::PipelineHandle pipeline_;
         rhi::BufferHandle instances_;
         std::vector<rhi::BindGroupHandle> groups_;
-        std::array<float, 2> targetSize_{};
+        std::array<float, 2> targetSize_{}; // the window's size in pixels, in window orientation
         std::vector<std::vector<Batch>> stages_; // indexed by stage; empty when the frame has no sprites
     };
 

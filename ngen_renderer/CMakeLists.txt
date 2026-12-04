@@ -17,6 +17,7 @@ add_custom_command(
 
 add_library(ngen_renderer STATIC
     source/configuration.cpp
+    source/frame_group.cpp
     source/render_graph.cpp
     source/renderer.cpp
     source/sprite_path.cpp

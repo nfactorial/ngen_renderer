@@ -28,8 +28,10 @@ namespace example
         Triangle(const Triangle &) = delete;
         Triangle &operator=(const Triangle &) = delete;
 
-        // Creates the vertex buffer, shader and pipeline from the compiled shader's bytes.
-        [[nodiscard]] std::expected<void, ngen::Error> create(const std::vector<std::byte> &shaderBytes);
+        // Creates the vertex buffer, shader and pipeline from the compiled shader's bytes. The pipeline declares
+        // the renderer's frame group layout at BindingSlot::Frame.
+        [[nodiscard]] std::expected<void, ngen::Error> create(const std::vector<std::byte> &shaderBytes,
+                                                              const ngen::rhi::BindGroupLayout &frameGroupLayout);
 
         // Adds the triangle to the list as one draw item in the given stage.
         void draw(ngen::renderer::RenderList &list, ngen::renderer::StageId stage) const;

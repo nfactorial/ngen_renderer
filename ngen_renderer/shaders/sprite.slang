@@ -1,13 +1,19 @@
 // Spec: renderer. Behaviour changes go through it.
 //
 // The sprite path's shader. One instance is one sprite, drawn as a triangle strip of 4 vertices: vertex v is
-// corner (v & 1, v >> 1) of the sprite's rectangle. Set numbers are BindingSlot values: Material is set 2.
+// corner (v & 1, v >> 1) of the sprite's rectangle. Set numbers are BindingSlot values: Frame is set 0, Material is
+// set 2.
 
 struct PushData {
-    float2 targetSize; // the target's width and height in pixels, 8 bytes
+    float2 targetSize; // the window's width and height in pixels, 8 bytes
+};
+
+struct FrameData {
+    float4 rotation; // (a, b, c, d): clip (x, y) is drawn at (a*x + b*y, c*x + d*y), pre-rotating to the swap chain
 };
 
 [[vk::push_constant]] ConstantBuffer<PushData> push;
+[[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(0, 2)]] Texture2D<float4> spriteTexture;
 [[vk::binding(1, 2)]] SamplerState spriteSampler;
 
@@ -31,7 +37,9 @@ VertexOutput vertexMain(InstanceInput instance, uint vertexId : SV_VulkanVertexI
     const float2 pixel = instance.positionSize.xy + corner * instance.positionSize.zw;
 
     VertexOutput output;
-    output.position = float4(pixel / push.targetSize * 2.0 - 1.0, 0.0, 1.0);
+    const float2 clip = pixel / push.targetSize * 2.0 - 1.0;
+    const float4 r = frame.rotation;
+    output.position = float4(r.x * clip.x + r.y * clip.y, r.z * clip.x + r.w * clip.y, 0.0, 1.0);
     output.uv = instance.uv.xy + corner * (instance.uv.zw - instance.uv.xy);
     output.tint = instance.tint;
     return output;
