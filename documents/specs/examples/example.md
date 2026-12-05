@@ -100,16 +100,22 @@ orientation. CLAUDE.md gains the Android setup and checks.
   `libmain.so`, entered through SDL's `SDL_main` (`SDL_MAIN_HANDLED` is defined on the other
   platforms only), and hosted by `org.ngen.example.ExampleActivity`, a subclass of SDL's
   `SDLActivity` whose `getLibraries()` returns only `main`, because SDL is linked statically into
-  it.
+  it. `main` is declared `int main(int argc, char *argv[])` on every platform, its arguments
+  unused, because SDL's Android entry point is `SDL_main(int, char *[])`.
 - **Add** (Constraints and key decisions): the Gradle project is `example/android/`, built with
   its Gradle wrapper (`gradlew assembleDebug`). It pins NDK `30.0.16248370`, CMake `4.1.2`,
-  `compileSdk` and `targetSdk` 37, `minSdk` 28 (the first Android release that guarantees Vulkan
-  1.1), and the ABI `arm64-v8a` only. Its native build is the repository's root `CMakeLists.txt`
+  `compileSdk` and `targetSdk` 37, `minSdk` 29 (the first Android release that requires Vulkan
+  1.1 on 64-bit devices), and the ABI `arm64-v8a` only. Its native build is the repository's root `CMakeLists.txt`
   with `NGEN_BUILD_TESTS` off. The application ID is `org.ngen.example`, its label "nGen
-  Example". The SDK is found through `local.properties` (`sdk.dir`) or `ANDROID_HOME`, and neither
+  Example". The manifest requires `android.hardware.vulkan.version` `0x401000` (Vulkan 1.1), so
+  the APK is offered only to devices that can run it. The SDK is found through `local.properties` (`sdk.dir`) or `ANDROID_HOME`, and neither
   is committed.
 - **Add** (Constraints and key decisions): SDL's Java sources (`org.libsdl.app`) are copied into
   `example/android/` from SDL `release-3.2.30`, the tag the native build fetches, unmodified.
+- **Replace** (Platform › Constraints and key decisions), "SDL3 is found as an installed CMake
+  package, or else fetched and built statically." with "SDL3 is found as an installed CMake
+  package, or else fetched and built statically; an Android build always fetches it, because
+  SDL checks at launch that its Java and native code are the same release."
 - **Add** (Constraints and key decisions): the activity takes every orientation the sensor
   reports (`android:screenOrientation="fullSensor"`), and declares the `configChanges` SDL's own
   Android project declares, so a rotation resizes the window rather than recreating the
@@ -121,7 +127,7 @@ orientation. CLAUDE.md gains the Android setup and checks.
   build, never committed.
 - **Replace** (Constraints and key decisions), "The compiled shader is read before SDL is started,"
   with "The compiled shader is read with `SDL_LoadFile`, which on Android reads the APK's assets,
-  before SDL is started,"
+  before the example calls `SDL_Init`,"
 - **Add** (Constraints and key decisions): on Android a failure message is written with
   `SDL_LogError` (to logcat) in place of `stderr`.
 - **Add** (Platform › Constraints and key decisions): the Android build uses the NDK's toolchain,
@@ -129,7 +135,8 @@ orientation. CLAUDE.md gains the Android setup and checks.
   test target.
 - **Add** (Example, Acceptance): `gradlew assembleDebug` in `example/android/` produces an APK
   holding `lib/arm64-v8a/libmain.so`, `lib/arm64-v8a/libVkLayer_khronos_validation.so` and
-  `assets/shaders/triangle.spv`, with `minSdkVersion` 28 in its manifest.
+  `assets/shaders/triangle.spv`, with `minSdkVersion` 29 and a required `android.hardware.vulkan.version` `0x401000` feature in
+  its manifest.
 
 **Read first:** `example/CMakeLists.txt`, `example/main.cpp`, `example/render.cpp` (`loadShader`),
 `cmake/dependencies.cmake`, `cmake/shaders.cmake`, the root `CMakeLists.txt`, and SDL's
