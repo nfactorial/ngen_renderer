@@ -254,3 +254,6 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 
 ## Pending changes
 
+### Index buffers  (in [RHI](rhi.md))
+
+### Depth targets  (in [RHI](rhi.md))

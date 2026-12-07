@@ -113,3 +113,126 @@ runs the frame loop, and shuts down in reverse order.
   `lib/arm64-v8a/libmain.so`, `lib/arm64-v8a/libVkLayer_khronos_validation.so` and
   `assets/shaders/triangle.spv`, with `minSdkVersion` 29 and a required
   `android.hardware.vulkan.version` `0x401000` feature in its manifest.
+
+## Pending changes
+
+### Separate examples  [ready]
+
+**Blocked by:** none
+**Milestone:** [Lit meshes (forward)](../README.md)
+
+**Brief:** The one example that draws everything becomes two small executables, `example_triangle`
+and `example_sprites`, over a static library `example_support` that holds what they share: SDL
+start-up, the window, device and renderer, the frame loop with its event forwarding, failure
+reporting, shader loading, and shutdown. Each executable supplies only its scene: the resources it
+creates and what it adds to the render list each frame. A later example (the mesh) is a third
+executable over the same library. The Android APK packages one of them, `example_triangle`.
+
+**Changes:**
+- **Replace** (Goal): "The example application is ngen's visual check: a window that draws a
+  vertex-coloured triangle and textured sprites through ngen, and keeps drawing them as the window
+  is resized, minimised and restored." with "The examples are ngen's visual checks: small
+  executables, each a window that draws one scene through ngen and keeps drawing it as the window
+  is resized, minimised and restored. `example_triangle` draws a vertex-coloured triangle and
+  `example_sprites` textured sprites."
+- **Replace** (Goal): the rest of the Goal with "Each is a composition root: it creates the SDL
+  window, the Vulkan device and the renderer through `example_support`, and ties them to its scene.
+  The code is `example/`: `support/` holds the shared library, `triangle/` and `sprites/` one
+  executable each."
+- **Replace** (Scope, In): "The window, device, triangle and sprite resources and frame loop of the
+  example." with "The shared start-up, frame loop and shutdown, and each example's scene: the
+  triangle's and the sprites' resources and draw items."
+- **Add** (Constraints and key decisions): `example_support` is a static library. Its
+  `example::Scene` is an abstract class with deleted copies and a virtual destructor:
+  `std::expected<void, ngen::Error> create(rhi::Device&, renderer::Renderer&)` creates the scene's
+  resources, `void draw(renderer::RenderList&) const` adds its draw items and sprites to a cleared
+  list, and its destructor destroys what `create` made. `int example::run(Scene&)` runs one
+  example: it starts SDL, creates the window, device and renderer, calls `create`, runs the frame
+  loop, shuts down, and returns the exit status. Each executable's `main` makes its scene and
+  returns `run(scene)`. The triangle and the sprites are the two concrete scenes.
+- **Replace** (Constraints and key decisions): "The window is 640 × 480, resizable, titled "nGen -
+  Vulkan Test"." with "Every example's window is 640 × 480, resizable, titled "nGen - Vulkan Test"."
+- **Replace** (Constraints and key decisions): the triangle constraint's "Each frame submits a
+  render list holding one draw item" and the sprite constraints' "At start-up, after the triangle,"
+  and "Each frame adds, after the triangle, sprites" with the triangle example's list holding its
+  one draw item, and the sprites example creating its two textures and sampler at start-up and
+  adding its three sprites each frame. The sprites example's first presented frame clears to black
+  as the renderer does for every frame.
+- **Replace** (Constraints and key decisions): "The compiled shader is read with `SDL_LoadFile`, …
+  before the example calls `SDL_Init`" with the triangle scene's shader being read by
+  `example_triangle`'s `main` with `example_support`'s `loadShader` before it calls `run`, so a
+  missing shader is still reported before SDL is started. `example_sprites` reads no file.
+- **Replace** (Constraints and key decisions): "Beyond the ngen modules, the example links SDL3
+  only." with "Beyond the ngen modules, the examples and `example_support` link SDL3 only."
+- **Replace** (Constraints and key decisions): "On Android the example is the shared library
+  `libmain.so`" with "On Android `example_triangle` is built as the shared library `libmain.so`"; the
+  APK packages that example only, and `example_sprites` is not built for Android.
+- **Replace** (Modules and interfaces): the `Example` module with three: `Example support
+  (example/support/)` (start-up, frame loop, failure reporting, shader loading and shutdown, and
+  the `Scene` interface), `Triangle example (example/triangle/)` and `Sprites example
+  (example/sprites/)`, each opening with its responsibility.
+- **Replace** (Example, Acceptance): "Started with the compiled shader missing, the example prints
+  an error naming `shaders/triangle.spv` and exits with status 1." with the same of
+  `example_triangle`; and "Run normally and closed, it exits with status 0 and prints nothing to
+  `stdout` or `stderr`." with the same of each example.
+
+**Read first:** `example/main.cpp`, `example/render.h`, `example/render.cpp`,
+`example/CMakeLists.txt`, `example/tests/missing_shader.cmake`, `example/android/app/build.gradle`
+(its CMake arguments and native target).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/ (`example_support`: `run`, `Scene`, `loadShader`, failure reporting) | create | code |
+| example/triangle/, example/sprites/ (each a `main` and its scene) | create | code |
+| example/main.cpp, example/render.h, example/render.cpp | remove (moved into the above) | code |
+| example/CMakeLists.txt, example/tests/missing_shader.cmake | modify | config |
+| example/android/app/build.gradle (the native target it builds) | modify | config |
+| example/readme.md, CLAUDE.md (where they name the example's executable) | modify | config |
+
+**Fixed:** the target names `example_support`, `example_triangle`, `example_sprites`; `Scene` and
+`run` as above; every behaviour the body states of the triangle, the sprites, the frame loop,
+failures and shutdown; the APK's contents and its `verifyDebugApk` check; each new source file
+opens with `// Spec: example. Behaviour changes go through it.`
+**Free:** the support library's internal split and helpers; how each scene stores its handles.
+**Guardrails:** shaders are compiled and copied beside the executable that loads them
+(`example_triangle`), and into the APK's assets on Android, as now.
+
+**Done when:**
+- *Agent-checkable:* every acceptance criterion above is covered by a test (the missing-shader
+  test runs `example_triangle`) · the Windows build and tests pass, existing ones each checking what
+  it checked · `gradlew assembleDebug` succeeds with `verifyDebugApk`.
+- *Human check:* run `example_triangle` and `example_sprites` on Windows: each draws its scene
+  as the single example did, and keeps drawing through resize, minimise and restore.
+
+**Delegation:** Sonnet implementer, light review. A restructuring of the example only; nothing
+else relies on it.
+
+### Mesh example  [draft]
+
+**Blocked by:** [Example application](example.md) › `Separate examples`, [Renderer](../graphics/renderer/renderer.md) › `Materials and forward lighting`
+**Milestone:** [Lit meshes (forward)](../README.md)
+
+**Brief:** A third executable, `example_mesh`, over `example_support`: a 3D mesh generated in code
+(the examples load no files beyond their compiled shaders) rotates in front of a camera, drawn with
+depth and lit by the forward path with one of ngen's shading models, with the sprites example's
+sprites drawn over it in the UI stage. It is the milestone check.
+
+**Changes:**
+- **Add** (Constraints and key decisions, Modules and interfaces): to be written once `Renderer` ›
+  `Meshes and cameras` and `Materials and forward lighting` are planned: the mesh (a cube or
+  sphere, its vertex layout), the camera and its placement, the rotation per frame, the light and
+  the material, and the module `Mesh example (example/mesh/)`.
+
+**Done when:**
+- *Agent-checkable:* the Windows build and tests pass, existing ones each checking what it checked
+  · `example_mesh` run and closed exits with status 0 and prints nothing.
+- *Human check:* the milestone check: run `example_mesh`: a rotating, lit 3D mesh draws with depth
+  beside the sprites, through resize, minimise and restore, with no validation message.
+
+**Delegation:** Sonnet implementer, light review. An example; nothing relies on it.
+
+**Unanswered questions:**
+- Waits on `Renderer` › `Meshes and cameras` and `Materials and forward lighting`, whose answers
+  fix its interfaces; it adds none of its own.

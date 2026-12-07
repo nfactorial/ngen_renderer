@@ -198,3 +198,98 @@ rendering a list holding one sprite for 3 frames returns `Presented` each time a
 `Warning` or `Error` message to the sink; this proves the sprite shader and pipeline are
 accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLayout()` at
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`.
+
+## Pending changes
+
+### Meshes and cameras  [draft]
+
+**Blocked by:** [RHI](../rhi.md) › `Index buffers`, [Render graph](render_graph/render_graph.md) › `Depth attachments`
+**Milestone:** [Lit meshes (forward)](../../README.md)
+
+**Brief:** The render list carries cameras and mesh draw items. A mesh draw item is indexed,
+has a world transform, and is drawn with depth through the camera of its stage; the renderer
+supplies each draw's transform and the camera's view and projection to its shaders through the
+binding slots (frame, pass, per-draw push constants). Draw items that name a pipeline and vertex
+buffers directly keep working as now. Lighting and materials are the next change's.
+
+**Changes:**
+- **Add** (RenderList, Renderer): to be written once the questions below are answered. They will cover: the maths types and
+their convention (handedness, clip-space depth range, row or column major); `Camera` (view and
+projection, which stages it serves) and how the render list holds cameras; the mesh draw item
+(index buffer and type, vertex buffers, transform, pipeline or material); what goes in the frame,
+pass and push-constant blocks and their Slang declarations; depth use per stage; sorting within
+a stage, if any; and acceptance on `FakeDevice` (recorded commands and uniform contents for a
+known camera and transform) and a `gpu` test.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h` and
+`ngen_renderer/source/renderer.cpp`.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none of its own; the mesh example shows it at the milestone check.
+
+**Delegation:** deep implementer, full review. The renderer's main public interface for 3D,
+which materials, scenes and games build on.
+
+**Unanswered questions:**
+- **Maths library:** GLM (fetched, header-only, column-major, with `GLM_FORCE_DEPTH_ZERO_TO_ONE`),
+  or a small `ngen` maths module of its own (vectors, quaternions, 4 × 4 matrices). Whichever it
+  is appears in the renderer's public interface, so it is a dependency of every game.
+- **Mesh data ownership:** the game creates the vertex and index buffers and names them in the
+  draw item (as draw items do now), or the renderer provides a `Mesh` type that owns them,
+  created from in-memory vertices and indices.
+- **Cameras:** one camera per stage set for the frame in the render list, or a camera named by
+  each draw item; and where its matrices live: the frame group (one camera a frame), or the
+  `Pass` group (one per stage).
+- **Per-draw data:** the world transform as a 64-byte push constant (inside the 128-byte limit,
+  leaving 64 for the material), or in a per-frame buffer indexed by draw.
+- **Projection:** the depth convention follows `RHI` › `Depth targets`' answer (standard or
+  reversed-Z); and whether the pre-rotation for the swap chain's transform stays a separate
+  rotation in the frame group or is folded into the projection matrix.
+
+### Materials and forward lighting  [draft]
+
+**Blocked by:** [Renderer](renderer.md) › `Meshes and cameras`
+**Milestone:** [Lit meshes (forward)](../../README.md)
+
+**Brief:** Mesh draw items are drawn with a material, and the forward lighting path lights them
+with the frame's lights. Lighting is replaceable: each material chooses a **shading model**, and
+each shading model declares its inputs (its "pins", e.g. albedo, normal, roughness and metalness
+for a standard PBR model; others for unlit or toon). A material is a Slang function that outputs
+exactly the pins its shading model takes, and the renderer combines the material with its shading
+model to light the surface. Games add their own shading models and materials beside ngen's. The
+same material and shading model will serve the deferred path later.
+
+**Changes:**
+- **Add** (RenderList, Renderer, Constraints and key decisions): to be written once the questions below are answered. They will cover: the Slang interfaces
+for a shading model and a material, and the pins of ngen's built-in models; how a game registers
+or selects a material and shading model, and its parameters (the `Material` binding slot); lights
+in the render list and their uniform block; the forward pass's shader structure; and acceptance on
+`FakeDevice` and a `gpu` test.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h`,
+`ngen_renderer/shaders/sprite.slang`, and how `ngen_renderer` compiles and embeds shaders.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none of its own; the mesh example shows it at the milestone check.
+
+**Delegation:** deep implementer, full review. The material model both lighting paths share.
+
+**Unanswered questions:**
+- **Combining a material with its shading model:** at build time (`slangc` links the material's
+  and the shading model's Slang modules into one SPIR-V per pair, so the renderer receives finished
+  bytecode), or when a pipeline is created (Slang's API specialises a generic shader at run time,
+  which puts the Slang compiler inside `ngen_renderer`). The design keeps shader compilation out
+  of the renderer, which favours build time.
+- **Replacing lighting:** besides a material choosing a shading model, can a game replace a
+  built-in shading model wholesale (its own BRDF under the standard pins), and how does a shading
+  model that does its own lighting fit the deferred path later (forward only, as now designed)?
+- **Built-in shading models this milestone:** which ship with ngen (e.g. unlit and a standard PBR
+  model), and their pins.
+- **Lights this milestone:** which types (directional, point, spot), how many per frame, and
+  whether ambient light is a light or a frame value.
+- **Material parameters:** how a material's values and textures reach the `Material` slot (a
+  material object the renderer owns, created from a description, or a bind group the game makes).

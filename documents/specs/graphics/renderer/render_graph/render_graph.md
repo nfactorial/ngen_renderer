@@ -125,3 +125,33 @@ with every barrier and load op decided.
 
 ## Pending changes
 
+
+### Depth attachments  [draft]
+
+**Blocked by:** [RHI](../../rhi.md) › `Depth targets`
+**Milestone:** [Lit meshes (forward)](../../../README.md)
+
+**Brief:** A pass can declare a depth attachment beside its colour target. The graph tracks the
+depth image's state, inserts its barriers, and chooses its load and store ops as it does for
+colour: the first pass to use it in a frame clears it, later passes load it, and its contents are
+not stored past the last pass that uses it.
+
+**Changes:**
+- **Add** (RenderGraph): to be written once `RHI` › `Depth targets` settles how a depth image is named and owned
+(its questions). They will cover: the pass's optional depth attachment and whether it writes or
+only tests; importing the depth image; ordering and barriers for it; the compiled pass's depth
+load/store ops and clear value; and acceptance on `FakeDevice` for one pass, two passes sharing
+depth, and a pass without depth after one with it.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h` and its source.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none; the mesh example shows it at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. Barrier logic every pass relies on.
+
+**Unanswered questions:**
+- Waits on `RHI` › `Depth targets`' questions (who owns the depth image, and its barrier target),
+  then is written from them; it adds none of its own.

@@ -434,3 +434,118 @@ code built on the RHI.
 
 ## Pending changes
 
+### Index buffers  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [Lit meshes (forward)](../README.md)
+
+**Brief:** Buffers can hold indices, and a command list can bind an index buffer and draw indexed,
+so meshes can share vertices between triangles. Both `FakeDevice` and the Vulkan backend support it.
+
+**Changes:**
+- **Replace** (Scope, Out): "Index buffers and compute (later milestones)." with "Compute (a later
+  milestone)."
+- **Replace** (Descriptions, Interface): "`enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2 }`"
+  with "`enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2, Index = 4 }`".
+- **Add** (Descriptions, Interface): `enum class IndexType { Uint16, Uint32 }`: 2 and 4 bytes per
+  index.
+- **Add** (CommandList, Interface): `void bindIndexBuffer(BufferHandle, IndexType, uint64_t offset = 0)`:
+  the index buffer for the indexed draws that follow in the pass.
+- **Add** (CommandList, Interface): `void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0)`:
+  draws `indexCount` vertices whose numbers are the bound indices from `firstIndex`, each plus
+  `vertexOffset`.
+- **Add** (CommandList, Requirements), to the misuse list: `bindIndexBuffer` or `drawIndexed`
+  outside `beginRendering`…`endRendering`; `bindIndexBuffer` with a buffer lacking
+  `BufferUsage::Index`, or an offset at or past the buffer's size or not a multiple of the index
+  size; `drawIndexed` with no index buffer bound in the pass.
+- **Replace** (CommandList, Requirements): "A pipeline stays bound for the rest of the frame, but
+  each `beginRendering` clears the bound groups and push constants, and so does each
+  `bindPipeline`." with "A pipeline stays bound for the rest of the frame, but each
+  `beginRendering` clears the bound groups, push constants and index buffer, and each
+  `bindPipeline` clears the bound groups and push constants."
+- **Add** (Binding state, Requirements): `drawIndexed` is checked as `draw` is.
+- **Add** (FakeDevice, Interface): recorded commands
+  `BindIndexBufferCommand { BufferHandle buffer; IndexType type; uint64_t offset; }` and
+  `DrawIndexedCommand { uint32_t indexCount; uint32_t instanceCount; uint32_t firstIndex; int32_t vertexOffset; uint32_t firstInstance; }`.
+- **Add** (FakeDevice, Acceptance): a pass recording `bindPipeline(p)`, `bindVertexBuffer(0, v)`,
+  `bindIndexBuffer(i, Uint16)`, `drawIndexed(6)` records those four commands with those
+  arguments; `drawIndexed(6)` in a new pass with no `bindIndexBuffer` records nothing and sends one
+  `Error` message; `bindIndexBuffer(i, Uint32, 2)` records nothing and sends one `Error` message;
+  `bindIndexBuffer(v, Uint16)` on a buffer made with only `BufferUsage::Vertex` records nothing and
+  sends one `Error` message naming the usage.
+- **Add** (RHI Vulkan backend › Constraints and key decisions): a buffer with `BufferUsage::Index`
+  is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`. `bindIndexBuffer` is `vkCmdBindIndexBuffer`
+  with `VK_INDEX_TYPE_UINT16` or `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`;
+  `drawIndexed` with no pipeline bound, or a binding the pipeline reads unbound, is skipped with an
+  `Error` message as `draw` is.
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance; a `gpu` test): a pipeline drawing a quad
+  from 4 vertices and 6 `Uint16` indices with `drawIndexed(6)` renders 3 frames with no `Warning`
+  or `Error` message to the sink.
+
+**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`, `binding_state.h`,
+`fake_device.h` and their sources; `ngen_rhi_vulkan/source/` (the command list's `draw` and
+`bindVertexBuffer`, and buffer creation).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_rhi/include/ngen/rhi/descriptions.h `BufferUsage`, `IndexType` | modify | code |
+| ngen_rhi/include/ngen/rhi/command_list.h, ngen_rhi/source/ (command list, binding state, `FakeDevice`) | modify | code |
+| ngen_rhi/include/ngen/rhi/fake_device.h (recorded commands) | modify | code |
+| ngen_rhi_vulkan/source/ (buffer usage, command list) | modify | code |
+| ngen_rhi/tests/, ngen_rhi_vulkan/tests/ | modify | code |
+
+**Fixed:** the names and signatures above; `Index = 4`.
+**Free:** how the index buffer's binding is tracked in each command list.
+**Guardrails:** `vertexOffset` is signed and added to each index, as Vulkan's is.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none beyond the `gpu` test; the mesh example shows it at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. A public RHI interface the renderer builds on.
+
+### Depth targets  [draft]
+
+**Blocked by:** [RHI](rhi.md) › `Index buffers`, [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [Lit meshes (forward)](../README.md)
+
+**Brief:** A pass can render with a depth buffer, and a pipeline can test and write depth, so
+3D meshes draw with correct occlusion. The RHI gains a depth target that `beginRendering` takes
+beside the colour target, depth state in `GraphicsPipelineDescription`, and the barrier states a
+depth image moves through. Both `FakeDevice` and the Vulkan backend support it; on Vulkan 1.1 the
+render pass cache gains the depth attachment.
+
+**Changes:**
+- **Add** (Descriptions, CommandList, FakeDevice; RHI Vulkan backend › Constraints and key decisions): to be written once the questions below are answered. They will cover: the depth target
+and its `LoadOp`/`StoreOp` and clear value; `DepthState` in the pipeline description (test,
+write, compare op, defaulting to off so existing pipelines are unchanged); the `DepthAttachment`
+resource state and its barrier target; the Vulkan render pass, framebuffer and pipeline variant
+keyed by depth format; validation and misuse rules; and `FakeDevice` acceptance.
+
+**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`; the Vulkan backend's
+render pass cache, pipeline variants and swap chain recreation.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none beyond its `gpu` test; the mesh example shows it at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. A public RHI interface, with a Vulkan render pass
+change the swap chain recreation path shares.
+
+**Unanswered questions:**
+- **Who owns the depth image?** A depth image the device owns and keeps matched to the swap chain
+  (created, resized and recreated with it, named like `SwapChainImage` as a `SwapChainDepth`
+  barrier target), or depth textures the application creates with a render-target usage, which
+  later shadow maps would also need to sample. The first is smaller; the second is what the
+  Shadow stage will eventually need.
+- **Depth format:** one the RHI names (`D32Float`, with `D16Unorm` the only format every Vulkan
+  device supports as a depth attachment), or one the backend chooses (`D32_SFLOAT`, else
+  `X8_D24_UNORM_PACK32`, else `D16_UNORM`) and reports. Stencil is not needed this milestone.
+- **Depth convention:** standard depth (clear to 1, `Less`) or reversed-Z (clear to 0,
+  `Greater`, better precision with a float format). This fixes the cameras' projection in
+  `renderer` › `Meshes and cameras`.
+
