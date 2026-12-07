@@ -74,3 +74,18 @@ than a hand-written fake.
 - **Catch2 v3 and doctest:** both sound, rejected because neither is enough of an improvement to
   outweigh the author's existing familiarity with GoogleTest, and GoogleTest has the widest IDE
   and CMake support.
+
+## Depth: one device-owned image, backend-chosen format, reversed-Z
+
+**Selected:** the device owns one depth image matched to the swap chain, in the best depth
+format the GPU supports, with reversed-Z (clear to 0, compare `Greater`).
+
+- **Depth textures the application creates:** deemed unacceptable for now because it brings
+  render-to-texture forward before anything samples depth; the shadow stage, which samples its
+  depth maps, adds it then.
+- **Formats the RHI names, chosen by the application:** deemed unacceptable because `D16Unorm` is
+  the only depth format every Vulkan device supports, so every application would repeat the same
+  fallback.
+- **Standard depth (clear to 1, `Less`):** deemed unacceptable because a float depth buffer loses
+  most of its precision at distance, and the convention is cheapest to set before any projection
+  code exists. On the `D16Unorm` fallback reversed-Z gains little, but costs nothing.

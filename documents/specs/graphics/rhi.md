@@ -507,26 +507,131 @@ so meshes can share vertices between triangles. Both `FakeDevice` and the Vulkan
 
 **Delegation:** Sonnet implementer, full review. A public RHI interface the renderer builds on.
 
-### Depth targets  [draft]
+### Depth targets  [ready]
 
 **Blocked by:** [RHI](rhi.md) › `Index buffers`, [RHI Vulkan backend](rhi_vulkan.md)
 **Milestone:** [Lit meshes (forward)](../README.md)
 
 **Brief:** A pass can render with a depth buffer, and a pipeline can test and write depth, so
-3D meshes draw with correct occlusion. The RHI gains a depth target that `beginRendering` takes
-beside the colour target, depth state in `GraphicsPipelineDescription`, and the barrier states a
-depth image moves through. Both `FakeDevice` and the Vulkan backend support it; on Vulkan 1.1 the
-render pass cache gains the depth attachment.
+3D meshes draw with correct occlusion. The device owns one depth image matched to the swap
+chain, in a format the backend chooses; `beginRendering` takes an optional depth target beside
+the colour target; `GraphicsPipelineDescription` gains depth state; depth uses reversed-Z.
+Both `FakeDevice` and the Vulkan backend support it.
 
 **Changes:**
-- **Add** (Descriptions, CommandList, FakeDevice; RHI Vulkan backend › Constraints and key decisions): to be written once the questions below are answered. They will cover: the depth target
-and its `LoadOp`/`StoreOp` and clear value; `DepthState` in the pipeline description (test,
-write, compare op, defaulting to off so existing pipelines are unchanged); the `DepthAttachment`
-resource state and its barrier target; the Vulkan render pass, framebuffer and pipeline variant
-keyed by depth format; validation and misuse rules; and `FakeDevice` acceptance.
+- **Replace** (Scope, In): "Barriers on the swap chain image, and the resource states they move
+  between." with "Barriers on the swap chain image and the swap chain's depth image, and the
+  resource states they move between."
+- **Add** (Constraints and key decisions): depth is reversed-Z: a depth target clears to 0 and
+  nearer fragments have greater depth, because it keeps precision at distance with a float
+  format. A projection built for this RHI maps the near plane to 1 and the far plane to 0.
+- **Add** (Descriptions, Interface):
+  - `enum class DepthFormat { D32Float, X8D24Unorm, D16Unorm }`: the depth image's format,
+    depth only, with no stencil.
+  - `enum class CompareOp { Less, LessOrEqual, Greater, GreaterOrEqual, Always }`
+  - `struct DepthState { bool test = false; bool write = false; CompareOp compare = Greater; }`:
+    a pipeline *uses depth* when `test` is set. Comparable with `==`.
+  - `struct DepthTarget { LoadOp load = Clear; StoreOp store = DontCare; float clearDepth = 0; }`,
+    comparable with `==`.
+  - `struct SwapChainDepth {}`: names the swap chain's depth image, comparable with `==`.
+- **Replace** (Descriptions, Interface), in `GraphicsPipelineDescription`: "uint32_t pushConstantSize = 0; }"
+  with "uint32_t pushConstantSize = 0; DepthState depth; }", so existing pipelines use no depth.
+- **Replace** (Descriptions, Interface): "`enum class ResourceState { Undefined, ColorAttachment, ShaderRead, Present }`"
+  with "`enum class ResourceState { Undefined, ColorAttachment, DepthAttachment, ShaderRead, Present }`".
+- **Replace** (Descriptions, Interface): "`using BarrierTarget = std::variant<SwapChainImage, TestImage>`"
+  with "`using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>`".
+- **Replace** (Descriptions, Interface), in `validate(Barrier, trackedState)`: "checked in order:
+  `ShaderRead` on the swap chain image, `after` of `Undefined`, then `before` not matching
+  `trackedState`." with "checked in order: a state the target never takes (`ShaderRead` or
+  `DepthAttachment` on the swap chain image; `ColorAttachment`, `ShaderRead` or `Present` on the
+  depth image), `after` of `Undefined`, then `before` not matching `trackedState`."
+- **Add** (Descriptions, Requirements): a `DepthState` with `write` set and `test` unset is
+  `InvalidArgument` from `createPipeline`, because depth is written only by fragments that pass
+  the test. `clearDepth` is 0 to 1.
+- **Add** (Device, Interface): `DepthFormat depthFormat() const`: the format of the depth
+  image, chosen when the device is created and fixed for its life.
+- **Add** (Device, Requirements): while a swap chain exists, the device owns one depth image of
+  `swapChainSize()`, created, recreated and destroyed with the swap chain. It is the only depth
+  image, used by every frame.
+- **Replace** (CommandList, Interface): "`void beginRendering(const ColorTarget&)`: starts
+  rendering to this frame's swap chain image, with the full image as render area." with
+  "`void beginRendering(const ColorTarget&, const DepthTarget* depth = nullptr)`: starts
+  rendering to this frame's swap chain image, and with `depth` to the depth image too, with the
+  full image as render area. The pass *has depth* when `depth` is given."
+- **Add** (CommandList, Requirements), to the misuse list: `bindPipeline` with a pipeline that
+  uses depth in a pass without depth, or one that does not in a pass with depth (the message
+  says which); the draws that follow record nothing until a matching pipeline is bound;
+  `beginRendering` with `clearDepth` outside 0 to 1.
+- **Replace** (CommandList, Requirements): "The command list tracks the swap chain image's
+  state. It is `Undefined` at `beginFrame`, and each `barrier` on it leaves it in `after`." with
+  "The command list tracks the state of the swap chain image and of the depth image. Each is
+  `Undefined` at `beginFrame`, and each `barrier` on it leaves it in `after`."
+- **Add** (CommandList, Requirements): `beginRendering` with a depth target moves the depth
+  image to `DepthAttachment` from its tracked state, as it does the colour image, after the
+  colour image's transition; a `beginRendering` that fails makes neither. `endFrame` leaves the
+  depth image as it is.
+- **Add** (FakeDevice, Interface): `depthFormat()` is `D32Float`.
+- **Add** (FakeDevice, Requirements): the depth transition `beginRendering` makes is recorded
+  as a `Barrier` just before the `beginRendering` command, after the colour image's. The
+  recorded `beginRendering` command holds the `ColorTarget` and an `std::optional<DepthTarget>`.
+- **Add** (FakeDevice, Acceptance):
+  - A frame recording `beginRendering(color, &depth)` with a default `DepthTarget` records
+    `Barrier{SwapChainImage, Undefined, ColorAttachment}`, `Barrier{SwapChainDepth, Undefined, DepthAttachment}`,
+    then the `beginRendering` command with that depth target.
+  - A second pass with depth in the same frame records no depth barrier.
+  - A pipeline with `DepthState{true, true}` bound in a pass without depth, and a pipeline with
+    the default `DepthState` bound in a pass with depth, each record nothing and send one
+    `Error` message; a `draw(3)` after either records nothing.
+  - `createPipeline` with `DepthState{false, true}` returns `InvalidArgument`.
+  - `barrier({SwapChainDepth, Undefined, ColorAttachment})` and
+    `barrier({SwapChainImage, Undefined, DepthAttachment})` each record nothing and send one
+    `Error` message.
+- **Add** (RHI Vulkan backend › Constraints and key decisions):
+  - The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
+    physical device supports as an optimal-tiling depth attachment.
+  - The depth image is a device-local VMA image with `DEPTH_STENCIL_ATTACHMENT` usage and a
+    depth-aspect view, made at `swapChainSize()` with the swap chain and destroyed with it
+    (recreation, a 0-sized window, `onSuspended`).
+  - Render passes are cached per (colour format, colour `LoadOp`, `StoreOp`, and none or the
+    depth `LoadOp` and `StoreOp`); a pass with depth uses the depth format as its second
+    attachment, starting and ending in `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`. Each swap chain image
+    has a colour-only framebuffer and a colour-and-depth framebuffer, both rebuilt at recreation.
+  - A pipeline variant for a pipeline that uses depth is created against a pass with depth; one
+    that does not, against a pass without. `DepthState` maps to the pipeline's depth test,
+    write and compare op.
+  - A `Load` depth pass while the depth image's tracked state is `Undefined` uses the
+    `DontCare` pass, as the colour image does.
+  - Barrier state mapping for the depth image: `Undefined` → `UNDEFINED`, `LATE_FRAGMENT_TESTS`,
+    depth-attachment write; `DepthAttachment` → `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`,
+    `EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS`, depth-attachment read and write; aspect
+    `DEPTH`. `Undefined`'s stage and access order a frame's first depth use after every earlier
+    frame's depth writes, because one depth image serves every frame in flight.
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance; a `gpu` test): two overlapping
+  triangles drawn with depth test and write, the nearer one second and then first, render 3
+  frames each with no `Warning` or `Error` message to the sink; a resize between frames
+  recreates the depth image with no message either.
 
-**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`; the Vulkan backend's
-render pass cache, pipeline variants and swap chain recreation.
+**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`, `device.h`,
+`fake_device.h` and their sources; `ngen_rhi_vulkan/source/` (render pass cache, pipeline
+variants, barriers, swap chain recreation).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_rhi/include/ngen/rhi/descriptions.h | modify | code |
+| ngen_rhi/include/ngen/rhi/command_list.h, device.h, ngen_rhi/source/ (barrier validation, command list) | modify | code |
+| ngen_rhi/include/ngen/rhi/fake_device.h and its source | modify | code |
+| ngen_rhi_vulkan/source/ (device, swap chain, render passes, pipelines, barriers) | modify | code |
+| ngen_rhi/tests/, ngen_rhi_vulkan/tests/ | modify | code |
+
+**Fixed:** the names, signatures and defaults above; reversed-Z (clear 0, `Greater`); the format
+preference order; one depth image owned by the device.
+**Free:** how the render pass and framebuffer caches are keyed internally; where the depth image
+lives in the backend's classes.
+**Guardrails:** existing `beginRendering(color)` calls and pipelines keep their behaviour and
+record exactly what they recorded. The Vulkan 1.1 layout is `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`
+(the depth-only layouts are Vulkan 1.2).
 
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
@@ -535,17 +640,3 @@ render pass cache, pipeline variants and swap chain recreation.
 
 **Delegation:** Sonnet implementer, full review. A public RHI interface, with a Vulkan render pass
 change the swap chain recreation path shares.
-
-**Unanswered questions:**
-- **Who owns the depth image?** A depth image the device owns and keeps matched to the swap chain
-  (created, resized and recreated with it, named like `SwapChainImage` as a `SwapChainDepth`
-  barrier target), or depth textures the application creates with a render-target usage, which
-  later shadow maps would also need to sample. The first is smaller; the second is what the
-  Shadow stage will eventually need.
-- **Depth format:** one the RHI names (`D32Float`, with `D16Unorm` the only format every Vulkan
-  device supports as a depth attachment), or one the backend chooses (`D32_SFLOAT`, else
-  `X8_D24_UNORM_PACK32`, else `D16_UNORM`) and reports. Stencil is not needed this milestone.
-- **Depth convention:** standard depth (clear to 1, `Less`) or reversed-Z (clear to 0,
-  `Greater`, better precision with a float format). This fixes the cameras' projection in
-  `renderer` › `Meshes and cameras`.
-
