@@ -10,10 +10,12 @@
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h> // on Android, renames main to SDL_main; elsewhere SDL_MAIN_HANDLED keeps it as is
 
 #include <cstdio>
 #include <expected>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,16 @@ namespace
     constexpr uint32_t kWindowWidth = 640;
     constexpr uint32_t kWindowHeight = 480;
     constexpr Sint32 kIdleWaitMs = 100;
+
+    // Prints a failure once: to stderr, or on Android, where stderr goes nowhere useful, to logcat.
+    void reportFailure(const char *const message)
+    {
+#ifdef __ANDROID__
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", message);
+#else
+        std::fprintf(stderr, "%s\n", message);
+#endif
+    }
 
     // Drains the window's events into the device. Returns false once the window asks to close.
     std::expected<bool, ngen::Error> forwardWindowEvents(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
@@ -163,19 +175,19 @@ namespace
     }
 } // namespace
 
-int main()
+int main(int /*argc*/, char * /*argv*/[])
 {
-    // The shader is read first, so a missing one is reported before anything is created.
+    // The shader is read before SDL_Init, so a missing one is reported before anything is created.
     const auto shaderBytes = example::loadShader(example::kTriangleShaderPath);
     if (!shaderBytes)
     {
-        std::fprintf(stderr, "%s\n", shaderBytes.error().message.c_str());
+        reportFailure(shaderBytes.error().message.c_str());
         return 1;
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
-        std::fprintf(stderr, "Failed to initialise SDL: %s\n", SDL_GetError());
+        reportFailure((std::string("Failed to initialise SDL: ") + SDL_GetError()).c_str());
         return 1;
     }
 
@@ -184,7 +196,7 @@ int main()
 
     if (!result)
     {
-        std::fprintf(stderr, "%s\n", result.error().message.c_str());
+        reportFailure(result.error().message.c_str());
         return 1;
     }
     return 0;

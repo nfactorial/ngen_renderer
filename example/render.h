@@ -12,10 +12,10 @@
 
 namespace example
 {
-    // The compiled shader, relative to the working directory.
+    // The compiled shader, relative to the working directory; on Android, resolved in the APK's assets.
     inline constexpr const char *kTriangleShaderPath = "shaders/triangle.spv";
 
-    // Reads the compiled shader. NotFound, naming the path, when it cannot be opened.
+    // Reads the compiled shader. NotFound, naming the path, when it cannot be read (SDL's error appended).
     [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> loadShader(const char *path);
 
     // The triangle's GPU resources. It destroys what it created on destruction, so it must be destroyed

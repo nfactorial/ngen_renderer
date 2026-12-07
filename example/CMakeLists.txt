@@ -1,15 +1,20 @@
-add_executable(example
-    main.cpp
-    render.cpp
-)
+if (ANDROID)
+    # SDL's Java activity loads the example as libmain.so and enters it through SDL_main.
+    add_library(example SHARED main.cpp render.cpp)
+    set_target_properties(example PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(example main.cpp render.cpp)
+endif()
 
 target_link_libraries(example PRIVATE ngen::platform ngen::renderer ngen::rhi_vulkan ${NGEN_SDL3_TARGET})
 
-# main.cpp provides its own main() rather than using SDL's main redirection.
-target_compile_definitions(example PRIVATE SDL_MAIN_HANDLED)
+# Off Android, main.cpp provides its own main() rather than using SDL's main redirection.
+if (NOT ANDROID)
+    target_compile_definitions(example PRIVATE SDL_MAIN_HANDLED)
+endif()
 
-# Compile the Slang shaders to SPIR-V next to the executable, where render.cpp loads them from
-# (shaders/triangle.spv, relative to the working directory).
+# Compile the Slang shaders to SPIR-V next to the executable (or into the APK's assets on Android), where render.cpp
+# loads them from (shaders/triangle.spv, relative to the working directory).
 set(SHADER_OUTPUTS)
 foreach (shader IN ITEMS triangle)
     set(output ${CMAKE_CURRENT_BINARY_DIR}/shaders/${shader}.spv)
@@ -20,8 +25,17 @@ endforeach()
 add_custom_target(example_shaders DEPENDS ${SHADER_OUTPUTS})
 add_dependencies(example example_shaders)
 
+if (ANDROID)
+    # The Gradle project packages the shaders as the APK's assets, from the folder it passes here.
+    if (NOT NGEN_ANDROID_ASSETS_DIR)
+        message(FATAL_ERROR "An Android build needs NGEN_ANDROID_ASSETS_DIR, the folder packaged as the APK's assets.")
+    endif()
+    set(NGEN_SHADER_DESTINATION ${NGEN_ANDROID_ASSETS_DIR}/shaders)
+else()
+    set(NGEN_SHADER_DESTINATION $<TARGET_FILE_DIR:example>/shaders)
+endif()
 add_custom_command(TARGET example POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders $<TARGET_FILE_DIR:example>/shaders
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_BINARY_DIR}/shaders ${NGEN_SHADER_DESTINATION}
     VERBATIM
 )
 

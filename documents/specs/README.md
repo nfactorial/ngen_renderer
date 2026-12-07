@@ -38,6 +38,8 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
 - Vulkan 1.3 path (change to `rhi-vulkan`): dynamic rendering and synchronization2 where the device has them.
+- Shader copy follows the shader (change to `example`): copy the compiled `.spv` files as an output that depends on them, in place of the example's POST_BUILD step, so editing only `triangle.slang` leaves no stale copy beside the executable or in the APK's assets.
+- APK check through the Variant API (change to `example`): `verifyDebugApk` takes the merged manifest and the task wiring from the Android Gradle plugin's Variant API, in place of the intermediates path and task-name matching.
 - iOS build (change to `platform` and `example`): the example on iOS through MoltenVK.
 - Bindless (change to `rhi` and `rhi-vulkan`): an optional bindless binding path where descriptor indexing is available.
 - Parallel recording (change to `rhi` and `ngen_renderer`): record command lists on several threads.

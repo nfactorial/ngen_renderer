@@ -1,0 +1,148 @@
+import groovy.xml.XmlSlurper
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+plugins {
+    id 'com.android.application'
+}
+
+// The Khronos validation layer, from the Android binaries of the Vulkan-ValidationLayers GitHub release. It is
+// downloaded by the build, checked against this SHA-256, and never committed.
+def validationLayerRelease = 'vulkan-sdk-1.4.363.0'
+def validationLayerArchive = 'android-binaries-1.4.363.0.zip'
+def validationLayerSha256 = '9a3b8e32cb3330406dd4f3651594201635baee4528da8e2a5300e4f55e1a9cc7'
+def validationLayerEntry = 'android-binaries-1.4.363.0/arm64-v8a/libVkLayer_khronos_validation.so'
+
+// The native build compiles the shaders into this folder, which is packaged as the APK's assets.
+def shaderAssetsDir = layout.buildDirectory.dir('generated/ngenAssets')
+def validationLayerDir = layout.buildDirectory.dir('generated/validationLayer')
+
+android {
+    namespace = 'org.ngen.example'
+    compileSdk = 37
+    ndkVersion = '30.0.16248370'
+
+    defaultConfig {
+        applicationId = 'org.ngen.example'
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = '1.0'
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments '-DNGEN_BUILD_TESTS=OFF',
+                        '-DANDROID_STL=c++_static',
+                        "-DNGEN_ANDROID_ASSETS_DIR=${shaderAssetsDir.get().asFile.absolutePath.replace(File.separatorChar, '/' as char)}"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file('../../../CMakeLists.txt')
+            version = '4.1.2'
+        }
+    }
+
+    sourceSets {
+        main {
+            assets.srcDir(shaderAssetsDir.get().asFile)
+        }
+        debug {
+            jniLibs.srcDir(validationLayerDir.get().asFile)
+        }
+    }
+}
+
+tasks.register('fetchValidationLayer') {
+    def archive = layout.buildDirectory.file("downloads/${validationLayerArchive}").get().asFile
+    def outputDir = validationLayerDir.get().asFile
+    outputs.dir(outputDir)
+    doLast {
+        def sha256 = { File file ->
+            MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+        }
+        if (!archive.exists() || sha256(archive) != validationLayerSha256) {
+            archive.parentFile.mkdirs()
+            def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${validationLayerRelease}/${validationLayerArchive}"
+            new URL(url).withInputStream { input -> archive.withOutputStream { it << input } }
+        }
+        if (sha256(archive) != validationLayerSha256) {
+            throw new GradleException("${validationLayerArchive} does not match its pinned SHA-256")
+        }
+        def zip = new ZipFile(archive)
+        try {
+            def target = new File(outputDir, 'arm64-v8a/libVkLayer_khronos_validation.so')
+            target.parentFile.mkdirs()
+            zip.getInputStream(zip.getEntry(validationLayerEntry)).withCloseable { input ->
+                target.withOutputStream { it << input }
+            }
+        } finally {
+            zip.close()
+        }
+    }
+}
+
+// The assets and native libraries are packaged after the native build has produced the shaders and libmain.so, and
+// the debug libraries after the layer is fetched.
+tasks.configureEach { task ->
+    // Each variant waits only for its own native build (the release variant builds as RelWithDebInfo).
+    def nativeBuildType = [mergeDebugAssets: 'Debug', mergeReleaseAssets: 'RelWithDebInfo'][task.name]
+    if (nativeBuildType != null) {
+        task.dependsOn(tasks.matching { it.name.startsWith("buildCMake${nativeBuildType}") })
+    }
+    if (task.name == 'mergeDebugJniLibFolders') {
+        task.dependsOn('fetchValidationLayer')
+    }
+}
+
+// Checks what the debug APK must hold: the example, the validation layer and the shader, and a manifest that targets
+// Vulkan 1.1 devices on Android 10 or later. It runs after assembleDebug and fails the build otherwise.
+tasks.register('verifyDebugApk') {
+    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
+    def manifestDir = layout.buildDirectory.dir('intermediates/merged_manifests/debug').get().asFile
+    doLast {
+        def problems = []
+        def zip = new ZipFile(apk)
+        try {
+            ['lib/arm64-v8a/libmain.so',
+             'lib/arm64-v8a/libVkLayer_khronos_validation.so',
+             'assets/shaders/triangle.spv'].each { entry ->
+                if (zip.getEntry(entry) == null) {
+                    problems << "the APK has no ${entry}"
+                }
+            }
+        } finally {
+            zip.close()
+        }
+
+        def manifestFile = fileTree(manifestDir).matching { include '**/AndroidManifest.xml' }.files.find()
+        if (manifestFile == null) {
+            problems << "no merged manifest under ${manifestDir}"
+        } else {
+            def manifest = new XmlSlurper().parse(manifestFile)
+            def minSdk = manifest.'uses-sdk'.@'android:minSdkVersion'.text()
+            if (minSdk != '29') {
+                problems << "minSdkVersion is '${minSdk}', not 29"
+            }
+            def vulkan = manifest.'uses-feature'.find { it.@'android:name'.text() == 'android.hardware.vulkan.version' }
+            if (vulkan == null || vulkan.@'android:version'.text() != '0x401000'
+                    || vulkan.@'android:required'.text() != 'true') {
+                problems << 'the manifest does not require android.hardware.vulkan.version 0x401000'
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new GradleException("The debug APK is not as specified: " + problems.join("; "))
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'assembleDebug') {
+        task.finalizedBy('verifyDebugApk')
+    }
+}

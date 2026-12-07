@@ -9,7 +9,8 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Vulkan comes from the LunarG SDK; FindVulkan locates it through the VULKAN_SDK environment variable.
+# Vulkan comes from the LunarG SDK; FindVulkan locates it through the VULKAN_SDK environment variable. On Android it
+# resolves to the NDK's sysroot instead, and the SDK is used only for slangc (cmake/shaders.cmake).
 find_package(Vulkan REQUIRED)
 
 include(cmake/dependencies.cmake)

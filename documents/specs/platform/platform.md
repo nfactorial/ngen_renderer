@@ -43,8 +43,11 @@ holds `ngen::Error`, the error type every ngen module returns.
 - The whole project builds as C++23 (`CMAKE_CXX_STANDARD 23`, required, no extensions).
 - The Windows configure preset uses the "Visual Studio 17 2022" generator, x64; the macOS preset
   uses Ninja, Debug. Both platforms are supported.
-- SDL3 is found as an installed CMake package, or else fetched and built statically. The fetch
-  is pinned to `release-3.2.30`, with SDL's test library off.
+- SDL3 is found as an installed CMake package, or else fetched and built statically; an Android
+  build always fetches it, because SDL checks at launch that its Java and native code are the
+  same release. The fetch is pinned to `release-3.2.30`, with SDL's test library off.
+- The Android build uses the NDK's toolchain, the Vulkan headers and `libvulkan` of the NDK's
+  sysroot, and the host's `slangc`; it builds no test target.
 - Tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
   with `gtest_discover_tests`, and run by `ctest`. A test target is built only when the CMake
   option `NGEN_BUILD_TESTS` is on (default ON), beside `NGEN_BUILD_EXAMPLE`. The test target is
@@ -150,11 +153,9 @@ A `Window` whose state and events a test sets directly.
 
 ## Pending changes
 
-### Android packaging  (in [Example application](../examples/example.md))
-
 ### Android lifecycle  [draft]
 
-**Blocked by:** [Example application](../examples/example.md) › `Android packaging`
+**Blocked by:** [Example application](../examples/example.md)
 **Milestone:** [Android triangle](../README.md)
 
 **Brief:** `SdlWindow` delivers `Suspended` on Android before the `ANativeWindow` is destroyed,

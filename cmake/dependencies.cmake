@@ -2,14 +2,17 @@
 #
 # SDL3: an installed SDL3 (found through its CMake config package, e.g. via CMAKE_PREFIX_PATH or SDL3_DIR)
 # is used when available; otherwise it is downloaded and built as a static library, pinned to the newest
-# 3.2 release.
+# 3.2 release. An Android build always fetches it: SDL checks at launch that its Java and native code are the
+# same release, and the Java sources in example/android/ are release-3.2.30's.
 
 include(FetchContent)
 
-find_package(SDL3 CONFIG QUIET)
+if (NOT ANDROID)
+    find_package(SDL3 CONFIG QUIET)
+endif()
 
-if (NOT SDL3_FOUND)
-    message(STATUS "SDL3 not found, fetching it from source")
+if (ANDROID OR NOT SDL3_FOUND)
+    message(STATUS "Fetching SDL3 from source")
 
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)

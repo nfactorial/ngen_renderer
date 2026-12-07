@@ -3,11 +3,13 @@
 
 #include <ngen/rhi/descriptions.h>
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -71,21 +73,18 @@ namespace example
 {
     std::expected<std::vector<std::byte>, ngen::Error> loadShader(const char *const path)
     {
-        std::ifstream file(path, std::ios::ate | std::ios::binary);
-        if (!file.is_open())
+        // SDL_LoadFile reads the APK's assets on Android, and a plain file elsewhere.
+        size_t size = 0;
+        const std::unique_ptr<void, decltype(&SDL_free)> data(SDL_LoadFile(path, &size), &SDL_free);
+        if (!data)
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::NotFound,
-                                                   std::string("could not open the shader \"") + path + "\""));
+                                                   std::string("could not read the shader \"") + path + "\": " +
+                                                       SDL_GetError()));
         }
 
-        std::vector<std::byte> bytes(static_cast<size_t>(file.tellg()));
-        file.seekg(0);
-        file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!file)
-        {
-            return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal,
-                                                   std::string("could not read the shader \"") + path + "\""));
-        }
+        const auto *const first = static_cast<const std::byte *>(data.get());
+        std::vector<std::byte> bytes(first, first + size);
         return bytes;
     }
 
