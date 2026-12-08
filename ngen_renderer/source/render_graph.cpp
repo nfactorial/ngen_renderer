@@ -2,7 +2,9 @@
 #include <ngen/renderer/render_graph.h>
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
+#include <optional>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -17,6 +19,8 @@ namespace ngen::renderer
             rhi::BarrierTarget target;
             rhi::ResourceState state;
             bool written = false;
+            // The index (in compiled passes) of the last pass that used it as depth; none when no earlier pass did.
+            std::optional<size_t> lastDepthPass;
         };
 
         // Whether a pass's shaders may read the target. A different name from the variant entry point, so a
@@ -83,6 +87,27 @@ namespace ngen::renderer
             return std::visit([](const auto &alternative) { return alternativeColorRenderable(alternative); }, target);
         }
 
+        // Whether a pass may render to the target as its depth target.
+        bool alternativeDepthRenderable(const rhi::SwapChainImage &)
+        {
+            return false;
+        }
+
+        bool alternativeDepthRenderable(const rhi::SwapChainDepth &)
+        {
+            return true;
+        }
+
+        bool alternativeDepthRenderable(const rhi::TestImage &)
+        {
+            return true;
+        }
+
+        bool depthRenderable(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeDepthRenderable(alternative); }, target);
+        }
+
         bool hasDefinedContents(const ResourceTrack &track)
         {
             return track.written || track.state != rhi::ResourceState::Undefined;
@@ -92,6 +117,15 @@ namespace ngen::renderer
         {
             return std::unexpected(
                 ngen::makeError(ngen::ErrorCode::InvalidArgument, "pass \"" + pass + "\": " + reason));
+        }
+
+        // Marks the last pass that used the resource as depth as storing it, because a later pass uses its contents.
+        void keepDepthContents(CompiledGraph &graph, const ResourceTrack &track)
+        {
+            if (track.lastDepthPass)
+            {
+                graph.passes[*track.lastDepthPass].depthTarget->store = rhi::StoreOp::Store;
+            }
         }
 
         // Checks that a pass is legal against the graph's state before it runs. A valid pass's name is added to
@@ -119,6 +153,27 @@ namespace ngen::renderer
                 return invalid(pass.name,
                                "color.target is the swap chain depth image, which cannot be rendered to as colour");
             }
+            if (pass.depth)
+            {
+                const DepthWrite &depth = *pass.depth;
+                if (!issued(depth.target))
+                {
+                    return invalid(pass.name, "depth.target is not a resource of this graph");
+                }
+                if (!depthRenderable(tracks[depth.target.index].target))
+                {
+                    return invalid(pass.name,
+                                   "depth.target is the swap chain image, which cannot be rendered to as depth");
+                }
+                if (depth.target == pass.color.target)
+                {
+                    return invalid(pass.name, "depth.target is the pass's own colour target");
+                }
+                if (!std::isfinite(depth.clearDepth) || depth.clearDepth < 0 || depth.clearDepth > 1)
+                {
+                    return invalid(pass.name, "depth.clearDepth is not a finite value from 0 to 1");
+                }
+            }
             for (const ResourceId read : pass.reads)
             {
                 if (!issued(read))
@@ -129,13 +184,17 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "reads its own colour target");
                 }
+                if (pass.depth && read == pass.depth->target)
+                {
+                    return invalid(pass.name, "reads its own depth target");
+                }
                 if (!hasDefinedContents(tracks[read.index]))
                 {
                     return invalid(pass.name, "reads a resource with no defined contents");
                 }
                 if (!shaderReadable(tracks[read.index].target))
                 {
-                    return invalid(pass.name, "reads the swap chain image, which shaders cannot read");
+                    return invalid(pass.name, "reads the swap chain image or its depth image, which shaders cannot read");
                 }
             }
             return {};
@@ -207,12 +266,39 @@ namespace ngen::renderer
                 compiled.colorTarget.load = hasDefinedContents(color) ? rhi::LoadOp::Load : rhi::LoadOp::DontCare;
                 compiled.colorTarget.store = rhi::StoreOp::Store;
             }
+            if (compiled.colorTarget.load == rhi::LoadOp::Load)
+            {
+                keepDepthContents(graph, color);
+            }
             color.state = rhi::ResourceState::ColorAttachment;
             color.written = true;
+
+            if (pass.depth)
+            {
+                ResourceTrack &depth = tracks[pass.depth->target.index];
+                if (depth.state != rhi::ResourceState::DepthAttachment || depth.written)
+                {
+                    compiled.barriers.push_back({depth.target, depth.state, rhi::ResourceState::DepthAttachment});
+                }
+
+                // The first use in the frame clears, whatever state the image was imported in; contents are stored
+                // only when a later pass uses them.
+                const bool usedBefore = depth.lastDepthPass.has_value();
+                compiled.depthTarget = rhi::DepthTarget{usedBefore ? rhi::LoadOp::Load : rhi::LoadOp::Clear,
+                                                        rhi::StoreOp::DontCare, pass.depth->clearDepth};
+                if (usedBefore)
+                {
+                    keepDepthContents(graph, depth);
+                }
+                depth.lastDepthPass = graph.passes.size();
+                depth.state = rhi::ResourceState::DepthAttachment;
+                depth.written = true;
+            }
 
             for (const ResourceId read : pass.reads)
             {
                 ResourceTrack &track = tracks[read.index];
+                keepDepthContents(graph, track);
                 if (track.state != rhi::ResourceState::ShaderRead)
                 {
                     compiled.barriers.push_back(
@@ -241,9 +327,11 @@ namespace ngen::renderer
         for (const size_t index : order)
         {
             const PassDescription &pass = passes_[index];
-            if (!onDeviceImage(pass.color.target) || !std::ranges::all_of(pass.reads, onDeviceImage))
+            if (!onDeviceImage(pass.color.target) || (pass.depth && !onDeviceImage(pass.depth->target)) ||
+                !std::ranges::all_of(pass.reads, onDeviceImage))
             {
-                return invalid(pass.name, "writes or reads a TestImage, which no device has an image behind");
+                return invalid(pass.name,
+                               "writes, reads or uses as depth a TestImage, which no device has an image behind");
             }
         }
 
@@ -254,7 +342,7 @@ namespace ngen::renderer
             {
                 commands.barrier(barrier);
             }
-            commands.beginRendering(pass.colorTarget);
+            commands.beginRendering(pass.colorTarget, pass.depthTarget ? &*pass.depthTarget : nullptr);
             if (const auto &record = passes_[order[i]].record)
             {
                 record(commands);

@@ -203,7 +203,7 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 
 ### Meshes and cameras  [draft]
 
-**Blocked by:** [RHI](../rhi.md), [Render graph](render_graph/render_graph.md) › `Depth attachments`
+**Blocked by:** [RHI](../rhi.md), [Render graph](render_graph/render_graph.md)
 **Milestone:** [Lit meshes (forward)](../../README.md)
 
 **Brief:** The render list carries cameras and mesh draw items. A mesh draw item is indexed,

@@ -5,9 +5,11 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace ngen::renderer;
@@ -451,4 +453,334 @@ TEST(RenderGraphTest, ExecuteNamesAPassThatOnlyReadsATestImage)
     EXPECT_FALSE(mentions(result.error(), "\"ok\""));
     ASSERT_TRUE(device.endFrame().has_value());
     EXPECT_TRUE(device.frames()[0].empty());
+}
+
+namespace
+{
+    PassDescription depthPass(std::string name, const int32_t order, const ResourceId color, const ResourceId depth,
+                              const float clearDepth)
+    {
+        PassDescription description = pass(std::move(name), order, color);
+        description.depth = DepthWrite{depth, clearDepth};
+        return description;
+    }
+
+    // The swap chain image and its depth image, both Undefined, and the two-pass depth graph of the acceptance:
+    // "a" (order 1, clearDepth 0) then "b" (order 2, clearDepth 0.5).
+    RenderGraph twoDepthPassGraph()
+    {
+        RenderGraph graph;
+        const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+        const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+        graph.addPass(depthPass("a", 1, image, depth, 0));
+        graph.addPass(depthPass("b", 2, image, depth, 0.5f));
+        return graph;
+    }
+} // namespace
+
+TEST(RenderGraphDepthTest, SinglePassClearsDepthWithBarriersAndDontCareStore)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.addPass(depthPass("a", 1, image, depth, 0));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].barriers,
+              (std::vector<Barrier>{{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+                                    {SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment}}));
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
+}
+
+TEST(RenderGraphDepthTest, SecondPassLoadsAndFirstPassStores)
+{
+    const auto compiled = twoDepthPassGraph().compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::Store, 0}));
+    EXPECT_EQ(compiled->passes[1].barriers,
+              (std::vector<Barrier>{
+                  {SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment},
+                  {SwapChainDepth{}, ResourceState::DepthAttachment, ResourceState::DepthAttachment}}));
+    EXPECT_EQ(compiled->passes[1].depthTarget, (DepthTarget{LoadOp::Load, StoreOp::DontCare, 0.5f}));
+}
+
+TEST(RenderGraphDepthTest, ImportedDepthAttachmentStillClearsWithNoBarrier)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::DepthAttachment);
+    graph.addPass(depthPass("a", 1, image, depth, 1));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].barriers,
+              (std::vector<Barrier>{{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment}}));
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 1}));
+}
+
+TEST(RenderGraphDepthTest, PassWithoutDepthLeavesDepthTrackingAlone)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.addPass(depthPass("first", 1, image, depth, 0));
+    graph.addPass(pass("second", 2, image));
+
+    auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_FALSE(compiled->passes[1].depthTarget.has_value());
+    for (const Barrier &barrier : compiled->passes[1].barriers)
+    {
+        EXPECT_FALSE(std::holds_alternative<SwapChainDepth>(barrier.target));
+    }
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
+
+    graph.addPass(depthPass("third", 3, image, depth, 0.25f));
+    compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[2].depthTarget, (DepthTarget{LoadOp::Load, StoreOp::DontCare, 0.25f}));
+    EXPECT_EQ(compiled->passes[2].barriers.back(),
+              (Barrier{SwapChainDepth{}, ResourceState::DepthAttachment, ResourceState::DepthAttachment}));
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::Store, 0}));
+}
+
+TEST(RenderGraphDepthTest, PassWithoutDepthHasNoDepthTarget)
+{
+    const auto compiled = firstGraph().compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_FALSE(compiled->passes[0].depthTarget.has_value());
+    EXPECT_FALSE(compiled->passes[1].depthTarget.has_value());
+}
+
+TEST(RenderGraphDepthTest, UnissuedDepthTargetIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, image, ResourceId{9}, 0));
+    expectInvalidNaming(graph, "p", "depth.target");
+
+    RenderGraph unset;
+    const ResourceId unsetImage = unset.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    PassDescription unsetPass = pass("unset", 0, unsetImage);
+    unsetPass.depth = DepthWrite{};
+    unset.addPass(std::move(unsetPass));
+    expectInvalidNaming(unset, "unset", "depth.target");
+}
+
+TEST(RenderGraphDepthTest, SwapChainImageAsDepthTargetIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, test, image, 0));
+    expectInvalidNaming(graph, "p", "depth.target");
+}
+
+TEST(RenderGraphDepthTest, OneImageAsColorAndDepthTargetIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, test, test, 0));
+    expectInvalidNaming(graph, "p", "colour target");
+}
+
+TEST(RenderGraphDepthTest, ClearDepthOutsideZeroToOneOrNotFiniteIsInvalidArgumentNamingPass)
+{
+    for (const float bad : {1.5f, -0.5f, std::numeric_limits<float>::quiet_NaN(),
+                            std::numeric_limits<float>::infinity()})
+    {
+        RenderGraph graph;
+        const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+        const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+        graph.addPass(depthPass("p", 0, image, depth, bad));
+        expectInvalidNaming(graph, "p", "clearDepth");
+    }
+}
+
+TEST(RenderGraphDepthTest, ReadingOwnDepthTargetIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    PassDescription p = depthPass("p", 0, image, test, 0);
+    p.reads = {test};
+    graph.addPass(std::move(p));
+    expectInvalidNaming(graph, "p", "own depth target");
+}
+
+TEST(RenderGraphDepthTest, DepthChecksRunBeforeReadChecks)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    PassDescription p = depthPass("p", 0, image, image, 0);
+    p.reads = {ResourceId{9}};
+    graph.addPass(std::move(p));
+    expectInvalidNaming(graph, "p", "depth.target");
+}
+
+TEST(RenderGraphDepthTest, ATestImageMayBeDepthAndDepthBarrierPrecedesReads)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    const ResourceId sampled = graph.importTarget(TestImage{2}, ResourceState::Undefined);
+    graph.addPass(pass("w", 0, sampled));
+    PassDescription p = depthPass("p", 1, image, depth, 0);
+    p.reads = {sampled};
+    graph.addPass(std::move(p));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[1].barriers,
+              (std::vector<Barrier>{{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+                                    {TestImage{1}, ResourceState::Undefined, ResourceState::DepthAttachment},
+                                    {TestImage{2}, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
+}
+
+TEST(RenderGraphDepthTest, ExecuteRecordsDepthTargetsOnBeginRendering)
+{
+    std::vector<std::pair<Severity, std::string>> messages;
+    DeviceDescription description;
+    description.messageSink = [&messages](const Severity severity, const std::string_view text) {
+        messages.emplace_back(severity, std::string(text));
+    };
+    FakeDevice device(std::move(description));
+    ASSERT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, {640, 480}).has_value());
+    auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+
+    ASSERT_TRUE(twoDepthPassGraph().execute(**frame).has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const ColorTarget first{LoadOp::DontCare, StoreOp::Store, {0, 0, 0, 1}};
+    const ColorTarget second{LoadOp::Load, StoreOp::Store, {0, 0, 0, 1}};
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+        BeginRenderingCommand{first, DepthTarget{LoadOp::Clear, StoreOp::Store, 0}},
+        EndRenderingCommand{},
+        Barrier{SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::DepthAttachment, ResourceState::DepthAttachment},
+        BeginRenderingCommand{second, DepthTarget{LoadOp::Load, StoreOp::DontCare, 0.5f}},
+        EndRenderingCommand{},
+    };
+    ASSERT_EQ(device.frames().size(), 1u);
+    EXPECT_EQ(device.frames()[0], expected);
+    for (const auto &[severity, text] : messages)
+    {
+        EXPECT_LT(severity, Severity::Warning) << text;
+    }
+}
+
+TEST(RenderGraphDepthTest, ExecuteWithATestImageAsDepthIsInvalidArgumentNamingPassAndRecordsNothing)
+{
+    FakeDevice device;
+    ASSERT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, {640, 480}).has_value());
+    auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("d", 0, image, test, 0));
+
+    const auto result = graph.execute(**frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "\"d\"")) << result.error().message;
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames()[0].empty());
+}
+
+TEST(RenderGraphDepthTest, SwapChainImageAsColorAndDepthReportsTheDepthSwapChainCheckFirst)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, image, image, 0));
+    expectInvalidNaming(graph, "p", "swap chain image");
+}
+
+TEST(RenderGraphDepthTest, OwnColorTargetIsCheckedBeforeClearDepth)
+{
+    RenderGraph graph;
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, test, test, 2));
+    expectInvalidNaming(graph, "p", "own colour target");
+}
+
+TEST(RenderGraphDepthTest, ColorChecksRunBeforeDepthChecks)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.addPass(depthPass("p", 0, depth, image, 0));
+    expectInvalidNaming(graph, "p", "color.target");
+}
+
+TEST(RenderGraphDepthTest, ReadingOwnDepthTargetIsCheckedBeforeDefinedContents)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    PassDescription p = depthPass("p", 0, image, test, 0);
+    p.reads = {test};
+    graph.addPass(std::move(p));
+    expectInvalidNaming(graph, "p", "own depth target");
+}
+
+TEST(RenderGraphDepthTest, ReadingTheSwapChainDepthImageIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.addPass(depthPass("writer", 1, image, depth, 0));
+    PassDescription reader = pass("reader", 2, image);
+    reader.reads = {depth};
+    graph.addPass(std::move(reader));
+    expectInvalidNaming(graph, "reader", "depth image");
+}
+
+TEST(RenderGraphDepthTest, DepthImageReadByALaterPassIsStored)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("w", 1, image, test, 0));
+    PassDescription reader = pass("r", 2, image);
+    reader.reads = {test};
+    graph.addPass(std::move(reader));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::Store, 0}));
+    EXPECT_EQ(compiled->passes[1].barriers.back(),
+              (Barrier{TestImage{1}, ResourceState::DepthAttachment, ResourceState::ShaderRead}));
+}
+
+TEST(RenderGraphDepthTest, DepthImageLoadedAsColorByALaterPassIsStored)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("w", 1, image, test, 0));
+    graph.addPass(pass("c", 2, test));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::Store, 0}));
+    EXPECT_EQ(compiled->passes[1].colorTarget.load, LoadOp::Load);
+}
+
+TEST(RenderGraphDepthTest, DepthImageClearedAsColorByALaterPassIsNotStored)
+{
+    RenderGraph graph;
+    const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(depthPass("w", 1, image, test, 0));
+    graph.addPass(pass("c", 2, test, kBlack));
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
 }

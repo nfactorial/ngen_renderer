@@ -31,21 +31,32 @@ namespace ngen::renderer
         std::optional<std::array<float, 4>> clear;
     };
 
+    // The pass's depth attachment, cleared to `clearDepth` when the pass is the first in the frame to use `target`
+    // as depth. `target` starts as an id no graph issues, so a pass that never set it fails to compile.
+    struct DepthWrite
+    {
+        ResourceId target{UINT32_MAX};
+        float clearDepth = 0;
+    };
+
     struct PassDescription
     {
         std::string name;
         int32_t order = 0;
         ColorWrite color;
+        std::optional<DepthWrite> depth;
         std::vector<ResourceId> reads;
         std::function<void(rhi::CommandList &)> record;
     };
 
-    // The barriers recorded before the pass, and its colour target.
+    // The barriers recorded before the pass, its colour target, and its depth target, set exactly when the pass
+    // has depth.
     struct CompiledPass
     {
         std::string name;
         std::vector<rhi::Barrier> barriers;
         rhi::ColorTarget colorTarget;
+        std::optional<rhi::DepthTarget> depthTarget;
     };
 
     struct CompiledGraph
@@ -65,7 +76,7 @@ namespace ngen::renderer
         [[nodiscard]] std::expected<CompiledGraph, ngen::Error> compile() const;
 
         // Compiles, then records each pass's barriers, beginRendering, its callback and endRendering. When
-        // compiling fails nothing is recorded. A pass that writes or reads a TestImage import is
+        // compiling fails nothing is recorded. A pass that writes, reads or uses as depth a TestImage import is
         // InvalidArgument naming the first such pass in run order, and nothing is recorded.
         [[nodiscard]] std::expected<void, ngen::Error> execute(rhi::CommandList &commands) const;
 
