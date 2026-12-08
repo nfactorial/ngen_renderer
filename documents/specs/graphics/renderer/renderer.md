@@ -260,6 +260,10 @@ materials are the next change's.
   - A mesh item's pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`,
     `passGroupLayout()` at `BindingSlot::Pass`, and `pushConstantSize` 64; its depth use matches
     its stage's `depth`.
+- **Replace** (RenderList › Interface): "A draw item's pipeline declares the renderer's
+  `frameGroupLayout()` at `BindingSlot::Frame`" → "A draw item's pipeline declares the renderer's
+  `frameGroupLayout()` at `BindingSlot::Frame`, and its depth use matches its stage's `depth`"
+  (the rest of the sentence kept).
 - **Replace** (RenderList's responsibility): "the draw items and the sprites, each in the order
   the game added them." → "the draw items, mesh items and sprites, each in the order the game
   added them, and a camera for each stage that has one."
@@ -269,7 +273,8 @@ materials are the next change's.
 - **Replace** (Renderer › Requirements): "`create` creates the sprite shader and pipeline on the
   device" → "`create` creates the sprite shader and pipeline on the device, and, when a
   configured stage has depth, a second sprite pipeline identical but for `DepthState{test =
-  true, write = false, compare = Always}`, used in passes with depth".
+  true, write = false, compare = Always}`, used in passes with depth", and "(and leaving no shader live)" → "(and leaving no shader or
+  pipeline it created live, whichever creation fails)".
 - **Replace** (Renderer › Requirements): "`render` first checks every item: its `StageId` names
   a configured stage and its `vertexCount` is above 0. A breach returns `InvalidArgument` naming
   the item's index in the list, and begins no frame." → the same, followed by: "It then checks
@@ -291,6 +296,8 @@ materials are the next change's.
   buffer with its type and offset, pushes its `world` as 64 bytes, then calls
   `drawIndexed(indexCount, 1, firstIndex, vertexOffset, 0)`. Then the stage's sprites are drawn,
   with the depth sprite pipeline in a pass with depth."
+- **Replace** (Renderer › Requirements): "For each frame with at least one draw item or sprite"
+  → "For each frame with at least one draw item, mesh item or sprite".
 - **Add** (Renderer › Requirements): "For each stage whose pass draws mesh items, after
   `beginFrame` returns a command list and after the frame group is created, `render` creates one
   128-byte host-visible uniform buffer holding the stage's camera and one bind group of
@@ -313,6 +320,11 @@ materials are the next change's.
     33 to 48 as floats, `drawIndexed(36, 1, 0, 0, 0)`, `endRendering`. The camera's buffer is
     created with `BufferUsage::Uniform` and 128 bytes and holds 1 to 32 as floats. It returns
     `Presented`.
+  - A list holding only an Opaque mesh item (Opaque with `depth`) creates the frame group and the
+    camera group, binds both with non-null handles, and sends no `Warning` or `Error` to the sink.
+  - With Opaque given `depth`, an Opaque draw item whose pipeline has `DepthState{true, true}`
+    records its `bindPipeline` and `draw` in the Opaque pass with depth, and sends no `Warning` or
+    `Error` to the sink.
   - Two Opaque mesh items with the same pipeline record one `bindPipeline`, one
     `bindGroup(Frame)` and one `bindGroup(Pass)`, and a `pushConstants` and `drawIndexed` for
     each.
@@ -336,11 +348,13 @@ materials are the next change's.
   frames a list holding a camera, an Opaque mesh item (an indexed cube through a test pipeline
   that declares the frame and camera groups, the 64-byte push constant and `DepthState{true,
   true}`) and an Opaque sprite returns `Presented` each time and sends no `Warning` or `Error` to
-  the sink.
+  the sink. It proves the pipelines and bindings are accepted; the order in which the matrices
+  compose is proven by the milestone check's rotating mesh.
 
 **Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `configuration.h`,
 `renderer.h`, `ngen_renderer/source/renderer.cpp`, `frame_group.cpp` and `sprite_path.cpp`,
-`ngen_renderer/tests/shaders/test_frame.slang`, and the [RHI](../rhi.md) and
+`ngen_renderer/tests/shaders/test_frame.slang` and `ngen_renderer/tests/CMakeLists.txt` (how it is
+compiled and its path given to the tests), and the [RHI](../rhi.md) and
 [Render graph](render_graph/render_graph.md) specs as maps to depth, index buffers and push
 constants.
 
@@ -354,6 +368,7 @@ constants.
 | ngen_renderer/source/renderer.cpp, frame_group.*, sprite_path.* | modify | code |
 | ngen_renderer/tests/renderer_tests.cpp, vulkan_renderer_tests.cpp | modify | code |
 | ngen_renderer/tests/shaders/ (a test mesh shader) | create | code |
+| ngen_renderer/tests/CMakeLists.txt (compile the test mesh shader) | modify | code |
 
 **Fixed:** the public names and layouts above; `Matrix4`'s order; the camera block at set 1,
 binding 0; the world at push-constant bytes 0 to 63; draw order in a pass (draw items, mesh
@@ -365,6 +380,8 @@ group; file split; the test mesh's data; the tests.
   pipelines declare no `Pass` layout, and the RHI refuses a group at a slot whose layout differs.
 - Mesh items track their own bound pipeline, starting unbound in each pass, so a pipeline a draw
   item bound is bound again for a mesh item and its groups follow it.
+- A failed `createPipeline` for either sprite pipeline is checked by review: `FakeDevice` cannot
+  make it fail.
 - Matrices are copied byte for byte; the renderer transposes, multiplies and inverts nothing.
 
 **Done when:**
