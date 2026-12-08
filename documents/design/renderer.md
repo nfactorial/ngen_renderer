@@ -103,6 +103,10 @@ someone can assemble their own.
 - **Material:** a Slang function that computes a surface (albedo, normal, roughness and the
   like) for a point on an object. Both lighting paths light the same surface, so one material
   works on either. A material that does its own lighting works on the forward path only.
+- **Built-in shading models and materials** live in `ngen_renderer`, in a folder of their own,
+  and are registered and selected through the same public interface a game uses. Lighting is
+  replaceable at that interface, not by packaging; the built-ins move to a module of their own
+  only once something needs the renderer without them.
 
 ## Cross-cutting
 
