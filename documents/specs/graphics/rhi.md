@@ -472,9 +472,11 @@ Both `FakeDevice` and the Vulkan backend support it.
 - **Replace** (Scope, In): "Barriers on the swap chain image, and the resource states they move
   between." with "Barriers on the swap chain image and the swap chain's depth image, and the
   resource states they move between."
-- **Add** (Constraints and key decisions): depth is reversed-Z: a depth target clears to 0 and
-  nearer fragments have greater depth, because it keeps precision at distance with a float
-  format. A projection built for this RHI maps the near plane to 1 and the far plane to 0.
+- **Add** (Constraints and key decisions): the RHI's depth convention is reversed-Z: nearer
+  fragments have greater depth, because it keeps precision at distance with a float format. The
+  defaults follow it (`clearDepth` 0, compare `Greater`), and a projection built for this RHI maps
+  the near plane to 1 and the far plane to 0. Other clear values and compare ops are valid; the
+  convention fixes only the defaults.
 - **Add** (Descriptions, Interface):
   - `enum class DepthFormat { D32Float, X8D24Unorm, D16Unorm }`: the depth image's format,
     depth only, with no stencil.
@@ -497,7 +499,7 @@ Both `FakeDevice` and the Vulkan backend support it.
   depth image), `after` of `Undefined`, then `before` not matching `trackedState`."
 - **Add** (Descriptions, Requirements): a `DepthState` with `write` set and `test` unset is
   `InvalidArgument` from `createPipeline`, because depth is written only by fragments that pass
-  the test. `clearDepth` is 0 to 1.
+  the test. `clearDepth` is finite and from 0 to 1.
 - **Add** (Device, Interface): `DepthFormat depthFormat() const`: the format of the depth
   image, chosen when the device is created and fixed for its life.
 - **Add** (Device, Requirements): while a swap chain exists, the device owns one depth image of
@@ -511,7 +513,7 @@ Both `FakeDevice` and the Vulkan backend support it.
 - **Add** (CommandList, Requirements), to the misuse list: `bindPipeline` with a pipeline that
   uses depth in a pass without depth, or one that does not in a pass with depth (the message
   says which); the draws that follow record nothing until a matching pipeline is bound;
-  `beginRendering` with `clearDepth` outside 0 to 1.
+  `beginRendering` with a `clearDepth` that is not finite or is outside 0 to 1.
 - **Replace** (CommandList, Requirements): "The command list tracks the swap chain image's
   state. It is `Undefined` at `beginFrame`, and each `barrier` on it leaves it in `after`." with
   "The command list tracks the state of the swap chain image and of the depth image. Each is
@@ -536,6 +538,8 @@ Both `FakeDevice` and the Vulkan backend support it.
   - `barrier({SwapChainDepth, Undefined, ColorAttachment})` and
     `barrier({SwapChainImage, Undefined, DepthAttachment})` each record nothing and send one
     `Error` message.
+  - `beginRendering(color, &depth)` with a NaN `clearDepth` records nothing (no barrier and no
+    `beginRendering` command) and sends one `Error` message.
 - **Add** (RHI Vulkan backend › Constraints and key decisions):
   - The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
     physical device supports as an optimal-tiling depth attachment.
@@ -562,7 +566,7 @@ Both `FakeDevice` and the Vulkan backend support it.
   recreates the depth image with no message either.
 
 **Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`, `device.h`,
-`fake_device.h` and their sources; `ngen_rhi_vulkan/source/` (render pass cache, pipeline
+`fake_device.h` and their sources; `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`; `ngen_rhi_vulkan/source/` (render pass cache, pipeline
 variants, barriers, swap chain recreation).
 
 **Touchpoints:**
@@ -572,6 +576,7 @@ variants, barriers, swap chain recreation).
 | ngen_rhi/include/ngen/rhi/descriptions.h | modify | code |
 | ngen_rhi/include/ngen/rhi/command_list.h, device.h, ngen_rhi/source/ (barrier validation, command list) | modify | code |
 | ngen_rhi/include/ngen/rhi/fake_device.h and its source | modify | code |
+| ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h `depthFormat` | modify | code |
 | ngen_rhi_vulkan/source/ (device, swap chain, render passes, pipelines, barriers) | modify | code |
 | ngen_rhi/tests/, ngen_rhi_vulkan/tests/ | modify | code |
 
@@ -586,7 +591,8 @@ record exactly what they recorded. The Vulkan 1.1 layout is `DEPTH_STENCIL_ATTAC
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
   test · the Windows build and tests pass, existing ones each checking what it checked.
-- *Human check:* none beyond its `gpu` test; the mesh example shows it at the milestone check.
+- *Human check:* none of its own. Its `gpu` test proves the depth state is valid, not visible
+  occlusion: that the nearer surface wins is shown by the mesh example at the milestone check.
 
 **Delegation:** Sonnet implementer, full review. A public RHI interface, with a Vulkan render pass
 change the swap chain recreation path shares.
