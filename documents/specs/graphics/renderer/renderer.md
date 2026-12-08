@@ -201,28 +201,171 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 
 ## Pending changes
 
-### Meshes and cameras  [draft]
+### Meshes and cameras  [ready]
 
 **Blocked by:** [RHI](../rhi.md), [Render graph](render_graph/render_graph.md)
 **Milestone:** [Lit meshes (forward)](../../README.md)
 
-**Brief:** The render list carries cameras and mesh draw items. A mesh draw item is indexed,
-has a world transform, and is drawn with depth through the camera of its stage; the renderer
-supplies each draw's transform and the camera's view and projection to its shaders through the
-binding slots (frame, pass, per-draw push constants). Draw items that name a pipeline and vertex
-buffers directly keep working as now. Lighting and materials are the next change's.
+**Brief:** The render list carries cameras, one per stage, and mesh items. A mesh item is an
+indexed draw from buffers the game created, with a world transform, drawn through its stage's
+camera. A stage the configuration marks as having depth draws with the swap chain's depth image.
+The renderer passes the camera's view and projection in the `Pass` group and each mesh's world
+transform in its push constants. Draw items and sprites keep working as now. Lighting and
+materials are the next change's.
 
 **Changes:**
-- **Add** (RenderList, Renderer): to be written once the questions below are answered. They will cover: the maths types and
-their convention (handedness, clip-space depth range, row or column major); `Camera` (view and
-projection, which stages it serves) and how the render list holds cameras; the mesh draw item
-(index buffer and type, vertex buffers, transform, pipeline or material); what goes in the frame,
-pass and push-constant blocks and their Slang declarations; depth use per stage; sorting within
-a stage, if any; and acceptance on `FakeDevice` (recorded commands and uniform contents for a
-known camera and transform) and a `gpu` test.
+- **Replace** (Goal): "Each frame it takes a render list of draw items and sprites, builds that
+  frame's render graph (one pass for each stage that has draw items or sprites)" → "Each frame it
+  takes a render list of draw items, mesh items, cameras and sprites, builds that frame's render
+  graph (one pass for each stage that has draw items, mesh items or sprites)".
+- **Replace** (Scope › In): "`DrawItem`, `Sprite` and `RenderList`." → "`DrawItem`, `MeshItem`,
+  `Camera`, `Sprite` and `RenderList`. Depth per stage."
+- **Replace** (Scope › Out): "Meshes, materials, cameras and transforms: a draw item names a
+  pipeline and vertex buffers directly, and a sprite is placed in window pixels." → "Materials
+  and lighting: a mesh item names its pipeline directly. A mesh type that owns its buffers: a mesh
+  item names buffers the game created. Maths beyond the matrix layout: the game builds its
+  matrices. A sprite placed other than in window pixels."
+- **Replace** (Scope › Out): "Sorting or batching of draw items beyond keeping list order within
+  a stage." → "Sorting or batching of draw items or mesh items beyond keeping list order within a
+  stage."
+- **Replace** (Scope › Out): "A stage's own camera or render target: every stage draws to the
+  swap chain image." → "A stage's own render target: every stage draws to the swap chain image,
+  and a stage with depth to the swap chain's depth image."
+- **Add** (Constraints and key decisions):
+  - A `Matrix4` is 16 floats, column-major: the element in row r, column c is at index c × 4 + r,
+    and a point is a column vector transformed as M × p. The renderer copies matrices into GPU
+    memory as they are and multiplies none of them.
+  - A mesh's clip position is projection × view × world × position, then rotated by the frame's
+    rotation as every draw is. Clip space is Vulkan's: x right, y down, and depth from 1 at the
+    near plane to 0 at the far plane, because the RHI's depth is reversed-Z (cleared to 0,
+    compared `Greater`). A camera's projection must produce it, built for the window's
+    orientation (`swapChainWindowSize()`), since the frame's rotation is applied after it.
+  - In Slang, the camera block is `[[vk::binding(0, 1)]]` holding `column_major float4x4 view`
+    then `column_major float4x4 projection`, and a mesh's push constants are
+    `[[vk::push_constant]]` holding `column_major float4x4 world`, multiplied as
+    `mul(M, p)`.
+- **Replace** (Configuration › Interface): "`struct StageDescription { std::string name; }`" →
+  "`struct StageDescription { std::string name; bool depth = false; }`: a stage with `depth`
+  draws with the swap chain's depth image." The default stages keep `depth` false.
+- **Add** (RenderList › Interface):
+  - `using Matrix4 = std::array<float, 16>`
+  - `struct Camera { Matrix4 view; Matrix4 projection; }`
+  - `struct StageCamera { StageId stage; Camera camera; }`
+  - `struct IndexBufferBinding { rhi::BufferHandle buffer; rhi::IndexType type = rhi::IndexType::Uint32; uint64_t offset = 0; }`
+  - `struct MeshItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world; }`
+  - `RenderList`: `void add(MeshItem)`, `void setCamera(StageId, const Camera&)` (setting a stage's
+    camera again replaces it), `std::span<const MeshItem> meshes() const` in the order added, and
+    `std::span<const StageCamera> cameras() const`, one per stage, in the order each stage's
+    camera was first set. `clear()` removes mesh items and cameras too.
+  - A mesh item's pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`,
+    `passGroupLayout()` at `BindingSlot::Pass`, and `pushConstantSize` 64; its depth use matches
+    its stage's `depth`.
+- **Replace** (RenderList's responsibility): "the draw items and the sprites, each in the order
+  the game added them." → "the draw items, mesh items and sprites, each in the order the game
+  added them, and a camera for each stage that has one."
+- **Add** (Renderer › Interface): `static rhi::BindGroupLayout passGroupLayout()`: the camera
+  group's layout, `{0: UniformBuffer}`. Its uniform block is 128 bytes: `view` then
+  `projection`, each 16 floats in `Matrix4` order.
+- **Replace** (Renderer › Requirements): "`create` creates the sprite shader and pipeline on the
+  device" → "`create` creates the sprite shader and pipeline on the device, and, when a
+  configured stage has depth, a second sprite pipeline identical but for `DepthState{test =
+  true, write = false, compare = Always}`, used in passes with depth".
+- **Replace** (Renderer › Requirements): "`render` first checks every item: its `StageId` names
+  a configured stage and its `vertexCount` is above 0. A breach returns `InvalidArgument` naming
+  the item's index in the list, and begins no frame." → the same, followed by: "It then checks
+  every camera: its stage is configured, or `InvalidArgument` naming the stage's index; then
+  every mesh item: its stage is configured, its `indexCount` is above 0, and its stage has a
+  camera in the list, or `InvalidArgument` naming the mesh item's index in the list. Each begins
+  no frame."
+- **Replace** (Renderer › Requirements, the frame's graph): "Each stage with items or sprites
+  adds one pass" → "Each stage with draw items, mesh items or sprites adds one pass", and
+  "A stage with sprites and no draw items adds a pass as one with draw items does." → "A stage
+  with only sprites, or only mesh items, adds a pass as one with draw items does; a camera alone
+  adds none. When a pass is added for a stage with `depth`, the graph imports `SwapChainDepth`
+  as `Undefined`, once a frame, and each such pass writes it as depth with `clearDepth` 0; the
+  graph decides which pass clears it. The \"Clear\" pass has no depth."
+- **Replace** (Renderer › Requirements, within a pass): "Then the stage's sprites are drawn." →
+  "Then the stage's mesh items are drawn, in list order: for each, the renderer binds its
+  pipeline (always for the pass's first mesh item, then skipping the bind when it is the
+  pipeline the previous mesh item bound), binds each of its vertex buffers, binds its index
+  buffer with its type and offset, pushes its `world` as 64 bytes, then calls
+  `drawIndexed(indexCount, 1, firstIndex, vertexOffset, 0)`. Then the stage's sprites are drawn,
+  with the depth sprite pipeline in a pass with depth."
+- **Add** (Renderer › Requirements): "For each stage whose pass draws mesh items, after
+  `beginFrame` returns a command list and after the frame group is created, `render` creates one
+  128-byte host-visible uniform buffer holding the stage's camera and one bind group of
+  `passGroupLayout()` over it, before the sprites' resources, and destroys both after
+  `endFrame`. After every `bindPipeline` of a mesh item it binds the frame group at
+  `BindingSlot::Frame`, then the stage's camera group at `BindingSlot::Pass`, before any draw."
+  The failure requirement (\"When creating or writing the frame's uniform buffer…\") gains these
+  buffers and groups: `render` frees what it created for the frame, still calls `endFrame` and
+  returns that error.
+- **Add** (Renderer › Acceptance, against `FakeDevice`):
+  - The default stages all have `depth` false, and existing tests still pass, each checking what
+    it checked.
+  - With Opaque given `depth`, Opaque's camera set to view V (elements 1 to 16 in order) and
+    projection P (17 to 32), and one Opaque mesh item (pipeline m, vertex buffer v at binding 0,
+    index buffer i `Uint16` at offset 0, 36 indices, world W with elements 33 to 48), the frame
+    records: `Barrier{SwapChainImage, Undefined, ColorAttachment}`,
+    `Barrier{SwapChainDepth, Undefined, DepthAttachment}`, `beginRendering(Clear (0, 0, 0, 1),
+    depth Clear 0)`, `bindPipeline(m)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`,
+    `bindVertexBuffer(0, v)`, `bindIndexBuffer(i, Uint16, 0)`, `pushConstants` of 64 bytes holding
+    33 to 48 as floats, `drawIndexed(36, 1, 0, 0, 0)`, `endRendering`. The camera's buffer is
+    created with `BufferUsage::Uniform` and 128 bytes and holds 1 to 32 as floats. It returns
+    `Presented`.
+  - Two Opaque mesh items with the same pipeline record one `bindPipeline`, one
+    `bindGroup(Frame)` and one `bindGroup(Pass)`, and a `pushConstants` and `drawIndexed` for
+    each.
+  - With Opaque given `depth`, a list with an Opaque mesh item and a UI sprite records one depth
+    barrier; the UI pass's `beginRendering` has no depth, and its sprite is drawn with the sprite
+    pipeline. An Opaque sprite in the same list is drawn in the Opaque pass with a different
+    pipeline handle, and no `Warning` or `Error` reaches the message sink.
+  - A mesh item in a stage with no camera, a mesh item with `indexCount` 0 and a mesh item in an
+    unconfigured stage each make `render` return `InvalidArgument` naming mesh item 0; a camera
+    set for an unconfigured stage makes it return `InvalidArgument` naming that stage's index.
+    Each begins no frame.
+  - A list holding only a camera records the "Clear" pass alone and creates no uniform buffer and no
+    bind group, as an empty list does.
+  - Setting Opaque's camera twice keeps one entry in `cameras()`, holding the second; `clear()`
+    empties `meshes()` and `cameras()`.
+  - After a frame with mesh items, `liveBuffers()` and `liveBindGroups()` return to their values
+    before it once `completeFrames()` and the next `beginFrame` have run.
+  - A configuration with no depth stage creates one sprite pipeline; one with a depth stage
+    creates two, and destroying the renderer leaves `livePipelines()` as it was.
+- **Add** (Renderer › Acceptance, a `gpu` test): with Opaque given `depth`, rendering for 3
+  frames a list holding a camera, an Opaque mesh item (an indexed cube through a test pipeline
+  that declares the frame and camera groups, the 64-byte push constant and `DepthState{true,
+  true}`) and an Opaque sprite returns `Presented` each time and sends no `Warning` or `Error` to
+  the sink.
 
-**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h` and
-`ngen_renderer/source/renderer.cpp`.
+**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `configuration.h`,
+`renderer.h`, `ngen_renderer/source/renderer.cpp`, `frame_group.cpp` and `sprite_path.cpp`,
+`ngen_renderer/tests/shaders/test_frame.slang`, and the [RHI](../rhi.md) and
+[Render graph](render_graph/render_graph.md) specs as maps to depth, index buffers and push
+constants.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/include/ngen/renderer/configuration.h `StageDescription` | modify | code |
+| ngen_renderer/include/ngen/renderer/render_list.h | modify | code |
+| ngen_renderer/include/ngen/renderer/renderer.h `Renderer::passGroupLayout` | modify | code |
+| ngen_renderer/source/renderer.cpp, frame_group.*, sprite_path.* | modify | code |
+| ngen_renderer/tests/renderer_tests.cpp, vulkan_renderer_tests.cpp | modify | code |
+| ngen_renderer/tests/shaders/ (a test mesh shader) | create | code |
+
+**Fixed:** the public names and layouts above; `Matrix4`'s order; the camera block at set 1,
+binding 0; the world at push-constant bytes 0 to 63; draw order in a pass (draw items, mesh
+items, sprites); `StageDescription::depth` defaulting to false.
+**Free:** how `RenderList` stores cameras; whether the camera group shares code with the frame
+group; file split; the test mesh's data; the tests.
+**Guardrails:**
+- The camera group is bound only after a mesh item's `bindPipeline`: draw item and sprite
+  pipelines declare no `Pass` layout, and the RHI refuses a group at a slot whose layout differs.
+- Mesh items track their own bound pipeline, starting unbound in each pass, so a pipeline a draw
+  item bound is bound again for a mesh item and its groups follow it.
+- Matrices are copied byte for byte; the renderer transposes, multiplies and inverts nothing.
 
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
@@ -231,22 +374,6 @@ known camera and transform) and a `gpu` test.
 
 **Delegation:** deep implementer, full review. The renderer's main public interface for 3D,
 which materials, scenes and games build on.
-
-**Unanswered questions:**
-- **Maths library:** GLM (fetched, header-only, column-major, with `GLM_FORCE_DEPTH_ZERO_TO_ONE`),
-  or a small `ngen` maths module of its own (vectors, quaternions, 4 × 4 matrices). Whichever it
-  is appears in the renderer's public interface, so it is a dependency of every game.
-- **Mesh data ownership:** the game creates the vertex and index buffers and names them in the
-  draw item (as draw items do now), or the renderer provides a `Mesh` type that owns them,
-  created from in-memory vertices and indices.
-- **Cameras:** one camera per stage set for the frame in the render list, or a camera named by
-  each draw item; and where its matrices live: the frame group (one camera a frame), or the
-  `Pass` group (one per stage).
-- **Per-draw data:** the world transform as a 64-byte push constant (inside the 128-byte limit,
-  leaving 64 for the material), or in a per-frame buffer indexed by draw.
-- **Projection:** the depth convention follows `RHI` › `Depth targets`' answer (standard or
-  reversed-Z); and whether the pre-rotation for the swap chain's transform stays a separate
-  rotation in the frame group or is folded into the projection matrix.
 
 ### Materials and forward lighting  [draft]
 
