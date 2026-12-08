@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 
 #include <vk_mem_alloc.h>
@@ -15,6 +16,9 @@
 
 namespace ngen::rhi::vulkan
 {
+    // The Vulkan format of a depth format.
+    [[nodiscard]] VkFormat toVulkan(ngen::rhi::DepthFormat format);
+
     // The layer validation enables.
     inline constexpr const char *kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
@@ -76,6 +80,12 @@ namespace ngen::rhi::vulkan
             return limits_;
         }
 
+        // The depth image's format: chosen with the physical device, fixed for the context's life.
+        [[nodiscard]] ngen::rhi::DepthFormat depthFormat() const
+        {
+            return depthFormat_;
+        }
+
         // Whether PolygonMode::Line can be used.
         [[nodiscard]] bool fillModeNonSolid() const
         {
@@ -100,6 +110,7 @@ namespace ngen::rhi::vulkan
         VkPhysicalDeviceLimits limits_{};
         bool hasPortabilitySubset_ = false;
         bool fillModeNonSolid_ = false;
+        ngen::rhi::DepthFormat depthFormat_ = ngen::rhi::DepthFormat::D32Float;
         uint32_t queueFamily_ = 0;
         VkDevice device_ = VK_NULL_HANDLE;
         VkQueue queue_ = VK_NULL_HANDLE;

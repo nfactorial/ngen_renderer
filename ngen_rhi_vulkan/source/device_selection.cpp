@@ -3,6 +3,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
+#include <array>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -74,5 +76,20 @@ namespace ngen::rhi::vulkan
             return std::unexpected("no suitable Vulkan device: " + rejections);
         }
         return *chosen;
+    }
+
+    std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(const std::span<const ngen::rhi::DepthFormat> supported)
+    {
+        using ngen::rhi::DepthFormat;
+        constexpr std::array<DepthFormat, 3> preferred = {DepthFormat::D32Float, DepthFormat::X8D24Unorm,
+                                                          DepthFormat::D16Unorm};
+        for (const DepthFormat format : preferred)
+        {
+            if (std::ranges::find(supported, format) != supported.end())
+            {
+                return format;
+            }
+        }
+        return std::nullopt;
     }
 } // namespace ngen::rhi::vulkan

@@ -50,6 +50,7 @@ namespace ngen::rhi
             rendering_ = false;
             recording_ = true;
             swapChainImageState_ = ResourceState::Undefined;
+            depthImageState_ = ResourceState::Undefined;
             bindingState_.beginFrame();
         }
 
@@ -100,7 +101,7 @@ namespace ngen::rhi
             commands_.push_back(barrier);
         }
 
-        void beginRendering(const ColorTarget &target) override
+        void beginRendering(const ColorTarget &target, const DepthTarget *const depth) override
         {
             if (!requireRecording("beginRendering"))
             {
@@ -111,16 +112,30 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "beginRendering: already rendering");
                 return;
             }
-            // The image's own move to ColorAttachment is recorded as the barrier it stands for.
+            if (depth != nullptr)
+            {
+                if (auto valid = validate(*depth); !valid)
+                {
+                    device_.report(Severity::Error, "beginRendering: " + valid.error().message);
+                    return;
+                }
+            }
+            // The images' own moves to their attachment states are recorded as the barriers they stand for.
             if (swapChainImageState_ != ResourceState::ColorAttachment)
             {
                 commands_.push_back(
                     Barrier{SwapChainImage{}, swapChainImageState_, ResourceState::ColorAttachment});
                 swapChainImageState_ = ResourceState::ColorAttachment;
             }
+            if (depth != nullptr && depthImageState_ != ResourceState::DepthAttachment)
+            {
+                commands_.push_back(Barrier{SwapChainDepth{}, depthImageState_, ResourceState::DepthAttachment});
+                depthImageState_ = ResourceState::DepthAttachment;
+            }
             rendering_ = true;
-            bindingState_.beginPass();
-            commands_.push_back(BeginRenderingCommand{target});
+            bindingState_.beginPass(depth != nullptr);
+            commands_.push_back(BeginRenderingCommand{
+                target, depth != nullptr ? std::optional<DepthTarget>(*depth) : std::nullopt});
         }
 
         void endRendering() override
@@ -169,7 +184,11 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
-            bindingState_.bindPipeline(*target);
+            if (auto bound = bindingState_.bindPipeline(*target); !bound)
+            {
+                device_.report(Severity::Error, bound.error().message);
+                return;
+            }
             commands_.push_back(BindPipelineCommand{pipeline});
         }
 
@@ -292,6 +311,11 @@ namespace ngen::rhi
             return &swapChainImageState_;
         }
 
+        ResourceState *alternativeState(const SwapChainDepth &)
+        {
+            return &depthImageState_;
+        }
+
         ResourceState *alternativeState(const TestImage &)
         {
             return nullptr;
@@ -322,6 +346,7 @@ namespace ngen::rhi
         bool rendering_ = false;
         bool recording_ = false;
         ResourceState swapChainImageState_ = ResourceState::Undefined;
+        ResourceState depthImageState_ = ResourceState::Undefined;
         BindingState bindingState_;
     };
 
@@ -631,6 +656,11 @@ namespace ngen::rhi
             return SurfaceTransform::Identity;
         }
         return transform_;
+    }
+
+    DepthFormat FakeDevice::depthFormat() const
+    {
+        return DepthFormat::D32Float;
     }
 
     void FakeDevice::setSurfaceTransform(const SurfaceTransform transform)

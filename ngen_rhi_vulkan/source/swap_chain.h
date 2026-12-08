@@ -8,6 +8,7 @@
 #include <ngen/platform/window.h>
 #include <ngen/rhi/descriptions.h>
 
+#include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
@@ -51,13 +52,15 @@ namespace ngen::rhi::vulkan
     {
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
-        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;      // colour only
+        VkFramebuffer depthFramebuffer = VK_NULL_HANDLE; // colour and the swap chain's depth image
         VkSemaphore renderFinished = VK_NULL_HANDLE;
         VkFence inFlight = VK_NULL_HANDLE; // the fence of the frame slot that last rendered this image
     };
 
-    // A swap chain, its image views, one framebuffer and one render-finished semaphore per image. The format,
-    // extent, image count and present mode are read from the surface each time one is made.
+    // A swap chain, its image views, two framebuffers (colour only, and colour with depth) and one render-finished
+    // semaphore per image, and the one depth image every frame uses, of the swap chain's extent. The format, extent,
+    // image count and present mode are read from the surface each time one is made.
     class SwapChain
     {
     public:
@@ -93,19 +96,32 @@ namespace ngen::rhi::vulkan
             return transform_;
         }
 
+        // The depth image, in the context's depth format.
+        [[nodiscard]] VkImage depthImage() const
+        {
+            return depthImage_;
+        }
+
         [[nodiscard]] std::vector<SwapChainImageResources> &images()
         {
             return images_;
         }
 
     private:
-        explicit SwapChain(VkDevice device);
+        SwapChain(VkDevice device, VmaAllocator allocator);
+
+        // Makes the depth image and its view, once the extent is known.
+        [[nodiscard]] std::expected<void, ngen::Error> createDepthImage(VkFormat depthFormat);
 
         VkDevice device_;
+        VmaAllocator allocator_;
         VkSwapchainKHR swapChain_ = VK_NULL_HANDLE;
         VkFormat format_ = VK_FORMAT_UNDEFINED;
         VkExtent2D extent_{0, 0};
         ngen::rhi::SurfaceTransform transform_ = ngen::rhi::SurfaceTransform::Identity;
+        VkImage depthImage_ = VK_NULL_HANDLE;
+        VmaAllocation depthAllocation_ = VK_NULL_HANDLE;
+        VkImageView depthView_ = VK_NULL_HANDLE;
         std::vector<SwapChainImageResources> images_;
     };
 } // namespace ngen::rhi::vulkan

@@ -155,7 +155,7 @@ namespace ngen::rhi::vulkan
         createInfo.oldSwapchain = old != nullptr ? old->handle() : VK_NULL_HANDLE;
 
         const VkDevice device = context.device();
-        std::unique_ptr<SwapChain> swapChain(new SwapChain(device));
+        std::unique_ptr<SwapChain> swapChain(new SwapChain(device, context.allocator()));
         if (const VkResult result = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapChain->swapChain_);
             result != VK_SUCCESS)
         {
@@ -166,10 +166,19 @@ namespace ngen::rhi::vulkan
         swapChain->extent_ = extent;
         swapChain->transform_ = transform;
 
-        const auto renderPass = renderPasses.compatible(format.format);
+        const auto renderPass = renderPasses.compatible(format.format, false);
         if (!renderPass)
         {
             return std::unexpected(renderPass.error());
+        }
+        const auto depthRenderPass = renderPasses.compatible(format.format, true);
+        if (!depthRenderPass)
+        {
+            return std::unexpected(depthRenderPass.error());
+        }
+        if (auto created = swapChain->createDepthImage(toVulkan(context.depthFormat())); !created)
+        {
+            return std::unexpected(std::move(created.error()));
         }
 
         uint32_t imageCount = 0;
@@ -216,6 +225,18 @@ namespace ngen::rhi::vulkan
                 return std::unexpected(vulkanError("vkCreateFramebuffer", result));
             }
 
+            const std::array<VkImageView, 2> depthAttachments = {entry.view, swapChain->depthView_};
+            framebufferInfo.renderPass = *depthRenderPass;
+            framebufferInfo.attachmentCount = static_cast<uint32_t>(depthAttachments.size());
+            framebufferInfo.pAttachments = depthAttachments.data();
+            if (const VkResult result =
+                    vkCreateFramebuffer(device, &framebufferInfo, nullptr, &entry.depthFramebuffer);
+                result != VK_SUCCESS)
+            {
+                entry.depthFramebuffer = VK_NULL_HANDLE;
+                return std::unexpected(vulkanError("vkCreateFramebuffer (with depth)", result));
+            }
+
             VkSemaphoreCreateInfo semaphoreInfo{};
             semaphoreInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
             if (const VkResult result = vkCreateSemaphore(device, &semaphoreInfo, nullptr, &entry.renderFinished);
@@ -228,8 +249,50 @@ namespace ngen::rhi::vulkan
         return swapChain;
     }
 
-    SwapChain::SwapChain(const VkDevice device) : device_(device)
+    SwapChain::SwapChain(const VkDevice device, const VmaAllocator allocator) : device_(device), allocator_(allocator)
     {
+    }
+
+    std::expected<void, ngen::Error> SwapChain::createDepthImage(const VkFormat depthFormat)
+    {
+        VkImageCreateInfo imageInfo{};
+        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imageInfo.imageType = VK_IMAGE_TYPE_2D;
+        imageInfo.format = depthFormat;
+        imageInfo.extent = {extent_.width, extent_.height, 1};
+        imageInfo.mipLevels = 1;
+        imageInfo.arrayLayers = 1;
+        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        VmaAllocationCreateInfo allocationInfo{};
+        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+
+        if (const VkResult result =
+                vmaCreateImage(allocator_, &imageInfo, &allocationInfo, &depthImage_, &depthAllocation_, nullptr);
+            result != VK_SUCCESS)
+        {
+            depthImage_ = VK_NULL_HANDLE;
+            depthAllocation_ = VK_NULL_HANDLE;
+            return std::unexpected(vulkanError("vmaCreateImage (depth image)", result));
+        }
+
+        VkImageViewCreateInfo viewInfo{};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = depthImage_;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = depthFormat;
+        viewInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+        if (const VkResult result = vkCreateImageView(device_, &viewInfo, nullptr, &depthView_); result != VK_SUCCESS)
+        {
+            depthView_ = VK_NULL_HANDLE;
+            return std::unexpected(vulkanError("vkCreateImageView (depth image)", result));
+        }
+        return {};
     }
 
     SwapChain::~SwapChain()
@@ -240,6 +303,10 @@ namespace ngen::rhi::vulkan
             {
                 vkDestroySemaphore(device_, image->renderFinished, nullptr);
             }
+            if (image->depthFramebuffer != VK_NULL_HANDLE)
+            {
+                vkDestroyFramebuffer(device_, image->depthFramebuffer, nullptr);
+            }
             if (image->framebuffer != VK_NULL_HANDLE)
             {
                 vkDestroyFramebuffer(device_, image->framebuffer, nullptr);
@@ -248,6 +315,14 @@ namespace ngen::rhi::vulkan
             {
                 vkDestroyImageView(device_, image->view, nullptr);
             }
+        }
+        if (depthView_ != VK_NULL_HANDLE)
+        {
+            vkDestroyImageView(device_, depthView_, nullptr);
+        }
+        if (depthImage_ != VK_NULL_HANDLE)
+        {
+            vmaDestroyImage(allocator_, depthImage_, depthAllocation_);
         }
         if (swapChain_ != VK_NULL_HANDLE)
         {

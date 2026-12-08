@@ -600,6 +600,192 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    // A triangle with every vertex at depth z, covering the middle of the image.
+    std::vector<std::byte> triangleAtDepth(const float z)
+    {
+        const float positions[] = {0.0f, -0.5f, z, 0.5f, 0.5f, z, -0.5f, 0.5f, z};
+        const auto *bytes = reinterpret_cast<const std::byte *>(positions);
+        return std::vector<std::byte>(bytes, bytes + sizeof(positions));
+    }
+} // namespace
+
+// Acceptance (window test): two overlapping triangles drawn with depth test and write, the nearer one second and
+// then first, render 3 frames each with no Warning or Error; a resize between frames recreates the depth image
+// with no message either. Reversed-Z: the nearer triangle has the greater z.
+TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCleanlyAcrossAResize)
+{
+    EXPECT_TRUE(device_->depthFormat() == DepthFormat::D32Float || device_->depthFormat() == DepthFormat::X8D24Unorm ||
+                device_->depthFormat() == DepthFormat::D16Unorm);
+
+    const auto near = device_->createBuffer({1024, BufferUsage::Vertex});
+    const auto far = device_->createBuffer({1024, BufferUsage::Vertex});
+    ASSERT_TRUE(near.has_value() && far.has_value());
+    ASSERT_TRUE(device_->writeBuffer(*near, 0, triangleAtDepth(0.8f)).has_value());
+    ASSERT_TRUE(device_->writeBuffer(*far, 0, triangleAtDepth(0.2f)).has_value());
+
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+    description.depth = DepthState{true, true};
+    const auto depthPipeline = device_->createPipeline(description);
+    ASSERT_TRUE(depthPipeline.has_value()) << depthPipeline.error().message;
+
+    const auto drawFrame = [&](const BufferHandle first, const BufferHandle second) {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        const DepthTarget depth;
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}}, &depth);
+        commands.bindPipeline(*depthPipeline);
+        commands.bindVertexBuffer(0, first);
+        commands.draw(3);
+        commands.bindVertexBuffer(0, second);
+        commands.draw(3);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        drawFrame(*far, *near); // the nearer triangle second
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        drawFrame(*near, *far); // the nearer triangle first
+    }
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+
+    ASSERT_TRUE(SDL_SetWindowSize(window_->sdlWindow(), 800, 600)) << SDL_GetError();
+    (void)SDL_SyncWindow(window_->sdlWindow());
+    for (const WindowEvent &event : pumpEvents())
+    {
+        if (event.kind == WindowEvent::Kind::Resized)
+        {
+            device_->onResized(event.size);
+        }
+    }
+    drawFrame(*far, *near);
+    EXPECT_EQ(device_->swapChainSize(), pixelsFor(800, 600));
+    drawFrame(*near, *far);
+
+    device_->destroy(*depthPipeline);
+    device_->destroy(*shader);
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// A pass with depth that Loads its depth in a later frame, while the depth image is Undefined, and passes without
+// depth in between, present with no Warning or Error.
+TEST_F(VulkanDeviceWindowTest, DepthPassesThatLoadOrAreMixedWithColorOnlyPassesPresentCleanly)
+{
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+    description.depth = DepthState{true, false, CompareOp::GreaterOrEqual};
+    const auto depthPipeline = device_->createPipeline(description);
+    ASSERT_TRUE(depthPipeline.has_value()) << depthPipeline.error().message;
+
+    for (int i = 0; i < 4; ++i)
+    {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        const DepthTarget load{LoadOp::Load, StoreOp::Store, 0.0f};
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}}, &load);
+        commands.bindPipeline(*depthPipeline);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+        commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+        commands.bindPipeline(pipeline_);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+        const DepthTarget clear;
+        commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store}, &clear);
+        commands.bindPipeline(*depthPipeline);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+    }
+    device_->destroy(*depthPipeline);
+    device_->destroy(*shader);
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// A pipeline whose depth use differs from the pass's is skipped with one Error, and its draw is skipped too.
+TEST_F(VulkanDeviceWindowTest, ADepthMismatchBetweenPipelineAndPassIsSkippedWithOneErrorMessageEach)
+{
+    const std::vector<std::byte> code = test_support::loadTestShader();
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const auto shader = device_->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+    description.depth = DepthState{true, true};
+    const auto depthPipeline = device_->createPipeline(description);
+    ASSERT_TRUE(depthPipeline.has_value()) << depthPipeline.error().message;
+
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    commands.beginRendering(ColorTarget{});
+    commands.bindVertexBuffer(0, buffer_);
+    commands.bindPipeline(*depthPipeline);
+    ASSERT_EQ(log_.messages().size(), 1u);
+    EXPECT_EQ(log_.messages()[0].severity, Severity::Error);
+    EXPECT_NE(log_.messages()[0].text.find("uses depth"), std::string::npos) << log_.messages()[0].text;
+    commands.draw(3);
+    EXPECT_EQ(log_.messages().size(), 2u);
+    commands.endRendering();
+    log_.clear();
+
+    const DepthTarget depth;
+    commands.beginRendering(ColorTarget{}, &depth);
+    commands.bindVertexBuffer(0, buffer_);
+    commands.bindPipeline(pipeline_);
+    ASSERT_EQ(log_.messages().size(), 1u);
+    EXPECT_EQ(log_.messages()[0].severity, Severity::Error);
+    EXPECT_NE(log_.messages()[0].text.find("does not use depth"), std::string::npos) << log_.messages()[0].text;
+    commands.endRendering();
+    log_.clear();
+
+    // The refused depth pipeline must not draw in a later pass that has depth.
+    commands.beginRendering(ColorTarget{});
+    commands.bindVertexBuffer(0, buffer_);
+    commands.bindPipeline(*depthPipeline); // refused
+    commands.endRendering();
+    log_.clear();
+    const DepthTarget later;
+    commands.beginRendering(ColorTarget{}, &later);
+    commands.bindVertexBuffer(0, buffer_);
+    commands.draw(3);
+    ASSERT_EQ(log_.messages().size(), 1u);
+    EXPECT_EQ(log_.messages()[0].severity, Severity::Error);
+    commands.endRendering();
+    log_.clear();
+
+    const DepthTarget bad{LoadOp::Clear, StoreOp::Store, std::nanf("")};
+    commands.beginRendering(ColorTarget{}, &bad);
+    EXPECT_EQ(log_.messages().size(), 1u);
+    // No pass began, so a draw outside one is the next error, not a pass left open.
+    commands.draw(3);
+    EXPECT_EQ(log_.messages().size(), 2u);
+    ASSERT_TRUE(device_->endFrame().has_value());
+    // The colour image's move in the first pass, the depth image's in the second, and endFrame's to Present; the
+    // failed beginRendering moved neither image.
+    EXPECT_EQ(static_cast<const VulkanCommandList &>(commands).pipelineBarrierCount(), 3u);
+
+    device_->destroy(*depthPipeline);
+    device_->destroy(*shader);
+}
+
 // Acceptance (window test): explicit barriers around a Clear pass and a Load pass, a pass with no barrier first,
 // and a frame with no pass each present with no Warning or Error. Each kind runs for more frames than the swap
 // chain has images, so every image is used by it.

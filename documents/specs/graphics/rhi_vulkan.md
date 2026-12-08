@@ -101,15 +101,28 @@ also be created with no window, for tests.
   `maxUniformBufferRange`.
 - Each frame slot has a command pool and buffer, an image-available semaphore and an in-flight
   fence; each swap chain image has its own render-finished semaphore.
-- Rendering uses a `VkRenderPass` per distinct (colour format, `LoadOp`, `StoreOp`), created on
-  first use and cached, with one framebuffer per swap chain image.
+- Rendering uses a `VkRenderPass` per distinct (colour format, colour `LoadOp`, `StoreOp`, and
+  none or the depth `LoadOp` and `StoreOp`), created on first use and cached. A pass with depth
+  uses the depth format as its second attachment, starting and ending in
+  `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (the depth-only layouts are Vulkan 1.2). Each swap chain
+  image has a colour-only framebuffer and a colour-and-depth framebuffer, both rebuilt at
+  recreation.
+- The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
+  physical device supports as an optimal-tiling depth attachment; a device supporting none fails
+  creation with `Unsupported`.
+- The depth image is a device-local VMA image with `DEPTH_STENCIL_ATTACHMENT` usage and a
+  depth-aspect view, made at `swapChainSize()` with the swap chain and destroyed with it
+  (recreation, a 0-sized window, `onSuspended`).
 - **Pipeline variants:** a pipeline handle holds one `VkPipeline` per colour format it has been
   used with, each created against a render pass of that format with load `Clear` and store
   `Store` (compatible with every cached pass of that format). The pipeline keeps its own copy of
   its shaders' bytecode and entry points, so destroying a shader handle never affects a pipeline
   made from it. `createPipeline` creates the variant for the swap chain's current format, or for
   `B8G8R8A8_UNORM` when there is no swap chain; after a recreation changes the format, binding a
-  pipeline creates the new format's variant if it has none, and its handle stays valid.
+  pipeline creates the new format's variant if it has none, and its handle stays valid. A
+  variant for a pipeline that uses depth is created against a pass with depth; one that does
+  not, against a pass without. `DepthState` maps to the pipeline's depth test, write and compare
+  op.
 - Primitive restart is enabled for `TriangleStrip` pipelines and disabled for list topologies:
   Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
 - A buffer with `BufferUsage::Index` is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`.
@@ -121,7 +134,8 @@ also be created with no window, for tests.
   outside a pass is recorded and overridden by the next `beginRendering`.
 - A `Load` pass while the swap chain image's tracked state is `Undefined` uses the `DontCare`
   pass, because its contents are undefined; the image keeps no record of being rendered across
-  frames.
+  frames. A `Load` depth target while the depth image's tracked state is `Undefined` likewise
+  uses the `DontCare` pass.
 - Every render pass starts and ends with its image in `COLOR_ATTACHMENT_OPTIMAL`. A pass whose
   load is `Load` keeps the image's contents, and any other load discards them. The image's
   layout changes only through barriers: those `barrier` records, the one `beginRendering` makes
@@ -134,7 +148,12 @@ also be created with no window, for tests.
   attachment read and write; `ShaderRead` → `SHADER_READ_ONLY_OPTIMAL`, `FRAGMENT_SHADER`,
   shader read; `Present` → `PRESENT_SRC_KHR` (`COLOR_ATTACHMENT_OPTIMAL` on a
   `WindowSupport::None` device), `BOTTOM_OF_PIPE`, none. A barrier from `Undefined` waits on
-  `COLOR_ATTACHMENT_OUTPUT`, because the acquire semaphore's wait is at that stage.
+  `COLOR_ATTACHMENT_OUTPUT`, because the acquire semaphore's wait is at that stage. The depth
+  image maps `Undefined` → `UNDEFINED`, `EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS`,
+  depth-attachment write, and `DepthAttachment` → `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`,
+  `EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS`, depth-attachment read and write, with aspect
+  `DEPTH`. `Undefined`'s stage and access order a frame's first depth use after every earlier
+  frame's depth writes, because one depth image serves every frame in flight.
 - A `barrier` on a `TestImage` records nothing and sends an `Error` message naming the
   test-only target.
 - `VulkanDevice` and its command list are `final` and derive directly from `ngen::rhi::Device`
@@ -242,6 +261,9 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   test pipeline presents with no `Warning` or `Error` message; so does a frame that records
   `beginRendering` with no barrier first, one that records no pass, and, in a later frame than
   the first, a `Load` pass recorded while the image is `Undefined`.
+- Two overlapping triangles drawn with depth test and write, the nearer one second and then
+  first, render 3 frames each with no `Warning` or `Error` message to the sink; a resize between
+  frames recreates the depth image with no message either.
 - A pipeline drawing a quad from 4 vertices and 6 `Uint16` indices with `drawIndexed(6)` renders
   3 frames with no `Warning` or `Error` message to the sink.
 - In a frame, `barrier({TestImage{1}, Undefined, ShaderRead})` sends one `Error` message naming
@@ -258,5 +280,3 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   texture with the sampler, and the test binds and fills all of them before the draw.
 
 ## Pending changes
-
-### Depth targets  (in [RHI](rhi.md))

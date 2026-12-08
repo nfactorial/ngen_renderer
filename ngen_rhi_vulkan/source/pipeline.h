@@ -16,6 +16,11 @@
 
 namespace ngen::rhi::vulkan
 {
+    // The Vulkan compare op of a compare op, and the depth-stencil state of a depth state: test and write enables
+    // as given, the compare op mapped one to one.
+    [[nodiscard]] VkCompareOp toVulkan(CompareOp compare);
+    [[nodiscard]] VkPipelineDepthStencilStateCreateInfo toVulkan(const DepthState &depth);
+
     // A shader is its SPIR-V words; modules are made from a pipeline's own copy when it needs them.
     struct VulkanShader
     {
@@ -31,7 +36,7 @@ namespace ngen::rhi::vulkan
     };
 
     // A pipeline handle's resource: one VkPipeline per colour format it has been used with, each made against
-    // that format's Clear/Store render pass, all sharing one layout. Move-only; destroying it destroys them.
+    // that format's Clear/Store render pass (with depth when the pipeline uses depth), all sharing one layout. Move-only; destroying it destroys them.
     class Pipeline
     {
     public:

@@ -157,7 +157,37 @@ namespace ngen::rhi
         friend bool operator==(const BindGroupLayout &, const BindGroupLayout &) = default;
     };
 
-    // The pipeline renders to the swap chain's colour format; viewport and scissor are set while recording.
+    // The format of the swap chain's depth image: depth only, with no stencil. The backend chooses it.
+    enum class DepthFormat
+    {
+        D32Float,
+        X8D24Unorm,
+        D16Unorm,
+    };
+
+    enum class CompareOp
+    {
+        Less,
+        LessOrEqual,
+        Greater,
+        GreaterOrEqual,
+        Always,
+    };
+
+    // The RHI's depth convention is reversed-Z: nearer fragments have greater depth, so the defaults are Greater
+    // and a clear of 0. A pipeline uses depth when `test` is set; `write` without `test` is invalid, because depth
+    // is written only by fragments that pass the test.
+    struct DepthState
+    {
+        bool test = false;
+        bool write = false;
+        CompareOp compare = CompareOp::Greater;
+
+        friend bool operator==(const DepthState &, const DepthState &) = default;
+    };
+
+    // The pipeline renders to the swap chain's colour format and, when its depth state tests, to its depth image;
+    // viewport and scissor are set while recording.
     struct GraphicsPipelineDescription
     {
         ShaderEntry vertex;
@@ -174,6 +204,7 @@ namespace ngen::rhi
         std::array<BindGroupLayout, kBindingSlotCount> groups;
         // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
         uint32_t pushConstantSize = 0;
+        DepthState depth;
     };
 
     // 4 bytes per pixel, rows top to bottom, tightly packed.
@@ -251,11 +282,22 @@ namespace ngen::rhi
         friend bool operator==(const ColorTarget &, const ColorTarget &) = default;
     };
 
+    // The swap chain's depth image as a pass renders to it. clearDepth is finite and from 0 to 1.
+    struct DepthTarget
+    {
+        LoadOp load = LoadOp::Clear;
+        StoreOp store = StoreOp::DontCare;
+        float clearDepth = 0;
+
+        friend bool operator==(const DepthTarget &, const DepthTarget &) = default;
+    };
+
     // How a resource is used. Undefined means its contents may be discarded.
     enum class ResourceState
     {
         Undefined,
         ColorAttachment,
+        DepthAttachment,
         ShaderRead,
         Present,
     };
@@ -276,6 +318,12 @@ namespace ngen::rhi
         friend bool operator==(const SwapChainImage &, const SwapChainImage &) = default;
     };
 
+    // Names the swap chain's depth image.
+    struct SwapChainDepth
+    {
+        friend bool operator==(const SwapChainDepth &, const SwapChainDepth &) = default;
+    };
+
     // A test-only target, for code that only computes barriers (such as a render graph's compile). Shaders may
     // read it. No device has an image behind it, so a command list rejects a barrier on it.
     struct TestImage
@@ -287,7 +335,7 @@ namespace ngen::rhi
 
     // What a barrier applies to (textures join it later). Backends std::visit it, so a target added later is a
     // compile error wherever it is unhandled.
-    using BarrierTarget = std::variant<SwapChainImage, TestImage>;
+    using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>;
 
     // Makes every earlier use of the target in `before` finish before any later use in `after`, and leaves the
     // target in `after`.
@@ -306,12 +354,15 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const ShaderDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const GraphicsPipelineDescription &description);
     [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
+    // clearDepth is finite and from 0 to 1.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const DepthTarget &target);
     // Whether the entries' handles are live, and a uniform buffer's usage, are the device's to check.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
 
-    // Checks a barrier against its target's tracked state, for every command list to share: `before` must be
-    // the tracked state, `after` must not be Undefined, and the swap chain image is never ShaderRead (a TestImage
-    // may be). Each failure is InvalidArgument; a wrong `before` names both states. Where barrier may be called
-    // (outside a pass) is the command list's to check.
+    // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
+    // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or
+    // Present on the depth image; a TestImage takes every state), `after` of Undefined, then `before` not the
+    // tracked state. Each failure is InvalidArgument; a wrong `before` names both states. Where barrier may be
+    // called (outside a pass) is the command list's to check.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const Barrier &barrier, ResourceState trackedState);
 } // namespace ngen::rhi

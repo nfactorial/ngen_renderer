@@ -5,6 +5,7 @@
 #include "device_impl.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <variant>
@@ -25,11 +26,25 @@ namespace ngen::rhi::vulkan
         case ResourceState::ShaderRead:
             return ImageStateUse{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                  VK_ACCESS_SHADER_READ_BIT};
+        case ResourceState::DepthAttachment: // validate(Barrier) keeps it off a colour image
         case ResourceState::Present:
             break;
         }
         return ImageStateUse{presents ? VK_IMAGE_LAYOUT_PRESENT_SRC_KHR : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                              VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0};
+    }
+
+    ImageStateUse depthImageStateUse(const ResourceState state)
+    {
+        // Depth is written and cleared in both test stages, and one image is shared by every frame in flight.
+        constexpr VkPipelineStageFlags depthTests =
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        if (state == ResourceState::Undefined)
+        {
+            return ImageStateUse{VK_IMAGE_LAYOUT_UNDEFINED, depthTests, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
+        }
+        return ImageStateUse{VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, depthTests,
+                             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
     }
 
     LoadOp passLoad(const LoadOp requested, const ResourceState imageState)
@@ -51,8 +66,9 @@ namespace ngen::rhi::vulkan
         pipelineBindings_.clear();
         boundBindings_.clear();
         bindingState_.beginFrame();
-        // The image keeps no record of being rendered across frames: whatever it holds may be discarded.
+        // The images keep no record of being rendered across frames: whatever they hold may be discarded.
         imageState_ = ResourceState::Undefined;
+        depthState_ = ResourceState::Undefined;
         pipelineBarrierCount_ = 0;
     }
 
@@ -67,7 +83,12 @@ namespace ngen::rhi::vulkan
     // overload and fails to compile here.
     VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &)
     {
-        return TrackedImage{target_.image->image, &imageState_};
+        return TrackedImage{target_.image->image, &imageState_, VK_IMAGE_ASPECT_COLOR_BIT};
+    }
+
+    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainDepth &)
+    {
+        return TrackedImage{target_.depthImage, &depthState_, VK_IMAGE_ASPECT_DEPTH_BIT};
     }
 
     std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::alternativeImage(const TestImage &)
@@ -78,8 +99,12 @@ namespace ngen::rhi::vulkan
     void VulkanCommandList::transition(const TrackedImage &image, const ResourceState after)
     {
         const bool presents = device_.context().windowExpected();
-        const ImageStateUse from = imageStateUse(*image.state, presents);
-        const ImageStateUse to = imageStateUse(after, presents);
+        const auto useOf = [&image, presents](const ResourceState state) {
+            return image.aspect == VK_IMAGE_ASPECT_DEPTH_BIT ? depthImageStateUse(state)
+                                                             : imageStateUse(state, presents);
+        };
+        const ImageStateUse from = useOf(*image.state);
+        const ImageStateUse to = useOf(after);
 
         VkImageMemoryBarrier barrier{};
         barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -90,7 +115,7 @@ namespace ngen::rhi::vulkan
         barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         barrier.image = image.image;
-        barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        barrier.subresourceRange.aspectMask = image.aspect;
         barrier.subresourceRange.levelCount = 1;
         barrier.subresourceRange.layerCount = 1;
         vkCmdPipelineBarrier(target_.commandBuffer, from.stage, to.stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
@@ -174,7 +199,7 @@ namespace ngen::rhi::vulkan
         transition(*image, barrier.after);
     }
 
-    void VulkanCommandList::beginRendering(const ColorTarget &target)
+    void VulkanCommandList::beginRendering(const ColorTarget &target, const DepthTarget *const depth)
     {
         if (!requireRecording("beginRendering"))
         {
@@ -185,31 +210,52 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "beginRendering: already rendering");
             return;
         }
+        if (depth != nullptr)
+        {
+            if (auto valid = validate(*depth); !valid)
+            {
+                device_.report(Severity::Error, "beginRendering: " + valid.error().message);
+                return;
+            }
+        }
 
+        std::optional<DepthOps> depthOps;
+        if (depth != nullptr)
+        {
+            depthOps = DepthOps{passLoad(depth->load, depthState_), depth->store};
+        }
         const auto renderPass = device_.renderPasses().get(target_.format, passLoad(target.load, imageState_),
-                                                           target.store);
+                                                           target.store, depthOps);
         if (!renderPass)
         {
             device_.report(Severity::Error, "beginRendering: " + renderPass.error().message);
             return;
         }
 
-        // Render passes start with their image a colour attachment and never change its layout.
+        // Render passes start with their images attachments and never change their layouts.
         if (imageState_ != ResourceState::ColorAttachment)
         {
             transition(alternativeImage(SwapChainImage{}), ResourceState::ColorAttachment);
         }
+        if (depth != nullptr && depthState_ != ResourceState::DepthAttachment)
+        {
+            transition(alternativeImage(SwapChainDepth{}), ResourceState::DepthAttachment);
+        }
 
-        VkClearValue clear{};
-        std::ranges::copy(target.clearColor, clear.color.float32);
+        std::array<VkClearValue, 2> clears{};
+        std::ranges::copy(target.clearColor, clears[0].color.float32);
+        if (depth != nullptr)
+        {
+            clears[1].depthStencil = VkClearDepthStencilValue{depth->clearDepth, 0};
+        }
 
         VkRenderPassBeginInfo beginInfo{};
         beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         beginInfo.renderPass = *renderPass;
-        beginInfo.framebuffer = target_.image->framebuffer;
+        beginInfo.framebuffer = depth != nullptr ? target_.image->depthFramebuffer : target_.image->framebuffer;
         beginInfo.renderArea = VkRect2D{{0, 0}, target_.extent};
-        beginInfo.clearValueCount = 1;
-        beginInfo.pClearValues = &clear;
+        beginInfo.clearValueCount = depth != nullptr ? 2 : 1;
+        beginInfo.pClearValues = clears.data();
         vkCmdBeginRenderPass(target_.commandBuffer, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
 
         // Every pass starts with the full image as viewport and scissor, whatever an earlier pass (or a call
@@ -219,7 +265,7 @@ namespace ngen::rhi::vulkan
         applyScissor(VkRect2D{{0, 0}, target_.extent});
 
         rendering_ = true;
-        bindingState_.beginPass();
+        bindingState_.beginPass(depth != nullptr);
     }
 
     void VulkanCommandList::endRendering()
@@ -281,6 +327,12 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindPipeline: " + variant.error().message);
             return;
         }
+        // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
+        if (auto bound = bindingState_.bindPipeline(target->description()); !bound)
+        {
+            device_.report(Severity::Error, bound.error().message);
+            return;
+        }
         vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *variant);
 
         pipelineBindings_.clear();
@@ -289,7 +341,6 @@ namespace ngen::rhi::vulkan
             pipelineBindings_.push_back(binding.binding);
         }
         pipelineLayout_ = target->layout();
-        bindingState_.bindPipeline(target->description());
     }
 
     void VulkanCommandList::bindGroup(const BindingSlot slot, const BindGroupHandle group)

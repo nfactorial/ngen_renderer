@@ -6,11 +6,26 @@
 #include "vulkan_result.h"
 
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 
 namespace ngen::rhi::vulkan
 {
+    VkFormat toVulkan(const DepthFormat format)
+    {
+        switch (format)
+        {
+        case DepthFormat::D32Float:
+            return VK_FORMAT_D32_SFLOAT;
+        case DepthFormat::X8D24Unorm:
+            return VK_FORMAT_X8_D24_UNORM_PACK32;
+        case DepthFormat::D16Unorm:
+            break;
+        }
+        return VK_FORMAT_D16_UNORM;
+    }
+
     namespace
     {
         // Spelled out so the provisional (beta) Vulkan headers are not needed.
@@ -319,6 +334,24 @@ namespace ngen::rhi::vulkan
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
         limits_ = properties.limits;
+
+        std::vector<DepthFormat> supportedDepth;
+        for (const DepthFormat format : {DepthFormat::D32Float, DepthFormat::X8D24Unorm, DepthFormat::D16Unorm})
+        {
+            VkFormatProperties formatProperties{};
+            vkGetPhysicalDeviceFormatProperties(physicalDevice_, toVulkan(format), &formatProperties);
+            if ((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0)
+            {
+                supportedDepth.push_back(format);
+            }
+        }
+        const std::optional<DepthFormat> depthFormat = chooseDepthFormat(supportedDepth);
+        if (!depthFormat.has_value())
+        {
+            return unsupported("the physical device supports none of D32_SFLOAT, X8_D24_UNORM_PACK32 and D16_UNORM "
+                               "as a depth attachment");
+        }
+        depthFormat_ = *depthFormat;
         return {};
     }
 

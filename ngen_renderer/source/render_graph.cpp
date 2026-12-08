@@ -26,6 +26,11 @@ namespace ngen::renderer
             return false;
         }
 
+        bool alternativeShaderReadable(const rhi::SwapChainDepth &)
+        {
+            return false;
+        }
+
         bool alternativeShaderReadable(const rhi::TestImage &)
         {
             return true;
@@ -42,6 +47,11 @@ namespace ngen::renderer
             return true;
         }
 
+        bool alternativeHasDeviceImage(const rhi::SwapChainDepth &)
+        {
+            return true;
+        }
+
         bool alternativeHasDeviceImage(const rhi::TestImage &)
         {
             return false;
@@ -50,6 +60,27 @@ namespace ngen::renderer
         bool hasDeviceImage(const rhi::BarrierTarget &target)
         {
             return std::visit([](const auto &alternative) { return alternativeHasDeviceImage(alternative); }, target);
+        }
+
+        // Whether a pass may render to the target as its colour target.
+        bool alternativeColorRenderable(const rhi::SwapChainImage &)
+        {
+            return true;
+        }
+
+        bool alternativeColorRenderable(const rhi::SwapChainDepth &)
+        {
+            return false;
+        }
+
+        bool alternativeColorRenderable(const rhi::TestImage &)
+        {
+            return true;
+        }
+
+        bool colorRenderable(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeColorRenderable(alternative); }, target);
         }
 
         bool hasDefinedContents(const ResourceTrack &track)
@@ -82,6 +113,11 @@ namespace ngen::renderer
             if (!issued(pass.color.target))
             {
                 return invalid(pass.name, "color.target is not a resource of this graph");
+            }
+            if (!colorRenderable(tracks[pass.color.target.index].target))
+            {
+                return invalid(pass.name,
+                               "color.target is the swap chain depth image, which cannot be rendered to as colour");
             }
             for (const ResourceId read : pass.reads)
             {

@@ -82,15 +82,19 @@ with every barrier and load op decided.
 - `compile` returns `InvalidArgument`, naming the pass, when: a pass name is empty or used
   twice; a pass names a `ResourceId` the graph did not issue; a pass reads its own colour
   target; a pass reads a resource with no defined contents at that point; or a pass reads the
-  swap chain image, because the RHI never lets shaders read it. A pass with an empty name is
+  swap chain image or the swap chain's depth image, because the RHI never lets shaders read
+  them; or a pass's colour target is the depth image, because it cannot be rendered to as
+  colour, checked right after the target's id is found issued. A pass with an empty name is
   named `#<its add index>`. Passes are checked in the order they run, and the first failing
   pass is the one reported; a read is checked for an issued id, then being the pass's own
-  target, then defined contents, then being the swap chain image. A pass whose colour target
+  target, then defined contents, then being a swap chain image. A pass whose colour target
   was never set fails as naming an id the graph did not issue.
-- A `TestImage` import may be read by a pass's shaders; the swap chain image may not.
+- A `TestImage` import may be read by a pass's shaders and rendered to as colour; the swap
+  chain image may not be read, and the depth image may be neither.
 - `execute` of a graph with a pass that writes or reads a `TestImage` import returns
   `InvalidArgument` naming the first such pass in run order, and records nothing, because no
-  device has an image behind a `TestImage`.
+  device has an image behind a `TestImage`; the swap chain image and its depth image both have
+  one.
 - The graph adds no barrier after the last pass: the resource's final state is left to the
   caller.
 
@@ -128,7 +132,7 @@ with every barrier and load op decided.
 
 ### Depth attachments  [draft]
 
-**Blocked by:** [RHI](../../rhi.md) › `Depth targets`
+**Blocked by:** [RHI](../../rhi.md)
 **Milestone:** [Lit meshes (forward)](../../../README.md)
 
 **Brief:** A pass can declare a depth attachment beside its colour target. The graph tracks the

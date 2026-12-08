@@ -144,6 +144,11 @@ namespace ngen::rhi::vulkan
         return impl_->swapChainWindowSize();
     }
 
+    DepthFormat VulkanDevice::depthFormat() const
+    {
+        return impl_->depthFormat();
+    }
+
     void VulkanDevice::waitIdle()
     {
         impl_->waitIdle();

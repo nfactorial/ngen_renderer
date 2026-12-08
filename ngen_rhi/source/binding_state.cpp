@@ -23,25 +23,33 @@ namespace ngen::rhi
     void BindingState::beginFrame()
     {
         pipelineBound_ = false;
+        pipelineUsesDepth_ = false;
+        pipelineRefused_ = false;
+        passHasDepth_ = false;
         pipelineBoundInPass_ = false;
         clearPassBindings();
         indexBufferBound_ = false;
     }
 
-    void BindingState::beginPass()
+    void BindingState::beginPass(const bool hasDepth)
     {
+        passHasDepth_ = hasDepth;
         pipelineBoundInPass_ = false;
         clearPassBindings();
         indexBufferBound_ = false;
     }
 
-    void BindingState::bindPipeline(const GraphicsPipelineDescription &pipeline)
+    std::expected<void, ngen::Error> BindingState::bindPipeline(const GraphicsPipelineDescription &pipeline)
     {
         pipelineBound_ = true;
         pipelineGroups_ = pipeline.groups;
         pushConstantSize_ = pipeline.pushConstantSize;
-        pipelineBoundInPass_ = true;
+        pipelineUsesDepth_ = pipeline.depth.test;
         clearPassBindings();
+        // A pipeline the pass cannot use is no pipeline bound in the pass: bindGroup and pushConstants refuse too.
+        pipelineBoundInPass_ = pipelineUsesDepth_ == passHasDepth_;
+        pipelineRefused_ = !pipelineBoundInPass_;
+        return pipelineBoundInPass_ ? std::expected<void, ngen::Error>() : checkDepthUse("bindPipeline");
     }
 
     bool BindingState::pipelineBound() const
@@ -139,6 +147,14 @@ namespace ngen::rhi
         {
             return {};
         }
+        if (auto matching = checkDepthUse(command); !matching)
+        {
+            return matching;
+        }
+        if (pipelineRefused_)
+        {
+            return invalid(name + ": the last pipeline bound was refused for its depth use, so no pipeline is bound");
+        }
         for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
         {
             if (!pipelineGroups_[slot].bindings.empty() && !groupBound_[slot])
@@ -153,6 +169,17 @@ namespace ngen::rhi
                                   "was bound");
         }
         return {};
+    }
+
+    std::expected<void, ngen::Error> BindingState::checkDepthUse(const char *const command) const
+    {
+        if (pipelineUsesDepth_ == passHasDepth_)
+        {
+            return {};
+        }
+        return invalid(std::string(command) + (pipelineUsesDepth_
+                                                   ? ": the pipeline uses depth, but the pass has no depth target"
+                                                   : ": the pipeline does not use depth, but the pass has a depth target"));
     }
 
     void BindingState::clearPassBindings()

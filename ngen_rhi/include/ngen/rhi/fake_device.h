@@ -16,11 +16,13 @@
 namespace ngen::rhi
 {
     // One struct per CommandList call, holding its arguments. A barrier is recorded as the Barrier it was given;
-    // the transition beginRendering makes for itself is recorded as a Barrier just before its
-    // BeginRenderingCommand, and endFrame's transition to Present is not recorded.
+    // the transitions beginRendering makes for itself are recorded as Barriers just before its
+    // BeginRenderingCommand (the colour image's first, then the depth image's), and endFrame's transition to
+    // Present is not recorded.
     struct BeginRenderingCommand
     {
         ColorTarget target;
+        std::optional<DepthTarget> depth;
 
         friend bool operator==(const BeginRenderingCommand &, const BeginRenderingCommand &) = default;
     };
@@ -166,6 +168,8 @@ namespace ngen::rhi
         [[nodiscard]] ngen::platform::PixelSize swapChainSize() const override;
         [[nodiscard]] SurfaceTransform swapChainTransform() const override;
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
+        // D32Float.
+        [[nodiscard]] DepthFormat depthFormat() const override;
         void waitIdle() override;
 
         // The transform the fake surface reports, Identity until called. Takes effect at the next beginFrame,

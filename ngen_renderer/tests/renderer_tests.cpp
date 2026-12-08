@@ -226,6 +226,7 @@ namespace
         PixelSize swapChainSize() const override { return inner_.swapChainSize(); }
         SurfaceTransform swapChainTransform() const override { return inner_.swapChainTransform(); }
         PixelSize swapChainWindowSize() const override { return inner_.swapChainWindowSize(); }
+        DepthFormat depthFormat() const override { return inner_.depthFormat(); }
         void waitIdle() override { inner_.waitIdle(); }
 
     private:

@@ -128,6 +128,34 @@ namespace ngen::rhi::vulkan
         };
     } // namespace
 
+    VkCompareOp toVulkan(const CompareOp compare)
+    {
+        switch (compare)
+        {
+        case CompareOp::Less:
+            return VK_COMPARE_OP_LESS;
+        case CompareOp::LessOrEqual:
+            return VK_COMPARE_OP_LESS_OR_EQUAL;
+        case CompareOp::Greater:
+            return VK_COMPARE_OP_GREATER;
+        case CompareOp::GreaterOrEqual:
+            return VK_COMPARE_OP_GREATER_OR_EQUAL;
+        case CompareOp::Always:
+            break;
+        }
+        return VK_COMPARE_OP_ALWAYS;
+    }
+
+    VkPipelineDepthStencilStateCreateInfo toVulkan(const DepthState &depth)
+    {
+        VkPipelineDepthStencilStateCreateInfo state{};
+        state.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        state.depthTestEnable = depth.test ? VK_TRUE : VK_FALSE;
+        state.depthWriteEnable = depth.write ? VK_TRUE : VK_FALSE;
+        state.depthCompareOp = toVulkan(depth.compare);
+        return state;
+    }
+
     std::expected<Pipeline, ngen::Error> Pipeline::create(
         const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
         PipelineStage vertex, PipelineStage fragment,
@@ -216,7 +244,9 @@ namespace ngen::rhi::vulkan
             }
         }
 
-        const auto renderPass = renderPasses.compatible(format);
+        // A pipeline that uses depth is made against a pass with depth, and one that does not against a pass
+        // without; the pipeline's depth state is fixed, so a variant is per colour format only.
+        const auto renderPass = renderPasses.compatible(format, description_.depth.test);
         if (!renderPass)
         {
             return std::unexpected(renderPass.error());
@@ -290,6 +320,8 @@ namespace ngen::rhi::vulkan
 
         const VkPipelineColorBlendAttachmentState blendAttachment = toVulkan(description_.blend);
 
+        const VkPipelineDepthStencilStateCreateInfo depthStencil = toVulkan(description_.depth);
+
         VkPipelineColorBlendStateCreateInfo blend{};
         blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         blend.attachmentCount = 1;
@@ -310,6 +342,8 @@ namespace ngen::rhi::vulkan
         createInfo.pViewportState = &viewport;
         createInfo.pRasterizationState = &rasterization;
         createInfo.pMultisampleState = &multisample;
+        // Only a pass with depth has a depth attachment, and only a pipeline that uses depth is made against one.
+        createInfo.pDepthStencilState = description_.depth.test ? &depthStencil : nullptr;
         createInfo.pColorBlendState = &blend;
         createInfo.pDynamicState = &dynamic;
         createInfo.layout = layout_;

@@ -13,9 +13,9 @@ namespace ngen::rhi
     // The recorder for one frame's commands. Misuse (a command outside its place, a null or stale handle)
     // skips the command and sends an Error message to the device's sink.
     //
-    // The command list tracks the swap chain image's ResourceState: Undefined at beginFrame, and left in
-    // `after` by each barrier on it. endFrame moves the image from its tracked state to Present, unless it is
-    // already there.
+    // The command list tracks the ResourceState of the swap chain image and of the depth image: each is Undefined
+    // at beginFrame, and left in `after` by each barrier on it. endFrame moves the swap chain image from its
+    // tracked state to Present, unless it is already there, and leaves the depth image as it is.
     class CommandList
     {
     public:
@@ -27,11 +27,13 @@ namespace ngen::rhi
         // trackedState) fails.
         virtual void barrier(const Barrier &barrier) = 0;
 
-        // Starts rendering to this frame's swap chain image, with the full image as render area; an image not
-        // in ColorAttachment is first moved there from its tracked state, as a barrier would. In a GPU
-        // backend each pass starts with the full image as viewport and scissor; a setViewport or setScissor
-        // lasts until the end of its pass.
-        virtual void beginRendering(const ColorTarget &target) = 0;
+        // Starts rendering to this frame's swap chain image, and with `depth` to the depth image too, with the full
+        // image as render area; the pass has depth when `depth` is given. An image not in its attachment state is
+        // first moved there from its tracked state, as a barrier would: the colour image first, then the depth
+        // image. Skipped, making neither move, with an Error message when depth->clearDepth is not finite or is
+        // outside 0 to 1. In a GPU backend each pass starts with the full image as viewport and scissor; a
+        // setViewport or setScissor lasts until the end of its pass.
+        virtual void beginRendering(const ColorTarget &target, const DepthTarget *depth = nullptr) = 0;
         virtual void endRendering() = 0;
 
         virtual void setViewport(float x, float y, float width, float height, float minDepth = 0,
@@ -41,6 +43,10 @@ namespace ngen::rhi
         // bindPipeline, bindVertexBuffer, bindIndexBuffer, bindGroup, pushConstants, draw and drawIndexed are
         // recorded only between beginRendering and endRendering. bindPipeline clears every bound group and the push
         // constants; beginRendering also clears the index buffer.
+        //
+        // bindPipeline skips a pipeline that uses depth in a pass without depth, or one that does not in a pass
+        // with depth, with an Error message saying which; the draws that follow are skipped until a matching
+        // pipeline is bound.
         virtual void bindPipeline(PipelineHandle pipeline) = 0;
         virtual void bindVertexBuffer(uint32_t binding, BufferHandle buffer, uint64_t offset = 0) = 0;
 

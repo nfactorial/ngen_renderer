@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <span>
 #include <string>
 #include <utility>
@@ -76,6 +77,17 @@ namespace
             description.fragment = {makeShader(), "main"};
             description.bindings = {{0, 12}};
             description.attributes = {{0, 0, Format::R32G32B32Float, 0}};
+            auto pipeline = device.createPipeline(description);
+            EXPECT_TRUE(pipeline.has_value());
+            return pipeline.value_or(PipelineHandle{});
+        }
+
+        PipelineHandle makeDepthPipeline(const DepthState depth)
+        {
+            GraphicsPipelineDescription description;
+            description.vertex = {makeShader(), "main"};
+            description.fragment = {makeShader(), "main"};
+            description.depth = depth;
             auto pipeline = device.createPipeline(description);
             EXPECT_TRUE(pipeline.has_value());
             return pipeline.value_or(PipelineHandle{});
@@ -917,6 +929,351 @@ TEST_F(FakeDeviceTest, TheImageIsUndefinedAtEveryBeginFrame)
         EXPECT_EQ(frame, expected);
     }
     EXPECT_TRUE(messages.empty());
+}
+
+// Depth targets
+
+namespace
+{
+    Barrier depthBarrier(const ResourceState before, const ResourceState after)
+    {
+        return Barrier{SwapChainDepth{}, before, after};
+    }
+} // namespace
+
+TEST_F(FakeDeviceTest, DepthFormatIsD32Float)
+{
+    EXPECT_EQ(device.depthFormat(), DepthFormat::D32Float);
+}
+
+TEST_F(FakeDeviceTest, BeginRenderingWithDepthRecordsTheColorBarrierThenTheDepthBarrierThenTheCommand)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+        BeginRenderingCommand{ColorTarget{}, DepthTarget{}},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, BeginRenderingWithoutDepthRecordsNoDepthBarrierAndNoDepthTarget)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const auto *begun = std::get_if<BeginRenderingCommand>(&device.frames()[0][1]);
+    ASSERT_NE(begun, nullptr);
+    EXPECT_FALSE(begun->depth.has_value());
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, ASecondPassWithDepthInTheSameFrameRecordsNoDepthBarrier)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth{LoadOp::Load, StoreOp::Store, 0.5f};
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+        BeginRenderingCommand{ColorTarget{}, depth},
+        EndRenderingCommand{},
+        BeginRenderingCommand{ColorTarget{}, depth},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, ThePassWithoutDepthBetweenTwoWithDepthLeavesTheDepthImageAttached)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{});
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    size_t depthBarriers = 0;
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        const auto *barrier = std::get_if<Barrier>(&command);
+        depthBarriers += barrier != nullptr && barrier->target == BarrierTarget{SwapChainDepth{}} ? 1 : 0;
+    }
+    EXPECT_EQ(depthBarriers, 1u);
+}
+
+TEST_F(FakeDeviceTest, TheDepthImageIsUndefinedAtEveryBeginFrameAndEndFrameLeavesItAlone)
+{
+    attach();
+    for (int frame = 0; frame < 2; ++frame)
+    {
+        CommandList *const commands = begin();
+        ASSERT_NE(commands, nullptr);
+        const DepthTarget depth;
+        commands->beginRendering(ColorTarget{}, &depth);
+        commands->endRendering();
+        ASSERT_TRUE(device.endFrame().has_value());
+        device.completeFrames();
+    }
+
+    ASSERT_EQ(device.frames().size(), 2u);
+    EXPECT_EQ(device.frames()[0], device.frames()[1]);
+    // endFrame recorded nothing for the depth image (no move to any other state).
+    EXPECT_EQ(device.frames()[0].size(), 4u);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, ExplicitDepthBarriersAreRecordedAndTrackTheDepthImage)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->barrier(depthBarrier(ResourceState::Undefined, ResourceState::DepthAttachment));
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth); // the depth image is already DepthAttachment: no second barrier
+    commands->endRendering();
+    // before is checked against the tracked state, DepthAttachment.
+    commands->barrier(depthBarrier(ResourceState::Undefined, ResourceState::DepthAttachment));
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        depthBarrier(ResourceState::Undefined, ResourceState::DepthAttachment),
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        BeginRenderingCommand{ColorTarget{}, depth},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+}
+
+TEST_F(FakeDeviceTest, ABarrierToAStateTheTargetNeverTakesRecordsNothingAndSendsOneError)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->barrier(depthBarrier(ResourceState::Undefined, ResourceState::ColorAttachment));
+    ASSERT_EQ(messages.size(), 1u);
+    commands->barrier(Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::DepthAttachment});
+    ASSERT_EQ(messages.size(), 2u);
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(device.frames()[0].empty());
+    for (const Message &message : messages)
+    {
+        EXPECT_EQ(message.severity, Severity::Error);
+    }
+}
+
+TEST_F(FakeDeviceTest, BeginRenderingWithAClearDepthThatIsNotFiniteOrOutsideZeroToOneRecordsNothingAndSendsOneError)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    size_t expectedErrors = 0;
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -0.5f,
+                            1.5f})
+    {
+        const DepthTarget depth{LoadOp::Clear, StoreOp::Store, bad};
+        commands->beginRendering(ColorTarget{}, &depth);
+        EXPECT_EQ(errorCount(), ++expectedErrors);
+    }
+    // The failed calls moved neither image and left no pass open, so a good one records both barriers.
+    const DepthTarget good;
+    commands->beginRendering(ColorTarget{}, &good);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+        BeginRenderingCommand{ColorTarget{}, good},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_EQ(errorCount(), expectedErrors);
+}
+
+TEST_F(FakeDeviceTest, CreatePipelineWithDepthWriteButNoDepthTestIsInvalidArgument)
+{
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    description.depth = DepthState{false, true};
+    const auto result = device.createPipeline(description);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_EQ(device.livePipelines(), 0u);
+}
+
+TEST_F(FakeDeviceTest, ADepthPipelineBoundInAPassWithoutDepthRecordsNothingAndSendsOneErrorAndDrawsAreSkipped)
+{
+    attach();
+    const PipelineHandle depthPipeline = makeDepthPipeline(DepthState{true, true});
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindVertexBuffer(0, vertices);
+    commands->bindPipeline(depthPipeline);
+    EXPECT_EQ(errorCount(), 1u);
+    EXPECT_NE(messages[0].text.find("uses depth"), std::string::npos) << messages[0].text;
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<BindPipelineCommand>(command));
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
+}
+
+TEST_F(FakeDeviceTest, ADepthlessPipelineBoundInAPassWithDepthRecordsNothingAndSendsOneErrorAndDrawsAreSkipped)
+{
+    attach();
+    const PipelineHandle plain = makePipeline();
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->bindVertexBuffer(0, vertices);
+    commands->bindPipeline(plain);
+    EXPECT_EQ(errorCount(), 1u);
+    EXPECT_NE(messages[0].text.find("does not use depth"), std::string::npos) << messages[0].text;
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<BindPipelineCommand>(command));
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
+}
+
+TEST_F(FakeDeviceTest, ADrawAfterARefusedPipelineIsSkippedEvenWhenAMatchingPipelineWasBoundBefore)
+{
+    attach();
+    const PipelineHandle plain = makePipeline();
+    const PipelineHandle depthPipeline = makeDepthPipeline(DepthState{true, true});
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindVertexBuffer(0, vertices);
+    commands->bindPipeline(plain);
+    commands->draw(3);
+    commands->bindPipeline(depthPipeline); // refused
+    commands->draw(3);                     // skipped: the refused pipeline replaced the matching one
+    commands->bindPipeline(plain);         // a matching pipeline again
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    size_t draws = 0;
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        draws += std::holds_alternative<DrawCommand>(command) ? 1 : 0;
+    }
+    EXPECT_EQ(draws, 2u);
+    EXPECT_EQ(errorCount(), 2u); // the refused bind, and the draw after it
+}
+
+TEST_F(FakeDeviceTest, ADrawInALaterPassIsSkippedWhileTheLastPipelineBoundWasRefused)
+{
+    attach();
+    const PipelineHandle depthPipeline = makeDepthPipeline(DepthState{true, true});
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(depthPipeline); // refused: this pass has no depth
+    EXPECT_EQ(errorCount(), 1u);
+    commands->endRendering();
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth); // the refused pipeline would match this pass
+    commands->bindVertexBuffer(0, vertices);
+    commands->draw(3);
+    EXPECT_EQ(errorCount(), 2u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
+}
+
+TEST_F(FakeDeviceTest, MatchingDepthPipelinesRecordAndDrawWithNoMessages)
+{
+    attach();
+    const PipelineHandle depthPipeline = makeDepthPipeline(DepthState{true, true, CompareOp::Less});
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->bindPipeline(depthPipeline);
+    commands->bindVertexBuffer(0, vertices);
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(messages.empty());
+    EXPECT_TRUE(std::holds_alternative<DrawCommand>(device.frames()[0][5]));
+}
+
+TEST_F(FakeDeviceTest, ADepthPipelineBoundInAnEarlierPassCannotDrawInAPassWithoutDepth)
+{
+    attach();
+    const PipelineHandle depthPipeline = makeDepthPipeline(DepthState{true, false});
+    const BufferHandle vertices = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depth;
+    commands->beginRendering(ColorTarget{}, &depth);
+    commands->bindPipeline(depthPipeline);
+    commands->bindVertexBuffer(0, vertices);
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{}); // the frame's pipeline stays bound, but this pass has no depth
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(errorCount(), 1u);
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
 }
 
 TEST_F(FakeDeviceTest, BarrierAfterEndFrameIsSkippedWithAnError)

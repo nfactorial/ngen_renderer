@@ -63,7 +63,7 @@ namespace ngen::rhi::vulkan
 
     DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context)
         : context_(std::move(context)),
-          renderPasses_(std::make_unique<RenderPassCache>(context_->device())),
+          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()))),
           setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
           descriptorPools_(std::make_unique<DescriptorPools>(context_->device())),
           commandList_(std::make_unique<VulkanCommandList>(*this))
@@ -840,7 +840,8 @@ namespace ngen::rhi::vulkan
         ++framesBegun_;
         slot.frameNumber = framesBegun_;
         recording_ = true;
-        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->format(), swapChain_->extent()});
+        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->depthImage(), swapChain_->format(),
+                                        swapChain_->extent()});
         return commandList_.get();
     }
 
@@ -980,6 +981,11 @@ namespace ngen::rhi::vulkan
         }
         const VkExtent2D extent = rotateExtent(swapChain_->extent(), swapChain_->transform());
         return ngen::platform::PixelSize{extent.width, extent.height};
+    }
+
+    DepthFormat DeviceImpl::depthFormat() const
+    {
+        return context_->depthFormat();
     }
 
     void DeviceImpl::waitIdle()

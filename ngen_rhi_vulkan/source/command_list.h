@@ -29,19 +29,27 @@ namespace ngen::rhi::vulkan
         VkAccessFlags access;
     };
 
-    // The use a barrier maps a state to. Present is PRESENT_SRC_KHR on a device that presents, and
-    // COLOR_ATTACHMENT_OPTIMAL on one that never does (PRESENT_SRC_KHR needs VK_KHR_swapchain).
+    // The use a barrier maps a colour image's state to. Present is PRESENT_SRC_KHR on a device that presents, and
+    // COLOR_ATTACHMENT_OPTIMAL on one that never does (PRESENT_SRC_KHR needs VK_KHR_swapchain). DepthAttachment is
+    // never a colour image's state.
     [[nodiscard]] ImageStateUse imageStateUse(ResourceState state, bool presents);
+
+    // The use a barrier maps the depth image's state to; only Undefined and DepthAttachment are its states.
+    // Undefined's stage and access order a frame's first depth use after every earlier frame's depth writes, because
+    // one depth image serves every frame in flight.
+    [[nodiscard]] ImageStateUse depthImageStateUse(ResourceState state);
 
     // The load op of the render pass beginRendering uses: a Load while the image is Undefined is DontCare,
     // because its contents are undefined; every other load op is used as requested.
     [[nodiscard]] LoadOp passLoad(LoadOp requested, ResourceState imageState);
 
-    // What one frame records into: its slot's command buffer and the acquired swap chain image.
+    // What one frame records into: its slot's command buffer, the acquired swap chain image and the swap chain's
+    // depth image.
     struct FrameTarget
     {
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         SwapChainImageResources *image = nullptr;
+        VkImage depthImage = VK_NULL_HANDLE;
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkExtent2D extent{0, 0};
     };
@@ -56,12 +64,12 @@ namespace ngen::rhi::vulkan
         // Starts a frame; the command buffer is already recording.
         void begin(const FrameTarget &target);
 
-        // Ends a frame's commands: closes a render pass left open (an Error message), and moves the image from
-        // its tracked state to Present unless it is already there.
+        // Ends a frame's commands: closes a render pass left open (an Error message), and moves the swap chain image
+        // from its tracked state to Present unless it is already there. The depth image is left as it is.
         void finish();
 
         void barrier(const Barrier &barrier) override;
-        void beginRendering(const ColorTarget &target) override;
+        void beginRendering(const ColorTarget &target, const DepthTarget *depth) override;
         void endRendering() override;
         void setViewport(float x, float y, float width, float height, float minDepth, float maxDepth) override;
         void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) override;
@@ -98,10 +106,12 @@ namespace ngen::rhi::vulkan
         {
             VkImage image;
             ResourceState *state;
+            VkImageAspectFlags aspect;
         };
 
         [[nodiscard]] std::optional<TrackedImage> tracked(const BarrierTarget &target);
         [[nodiscard]] TrackedImage alternativeImage(const SwapChainImage &);
+        [[nodiscard]] TrackedImage alternativeImage(const SwapChainDepth &);
         [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &);
 
         // Records one vkCmdPipelineBarrier with one image barrier moving the image from before to after, and
@@ -125,6 +135,7 @@ namespace ngen::rhi::vulkan
         VkViewport viewport_{};
         VkRect2D scissor_{};
         ResourceState imageState_ = ResourceState::Undefined; // the swap chain image's tracked state
+        ResourceState depthState_ = ResourceState::Undefined; // the depth image's tracked state
         uint32_t pipelineBarrierCount_ = 0;
 
         // Bound pipeline and vertex buffers last the whole frame (Vulkan keeps them across render passes in a

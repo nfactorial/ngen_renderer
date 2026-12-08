@@ -44,13 +44,16 @@ namespace ngen::rhi
         // A new frame: no pipeline is bound.
         void beginFrame();
 
-        // A new pass: no pipeline is bound in it, and no group or push constants are set. The frame's pipeline stays
-        // bound.
-        void beginPass();
+        // A new pass, with or without a depth target: no pipeline is bound in it, and no group or push constants
+        // are set. The frame's pipeline stays bound.
+        void beginPass(bool hasDepth);
 
-        // Binds the pipeline for the frame and in this pass, clearing every group and the push constants. What the
-        // rules need of it is copied, as the pipeline may be destroyed while it is bound.
-        void bindPipeline(const GraphicsPipelineDescription &pipeline);
+        // Binds the pipeline for the frame, clearing every group and the push constants. What the rules need of it
+        // is copied, as the pipeline may be destroyed while it is bound. A pipeline that uses depth in a pass
+        // without depth, or one that does not in a pass with depth, is InvalidArgument: it is bound for the frame
+        // but not in this pass, so every draw is refused, in this pass and any later one, until a matching pipeline is
+        // bound.
+        [[nodiscard]] std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription &pipeline);
 
         // Whether a pipeline has been bound in this frame.
         [[nodiscard]] bool pipelineBound() const;
@@ -65,8 +68,9 @@ namespace ngen::rhi
         // push constants are set until the pass ends or a pipeline is bound.
         [[nodiscard]] std::expected<void, ngen::Error> pushConstants(size_t size);
 
-        // draw's rules: every slot whose layout in the bound pipeline is non-empty has a group, then the push
-        // constants are set if the pipeline has any. With no pipeline bound there is nothing to check here.
+        // draw's rules: the bound pipeline's depth use matches the pass's, every slot whose layout in the bound
+        // pipeline is non-empty has a group, then the push constants are set if the pipeline has any. With no
+        // pipeline bound there is nothing to check here.
         [[nodiscard]] std::expected<void, ngen::Error> draw() const;
 
         // bindIndexBuffer's rules, given the buffer's usage and size (the caller has checked the handle): the
@@ -80,13 +84,19 @@ namespace ngen::rhi
 
     private:
         [[nodiscard]] std::expected<void, ngen::Error> checkDraw(const char *command) const;
+        [[nodiscard]] std::expected<void, ngen::Error> checkDepthUse(const char *command) const;
         void clearPassBindings();
 
         // The bound pipeline's, kept apart from pipelineBound_ so their storage is reused from frame to frame.
         bool pipelineBound_ = false;
         std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_;
         uint32_t pushConstantSize_ = 0;
+        bool pipelineUsesDepth_ = false;
+        // The last bindPipeline was refused for its depth use: draws are refused, in any pass, until a pipeline is
+        // bound that the pass can use.
+        bool pipelineRefused_ = false;
 
+        bool passHasDepth_ = false;
         bool pipelineBoundInPass_ = false;
         std::array<bool, kBindingSlotCount> groupBound_{};
         bool pushConstantsSet_ = false;

@@ -199,6 +199,14 @@ TEST(RenderGraphTest, UnsetColorTargetIsInvalidArgumentNamingPass)
     expectInvalidNaming(graph, "unset", "color.target");
 }
 
+TEST(RenderGraphTest, SwapChainDepthAsColorTargetIsInvalidArgumentNamingPass)
+{
+    RenderGraph graph;
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.addPass(pass("depthAsColor", 0, depth));
+    expectInvalidNaming(graph, "depthAsColor", "color.target");
+}
+
 TEST(RenderGraphTest, ReadingOwnColorTargetIsInvalidArgumentNamingPass)
 {
     RenderGraph graph;

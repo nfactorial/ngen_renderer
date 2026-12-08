@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <set>
 #include <span>
 #include <string>
@@ -27,6 +28,8 @@ namespace ngen::rhi
                 return "Undefined";
             case ResourceState::ColorAttachment:
                 return "ColorAttachment";
+            case ResourceState::DepthAttachment:
+                return "DepthAttachment";
             case ResourceState::ShaderRead:
                 return "ShaderRead";
             case ResourceState::Present:
@@ -35,15 +38,38 @@ namespace ngen::rhi
             return "an unknown state";
         }
 
-        // One overload per BarrierTarget alternative, named apart from the visit that calls them so a target added
-        // later has no viable overload and fails to compile here.
-        // The swap chain image is only ever rendered to and presented.
-        bool alternativeMayBeShaderRead(const SwapChainImage &)
+        // The target's name in a message, and whether it ever takes the state. One overload of each per
+        // BarrierTarget alternative, named apart from the visit that calls them so a target added later has no
+        // viable overload and fails to compile here.
+        std::string_view alternativeName(const SwapChainImage &)
         {
-            return false;
+            return "the swap chain image";
         }
 
-        bool alternativeMayBeShaderRead(const TestImage &)
+        std::string_view alternativeName(const SwapChainDepth &)
+        {
+            return "the swap chain depth image";
+        }
+
+        std::string_view alternativeName(const TestImage &)
+        {
+            return "a TestImage";
+        }
+
+        // The swap chain image is only ever rendered to and presented.
+        bool alternativeTakes(const SwapChainImage &, const ResourceState state)
+        {
+            return state != ResourceState::ShaderRead && state != ResourceState::DepthAttachment;
+        }
+
+        // The depth image is only ever rendered to.
+        bool alternativeTakes(const SwapChainDepth &, const ResourceState state)
+        {
+            return state != ResourceState::ColorAttachment && state != ResourceState::ShaderRead &&
+                   state != ResourceState::Present;
+        }
+
+        bool alternativeTakes(const TestImage &, ResourceState)
         {
             return true;
         }
@@ -232,6 +258,20 @@ namespace ngen::rhi
             return invalid("GraphicsPipelineDescription.pushConstantSize must be a multiple of 4 and at most " +
                            std::to_string(kMaxPushConstantSize));
         }
+        if (description.depth.write && !description.depth.test)
+        {
+            return invalid("GraphicsPipelineDescription.depth.write needs depth.test, because depth is written only by "
+                           "fragments that pass the test");
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> validate(const DepthTarget &target)
+    {
+        if (!std::isfinite(target.clearDepth) || target.clearDepth < 0.0f || target.clearDepth > 1.0f)
+        {
+            return invalid("DepthTarget.clearDepth must be finite and from 0 to 1");
+        }
         return {};
     }
 
@@ -297,12 +337,16 @@ namespace ngen::rhi
 
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)
     {
-        const bool shaderReadAllowed =
-            std::visit([](const auto &target) { return alternativeMayBeShaderRead(target); }, barrier.target);
-        if (!shaderReadAllowed &&
-            (barrier.before == ResourceState::ShaderRead || barrier.after == ResourceState::ShaderRead))
+        const auto takes = [&barrier](const ResourceState state) {
+            return std::visit([state](const auto &target) { return alternativeTakes(target, state); }, barrier.target);
+        };
+        if (!takes(barrier.before) || !takes(barrier.after))
         {
-            return invalid("barrier: the swap chain image is never read by shaders, so it is never ShaderRead");
+            const ResourceState refused = takes(barrier.before) ? barrier.after : barrier.before;
+            return invalid("barrier: " +
+                           std::string(std::visit([](const auto &target) { return alternativeName(target); },
+                                                  barrier.target)) +
+                           " never takes the state " + std::string(name(refused)));
         }
         if (barrier.after == ResourceState::Undefined)
         {

@@ -1,6 +1,8 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include <ngen/rhi/descriptions.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -33,4 +35,9 @@ namespace ngen::rhi::vulkan
     // was rejected.
     [[nodiscard]] std::expected<DeviceChoice, std::string> choosePhysicalDevice(
         std::span<const PhysicalDeviceCandidate> candidates, bool windowExpected);
+
+    // The first of D32Float, X8D24Unorm and D16Unorm that is among the formats the physical device supports as an
+    // optimal-tiling depth attachment; none when it supports none of them.
+    [[nodiscard]] std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(
+        std::span<const ngen::rhi::DepthFormat> supported);
 } // namespace ngen::rhi::vulkan

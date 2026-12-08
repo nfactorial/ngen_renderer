@@ -123,6 +123,11 @@ namespace ngen::rhi
         // the transform is Rotate90 or Rotate270, else equal to it; {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainWindowSize() const = 0;
 
+        // The format of the depth image, chosen when the device is created and fixed for its life. While a swap
+        // chain exists the device owns one depth image of swapChainSize(), created, recreated and destroyed with
+        // the swap chain and used by every frame.
+        [[nodiscard]] virtual DepthFormat depthFormat() const = 0;
+
         // Blocks until the GPU has finished all submitted work.
         virtual void waitIdle() = 0;
     };

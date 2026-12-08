@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstddef>
+#include <limits>
 
 using namespace ngen::rhi;
 
@@ -123,6 +124,98 @@ TEST(ColorTarget, DefaultsMatchTheSpec)
     EXPECT_EQ(target.load, LoadOp::Clear);
     EXPECT_EQ(target.store, StoreOp::Store);
     EXPECT_EQ(target.clearColor, (std::array<float, 4>{0, 0, 0, 1}));
+}
+
+TEST(DepthState, DefaultsMatchTheSpecAndAPipelineUsesNoDepthByDefault)
+{
+    const DepthState state;
+    EXPECT_FALSE(state.test);
+    EXPECT_FALSE(state.write);
+    EXPECT_EQ(state.compare, CompareOp::Greater);
+    EXPECT_EQ(GraphicsPipelineDescription{}.depth, DepthState{});
+    EXPECT_NE((DepthState{true, true}), DepthState{});
+}
+
+TEST(DepthState, WriteWithoutTestIsInvalidNamingTheField)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.depth = DepthState{false, true};
+    expectInvalidNaming(validate(description), "depth.write");
+
+    description.depth = DepthState{true, true};
+    EXPECT_TRUE(validate(description).has_value());
+    description.depth = DepthState{true, false, CompareOp::Always};
+    EXPECT_TRUE(validate(description).has_value());
+    description.depth = DepthState{false, false};
+    EXPECT_TRUE(validate(description).has_value());
+}
+
+TEST(DepthTarget, DefaultsMatchTheSpecAndComparesByValue)
+{
+    const DepthTarget target;
+    EXPECT_EQ(target.load, LoadOp::Clear);
+    EXPECT_EQ(target.store, StoreOp::DontCare);
+    EXPECT_EQ(target.clearDepth, 0.0f);
+    EXPECT_EQ(target, DepthTarget{});
+    EXPECT_NE(target, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 1.0f}));
+    EXPECT_EQ(SwapChainDepth{}, SwapChainDepth{});
+}
+
+TEST(DepthTarget, ClearDepthMustBeFiniteAndFrom0To1)
+{
+    EXPECT_TRUE(validate(DepthTarget{LoadOp::Clear, StoreOp::Store, 0.0f}).has_value());
+    EXPECT_TRUE(validate(DepthTarget{LoadOp::Clear, StoreOp::Store, 0.5f}).has_value());
+    EXPECT_TRUE(validate(DepthTarget{LoadOp::Clear, StoreOp::Store, 1.0f}).has_value());
+    for (const float bad : {-0.01f, 1.01f, std::numeric_limits<float>::quiet_NaN(),
+                            std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()})
+    {
+        expectInvalidNaming(validate(DepthTarget{LoadOp::Clear, StoreOp::Store, bad}), "clearDepth");
+    }
+}
+
+TEST(Barrier, TheDepthImageTakesOnlyUndefinedAndDepthAttachment)
+{
+    EXPECT_TRUE(validate(Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+                         ResourceState::Undefined)
+                    .has_value());
+    EXPECT_TRUE(validate(Barrier{SwapChainDepth{}, ResourceState::DepthAttachment, ResourceState::DepthAttachment},
+                         ResourceState::DepthAttachment)
+                    .has_value());
+    for (const ResourceState refused :
+         {ResourceState::ColorAttachment, ResourceState::ShaderRead, ResourceState::Present})
+    {
+        expectInvalidNaming(validate(Barrier{SwapChainDepth{}, ResourceState::Undefined, refused},
+                                     ResourceState::Undefined),
+                            "depth image");
+        expectInvalidNaming(validate(Barrier{SwapChainDepth{}, refused, ResourceState::DepthAttachment}, refused),
+                            "depth image");
+    }
+}
+
+TEST(Barrier, TheSwapChainImageNeverTakesDepthAttachment)
+{
+    expectInvalidNaming(validate(Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+                                 ResourceState::Undefined),
+                        "DepthAttachment");
+}
+
+TEST(Barrier, TheStateCheckComesBeforeTheAfterAndBeforeChecks)
+{
+    // after is Undefined and before is wrong, but the refused state is named first.
+    expectInvalidNaming(validate(Barrier{SwapChainDepth{}, ResourceState::Present, ResourceState::Undefined},
+                                 ResourceState::DepthAttachment),
+                        "Present");
+    // after is Undefined and before is wrong: the after check wins over the before check.
+    expectInvalidNaming(validate(Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::Undefined},
+                                 ResourceState::DepthAttachment),
+                        "after must not be Undefined");
+}
+
+TEST(Barrier, ATestImageMayBeDepthAttachment)
+{
+    EXPECT_TRUE(validate(Barrier{TestImage{1}, ResourceState::Undefined, ResourceState::DepthAttachment},
+                         ResourceState::Undefined)
+                    .has_value());
 }
 
 TEST(Barrier, FromTheTrackedStateToAnyOtherUseIsValid)

@@ -2,7 +2,9 @@
 // The backend's selection rules and barrier mapping, checked without a device.
 #include "command_list.h"
 #include "device_selection.h"
+#include "pipeline.h"
 #include "swap_chain.h"
+#include "vulkan_context.h"
 
 #include <gtest/gtest.h>
 
@@ -253,4 +255,79 @@ TEST(RenderPassChoice, ALoadPassWhileTheImageIsUndefinedUsesTheDontCarePass)
         EXPECT_EQ(passLoad(LoadOp::Clear, state), LoadOp::Clear);
         EXPECT_EQ(passLoad(LoadOp::DontCare, state), LoadOp::DontCare);
     }
+}
+
+TEST(DepthFormatChoice, TheFirstSupportedOfD32FloatThenX8D24UnormThenD16UnormIsChosen)
+{
+    using ngen::rhi::DepthFormat;
+    const std::vector<DepthFormat> all = {DepthFormat::D16Unorm, DepthFormat::X8D24Unorm, DepthFormat::D32Float};
+    EXPECT_EQ(chooseDepthFormat(all), DepthFormat::D32Float);
+    const std::vector<DepthFormat> noFloat = {DepthFormat::D16Unorm, DepthFormat::X8D24Unorm};
+    EXPECT_EQ(chooseDepthFormat(noFloat), DepthFormat::X8D24Unorm);
+    const std::vector<DepthFormat> onlySmall = {DepthFormat::D16Unorm};
+    EXPECT_EQ(chooseDepthFormat(onlySmall), DepthFormat::D16Unorm);
+}
+
+TEST(DepthFormatChoice, NoSupportedFormatChoosesNone)
+{
+    EXPECT_FALSE(chooseDepthFormat({}).has_value());
+}
+
+TEST(DepthFormatChoice, EachDepthFormatMapsToItsVulkanFormat)
+{
+    using ngen::rhi::DepthFormat;
+    EXPECT_EQ(toVulkan(DepthFormat::D32Float), VK_FORMAT_D32_SFLOAT);
+    EXPECT_EQ(toVulkan(DepthFormat::X8D24Unorm), VK_FORMAT_X8_D24_UNORM_PACK32);
+    EXPECT_EQ(toVulkan(DepthFormat::D16Unorm), VK_FORMAT_D16_UNORM);
+}
+
+TEST(BarrierMapping, TheDepthImageMapsUndefinedAndDepthAttachment)
+{
+    using ngen::rhi::ResourceState;
+    const ImageStateUse undefined = depthImageStateUse(ResourceState::Undefined);
+    EXPECT_EQ(undefined.layout, VK_IMAGE_LAYOUT_UNDEFINED);
+    EXPECT_EQ(undefined.stage, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+    EXPECT_EQ(undefined.access, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+
+    // The Vulkan 1.1 layout: the depth-only layouts are Vulkan 1.2.
+    const ImageStateUse attachment = depthImageStateUse(ResourceState::DepthAttachment);
+    EXPECT_EQ(attachment.layout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    EXPECT_EQ(attachment.stage, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+    EXPECT_EQ(attachment.access,
+              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+}
+
+TEST(RenderPassChoice, ALoadDepthPassWhileTheDepthImageIsUndefinedUsesTheDontCarePass)
+{
+    using ngen::rhi::LoadOp;
+    using ngen::rhi::ResourceState;
+    EXPECT_EQ(passLoad(LoadOp::Load, ResourceState::Undefined), LoadOp::DontCare);
+    EXPECT_EQ(passLoad(LoadOp::Load, ResourceState::DepthAttachment), LoadOp::Load);
+    EXPECT_EQ(passLoad(LoadOp::Clear, ResourceState::DepthAttachment), LoadOp::Clear);
+}
+
+TEST(DepthStateMapping, EachCompareOpMapsToItsVulkanOp)
+{
+    using ngen::rhi::CompareOp;
+    EXPECT_EQ(toVulkan(CompareOp::Less), VK_COMPARE_OP_LESS);
+    EXPECT_EQ(toVulkan(CompareOp::LessOrEqual), VK_COMPARE_OP_LESS_OR_EQUAL);
+    EXPECT_EQ(toVulkan(CompareOp::Greater), VK_COMPARE_OP_GREATER);
+    EXPECT_EQ(toVulkan(CompareOp::GreaterOrEqual), VK_COMPARE_OP_GREATER_OR_EQUAL);
+    EXPECT_EQ(toVulkan(CompareOp::Always), VK_COMPARE_OP_ALWAYS);
+}
+
+TEST(DepthStateMapping, TestWriteAndCompareReachTheDepthStencilState)
+{
+    using ngen::rhi::CompareOp;
+    using ngen::rhi::DepthState;
+    const VkPipelineDepthStencilStateCreateInfo both = toVulkan(DepthState{true, true, CompareOp::LessOrEqual});
+    EXPECT_EQ(both.sType, VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
+    EXPECT_EQ(both.depthTestEnable, VK_TRUE);
+    EXPECT_EQ(both.depthWriteEnable, VK_TRUE);
+    EXPECT_EQ(both.depthCompareOp, VK_COMPARE_OP_LESS_OR_EQUAL);
+
+    const VkPipelineDepthStencilStateCreateInfo testOnly = toVulkan(DepthState{true, false});
+    EXPECT_EQ(testOnly.depthTestEnable, VK_TRUE);
+    EXPECT_EQ(testOnly.depthWriteEnable, VK_FALSE);
+    EXPECT_EQ(testOnly.depthCompareOp, VK_COMPARE_OP_GREATER);
 }

@@ -76,8 +76,8 @@ namespace
     {
         BindingState state;
         state.beginFrame();
-        state.beginPass();
-        state.bindPipeline(pipeline);
+        state.beginPass(false);
+        EXPECT_TRUE(state.bindPipeline(pipeline).has_value());
         return state;
     }
 } // namespace
@@ -96,7 +96,7 @@ TEST(BindingState, WithNoPipelineBoundInTheFrameThereIsNothingForADrawToCheck)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass();
+    state.beginPass(false);
     EXPECT_FALSE(state.pipelineBound());
     EXPECT_TRUE(state.draw().has_value());
 }
@@ -115,14 +115,14 @@ TEST(BindingState, BindGroupAndPushConstantsNeedAPipelineBoundInThisPass)
     const TestLiveness resources;
     BindingState state;
     state.beginFrame();
-    state.beginPass();
+    state.beginPass(false);
     expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
                         "bindGroup: no pipeline is bound in this pass");
     expectInvalidSaying(state.pushConstants(8), "pushConstants: no pipeline is bound in this pass");
 
     // A pipeline bound in an earlier pass stays bound for the frame, but not in this pass.
-    state.bindPipeline(framedMaterialPipeline());
-    state.beginPass();
+    ASSERT_TRUE(state.bindPipeline(framedMaterialPipeline()).has_value());
+    state.beginPass(false);
     EXPECT_TRUE(state.pipelineBound());
     expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
                         "bindGroup: no pipeline is bound in this pass");
@@ -223,7 +223,7 @@ TEST(BindingState, BindPipelineClearsTheGroupsAndThePushConstants)
     ASSERT_TRUE(state.bindGroup(BindingSlot::Frame, &kFrameGroup, resources).has_value());
     ASSERT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
     ASSERT_TRUE(state.pushConstants(8).has_value());
-    state.bindPipeline(framedMaterialPipeline());
+    ASSERT_TRUE(state.bindPipeline(framedMaterialPipeline()).has_value());
     expectInvalidSaying(state.draw(),
                         "draw: the bound pipeline's layout at slot 0 has bindings, but no group is bound there in this "
                         "pass");
@@ -242,7 +242,7 @@ TEST(BindingState, BeginPassClearsTheGroupsAndThePushConstants)
     ASSERT_TRUE(state.bindGroup(BindingSlot::Frame, &kFrameGroup, resources).has_value());
     ASSERT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
     ASSERT_TRUE(state.pushConstants(8).has_value());
-    state.beginPass();
+    state.beginPass(false);
     expectInvalidSaying(state.draw(),
                         "draw: the bound pipeline's layout at slot 0 has bindings, but no group is bound there in this "
                         "pass");
@@ -253,7 +253,7 @@ TEST(BindingState, BeginPassClearsTheGroupsAndThePushConstants)
     BindingState pushState = boundTo(pushOnly);
     ASSERT_TRUE(pushState.pushConstants(8).has_value());
     EXPECT_TRUE(pushState.draw().has_value());
-    pushState.beginPass();
+    pushState.beginPass(false);
     expectInvalidSaying(pushState.draw(),
                         "draw: the bound pipeline has push constants, but none were set in this pass since it was bound");
 }
@@ -276,7 +276,7 @@ TEST(BindingState, DrawIndexedNeedsAnIndexBufferBoundInThePass)
     EXPECT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
     EXPECT_TRUE(state.drawIndexed().has_value());
 
-    state.beginPass();
+    state.beginPass(false);
     expectInvalidSaying(state.drawIndexed(), "drawIndexed: no index buffer is bound in this pass");
 }
 
@@ -284,7 +284,7 @@ TEST(BindingState, BindPipelineKeepsTheIndexBuffer)
 {
     BindingState state = boundTo(GraphicsPipelineDescription{});
     ASSERT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint32, 4).has_value());
-    state.bindPipeline(GraphicsPipelineDescription{});
+    ASSERT_TRUE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
     EXPECT_TRUE(state.drawIndexed().has_value());
 }
 
@@ -327,4 +327,105 @@ TEST(ResourceLiveness, AnEntryIsLiveWhenItsHandleIs)
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, TextureHandle{1, 1}}));
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, kSampler}));
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, kUniform}));
+}
+
+namespace
+{
+    GraphicsPipelineDescription depthPipeline()
+    {
+        GraphicsPipelineDescription pipeline;
+        pipeline.depth = DepthState{true, true};
+        return pipeline;
+    }
+} // namespace
+
+TEST(BindingState, ADepthPipelineIsBoundInAPassWithDepthAndRefusedInAPassWithout)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(true);
+    EXPECT_TRUE(state.bindPipeline(depthPipeline()).has_value());
+    EXPECT_TRUE(state.draw().has_value());
+
+    state.beginPass(false);
+    expectInvalidSaying(state.bindPipeline(depthPipeline()),
+                        "bindPipeline: the pipeline uses depth, but the pass has no depth target");
+    expectInvalidSaying(state.draw(), "draw: the pipeline uses depth, but the pass has no depth target");
+}
+
+TEST(BindingState, ADepthlessPipelineIsRefusedInAPassWithDepth)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(true);
+    expectInvalidSaying(state.bindPipeline(GraphicsPipelineDescription{}),
+                        "bindPipeline: the pipeline does not use depth, but the pass has a depth target");
+    expectInvalidSaying(state.draw(), "draw: the pipeline does not use depth, but the pass has a depth target");
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: no index buffer is bound in this pass");
+}
+
+TEST(BindingState, ARefusedPipelineIsNotBoundInThePassSoGroupsAndPushConstantsAreRefusedToo)
+{
+    const TestLiveness resources;
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(true);
+    ASSERT_FALSE(state.bindPipeline(framedMaterialPipeline()).has_value());
+    expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
+                        "bindGroup: no pipeline is bound in this pass");
+    expectInvalidSaying(state.pushConstants(8), "pushConstants: no pipeline is bound in this pass");
+}
+
+TEST(BindingState, ABindThatMatchesAfterARefusedOneAllowsDrawsAgain)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(true);
+    ASSERT_FALSE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
+    ASSERT_TRUE(state.bindPipeline(depthPipeline()).has_value());
+    EXPECT_TRUE(state.draw().has_value());
+}
+
+TEST(BindingState, BeginFrameForgetsTheDepthUseOfThePassAndPipeline)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(true);
+    ASSERT_FALSE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
+    state.beginFrame();
+    state.beginPass(false);
+    EXPECT_TRUE(state.draw().has_value());
+}
+
+TEST(BindingState, ARefusedPipelineStillRefusesDrawsInALaterPassThatWouldHaveMatchedIt)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(false);
+    ASSERT_FALSE(state.bindPipeline(depthPipeline()).has_value());
+    state.beginPass(true);
+    EXPECT_FALSE(state.draw().has_value());
+
+    // The mirror: a depthless pipeline refused in a pass with depth, then a pass without depth.
+    BindingState mirror;
+    mirror.beginFrame();
+    mirror.beginPass(true);
+    ASSERT_FALSE(mirror.bindPipeline(GraphicsPipelineDescription{}).has_value());
+    mirror.beginPass(false);
+    EXPECT_FALSE(mirror.draw().has_value());
+
+    // A successful bind clears the refusal.
+    ASSERT_TRUE(state.bindPipeline(depthPipeline()).has_value());
+    EXPECT_TRUE(state.draw().has_value());
+}
+
+TEST(BindingState, BeginFrameClearsARefusedPipeline)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(false);
+    ASSERT_FALSE(state.bindPipeline(depthPipeline()).has_value());
+    state.beginFrame();
+    state.beginPass(true);
+    EXPECT_TRUE(state.draw().has_value());
 }
