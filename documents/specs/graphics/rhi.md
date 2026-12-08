@@ -29,7 +29,7 @@ built on the RHI can be tested without a GPU.
 - Barriers on the swap chain image, and the resource states they move between.
 
 **Out (non-goals):**
-- Index buffers and compute (later milestones). Textures that are rendered to, mipmaps,
+- Compute (a later milestone). Textures that are rendered to, mipmaps,
   texture arrays, 3D and cube textures, and uploads recorded inside a frame.
 - Bindless binding, and bind groups that change after creation.
 - Recording on more than one thread.
@@ -90,9 +90,10 @@ handle from a stale one.
 The plain values that say what to create.
 
 **Interface:**
-- `enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2 }`, a flag set with `|` and `&`
+- `enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2, Index = 4 }`, a flag set with `|` and `&`
 - `struct BufferDescription { uint64_t size; BufferUsage usage; }`: buffers are host-visible in
   this milestone.
+- `enum class IndexType { Uint16, Uint32 }`: 2 and 4 bytes per index.
 - `enum class ShaderStage { Vertex, Fragment }`
 - `struct ShaderDescription { std::span<const std::byte> bytecode; }`: bytecode in the format the
   backend consumes (SPIR-V for Vulkan); the span is copied by `createShader`.
@@ -265,6 +266,11 @@ The abstract recorder for one frame's commands.
 - `void pushConstants(std::span<const std::byte> data)`: sets the push constants from offset 0
   for the draws that follow in the pass.
 - `void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0)`
+- `void bindIndexBuffer(BufferHandle, IndexType, uint64_t offset = 0)`: the index buffer for the
+  indexed draws that follow in the pass.
+- `void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0)`:
+  draws `indexCount` vertices whose numbers are the bound indices from `firstIndex`, each plus
+  `vertexOffset`.
 - `void barrier(const Barrier&)`: makes every earlier use of the target in `before` finish
   before any later use in `after`, and changes its state to `after`. A barrier whose `before`
   and `after` are both `ColorAttachment` orders one pass's colour writes before the next's.
@@ -277,6 +283,9 @@ The abstract recorder for one frame's commands.
   - `beginRendering` while rendering, or `endRendering` while not rendering;
   - `bindVertexBuffer` with a buffer lacking `BufferUsage::Vertex`, or an offset at or past the
     buffer's size;
+  - `bindIndexBuffer` or `drawIndexed` outside `beginRendering`…`endRendering`; `bindIndexBuffer`
+    with a buffer lacking `BufferUsage::Index`, or an offset at or past the buffer's size or not a
+    multiple of the index size; `drawIndexed` with no index buffer bound in the pass;
   - the binding misuse of *Binding state* below;
   - `barrier` inside `beginRendering`…`endRendering`; `barrier` whose `before` is not the
     target's tracked state (the message names both states); `barrier` with `after` of
@@ -298,11 +307,12 @@ The abstract recorder for one frame's commands.
   image; a `setViewport` or `setScissor` lasts until the end of its pass.
 - `bindGroup` and `pushConstants` are recorded only with a pipeline bound in that pass. A
   pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
-  groups and push constants, and so does each `bindPipeline`.
+  groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
+  push constants.
 
 ### Binding state  (ngen_rhi/include/ngen/rhi/binding_state.h)
 
-The bind groups and push constants a command list has set, and the `CommandList` rules about
+The bind groups, push constants and index buffer a command list has set, and the `CommandList` rules about
 them, for every command list to share as `validate(Barrier, …)` is shared.
 
 **Interface:**
@@ -312,14 +322,17 @@ them, for every command list to share as `validate(Barrier, …)` is shared.
   entry's handle.
 - `class BindingState`:
   - `void beginFrame()`: no pipeline is bound. `void beginPass()`: no pipeline is bound in the
-    pass, and no group or push constants are set; the frame's pipeline stays bound.
+    pass, and no group, push constants or index buffer are set; the frame's pipeline stays bound.
   - `void bindPipeline(const GraphicsPipelineDescription&)`: binds the pipeline for the frame
     and in the pass, and clears every group and the push constants. It copies what the rules
     need of the pipeline, because the pipeline may be destroyed while bound.
   - `bool pipelineBound() const`: whether a pipeline has been bound in this frame.
   - `std::expected<void, ngen::Error> bindGroup(BindingSlot, const BindGroupDescription*, const ResourceLiveness&)`,
     `std::expected<void, ngen::Error> pushConstants(size_t size)` and
-    `std::expected<void, ngen::Error> draw() const`: each checks its rules, and on success
+    `std::expected<void, ngen::Error> bindIndexBuffer(BufferUsage, uint64_t size, IndexType, uint64_t offset)`
+    (given the buffer's usage and size; the command list checks the handle),
+    `std::expected<void, ngen::Error> draw() const` and
+    `std::expected<void, ngen::Error> drawIndexed() const`: each checks its rules, and on success
     records what was set.
 
 **Requirements:**
@@ -337,6 +350,8 @@ them, for every command list to share as `validate(Barrier, …)` is shared.
 - `draw` fails while a slot whose layout in the bound pipeline is non-empty has no group bound in
   the pass, or while the pipeline's `pushConstantSize` is above 0 and no push constants were set
   in the pass since it was bound. With no pipeline bound it checks nothing.
+- `drawIndexed` fails with no index buffer bound in the pass, and is otherwise checked as `draw`
+  is.
 
 ### FakeDevice  (ngen_rhi/include/ngen/rhi/fake_device.h)
 
@@ -349,7 +364,9 @@ code built on the RHI.
   arguments, each comparable with `==`.
 - `const std::vector<std::vector<RecordedCommand>> &frames() const`: the commands of each frame
   ended so far, in order.
-- Recorded commands `BindGroupCommand { BindingSlot slot; BindGroupHandle group; }` and
+- Recorded commands `BindIndexBufferCommand { BufferHandle buffer; IndexType type; uint64_t offset; }`,
+  `DrawIndexedCommand { uint32_t indexCount; uint32_t instanceCount; uint32_t firstIndex; int32_t vertexOffset; uint32_t firstInstance; }`,
+  `BindGroupCommand { BindingSlot slot; BindGroupHandle group; }` and
   `PushConstantsCommand { std::vector<std::byte> data; }`.
 - `size_t liveBuffers() const`, `liveShaders()`, `livePipelines()`, `liveTextures()`,
   `liveSamplers()`, `liveBindGroups()`: resources not yet freed.
@@ -430,86 +447,19 @@ code built on the RHI.
   `swapChainWindowSize()` is 640 × 480; before that `beginFrame` they are `Identity`, 640 × 480
   and 640 × 480. With no window attached, `swapChainTransform()` is `Identity` and both sizes are
   `{0, 0}`.
+- A pass recording `bindPipeline(p)`, `bindVertexBuffer(0, v)`, `bindIndexBuffer(i, Uint16)`,
+  `drawIndexed(6)` records those four commands with those arguments; `drawIndexed(6)` in a new
+  pass with no `bindIndexBuffer` records nothing and sends one `Error` message;
+  `bindIndexBuffer(i, Uint32, 2)` records nothing and sends one `Error` message;
+  `bindIndexBuffer(v, Uint16)` on a buffer made with only `BufferUsage::Vertex` records nothing and
+  sends one `Error` message naming the usage.
 
 
 ## Pending changes
 
-### Index buffers  [ready]
-
-**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
-**Milestone:** [Lit meshes (forward)](../README.md)
-
-**Brief:** Buffers can hold indices, and a command list can bind an index buffer and draw indexed,
-so meshes can share vertices between triangles. Both `FakeDevice` and the Vulkan backend support it.
-
-**Changes:**
-- **Replace** (Scope, Out): "Index buffers and compute (later milestones)." with "Compute (a later
-  milestone)."
-- **Replace** (Descriptions, Interface): "`enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2 }`"
-  with "`enum class BufferUsage : uint32_t { Vertex = 1, Uniform = 2, Index = 4 }`".
-- **Add** (Descriptions, Interface): `enum class IndexType { Uint16, Uint32 }`: 2 and 4 bytes per
-  index.
-- **Add** (CommandList, Interface): `void bindIndexBuffer(BufferHandle, IndexType, uint64_t offset = 0)`:
-  the index buffer for the indexed draws that follow in the pass.
-- **Add** (CommandList, Interface): `void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0)`:
-  draws `indexCount` vertices whose numbers are the bound indices from `firstIndex`, each plus
-  `vertexOffset`.
-- **Add** (CommandList, Requirements), to the misuse list: `bindIndexBuffer` or `drawIndexed`
-  outside `beginRendering`…`endRendering`; `bindIndexBuffer` with a buffer lacking
-  `BufferUsage::Index`, or an offset at or past the buffer's size or not a multiple of the index
-  size; `drawIndexed` with no index buffer bound in the pass.
-- **Replace** (CommandList, Requirements): "A pipeline stays bound for the rest of the frame, but
-  each `beginRendering` clears the bound groups and push constants, and so does each
-  `bindPipeline`." with "A pipeline stays bound for the rest of the frame, but each
-  `beginRendering` clears the bound groups, push constants and index buffer, and each
-  `bindPipeline` clears the bound groups and push constants."
-- **Add** (Binding state, Requirements): `drawIndexed` is checked as `draw` is.
-- **Add** (FakeDevice, Interface): recorded commands
-  `BindIndexBufferCommand { BufferHandle buffer; IndexType type; uint64_t offset; }` and
-  `DrawIndexedCommand { uint32_t indexCount; uint32_t instanceCount; uint32_t firstIndex; int32_t vertexOffset; uint32_t firstInstance; }`.
-- **Add** (FakeDevice, Acceptance): a pass recording `bindPipeline(p)`, `bindVertexBuffer(0, v)`,
-  `bindIndexBuffer(i, Uint16)`, `drawIndexed(6)` records those four commands with those
-  arguments; `drawIndexed(6)` in a new pass with no `bindIndexBuffer` records nothing and sends one
-  `Error` message; `bindIndexBuffer(i, Uint32, 2)` records nothing and sends one `Error` message;
-  `bindIndexBuffer(v, Uint16)` on a buffer made with only `BufferUsage::Vertex` records nothing and
-  sends one `Error` message naming the usage.
-- **Add** (RHI Vulkan backend › Constraints and key decisions): a buffer with `BufferUsage::Index`
-  is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`. `bindIndexBuffer` is `vkCmdBindIndexBuffer`
-  with `VK_INDEX_TYPE_UINT16` or `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`;
-  `drawIndexed` with no pipeline bound, or a binding the pipeline reads unbound, is skipped with an
-  `Error` message as `draw` is.
-- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance; a `gpu` test): a pipeline drawing a quad
-  from 4 vertices and 6 `Uint16` indices with `drawIndexed(6)` renders 3 frames with no `Warning`
-  or `Error` message to the sink.
-
-**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `command_list.h`, `binding_state.h`,
-`fake_device.h` and their sources; `ngen_rhi_vulkan/source/` (the command list's `draw` and
-`bindVertexBuffer`, and buffer creation).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_rhi/include/ngen/rhi/descriptions.h `BufferUsage`, `IndexType` | modify | code |
-| ngen_rhi/include/ngen/rhi/command_list.h, ngen_rhi/source/ (command list, binding state, `FakeDevice`) | modify | code |
-| ngen_rhi/include/ngen/rhi/fake_device.h (recorded commands) | modify | code |
-| ngen_rhi_vulkan/source/ (buffer usage, command list) | modify | code |
-| ngen_rhi/tests/, ngen_rhi_vulkan/tests/ | modify | code |
-
-**Fixed:** the names and signatures above; `Index = 4`.
-**Free:** how the index buffer's binding is tracked in each command list.
-**Guardrails:** `vertexOffset` is signed and added to each index, as Vulkan's is.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
-  test · the Windows build and tests pass, existing ones each checking what it checked.
-- *Human check:* none beyond the `gpu` test; the mesh example shows it at the milestone check.
-
-**Delegation:** Sonnet implementer, full review. A public RHI interface the renderer builds on.
-
 ### Depth targets  [ready]
 
-**Blocked by:** [RHI](rhi.md) › `Index buffers`, [RHI Vulkan backend](rhi_vulkan.md)
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
 **Milestone:** [Lit meshes (forward)](../README.md)
 
 **Brief:** A pass can render with a depth buffer, and a pipeline can test and write depth, so

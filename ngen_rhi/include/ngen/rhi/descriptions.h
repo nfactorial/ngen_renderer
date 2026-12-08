@@ -15,11 +15,12 @@
 
 namespace ngen::rhi
 {
-    // A flag set: Vertex | Uniform is allowed.
+    // A flag set: any non-empty combination is allowed.
     enum class BufferUsage : uint32_t
     {
         Vertex = 1,
         Uniform = 2,
+        Index = 4,
     };
 
     constexpr BufferUsage operator|(const BufferUsage a, const BufferUsage b)
@@ -37,6 +38,13 @@ namespace ngen::rhi
     {
         uint64_t size;
         BufferUsage usage;
+    };
+
+    // The size of one index in an index buffer: 2 and 4 bytes.
+    enum class IndexType
+    {
+        Uint16,
+        Uint32,
     };
 
     enum class ShaderStage

@@ -199,6 +199,26 @@ namespace ngen::rhi
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});
         }
 
+        void bindIndexBuffer(const BufferHandle buffer, const IndexType type, const uint64_t offset) override
+        {
+            if (!requireRecording("bindIndexBuffer") || !requireRendering("bindIndexBuffer"))
+            {
+                return;
+            }
+            const FakeDevice::FakeBuffer *target = device_.buffers_.get(buffer);
+            if (target == nullptr)
+            {
+                device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
+                return;
+            }
+            if (auto bound = bindingState_.bindIndexBuffer(target->usage, target->size, type, offset); !bound)
+            {
+                device_.report(Severity::Error, bound.error().message);
+                return;
+            }
+            commands_.push_back(BindIndexBufferCommand{buffer, type, offset});
+        }
+
         void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
         {
             if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
@@ -241,6 +261,21 @@ namespace ngen::rhi
                 return;
             }
             commands_.push_back(DrawCommand{vertexCount, instanceCount, firstVertex, firstInstance});
+        }
+
+        void drawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex,
+                         const int32_t vertexOffset, const uint32_t firstInstance) override
+        {
+            if (!requireRecording("drawIndexed") || !requireRendering("drawIndexed"))
+            {
+                return;
+            }
+            if (auto ready = bindingState_.drawIndexed(); !ready)
+            {
+                device_.report(Severity::Error, ready.error().message);
+                return;
+            }
+            commands_.push_back(DrawIndexedCommand{indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
         }
 
     private:

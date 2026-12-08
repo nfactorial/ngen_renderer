@@ -27,7 +27,7 @@ also be created with no window, for tests.
 
 **Out (non-goals):**
 - Dynamic rendering and synchronization2: this milestone uses the Vulkan 1.1 path only.
-- Index buffers, compute.
+- Compute.
 - Descriptor indexing.
 - Choosing among several GPUs by any rule beyond the one in *Constraints*.
 
@@ -111,8 +111,11 @@ also be created with no window, for tests.
   `B8G8R8A8_UNORM` when there is no swap chain; after a recreation changes the format, binding a
   pipeline creates the new format's variant if it has none, and its handle stays valid.
 - Primitive restart is enabled for `TriangleStrip` pipelines and disabled for list topologies:
-  Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists. It
-  has no effect until indexed draws exist.
+  Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
+- A buffer with `BufferUsage::Index` is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`.
+  `bindIndexBuffer` is `vkCmdBindIndexBuffer` with `VK_INDEX_TYPE_UINT16` or
+  `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`; `drawIndexed` with no pipeline
+  bound, or a binding the pipeline reads unbound, is skipped with an `Error` message as `draw` is.
 - Viewport and scissor are dynamic pipeline state. Every `beginRendering` sets both to the full
   target image, so a `setViewport` or `setScissor` lasts until the end of its pass; one made
   outside a pass is recorded and overridden by the next `beginRendering`.
@@ -239,6 +242,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   test pipeline presents with no `Warning` or `Error` message; so does a frame that records
   `beginRendering` with no barrier first, one that records no pass, and, in a later frame than
   the first, a `Load` pass recorded while the image is `Undefined`.
+- A pipeline drawing a quad from 4 vertices and 6 `Uint16` indices with `drawIndexed(6)` renders
+  3 frames with no `Warning` or `Error` message to the sink.
 - In a frame, `barrier({TestImage{1}, Undefined, ShaderRead})` sends one `Error` message naming
   the test-only target and records no pipeline barrier; a following
   `barrier({SwapChainImage, Undefined, ColorAttachment})` is accepted and records one.
@@ -253,7 +258,5 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   texture with the sampler, and the test binds and fills all of them before the draw.
 
 ## Pending changes
-
-### Index buffers  (in [RHI](rhi.md))
 
 ### Depth targets  (in [RHI](rhi.md))

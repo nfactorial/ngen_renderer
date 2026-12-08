@@ -41,6 +41,15 @@ TEST(BufferDescription, UsageFlagsCombine)
     EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Vertex}).has_value());
     EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Uniform}).has_value());
     EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Vertex | BufferUsage::Uniform}).has_value());
+    EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Index}).has_value());
+    EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Vertex | BufferUsage::Index}).has_value());
+    EXPECT_EQ(static_cast<uint32_t>(BufferUsage::Index), 4u);
+}
+
+TEST(BufferDescription, UsageBitsBeyondTheKnownFlagsAreInvalid)
+{
+    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(8)}), "usage");
+    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(5 | 8)}), "usage");
 }
 
 TEST(ShaderDescription, EmptyBytecodeIsInvalid)

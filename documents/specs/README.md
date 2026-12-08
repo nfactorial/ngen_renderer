@@ -29,6 +29,12 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 
 ### Later
 
+- Shared vertex-buffer checks (change to `rhi`): `BindingState` checks `bindVertexBuffer`'s usage and offset, as it does `bindIndexBuffer`'s, in place of the copies in `FakeDevice` and the Vulkan command list.
+- Fake draw checks (change to `rhi`): `FakeDevice` rejects `draw` and `drawIndexed` with no pipeline bound or a vertex binding the pipeline reads unbound, as the Vulkan backend does, by moving those checks into `BindingState`.
+- Vulkan binding state (change to `rhi-vulkan`): the Vulkan command list tracks its vertex bindings through `BindingState` rather than its own `pipelineBindings_` and `boundBindings_`.
+- Draw range checks (change to `rhi`): `draw` and `drawIndexed` are rejected with an `Error` when they would read past the bound vertex or index buffer.
+- Const helpers (change to `rhi-vulkan`): the Vulkan command list's `requireRecording` and `requireRendering` are `const`.
+- Const if-init locals (project convention): make `if (auto x = …; !x)` locals `const` throughout, or exempt them in CLAUDE.md.
 - Frame resource owner (change to `renderer`): one owner type for a frame's device handles, shared by the sprite frame and the frame group, in place of their two copies of release and move code.
 - Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
 - Triangle shader spec line (change to `example`): `example/shaders/triangle.slang` opens with `// Spec: example.`, as CLAUDE.md requires of every source file.

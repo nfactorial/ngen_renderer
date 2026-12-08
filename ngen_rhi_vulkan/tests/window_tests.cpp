@@ -407,6 +407,85 @@ TEST_F(VulkanDeviceWindowTest, AnAlphaBlendedPipelineDrawsInALoadPassAfterAClear
     EXPECT_EQ(log_.problems(), "");
 }
 
+// Acceptance (window test): a pipeline drawing a quad from 4 vertices and 6 Uint16 indices with drawIndexed(6)
+// renders 3 frames with no Warning or Error. Validation is on, so a buffer without the index usage bit would be
+// reported.
+TEST_F(VulkanDeviceWindowTest, AnIndexedQuadDrawsInThreePresentedFramesWithNoValidationMessages)
+{
+    const float positions[] = {-0.5f, -0.5f, 0.0f, 0.5f, -0.5f, 0.0f, -0.5f, 0.5f, 0.0f, 0.5f, 0.5f, 0.0f};
+    const uint16_t indices[] = {0, 1, 2, 2, 1, 3};
+    const auto vertices = device_->createBuffer({sizeof(positions), BufferUsage::Vertex});
+    ASSERT_TRUE(vertices.has_value()) << vertices.error().message;
+    ASSERT_TRUE(device_->writeBuffer(*vertices, 0, std::as_bytes(std::span(positions))).has_value());
+    const auto indexBuffer = device_->createBuffer({sizeof(indices), BufferUsage::Index});
+    ASSERT_TRUE(indexBuffer.has_value()) << indexBuffer.error().message;
+    ASSERT_TRUE(device_->writeBuffer(*indexBuffer, 0, std::as_bytes(std::span(indices))).has_value());
+
+    for (int i = 0; i < 3; ++i)
+    {
+        (void)pumpEvents();
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        commands.bindPipeline(pipeline_);
+        commands.bindVertexBuffer(0, *vertices);
+        commands.bindIndexBuffer(*indexBuffer, IndexType::Uint16);
+        commands.drawIndexed(6);
+        commands.endRendering();
+        ASSERT_TRUE(device_->endFrame().has_value());
+    }
+    EXPECT_TRUE(log_.messages().empty()) << log_.problems();
+
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+TEST_F(VulkanDeviceWindowTest, IndexedMisuseIsSkippedWithOneErrorMessageEach)
+{
+    const auto indices = device_->createBuffer({64, BufferUsage::Index});
+    ASSERT_TRUE(indices.has_value());
+
+    const auto frame = device_->beginFrame();
+    ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+    CommandList &commands = **frame;
+    const auto expectOneError = [this](const char *const what) {
+        ASSERT_EQ(log_.messages().size(), 1u) << what << ":\n" << log_.problems();
+        EXPECT_EQ(log_.messages()[0].severity, Severity::Error) << what;
+        log_.clear();
+    };
+
+    commands.bindIndexBuffer(*indices, IndexType::Uint16);
+    expectOneError("bindIndexBuffer outside rendering");
+    commands.drawIndexed(6);
+    expectOneError("drawIndexed outside rendering");
+
+    commands.beginRendering(ColorTarget{});
+    commands.drawIndexed(6);
+    expectOneError("drawIndexed with no pipeline bound");
+    commands.bindPipeline(pipeline_);
+    commands.bindIndexBuffer(*indices, IndexType::Uint16);
+    commands.drawIndexed(6);
+    expectOneError("drawIndexed with the pipeline's binding unbound");
+    commands.bindVertexBuffer(0, buffer_);
+    commands.bindIndexBuffer(buffer_, IndexType::Uint16);
+    expectOneError("bindIndexBuffer without BufferUsage::Index");
+    commands.bindIndexBuffer(*indices, IndexType::Uint32, 2);
+    expectOneError("bindIndexBuffer at an offset that is not a multiple of the index size");
+    commands.bindIndexBuffer(*indices, IndexType::Uint16, 64);
+    expectOneError("bindIndexBuffer at an offset past the buffer");
+    commands.endRendering();
+    commands.beginRendering(ColorTarget{});
+    commands.drawIndexed(6);
+    expectOneError("drawIndexed after a new pass cleared the index buffer");
+    commands.endRendering();
+
+    ASSERT_TRUE(device_->endFrame().has_value());
+    ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
 TEST_F(VulkanDeviceWindowTest, TheDestructorFreesResourcesRetiredByFramesStillInFlight)
 {
     const auto buffer = device_->createBuffer({256, BufferUsage::Vertex});

@@ -159,11 +159,11 @@ namespace ngen::rhi
             return invalid("BufferDescription.size must be above 0");
         }
 
-        constexpr uint32_t knownUsage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Uniform);
+        constexpr uint32_t knownUsage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Uniform | BufferUsage::Index);
         const uint32_t usage = static_cast<uint32_t>(description.usage);
         if (usage == 0 || (usage & ~knownUsage) != 0)
         {
-            return invalid("BufferDescription.usage must be a non-empty combination of Vertex and Uniform");
+            return invalid("BufferDescription.usage must be a non-empty combination of Vertex, Uniform and Index");
         }
         return {};
     }

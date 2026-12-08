@@ -25,12 +25,14 @@ namespace ngen::rhi
         pipelineBound_ = false;
         pipelineBoundInPass_ = false;
         clearPassBindings();
+        indexBufferBound_ = false;
     }
 
     void BindingState::beginPass()
     {
         pipelineBoundInPass_ = false;
         clearPassBindings();
+        indexBufferBound_ = false;
     }
 
     void BindingState::bindPipeline(const GraphicsPipelineDescription &pipeline)
@@ -97,6 +99,42 @@ namespace ngen::rhi
 
     std::expected<void, ngen::Error> BindingState::draw() const
     {
+        return checkDraw("draw");
+    }
+
+    std::expected<void, ngen::Error> BindingState::bindIndexBuffer(const BufferUsage usage, const uint64_t size,
+                                                                   const IndexType type, const uint64_t offset)
+    {
+        if ((usage & BufferUsage::Index) == static_cast<BufferUsage>(0))
+        {
+            return invalid("bindIndexBuffer: the buffer was not created with BufferUsage::Index");
+        }
+        if (offset >= size)
+        {
+            return invalid("bindIndexBuffer: the offset is not inside the buffer");
+        }
+        const uint64_t indexSize = type == IndexType::Uint16 ? 2 : 4;
+        if (offset % indexSize != 0)
+        {
+            return invalid("bindIndexBuffer: the offset is not a multiple of the index size (" +
+                           std::to_string(indexSize) + " bytes)");
+        }
+        indexBufferBound_ = true;
+        return {};
+    }
+
+    std::expected<void, ngen::Error> BindingState::drawIndexed() const
+    {
+        if (!indexBufferBound_)
+        {
+            return invalid("drawIndexed: no index buffer is bound in this pass");
+        }
+        return checkDraw("drawIndexed");
+    }
+
+    std::expected<void, ngen::Error> BindingState::checkDraw(const char *const command) const
+    {
+        const std::string name = command;
         if (!pipelineBound_)
         {
             return {};
@@ -105,14 +143,14 @@ namespace ngen::rhi
         {
             if (!pipelineGroups_[slot].bindings.empty() && !groupBound_[slot])
             {
-                return invalid("draw: the bound pipeline's layout at slot " + std::to_string(slot) +
+                return invalid(name + ": the bound pipeline's layout at slot " + std::to_string(slot) +
                                " has bindings, but no group is bound there in this pass");
             }
         }
         if (pushConstantSize_ > 0 && !pushConstantsSet_)
         {
-            return invalid("draw: the bound pipeline has push constants, but none were set in this pass since it was "
-                           "bound");
+            return invalid(name + ": the bound pipeline has push constants, but none were set in this pass since it "
+                                  "was bound");
         }
         return {};
     }

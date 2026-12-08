@@ -38,10 +38,15 @@ namespace ngen::rhi
                                  float maxDepth = 1) = 0;
         virtual void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
 
-        // bindPipeline, bindVertexBuffer, bindGroup, pushConstants and draw are recorded only between
-        // beginRendering and endRendering. bindPipeline clears every bound group and the push constants.
+        // bindPipeline, bindVertexBuffer, bindIndexBuffer, bindGroup, pushConstants, draw and drawIndexed are
+        // recorded only between beginRendering and endRendering. bindPipeline clears every bound group and the push
+        // constants; beginRendering also clears the index buffer.
         virtual void bindPipeline(PipelineHandle pipeline) = 0;
         virtual void bindVertexBuffer(uint32_t binding, BufferHandle buffer, uint64_t offset = 0) = 0;
+
+        // Binds the index buffer for the indexed draws that follow in the pass. Needs a buffer created with
+        // BufferUsage::Index, and an offset inside it that is a multiple of the index size.
+        virtual void bindIndexBuffer(BufferHandle buffer, IndexType type, uint64_t offset = 0) = 0;
 
         // Binds the group at the slot for the draws that follow in the pass. Needs a pipeline bound in this pass
         // whose layout at the slot is the group's, and a group none of whose resources has been destroyed.
@@ -55,5 +60,10 @@ namespace ngen::rhi
         // pipeline has push constants and none were set in the pass since it was bound.
         virtual void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0,
                           uint32_t firstInstance = 0) = 0;
+
+        // Draws indexCount vertices whose numbers are the bound indices from firstIndex, each plus vertexOffset.
+        // Skipped as draw is, and while no index buffer is bound in the pass.
+        virtual void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0,
+                                 int32_t vertexOffset = 0, uint32_t firstInstance = 0) = 0;
     };
 } // namespace ngen::rhi

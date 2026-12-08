@@ -506,6 +506,192 @@ TEST_F(FakeDeviceTest, BindVertexBufferWithOffsetAtOrPastTheEndIsSkippedWithAnEr
     EXPECT_EQ(errorCount(), 2u);
 }
 
+// Index buffers
+
+TEST_F(FakeDeviceTest, IndexedDrawRecordsEachCommandWithItsArguments)
+{
+    attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle vertices = makeBuffer();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pipeline);
+    commands->bindVertexBuffer(0, vertices);
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->drawIndexed(6);
+    commands->bindIndexBuffer(indices, IndexType::Uint32, 8);
+    commands->drawIndexed(3, 2, 1, -4, 5);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        BeginRenderingCommand{ColorTarget{}},
+        BindPipelineCommand{pipeline},
+        BindVertexBufferCommand{0, vertices, 0},
+        BindIndexBufferCommand{indices, IndexType::Uint16, 0},
+        DrawIndexedCommand{6, 1, 0, 0, 0},
+        BindIndexBufferCommand{indices, IndexType::Uint32, 8},
+        DrawIndexedCommand{3, 2, 1, -4, 5},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, DrawIndexedWithNoIndexBufferInThePassRecordsNothingAndSendsOneError)
+{
+    attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle vertices = makeBuffer();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->endRendering();
+    // The index buffer was bound in the previous pass: each beginRendering clears it.
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pipeline);
+    commands->bindVertexBuffer(0, vertices);
+    commands->drawIndexed(6);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawIndexedCommand>(command));
+    }
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("drawIndexed"), std::string::npos);
+}
+
+TEST_F(FakeDeviceTest, BindPipelineKeepsTheIndexBufferBound)
+{
+    attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle vertices = makeBuffer();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->bindPipeline(pipeline);
+    commands->bindVertexBuffer(0, vertices);
+    commands->drawIndexed(6);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].back(), RecordedCommand{EndRenderingCommand{}});
+    EXPECT_TRUE(std::holds_alternative<DrawIndexedCommand>(device.frames()[0][device.frames()[0].size() - 2]));
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, BindIndexBufferWithOffsetNotAMultipleOfTheIndexSizeIsSkippedWithAnError)
+{
+    attach();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(indices, IndexType::Uint32, 2);
+    commands->bindIndexBuffer(indices, IndexType::Uint16, 1);
+    commands->bindIndexBuffer(indices, IndexType::Uint16, 2);
+    commands->bindIndexBuffer(indices, IndexType::Uint32, 4);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 5u); // barrier, begin, the two valid binds, end
+    EXPECT_EQ(errorCount(), 2u);
+    EXPECT_EQ(messages.size(), 2u);
+}
+
+TEST_F(FakeDeviceTest, BindIndexBufferWithOffsetAtOrPastTheEndIsSkippedWithAnError)
+{
+    attach();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(indices, IndexType::Uint16, 64);
+    commands->bindIndexBuffer(indices, IndexType::Uint16, 1000);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+    EXPECT_EQ(errorCount(), 2u);
+}
+
+TEST_F(FakeDeviceTest, BindIndexBufferWithoutIndexUsageIsSkippedWithAnErrorNamingTheUsage)
+{
+    attach();
+    const BufferHandle vertexOnly = makeBuffer(64, BufferUsage::Vertex);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(vertexOnly, IndexType::Uint16);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("BufferUsage::Index"), std::string::npos);
+}
+
+TEST_F(FakeDeviceTest, IndexedCommandsOutsideRenderingOrWithAStaleBufferAreSkippedWithAnError)
+{
+    attach();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    const BufferHandle stale = makeBuffer(64, BufferUsage::Index);
+    device.destroy(stale);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->drawIndexed(6);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(stale, IndexType::Uint16);
+    commands->bindIndexBuffer(BufferHandle{}, IndexType::Uint16);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+    EXPECT_EQ(errorCount(), 4u);
+}
+
+TEST_F(FakeDeviceTest, DrawIndexedIsCheckedAsDrawIsForBindGroupsAndPushConstants)
+{
+    attach();
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    description.bindings = {{0, 12}};
+    description.attributes = {{0, 0, Format::R32G32B32Float, 0}};
+    description.pushConstantSize = 4;
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_TRUE(pipeline.has_value());
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(*pipeline);
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->drawIndexed(6);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawIndexedCommand>(command));
+    }
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_NE(messages[0].text.find("drawIndexed"), std::string::npos);
+    EXPECT_NE(messages[0].text.find("push constants"), std::string::npos);
+}
+
 TEST_F(FakeDeviceTest, CommandsAfterEndFrameAreSkippedWithAnError)
 {
     attach();

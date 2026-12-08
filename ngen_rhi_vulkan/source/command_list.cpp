@@ -376,20 +376,9 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        // Drawing with no pipeline, or without a buffer on a binding the pipeline reads, is invalid in Vulkan.
-        if (!bindingState_.pipelineBound())
+        if (!requireVertexBuffers("draw"))
         {
-            device_.report(Severity::Error, "draw: no pipeline is bound");
             return;
-        }
-        for (const uint32_t binding : pipelineBindings_)
-        {
-            if (std::ranges::find(boundBindings_, binding) == boundBindings_.end())
-            {
-                device_.report(Severity::Error, "draw: the bound pipeline reads vertex binding " +
-                                                    std::to_string(binding) + ", which has no buffer bound");
-                return;
-            }
         }
         if (auto ready = bindingState_.draw(); !ready)
         {
@@ -397,5 +386,66 @@ namespace ngen::rhi::vulkan
             return;
         }
         vkCmdDraw(target_.commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
+    }
+
+    void VulkanCommandList::bindIndexBuffer(const BufferHandle buffer, const IndexType type, const uint64_t offset)
+    {
+        if (!requireRecording("bindIndexBuffer") || !requireRendering("bindIndexBuffer"))
+        {
+            return;
+        }
+        const Buffer *target = device_.findBuffer(buffer);
+        if (target == nullptr)
+        {
+            device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
+            return;
+        }
+        if (auto bound = bindingState_.bindIndexBuffer(target->usage(), target->size(), type, offset); !bound)
+        {
+            device_.report(Severity::Error, bound.error().message);
+            return;
+        }
+        vkCmdBindIndexBuffer(target_.commandBuffer, target->handle(), offset,
+                             type == IndexType::Uint16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+    }
+
+    void VulkanCommandList::drawIndexed(const uint32_t indexCount, const uint32_t instanceCount,
+                                        const uint32_t firstIndex, const int32_t vertexOffset,
+                                        const uint32_t firstInstance)
+    {
+        if (!requireRecording("drawIndexed") || !requireRendering("drawIndexed"))
+        {
+            return;
+        }
+        if (!requireVertexBuffers("drawIndexed"))
+        {
+            return;
+        }
+        if (auto ready = bindingState_.drawIndexed(); !ready)
+        {
+            device_.report(Severity::Error, ready.error().message);
+            return;
+        }
+        vkCmdDrawIndexed(target_.commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+    }
+
+    bool VulkanCommandList::requireVertexBuffers(const char *const command) const
+    {
+        // Drawing with no pipeline, or without a buffer on a binding the pipeline reads, is invalid in Vulkan.
+        if (!bindingState_.pipelineBound())
+        {
+            device_.report(Severity::Error, std::string(command) + ": no pipeline is bound");
+            return false;
+        }
+        for (const uint32_t binding : pipelineBindings_)
+        {
+            if (std::ranges::find(boundBindings_, binding) == boundBindings_.end())
+            {
+                device_.report(Severity::Error, std::string(command) + ": the bound pipeline reads vertex binding " +
+                                                    std::to_string(binding) + ", which has no buffer bound");
+                return false;
+            }
+        }
+        return true;
     }
 } // namespace ngen::rhi::vulkan

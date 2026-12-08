@@ -30,10 +30,10 @@ namespace ngen::rhi
     // Whether the entry's handle names a live resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
-    // A command list's bind group and push-constant state, and the CommandList rules about it, for every command
+    // A command list's bind group, push-constant and index buffer state, and the CommandList rules about it, for every command
     // list to share as validate(Barrier, ...) is. The bound pipeline lasts the frame (as it does in a GPU command
-    // buffer); a pipeline bound in the pass, its groups and its push constants last until the end of the pass, and
-    // bindPipeline clears the groups and push constants.
+    // buffer); a pipeline bound in the pass, its groups, its push constants and the index buffer last until the end of the
+    // pass, and bindPipeline clears the groups and push constants.
     //
     // Each check returns InvalidArgument whose message the command list sends to its sink; a check that fails
     // changes nothing, and the command list skips the command. Whether the command list is recording, and inside a
@@ -69,7 +69,17 @@ namespace ngen::rhi
         // constants are set if the pipeline has any. With no pipeline bound there is nothing to check here.
         [[nodiscard]] std::expected<void, ngen::Error> draw() const;
 
+        // bindIndexBuffer's rules, given the buffer's usage and size (the caller has checked the handle): the
+        // usage has Index, and the offset is inside the buffer and a multiple of the index size. On success an
+        // index buffer is bound until the pass ends.
+        [[nodiscard]] std::expected<void, ngen::Error> bindIndexBuffer(BufferUsage usage, uint64_t size, IndexType type,
+                                                                       uint64_t offset);
+
+        // drawIndexed's rules: an index buffer bound in this pass, then draw's.
+        [[nodiscard]] std::expected<void, ngen::Error> drawIndexed() const;
+
     private:
+        [[nodiscard]] std::expected<void, ngen::Error> checkDraw(const char *command) const;
         void clearPassBindings();
 
         // The bound pipeline's, kept apart from pipelineBound_ so their storage is reused from frame to frame.
@@ -80,5 +90,6 @@ namespace ngen::rhi
         bool pipelineBoundInPass_ = false;
         std::array<bool, kBindingSlotCount> groupBound_{};
         bool pushConstantsSet_ = false;
+        bool indexBufferBound_ = false;
     };
 } // namespace ngen::rhi

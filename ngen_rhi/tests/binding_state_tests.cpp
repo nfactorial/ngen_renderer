@@ -269,6 +269,56 @@ TEST(BindingState, ThePipelinesRulesAreACopy)
     EXPECT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
 }
 
+TEST(BindingState, DrawIndexedNeedsAnIndexBufferBoundInThePass)
+{
+    BindingState state = boundTo(GraphicsPipelineDescription{});
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: no index buffer is bound in this pass");
+    EXPECT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
+    EXPECT_TRUE(state.drawIndexed().has_value());
+
+    state.beginPass();
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: no index buffer is bound in this pass");
+}
+
+TEST(BindingState, BindPipelineKeepsTheIndexBuffer)
+{
+    BindingState state = boundTo(GraphicsPipelineDescription{});
+    ASSERT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint32, 4).has_value());
+    state.bindPipeline(GraphicsPipelineDescription{});
+    EXPECT_TRUE(state.drawIndexed().has_value());
+}
+
+TEST(BindingState, DrawIndexedChecksGroupsAndPushConstantsAsDrawDoes)
+{
+    const TestLiveness resources;
+    BindingState state = boundTo(framedMaterialPipeline());
+    ASSERT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: the bound pipeline's layout at slot 0 has bindings, but no "
+                                             "group is bound there in this pass");
+    ASSERT_TRUE(state.bindGroup(BindingSlot::Frame, &kFrameGroup, resources).has_value());
+    ASSERT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: the bound pipeline has push constants, but none were set in "
+                                             "this pass since it was bound");
+    ASSERT_TRUE(state.pushConstants(8).has_value());
+    EXPECT_TRUE(state.drawIndexed().has_value());
+}
+
+TEST(BindingState, BindIndexBufferRules)
+{
+    BindingState state = boundTo(GraphicsPipelineDescription{});
+    expectInvalidSaying(state.bindIndexBuffer(BufferUsage::Vertex, 64, IndexType::Uint16, 0),
+                        "bindIndexBuffer: the buffer was not created with BufferUsage::Index");
+    expectInvalidSaying(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 64),
+                        "bindIndexBuffer: the offset is not inside the buffer");
+    expectInvalidSaying(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint32, 2),
+                        "bindIndexBuffer: the offset is not a multiple of the index size (4 bytes)");
+    expectInvalidSaying(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 3),
+                        "bindIndexBuffer: the offset is not a multiple of the index size (2 bytes)");
+    // A rejected bind changes nothing.
+    EXPECT_FALSE(state.drawIndexed().has_value());
+    EXPECT_TRUE(state.bindIndexBuffer(BufferUsage::Vertex | BufferUsage::Index, 64, IndexType::Uint16, 62).has_value());
+}
+
 TEST(ResourceLiveness, AnEntryIsLiveWhenItsHandleIs)
 {
     TestLiveness resources;

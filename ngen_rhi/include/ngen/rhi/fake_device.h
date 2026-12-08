@@ -78,6 +78,26 @@ namespace ngen::rhi
         friend bool operator==(const DrawCommand &, const DrawCommand &) = default;
     };
 
+    struct BindIndexBufferCommand
+    {
+        BufferHandle buffer;
+        IndexType type;
+        uint64_t offset;
+
+        friend bool operator==(const BindIndexBufferCommand &, const BindIndexBufferCommand &) = default;
+    };
+
+    struct DrawIndexedCommand
+    {
+        uint32_t indexCount;
+        uint32_t instanceCount;
+        uint32_t firstIndex;
+        int32_t vertexOffset;
+        uint32_t firstInstance;
+
+        friend bool operator==(const DrawIndexedCommand &, const DrawIndexedCommand &) = default;
+    };
+
     struct BindGroupCommand
     {
         BindingSlot slot;
@@ -95,8 +115,8 @@ namespace ngen::rhi
 
     using RecordedCommand =
         std::variant<Barrier, BeginRenderingCommand, EndRenderingCommand, SetViewportCommand, SetScissorCommand,
-                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand, BindGroupCommand,
-                     PushConstantsCommand>;
+                     BindPipelineCommand, BindVertexBufferCommand, DrawCommand, BindIndexBufferCommand,
+                     DrawIndexedCommand, BindGroupCommand, PushConstantsCommand>;
 
     class FakeCommandList;
     class FakeResourceLiveness;
