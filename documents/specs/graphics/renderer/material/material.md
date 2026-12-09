@@ -220,3 +220,5 @@ is a material with a parameter block and two textures, which declares and uses b
 bindings 1 to 4 of set 2.
 
 ## Pending changes
+
+### Lit mesh items  (in [Renderer](../renderer.md))

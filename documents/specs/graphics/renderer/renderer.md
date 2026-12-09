@@ -278,3 +278,151 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Lit mesh items  [ready]
+
+**Blocked by:** [Forward lighting](lighting/lighting.md), [Materials](material/material.md)
+**Milestone:** [Lit meshes (forward)](../../README.md)
+
+**Brief:** The render list carries the frame's lights: an ambient colour, a pool of up to 256
+lights, and, on each mesh item, a light set by value. The renderer uploads the pool into the
+`Frame` group at binding 1, adds the camera's world position to the camera block, and pushes each
+mesh item's set after its world matrix. The forward shader reads all three and hands the shading
+model the view direction and the set, through a new `shade(input, lights)`. Unlit and Standard
+take the set and still ignore it; making Standard use it is a later Materials change.
+
+**Changes:**
+- **Add** (header › Blocked by): [Forward lighting](lighting/lighting.md).
+- **Replace** (Constraints, the Slang paragraph): "the camera block is `[[vk::binding(0, 1)]]`
+  holding `column_major float4x4 view` then `column_major float4x4 projection`, and a mesh's push
+  constants are `[[vk::push_constant]]` holding `column_major float4x4 world`" → "the camera block
+  is `[[vk::binding(0, 1)]]` holding `column_major float4x4 view`, `column_major float4x4
+  projection`, then `float4 position`, and a mesh's push constants are `[[vk::push_constant]]`
+  holding `column_major float4x4 world` then the [Forward lighting](lighting/lighting.md) spec's
+  `LightSetData`".
+- **Add** (Constraints): "A camera's world position is `−Rᵀ·t`, where R is the view's upper-left
+  3 × 3 and t its translation (elements 12, 13 and 14), because a view is a rigid transform; it is
+  written with w = 1."
+- **Add** (RenderList › Interface): "`void setAmbient(const std::array<float, 3>&)` and
+  `std::array<float, 3> ambient() const` (black until set); `uint32_t addLight(const Light&)`,
+  returning the light's index in the pool, in the order added; `std::span<const Light> lights()
+  const`. `clear()` also resets the ambient colour and removes every light."
+- **Replace** (RenderList › Interface): "`struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`"
+  → "`struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; LightSet lights{}; }`:
+  `lights` names the pool lights that light it, none by default."
+- **Replace** (Renderer › Interface): "`static rhi::BindGroupLayout frameGroupLayout()`: the frame
+  group's layout, `{0: UniformBuffer}`. Its uniform block is 16 bytes: `float4 rotation` holding
+  (a, b, c, d)." → "`static rhi::BindGroupLayout frameGroupLayout()`: the frame group's layout,
+  `{0: UniformBuffer, 1: UniformBuffer}`. Binding 0's block is 16 bytes: `float4 rotation`
+  holding (a, b, c, d); binding 1's is the light pool, `kLightPoolBytes` in `LightPoolData`'s
+  layout."
+- **Replace** (Renderer › Interface): "Its uniform block is 128 bytes: `view` then `projection`,
+  each 16 floats in `Matrix4` order." → "Its uniform block is 144 bytes: `view` then
+  `projection`, each 16 floats in `Matrix4` order, then the camera's world position as 4 floats."
+- **Replace** (Renderer › Requirements, the mesh item checks): "its material is live in the
+  renderer's store, or `InvalidArgument` naming the mesh item's index in the list." → "its
+  material is live in the renderer's store, and `packLightSet` accepts its `lights` against the
+  list's light count, or `InvalidArgument` naming the mesh item's index in the list."
+- **Add** (Renderer › Requirements, after the sprite checks): "`render` also packs the list's
+  ambient colour and lights with `packLightPool` before beginning a frame; an error from it is
+  returned as it is, and begins no frame."
+- **Replace** (Renderer › Requirements, within a pass): "pushes its `world` as 64 bytes" →
+  "pushes its `world` then its packed `lights`, as 112 bytes".
+- **Replace** (Renderer › Requirements, the frame group): "creates one 16-byte host-visible
+  uniform buffer holding the frame's rotation and one bind group of `frameGroupLayout()` over it"
+  → "creates one 16-byte host-visible uniform buffer holding the frame's rotation, one
+  `kLightPoolBytes` host-visible uniform buffer holding the packed pool, and one bind group of
+  `frameGroupLayout()` over them".
+- **Replace** (Renderer › Requirements, the camera group): "creates one 128-byte host-visible
+  uniform buffer holding the stage's camera" → "creates one 144-byte host-visible uniform buffer
+  holding the stage's camera and its world position".
+- **Replace** (Renderer › Acceptance, against `FakeDevice`), in the V/P/W criterion:
+  "`pushConstants` of 64 bytes holding 33 to 48 as floats" → "`pushConstants` of 112 bytes
+  holding 33 to 48 as floats, then uints (0, 0, 0, 0) and eight 0s", and "created with
+  `BufferUsage::Uniform` and 128 bytes and holds 1 to 32 as floats" → "created with
+  `BufferUsage::Uniform` and 144 bytes and holds 1 to 32 as floats, then (−86, −254, −422, 1)".
+  The rotation criterion's frame buffers are a 16-byte one holding the rotation and an 8224-byte
+  one; the "empty list" and "only a camera" criteria still create no uniform buffer and no bind
+  group. Existing tests still pass, each checking what it checked, with these sizes.
+- **Add** (Renderer › Acceptance, against `FakeDevice`):
+  - A list with ambient (0.1, 0.2, 0.3), one point light, and an Opaque mesh item whose `lights`
+    holds index 0 creates an 8224-byte frame buffer equal to `packLightPool` of them, and its
+    mesh push constants end with uints (1, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0).
+  - A mesh item whose `lights` names index 1 of a one-light pool makes `render` return
+    `InvalidArgument` naming mesh item 0, and begins no frame.
+  - A list with a point light of range 0 makes `render` return `InvalidArgument` naming light 0,
+    and begins no frame.
+  - `clear()` leaves `ambient()` black and `lights()` empty; `addLight` returns 0, then 1.
+- **Replace** (Renderer › Acceptance, `gpu`): "an Opaque indexed mesh item whose material is a
+  `Standard` test material made with `depth` true" → "an Opaque indexed mesh item whose material
+  is a `Standard` test material made with `depth` true, lit by a directional and a point light
+  of the list's pool through its `lights`".
+- **Replace** ([Materials](material/material.md) › Scope › Out): "Lights and lighting: a
+  shading model in this spec shades without lights." → "Using lights: a shading model receives
+  the mesh's light set and the view direction, and Unlit and Standard shade without them."
+- **Replace** (Materials › Shading interfaces › Interface): "`public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; }`"
+  → "`public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; public float3 viewDirection; }`",
+  and add: "`viewDirection` is unit length, from the surface point towards the camera."
+- **Replace** (Materials › Shading interfaces): "`module shading;`" → "`module shading;`,
+  importing `lighting`", and "`public interface IShadingModel { public float4 shade(MaterialInput input); }`"
+  → "`public interface IShadingModel { public float4 shade(MaterialInput input, LightSetData lights); }`:
+  `lights` is the mesh's light set, for `lighting`'s `sumLights`".
+- **Replace** (Materials › Forward shader › Requirements): "a camera block (`[[vk::binding(0, 1)]]`,
+  128 bytes: `column_major float4x4 view` then `column_major float4x4 projection`) and the world
+  matrix (`[[vk::push_constant]]`, 64 bytes: `column_major float4x4 world`)" → "the light pool
+  (declared by `lighting`, `[[vk::binding(1, 0)]]`), a camera block (`[[vk::binding(0, 1)]]`, 144
+  bytes: `column_major float4x4 view`, `column_major float4x4 projection`, then `float4
+  position`) and the mesh's push constants (`[[vk::push_constant]]`, 112 bytes: `column_major
+  float4x4 world` then `LightSetData lights`)".
+- **Replace** (Materials › Forward shader › Requirements): "`fragmentMain` builds a
+  `MaterialInput` from them, normalising the interpolated normal and tangent, and returns
+  `shade(input)` of a `Model` instance." → "`fragmentMain` builds a `MaterialInput` from them,
+  normalising the interpolated normal and tangent, with `viewDirection` the unit vector from the
+  world position to the camera's position, and returns `shade(input, lights)` of a `Model`
+  instance."
+- **Replace** (Materials › Unlit and Standard › Interface): "`shade` returns" → "`shade` ignores
+  `lights` and returns", in each.
+- **Replace** (Materials › ngen_compile_material › Requirements): "It compiles `shading.slang`,
+  the shading model" → "It compiles `lighting.slang` (with its folder on the import path),
+  `shading.slang`, the shading model", and "when `forward.slang`, `shading.slang`," → "when
+  `forward.slang`, `lighting.slang`, `shading.slang`,", and "A material imports only `shading` and
+  its model" → "A material imports only `shading`, `lighting` and its model".
+- **Replace** (Materials › MaterialStore › Requirements): "`pushConstantSize`
+  64" → "`pushConstantSize` 112", and in its acceptance "`pushConstantSize` 64" →
+  "`pushConstantSize` 112".
+
+**Read first:** `ngen_renderer/source/renderer.cpp`, `render_list.h`, `renderer.h`,
+`lighting.h`, `ngen_renderer/source/material.cpp`, `cmake/materials.cmake`, the Slang files
+in `ngen_renderer/shaders/material/` and `shaders/lighting/lighting.slang`, and the
+[Forward lighting](lighting/lighting.md) and [Materials](material/material.md) specs as maps.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/include/ngen/renderer/render_list.h `RenderList`, `MeshItem` | modify | code |
+| ngen_renderer/include/ngen/renderer/renderer.h, source/renderer.cpp, source/render_list.cpp | modify | code |
+| ngen_renderer/source/material.cpp `kPushConstantSize` | modify | code |
+| ngen_renderer/shaders/material/shading.slang, forward.slang, unlit.slang, standard.slang | modify | code |
+| cmake/materials.cmake | modify | config |
+| ngen_renderer/tests/ (renderer, material and Vulkan renderer tests; test materials and models) | modify | code |
+
+**Fixed:** the names and layouts in *Changes*; `shade(MaterialInput, LightSetData)`; the
+camera position formula; the 112-byte push constant.
+**Free:** how the frame group's two buffers are made; the tests.
+**Guardrails:**
+- Every frame group, a draw item's or a sprite's included, has both bindings, since every
+  pipeline declares `frameGroupLayout()`; a frame with no lights still uploads a pool of count 0.
+- The light checks run with the other list checks, before `beginFrame`.
+- A game's shading model that implements the old `shade(MaterialInput)` fails to build; the
+  test-only model is updated to the new signature.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
+  test · the Windows build and tests pass, existing ones each checking what it checked.
+- *Human check:* none of its own; lit shading shows at the milestone check.
+
+**Delegation:** Sonnet implementer, full review. A change to the renderer's public interface,
+the frame and camera blocks, and the shading model interface every model implements.
