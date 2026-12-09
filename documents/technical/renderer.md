@@ -89,3 +89,81 @@ format the GPU supports, with reversed-Z (clear to 0, compare `Greater`).
 - **Standard depth (clear to 1, `Less`):** deemed unacceptable because a float depth buffer loses
   most of its precision at distance, and the convention is cheapest to set before any projection
   code exists. On the `D16Unorm` fallback reversed-Z gains little, but costs nothing.
+
+## Combining a material with its shading model: at build time
+
+**Selected:** `slangc` combines a material and its shading model at build time, into one SPIR-V per
+pair, through Slang's link-time specialisation. The forward shader declares
+`extern struct Material : IMaterial;` and `extern struct Model : IShadingModel;`. Each material
+and each shading model is a module of its own that ends with
+`export struct Material : IMaterial = <its type>;` (or `Model`). The renderer receives finished
+bytecode.
+
+- **Specialising when a pipeline is created** (Slang's API inside `ngen_renderer`): deemed
+  unacceptable because it ships the Slang compiler in the renderer on every platform, Android and
+  iOS included, while the design keeps shader compilation out of the renderer.
+
+**Spike evidence (2026-12-09, `slangc` 2026.17 from Vulkan SDK 1.4.363.1, Windows):**
+- **Separate modules are required.** Compiling the forward shader, the shading model and the
+  material as source files in one `slangc` call fails with `E30200 conflicting declaration`,
+  because they form one unit.
+- **Linking from compiled modules works.** Each module was compiled on its own
+  (`slangc x.slang -o x.slang-module`) and then linked. Both of these produced SPIR-V 1.3 that
+  passes `spirv-val --target-env vulkan1.1`, holding both entry points and the shading model's
+  and the material's code:
+  - `slangc forward.slang pbr.slang-module red.slang-module -target spirv -profile spirv_1_3 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o pair.spv`
+  - The same with `forward.slang-module` in place of the source, and no `-entry` arguments, so
+    the entry points come from their `[shader]` attributes.
+- **Swapping the material module changes the output.** A second material gave different,
+  equally valid SPIR-V.
+- **A missing material is a build error.** Linking without a material module fails with
+  `E45001 unresolved external symbol` naming `Material`, so a missing pin source fails at build
+  time, not when the game runs.
+
+## Lighting: a frame light pool, with light sets the meshes name
+
+**Selected:** the render list holds the frame's light pool (ambient is a frame colour; directional
+and point lights are pool entries), uploaded once a frame into the `Frame` group. It also holds
+light sets, each a list of at most 8 pool indices. Each mesh item names a light set. When it
+records a mesh, the renderer pushes its set's count and indices beside the world matrix, and the
+shader loops over that count only, so a mesh with no lights pays one failed loop test.
+Directional lights are indexed like any other light. Which lights a mesh's set holds is chosen
+outside the renderer, by a scene or light-assignment module. The pool is what a later clustered
+forward path (lights binned into screen clusters on the CPU and uploaded in uniform buffers,
+needing no compute) and the deferred path read, replacing only the per-mesh indices.
+
+- **One light set for the whole frame:** deemed unacceptable because a mesh with no lights would
+  cost as much on the GPU as one with every light.
+- **A light block uploaded and bound for each group of meshes** (a "lighting submission group" as
+  GPU state): deemed unacceptable because it uploads and binds per group, duplicates a light
+  shared by two groups, makes the group a sort key competing with pipeline, material and
+  front-to-back order, and becomes a block per object when every object is lit differently. The
+  light set keeps its grouping as an interface idea at no GPU cost.
+- **A light block per object** (older mobile forward): the per-group block with groups of one,
+  so more upload for no gain.
+- **Shader variants by light count:** deemed unacceptable because pipelines multiply by
+  materials times counts, and a loop over a count that is the same across a draw is nearly as
+  fast on current GPUs.
+- **One additive pass per light per object:** deemed unacceptable because draws and vertex work
+  multiply by the light count, and the blending is costly on tile-based GPUs.
+- **The renderer choosing each mesh's lights:** deemed unacceptable because the choice is scene
+  policy, which would then be fixed inside the renderer.
+- **Clustered forward now:** not rejected but deferred: it suits many lights, which this
+  milestone doesn't have, and the pool keeps the way open.
+
+## Materials: owned by the renderer, on one vertex layout
+
+**Selected:** a material is created by the renderer from a description (its compiled
+material–shading-model pair, a parameter block, textures and samplers). It owns its pipeline and
+its `Material` group, and a mesh item names it by handle. Every material uses one interleaved
+vertex layout (position, normal, tangent with sign, uv) at binding 0, as an engine's single
+vertex factory does. Other layouts come later as further vertex factories a material
+description chooses.
+
+- **A bind group and pipeline the game makes:** deemed unacceptable because every game would
+  repeat pipeline setup, and the deferred path could not reuse a material.
+- **A vertex layout in each material description:** deemed unacceptable for now because every
+  material would repeat it with no present need. Unity matches each mesh's attributes to the
+  shader's at bind time; the vertex factory is the simpler fit for a fixed set of mesh kinds.
+- **Overriding a built-in shading model in place:** deemed unacceptable because it needs a
+  name-keyed registry and rebuild rules; a game adds a shading model of its own instead.
