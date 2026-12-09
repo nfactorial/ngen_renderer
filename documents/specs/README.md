@@ -26,8 +26,8 @@ Check: install the example on an Android phone: the triangle draws, and survives
 
 Check: run the example: a rotating, lit 3D mesh draws with depth beside the sprites.
 
-- Forward lighting (new spec `lighting`, in `graphics/renderer/lighting/`, blocked by `material`): the light types, the frame light pool (up to 256) and its GPU layout, light sets of up to 8 pool indices, and the Slang lighting module that loops over a set's lights and calls the shading model.
-- Lit mesh items (change to `renderer`, blocked by `lighting` and `Material mesh items`): the render list holds the light pool and light sets, the frame block carries the pool, each mesh item names a light set, and its count and indices are pushed after the world matrix.
+- Lit shading models (change to `material`, blocked by `lighting`): `ngen_compile_material` links `lighting`; the Standard model implements `ILitSurface` with GGX, height-correlated Smith and Schlick Fresnel (F0 = mix(0.04, albedo, metalness)) over Lambert diffuse, and outputs ambient × albedo, plus its lights, plus emissive; Unlit stays unlit.
+- Lit mesh items (change to `renderer`, also editing `material`'s forward shader, blocked by `Lit shading models`): the render list holds the ambient colour, the light pool and light sets; the Frame group gains the pool at binding 1; the camera block gains the camera's world position (144 bytes); each mesh item names a light set, whose data is pushed after the world matrix.
 
 
 ### Later
