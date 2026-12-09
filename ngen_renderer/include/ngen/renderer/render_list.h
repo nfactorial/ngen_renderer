@@ -1,6 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include <ngen/renderer/material.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
@@ -65,13 +66,13 @@ namespace ngen::renderer
     };
 
     // An indexed draw from buffers the game created, placed by `world` and drawn through its stage's camera: its clip
-    // position is projection * view * world * position. Its pipeline declares frameGroupLayout() at
-    // BindingSlot::Frame, passGroupLayout() at BindingSlot::Pass and a pushConstantSize of 64 (the world matrix), and
-    // its depth use matches its stage's `depth`. Its stage must have a camera in the list.
+    // position is projection * view * world * position. It is drawn with its material's pipeline and group, which must
+    // be live in the renderer's MaterialStore; the material is made with `depth` set exactly when the item's stage has
+    // depth. Its stage must have a camera in the list.
     struct MeshItem
     {
         StageId stage;
-        rhi::PipelineHandle pipeline;
+        MaterialHandle material;
         std::vector<VertexBufferBinding> vertexBuffers;
         IndexBufferBinding indexBuffer;
         uint32_t indexCount = 0;

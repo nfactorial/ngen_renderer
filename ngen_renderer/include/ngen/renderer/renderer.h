@@ -3,6 +3,7 @@
 
 #include <ngen/error.h>
 #include <ngen/renderer/configuration.h>
+#include <ngen/renderer/material.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/device.h>
 
@@ -23,7 +24,8 @@ namespace ngen::renderer
 
     // Turns a render list into a frame on the device: one render graph pass per stage that has draw items, mesh items
     // or sprites, in stage order. Uses the device it was created with, does not own it, and must be destroyed before
-    // it. It owns the sprite shader and pipelines it created on the device and destroys them with itself.
+    // it. It owns the sprite shader and pipelines and its materials, created on the device, and destroys them with
+    // itself.
     class Renderer
     {
     public:
@@ -44,6 +46,11 @@ namespace ngen::renderer
 
         [[nodiscard]] const RendererConfiguration &configuration() const;
 
+        // The materials made on the renderer's device, which a mesh item names. Made with frameGroupLayout() and
+        // passGroupLayout() as their Frame and Pass layouts, and destroyed with the renderer.
+        [[nodiscard]] MaterialStore &materials();
+        [[nodiscard]] const MaterialStore &materials() const;
+
         // The layout of the Frame group (`BindingSlot::Frame`) the renderer binds after every bindPipeline: {0:
         // UniformBuffer}, 16 bytes holding a float4 `rotation` (a, b, c, d). A draw item's pipeline declares it at
         // that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
@@ -63,5 +70,6 @@ namespace ngen::renderer
         rhi::Device *device_;
         RendererConfiguration configuration_;
         std::unique_ptr<SpritePath> sprites_;
+        MaterialStore materials_;
     };
 } // namespace ngen::renderer

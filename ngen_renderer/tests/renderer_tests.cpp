@@ -92,13 +92,15 @@ namespace
             return configuration;
         }
 
-        // A pipeline a mesh item can use: the Frame and camera groups, the 64-byte world, and depth when asked.
-        PipelineHandle makeMeshPipeline(const bool depth = true)
+        // A material a mesh item can use, made through the renderer's store: a test material with `parameterBytes`
+        // parameter bytes (so a group when above 0) and no textures, made with `depth` when asked.
+        static MaterialHandle makeMaterial(Renderer &target, const bool depth = true, const size_t parameterBytes = 16)
         {
-            GraphicsPipelineDescription description = drawItemPipeline(depth ? DepthState{true, true} : DepthState{});
-            description.groups[static_cast<size_t>(BindingSlot::Pass)] = Renderer::passGroupLayout();
-            description.pushConstantSize = 64;
-            return device.createPipeline(description).value();
+            MaterialDescription description;
+            description.spirv = kBytecode;
+            description.parameters.assign(parameterBytes, std::byte{0x2a});
+            description.depth = depth;
+            return target.materials().create(description).value();
         }
 
         BufferHandle makeIndexBuffer()
@@ -107,12 +109,12 @@ namespace
         }
 
         // An item of `indexCount` Uint16 indices from offset 0, with the world matrix counting from 33.
-        MeshItem mesh(const char *const stageName, const PipelineHandle pipeline, const BufferHandle vertices,
+        MeshItem mesh(const char *const stageName, const MaterialHandle material, const BufferHandle vertices,
                       const BufferHandle indices, const uint32_t indexCount = 36)
         {
             MeshItem result;
             result.stage = renderer->stage(stageName).value();
-            result.pipeline = pipeline;
+            result.material = material;
             result.vertexBuffers = {{0, vertices}};
             result.indexBuffer = {indices, IndexType::Uint16, 0};
             result.indexCount = indexCount;
@@ -1378,7 +1380,9 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
     auto created = Renderer::create(forwarding, opaqueDepth());
     ASSERT_TRUE(created.has_value());
 
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(**created);
+    const MaterialBinding material = *(*created)->materials().find(m);
+    forwarding.forgetResourceCalls();
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     RenderList list;
@@ -1394,13 +1398,15 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
     EXPECT_FALSE(f.isNull());
     EXPECT_FALSE(c.isNull());
     EXPECT_NE(f, c);
+    EXPECT_FALSE(material.group.isNull());
     const std::vector<RecordedCommand> expected{
         kInitial,
         kDepthInitial,
         BeginRenderingCommand{kClear, kDepthClear},
-        BindPipelineCommand{m},
+        BindPipelineCommand{material.pipeline},
         BindGroupCommand{BindingSlot::Frame, f},
         BindGroupCommand{BindingSlot::Pass, c},
+        BindGroupCommand{BindingSlot::Material, material.group},
         BindVertexBufferCommand{0, v, 0},
         BindIndexBufferCommand{i, IndexType::Uint16, 0},
         PushConstantsCommand{matrixBytes(counting(33))},
@@ -1428,7 +1434,7 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
 
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
     const BufferHandle w = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
@@ -1443,11 +1449,11 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    ASSERT_EQ(frame.size(), 12u);
-    EXPECT_EQ(frame[6], RecordedCommand(BindVertexBufferCommand{0, v, 16}));
-    EXPECT_EQ(frame[7], RecordedCommand(BindVertexBufferCommand{1, w, 8}));
-    EXPECT_EQ(frame[8], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
-    EXPECT_EQ(frame[10], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
+    ASSERT_EQ(frame.size(), 13u);
+    EXPECT_EQ(frame[7], RecordedCommand(BindVertexBufferCommand{0, v, 16}));
+    EXPECT_EQ(frame[8], RecordedCommand(BindVertexBufferCommand{1, w, 8}));
+    EXPECT_EQ(frame[9], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
+    EXPECT_EQ(frame[11], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
 }
 
 TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHoldingOnlyAMeshItem)
@@ -1455,7 +1461,7 @@ TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHolding
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     const size_t buffers = device.liveBuffers();
@@ -1502,12 +1508,12 @@ TEST_F(RendererTest, RenderDrawsADepthTestingDrawItemInAStageWithDepth)
     // TearDown checks that no warning or error reached the sink.
 }
 
-TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAPipeline)
+TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAMaterial)
 {
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
 
@@ -1523,6 +1529,7 @@ TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAPipeline)
     EXPECT_EQ(commandsOf<BindPipelineCommand>(frame).size(), 1u);
     EXPECT_EQ(groupsAt(frame, BindingSlot::Frame).size(), 1u);
     EXPECT_EQ(groupsAt(frame, BindingSlot::Pass).size(), 1u);
+    EXPECT_EQ(groupsAt(frame, BindingSlot::Material).size(), 1u);
     const std::vector<PushConstantsCommand> pushes = commandsOf<PushConstantsCommand>(frame);
     ASSERT_EQ(pushes.size(), 2u);
     EXPECT_EQ(pushes[0].data, matrixBytes(counting(33)));
@@ -1533,13 +1540,16 @@ TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAPipeline)
     EXPECT_EQ(draws[1], (DrawIndexedCommand{6, 1, 0, 0, 0}));
 }
 
-TEST_F(RendererTest, RenderBindsTheFrameAndCameraGroupsAgainWhenTheMeshPipelineChanges)
+TEST_F(RendererTest, RenderBindsThePipelineAndAllThreeGroupsAgainWhenTheMeshMaterialChanges)
 {
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
-    const PipelineHandle m = makeMeshPipeline();
-    const PipelineHandle n = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
+    const MaterialHandle n = makeMaterial(*renderer);
+    const MaterialBinding first = *renderer->materials().find(m);
+    const MaterialBinding second = *renderer->materials().find(n);
+    ASSERT_NE(second.group, first.group);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
 
@@ -1552,27 +1562,34 @@ TEST_F(RendererTest, RenderBindsTheFrameAndCameraGroupsAgainWhenTheMeshPipelineC
     const std::vector<RecordedCommand> &frame = onlyFrame();
     const BindGroupHandle f = firstGroupAt(frame, BindingSlot::Frame);
     const BindGroupHandle c = firstGroupAt(frame, BindingSlot::Pass);
-    ASSERT_EQ(frame.size(), 18u);
-    EXPECT_EQ(frame[10], RecordedCommand(BindPipelineCommand{n}));
-    EXPECT_EQ(frame[11], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
-    EXPECT_EQ(frame[12], RecordedCommand(BindGroupCommand{BindingSlot::Pass, c}));
+    ASSERT_EQ(frame.size(), 20u);
+    EXPECT_EQ(frame[3], RecordedCommand(BindPipelineCommand{first.pipeline}));
+    EXPECT_EQ(frame[4], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_EQ(frame[5], RecordedCommand(BindGroupCommand{BindingSlot::Pass, c}));
+    EXPECT_EQ(frame[6], RecordedCommand(BindGroupCommand{BindingSlot::Material, first.group}));
+    EXPECT_EQ(frame[11], RecordedCommand(BindPipelineCommand{second.pipeline}));
+    EXPECT_EQ(frame[12], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
+    EXPECT_EQ(frame[13], RecordedCommand(BindGroupCommand{BindingSlot::Pass, c}));
+    EXPECT_EQ(frame[14], RecordedCommand(BindGroupCommand{BindingSlot::Material, second.group}));
+    EXPECT_EQ(commandsOf<BindPipelineCommand>(frame).size(), 2u);
 }
 
-TEST_F(RendererTest, RenderBindsAMeshItemsPipelineAgainAfterADrawItemBoundTheSameOne)
+TEST_F(RendererTest, RenderBindsAMeshItemsMaterialAgainAfterADrawItemBoundItsPipeline)
 {
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
+    const MaterialBinding material = *renderer->materials().find(m);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
 
     RenderList list;
     list.setCamera(renderer->stage("Opaque").value(), camera());
-    list.add(item("Opaque", m, v, 3));
+    list.add(item("Opaque", material.pipeline, v, 3));
     list.add(mesh("Opaque", m, v, i));
-    // The draw item's draw is refused, because the mesh pipeline needs a camera group and push constants that a draw
-    // item does not provide. That misuse is the test's own.
+    // The draw item's draw is refused, because the material's pipeline needs a camera group, a material group and
+    // push constants that a draw item does not provide. That misuse is the test's own.
     expectedProblems = 1;
     ASSERT_TRUE(renderer->render(list).has_value());
 
@@ -1583,12 +1600,13 @@ TEST_F(RendererTest, RenderBindsAMeshItemsPipelineAgainAfterADrawItemBoundTheSam
         kInitial,
         kDepthInitial,
         BeginRenderingCommand{kClear, kDepthClear},
-        BindPipelineCommand{m},
+        BindPipelineCommand{material.pipeline},
         BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, v, 0},
-        BindPipelineCommand{m},
+        BindPipelineCommand{material.pipeline},
         BindGroupCommand{BindingSlot::Frame, f},
         BindGroupCommand{BindingSlot::Pass, c},
+        BindGroupCommand{BindingSlot::Material, material.group},
         BindVertexBufferCommand{0, v, 0},
         BindIndexBufferCommand{i, IndexType::Uint16, 0},
         PushConstantsCommand{matrixBytes(counting(33))},
@@ -1605,7 +1623,8 @@ TEST_F(RendererTest, RenderDrawsDrawItemsThenMeshItemsThenSpritesInAStagesPass)
     ASSERT_TRUE(created.has_value());
     ASSERT_EQ(forwarding.createdPipelines.size(), 2u);
     const PipelineHandle p = makePipeline(DepthState{true, true});
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(**created);
+    const PipelineHandle mp = (*created)->materials().find(m)->pipeline;
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
 
@@ -1618,7 +1637,7 @@ TEST_F(RendererTest, RenderDrawsDrawItemsThenMeshItemsThenSpritesInAStagesPass)
     ASSERT_TRUE((*created)->render(list).has_value());
 
     EXPECT_EQ(commandsOf<BeginRenderingCommand>(onlyFrame()).size(), 1u);
-    EXPECT_EQ(pipelinesBoundIn(onlyFrame()), (std::vector<PipelineHandle>{p, m, forwarding.createdPipelines[1]}));
+    EXPECT_EQ(pipelinesBoundIn(onlyFrame()), (std::vector<PipelineHandle>{p, mp, forwarding.createdPipelines[1]}));
 }
 
 TEST_F(RendererTest, RenderDrawsSpritesWithTheDepthSpritePipelineOnlyInPassesWithDepth)
@@ -1630,7 +1649,8 @@ TEST_F(RendererTest, RenderDrawsSpritesWithTheDepthSpritePipelineOnlyInPassesWit
     const PipelineHandle spritePipeline = forwarding.createdPipelines[0];
     const PipelineHandle depthSpritePipeline = forwarding.createdPipelines[1];
 
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(**created);
+    const PipelineHandle mp = (*created)->materials().find(m)->pipeline;
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     const TextureHandle t = makeTexture();
@@ -1657,7 +1677,7 @@ TEST_F(RendererTest, RenderDrawsSpritesWithTheDepthSpritePipelineOnlyInPassesWit
     EXPECT_FALSE(begins[1].depth.has_value()); // UI
 
     EXPECT_NE(spritePipeline, depthSpritePipeline);
-    EXPECT_EQ(pipelinesBoundIn(frame), (std::vector<PipelineHandle>{m, depthSpritePipeline, spritePipeline}));
+    EXPECT_EQ(pipelinesBoundIn(frame), (std::vector<PipelineHandle>{mp, depthSpritePipeline, spritePipeline}));
     // TearDown checks that no warning or error reached the sink.
 }
 
@@ -1669,7 +1689,8 @@ TEST_F(RendererTest, RenderImportsDepthOnceAndMakesOneCameraGroupPerStageWithMes
     auto created = Renderer::create(forwarding, configuration);
     ASSERT_TRUE(created.has_value());
 
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(**created);
+    forwarding.forgetResourceCalls();
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     const StageId opaque = (*created)->stage("Opaque").value();
@@ -1709,7 +1730,7 @@ TEST_F(RendererTest, RenderImportsDepthOnceAndMakesOneCameraGroupPerStageWithMes
 
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsStageHasNoCamera)
 {
-    const PipelineHandle m = makeMeshPipeline(false);
+    const MaterialHandle m = makeMaterial(*renderer, false);
     RenderList list;
     list.setCamera(renderer->stage("UI").value(), camera());
     list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
@@ -1724,7 +1745,7 @@ TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsStageHasNoCame
 
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsIndexCountIsZero)
 {
-    const PipelineHandle m = makeMeshPipeline(false);
+    const MaterialHandle m = makeMaterial(*renderer, false);
     RenderList list;
     list.setCamera(renderer->stage("Opaque").value(), camera());
     list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer(), 0));
@@ -1739,7 +1760,7 @@ TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsIndexCountIsZe
 
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsStageIsUnknown)
 {
-    const PipelineHandle m = makeMeshPipeline(false);
+    const MaterialHandle m = makeMaterial(*renderer, false);
     RenderList list;
     list.setCamera(renderer->stage("Opaque").value(), camera());
     MeshItem stray = mesh("Opaque", m, makeBuffer(), makeIndexBuffer());
@@ -1806,8 +1827,9 @@ TEST_F(RendererTest, SetCameraReplacesAStagesCameraAndClearRemovesMeshItemsAndCa
     EXPECT_EQ(list.cameras()[1].stage, opaque);
     EXPECT_EQ(list.cameras()[1].camera.view, counting(200));
 
-    list.add(mesh("Opaque", makeMeshPipeline(false), makeBuffer(), makeIndexBuffer()));
-    list.add(mesh("UI", makeMeshPipeline(false), makeBuffer(), makeIndexBuffer()));
+    const MaterialHandle m = makeMaterial(*renderer, false);
+    list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
+    list.add(mesh("UI", m, makeBuffer(), makeIndexBuffer()));
     ASSERT_EQ(list.meshes().size(), 2u);
     EXPECT_EQ(list.meshes()[0].stage, opaque);
     EXPECT_EQ(list.meshes()[1].stage, ui);
@@ -1822,7 +1844,7 @@ TEST_F(RendererTest, RenderFreesTheFrameAndCameraGroupsOnceAFrameWithMeshItemsHa
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
     renderer = std::move(*created);
-    const PipelineHandle m = makeMeshPipeline();
+    const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     const size_t buffers = device.liveBuffers();
@@ -1837,6 +1859,98 @@ TEST_F(RendererTest, RenderFreesTheFrameAndCameraGroupsOnceAFrameWithMeshItemsHa
     device.completeFrames();
     ASSERT_TRUE(device.beginFrame().has_value());
     ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}
+
+TEST_F(RendererTest, RenderBindsNoMaterialGroupWhenTheMaterialHasNoParametersAndNoTextures)
+{
+    auto created = Renderer::create(device, opaqueDepth());
+    ASSERT_TRUE(created.has_value());
+    renderer = std::move(*created);
+    const MaterialHandle m = makeMaterial(*renderer, true, 0);
+    const MaterialBinding material = *renderer->materials().find(m);
+    ASSERT_TRUE(material.group.isNull());
+
+    RenderList list;
+    list.setCamera(renderer->stage("Opaque").value(), camera());
+    list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const std::vector<RecordedCommand> &frame = onlyFrame();
+    EXPECT_TRUE(groupsAt(frame, BindingSlot::Material).empty());
+    EXPECT_EQ(pipelinesBoundIn(frame), std::vector<PipelineHandle>{material.pipeline});
+    EXPECT_EQ(commandsOf<DrawIndexedCommand>(frame).size(), 1u);
+    // TearDown checks that no warning or error reached the sink.
+}
+
+TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsMaterialWasDestroyed)
+{
+    const MaterialHandle m = makeMaterial(*renderer, false);
+    renderer->materials().destroy(m);
+    RenderList list;
+    list.setCamera(renderer->stage("Opaque").value(), camera());
+    list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
+
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "mesh item 0")) << result.error().message;
+    EXPECT_TRUE(device.frames().empty());
+    EXPECT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
+}
+
+TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsMaterialIsNull)
+{
+    RenderList list;
+    list.setCamera(renderer->stage("Opaque").value(), camera());
+    list.add(mesh("Opaque", MaterialHandle{}, makeBuffer(), makeIndexBuffer()));
+    list.add(mesh("Opaque", makeMaterial(*renderer, false), makeBuffer(), makeIndexBuffer()));
+
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "mesh item 0")) << result.error().message;
+    EXPECT_TRUE(device.frames().empty());
+}
+
+TEST_F(RendererTest, MaterialsAreMadeOnTheRenderersDeviceWithTheFrameAndPassLayouts)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const MaterialHandle m = makeMaterial(**created, false);
+
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 2u); // the sprite pipeline, then the material's
+    const GraphicsPipelineDescription &description = forwarding.pipelineDescriptions[1];
+    EXPECT_EQ(description.groups[static_cast<size_t>(BindingSlot::Frame)], Renderer::frameGroupLayout());
+    EXPECT_EQ(description.groups[static_cast<size_t>(BindingSlot::Pass)], Renderer::passGroupLayout());
+    EXPECT_EQ(description.depth, DepthState{});
+    EXPECT_EQ((*created)->materials().find(m)->pipeline, forwarding.createdPipelines[1]);
+    const Renderer &constRenderer = **created;
+    EXPECT_EQ(constRenderer.materials().size(), 1u);
+}
+
+TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFinished)
+{
+    const size_t shaders = device.liveShaders();
+    const size_t pipelines = device.livePipelines();
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+    {
+        auto created = Renderer::create(device, opaqueDepth());
+        ASSERT_TRUE(created.has_value());
+        makeMaterial(**created);
+        makeMaterial(**created, false);
+        EXPECT_EQ((*created)->materials().size(), 2u);
+        EXPECT_GT(device.liveBuffers(), buffers);
+        EXPECT_GT(device.liveBindGroups(), groups);
+    }
+    device.completeFrames();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.liveShaders(), shaders);
+    EXPECT_EQ(device.livePipelines(), pipelines);
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
@@ -1936,10 +2050,15 @@ TEST_F(RendererTest, RenderEndsTheFrameFreesWhatItMadeAndReturnsTheErrorWhenTheC
          {Failure::CreateBuffer, Failure::WriteBuffer, Failure::CreateBindGroup, Failure::SpriteInstanceBuffer})
     {
         SCOPED_TRACE(static_cast<int>(failure));
+        // Frees what the previous round's renderer and materials left waiting, so the counts below are this round's.
+        device.completeFrames();
+        ASSERT_TRUE(device.beginFrame().has_value());
+        ASSERT_TRUE(device.endFrame().has_value());
         ForwardingDevice forwarding(device);
         auto created = Renderer::create(forwarding, opaqueDepth());
         ASSERT_TRUE(created.has_value());
-        const PipelineHandle m = makeMeshPipeline();
+        const MaterialHandle m = makeMaterial(**created);
+        forwarding.forgetResourceCalls();
         const BufferHandle v = makeBuffer();
         const BufferHandle i = makeIndexBuffer();
         const TextureHandle t = makeTexture();

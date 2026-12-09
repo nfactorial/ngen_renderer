@@ -41,6 +41,17 @@ namespace ngen::renderer::tests
         std::vector<rhi::BindGroupDescription> bindGroupDescriptions;
         std::vector<rhi::BindGroupHandle> createdBindGroups;
 
+        // Forgets the buffers, writes and bind groups seen so far (not the pipelines), so a test that made its
+        // materials first counts only what a frame does.
+        void forgetResourceCalls()
+        {
+            bufferDescriptions.clear();
+            bufferWrites.clear();
+            bindGroupsCreated = 0;
+            bindGroupDescriptions.clear();
+            createdBindGroups.clear();
+        }
+
         static ngen::Error lost(const char *const what)
         {
             return ngen::makeError(ngen::ErrorCode::DeviceLost, what);

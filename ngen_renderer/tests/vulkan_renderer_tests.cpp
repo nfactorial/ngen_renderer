@@ -1,9 +1,9 @@
 // Spec: renderer. Behaviour changes go through it.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
-// declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item's pipeline reading
-// the frame and camera groups and its world push constants draws with depth, and that a material's pipeline from each
-// test material is accepted. Labelled gpu.
+// declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item drawn through a
+// Standard test material draws with depth, and that a material's pipeline from each test material is accepted.
+// Labelled gpu.
 #include <ngen/platform/sdl_window.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
@@ -176,32 +176,22 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
 
 TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
 {
-    const std::vector<char> raw = readShader(NGEN_TEST_MESH_SHADER_PATH);
-    ASSERT_FALSE(raw.empty()) << "the compiled mesh shader is missing: " << NGEN_TEST_MESH_SHADER_PATH;
-    const auto shader = device->createShader({std::as_bytes(std::span(raw))});
-    ASSERT_TRUE(shader.has_value()) << shader.error().message;
-
-    GraphicsPipelineDescription pipelineDescription;
-    pipelineDescription.vertex = {*shader, "vertexMain"};
-    pipelineDescription.fragment = {*shader, "fragmentMain"};
-    pipelineDescription.bindings = {{0, 3 * sizeof(float)}};
-    pipelineDescription.attributes = {{0, 0, Format::R32G32B32Float, 0}};
-    pipelineDescription.cull = CullMode::None;
-    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
-    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Pass)] = Renderer::passGroupLayout();
-    pipelineDescription.pushConstantSize = 64;
-    pipelineDescription.depth = {true, true};
-    const auto pipeline = device->createPipeline(pipelineDescription);
-    ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
-
-    // A cube of side 2 about the origin: 8 corners, 12 triangles.
+    // A cube of side 2 about the origin: 8 corners, 12 triangles. Each vertex is the material's 48 bytes: position,
+    // normal, tangent (with its sign) and uv.
     const std::array<float, 24> corners{-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1,
                                         -1, -1, 1,  1, -1, 1,  -1, 1, 1,  1, 1, 1};
+    std::array<float, 8 * 12> vertices{};
+    for (size_t corner = 0; corner < 8; ++corner)
+    {
+        const std::array<float, 12> vertex{corners[corner * 3], corners[corner * 3 + 1], corners[corner * 3 + 2],
+                                           0, 0, 1, 1, 0, 0, 1, 0, 0};
+        std::ranges::copy(vertex, vertices.begin() + static_cast<std::ptrdiff_t>(corner * 12));
+    }
     const std::array<uint16_t, 36> indices{0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 2, 4, 4, 2, 6,
                                            1, 5, 3, 3, 5, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7};
-    const auto vertexBuffer = device->createBuffer({sizeof(corners), BufferUsage::Vertex});
+    const auto vertexBuffer = device->createBuffer({sizeof(vertices), BufferUsage::Vertex});
     ASSERT_TRUE(vertexBuffer.has_value()) << vertexBuffer.error().message;
-    ASSERT_TRUE(device->writeBuffer(*vertexBuffer, 0, std::as_bytes(std::span(corners))).has_value());
+    ASSERT_TRUE(device->writeBuffer(*vertexBuffer, 0, std::as_bytes(std::span(vertices))).has_value());
     const auto indexBuffer = device->createBuffer({sizeof(indices), BufferUsage::Index});
     ASSERT_TRUE(indexBuffer.has_value()) << indexBuffer.error().message;
     ASSERT_TRUE(device->writeBuffer(*indexBuffer, 0, std::as_bytes(std::span(indices))).has_value());
@@ -222,6 +212,15 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
     const StageId opaque = (*renderer)->stage("Opaque").value();
 
+    // A Standard test material made with depth, as the Opaque stage has it.
+    const std::vector<char> raw = readShader(NGEN_TEST_STANDARD_MATERIAL_PATH);
+    ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
+    MaterialDescription materialDescription;
+    materialDescription.spirv = std::as_bytes(std::span(raw));
+    materialDescription.depth = true;
+    const auto material = (*renderer)->materials().create(materialDescription);
+    ASSERT_TRUE(material.has_value()) << material.error().message;
+
     // Column-major matrices: an identity view, and a projection keeping x and y and mapping z from -1..1 to the
     // reversed-Z range 1..0; the world scales the cube by a half.
     const Matrix4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -235,7 +234,7 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     list.setCamera(opaque, {identity, projection});
     MeshItem cube;
     cube.stage = opaque;
-    cube.pipeline = *pipeline;
+    cube.material = *material;
     cube.vertexBuffers = {{0, *vertexBuffer}};
     cube.indexBuffer = {*indexBuffer, IndexType::Uint16};
     cube.indexCount = static_cast<uint32_t>(indices.size());
@@ -259,8 +258,6 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     // Everything is destroyed before the device: the renderer first, as it uses the device.
     renderer->reset();
     device->waitIdle();
-    device->destroy(*pipeline);
-    device->destroy(*shader);
     device->destroy(*vertexBuffer);
     device->destroy(*indexBuffer);
     device->destroy(*sampler);

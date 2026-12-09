@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** renderer
 > - **Status:** built
-> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi.md)
+> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi.md), [Materials](material/material.md)
 > - **Background (not needed to build):** Feature: [Renderer](README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -22,7 +22,7 @@ records it and presents. It keeps no game state between frames.
 - `Renderer`: creation, and rendering a frame on an RHI `Device`.
 
 **Out (non-goals):**
-- Materials and lighting: a mesh item names its pipeline directly. A mesh type that owns its
+- Lighting: a material shades without lights. A mesh type that owns its
   buffers: a mesh item names buffers the game created. Maths beyond the matrix layout: the game
   builds its matrices. A sprite placed other than in window pixels. Sprite rotation. A sprite path tuned for
   large sprite counts (persistent buffers, cached bind groups, sorting by texture).
@@ -99,7 +99,7 @@ them, and a camera for each stage that has one.
 - `using Matrix4 = std::array<float, 16>`
 - `struct Camera { Matrix4 view{}; Matrix4 projection{}; }` and `struct StageCamera { StageId stage; Camera camera; }`
 - `struct IndexBufferBinding { rhi::BufferHandle buffer; rhi::IndexType type = rhi::IndexType::Uint32; uint64_t offset = 0; }`
-- `struct MeshItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`
+- `struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`, `MaterialHandle` being the [Materials](material/material.md) spec's.
 - `struct Sprite { StageId stage; int32_t layer = 0; rhi::TextureHandle texture; rhi::SamplerHandle sampler; std::array<float, 2> position; std::array<float, 2> size; std::array<float, 4> uv = {0, 0, 1, 1}; std::array<float, 4> tint = {1, 1, 1, 1}; }`:
   `position` is the top-left corner in window pixels, from the window's top-left, y down; `size`
   is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners; the
@@ -111,9 +111,7 @@ them, and a camera for each stage that has one.
   `std::span<const Sprite> sprites() const`, each in the order added, and
   `std::span<const StageCamera> cameras() const`, one per stage, in the order each stage's camera
   was first set.
-- A mesh item's pipeline declares `frameGroupLayout()` at `BindingSlot::Frame`,
-  `passGroupLayout()` at `BindingSlot::Pass`, and `pushConstantSize` 64; its depth use matches
-  its stage's `depth`.
+- A mesh item's material is made with `depth` set exactly when its stage has depth.
 - A draw item's pipeline declares the renderer's `frameGroupLayout()` at `BindingSlot::Frame`,
   and its depth use matches its stage's `depth`; its vertex shader applies the frame's rotation (set 0, binding 0, `[[vk::binding(0, 0)]]`
   in Slang) to its clip position.
@@ -136,6 +134,9 @@ items or sprites, in stage order.
   - `static rhi::BindGroupLayout passGroupLayout()`: the camera group's layout,
     `{0: UniformBuffer}`. Its uniform block is 128 bytes: `view` then `projection`, each 16
     floats in `Matrix4` order.
+  - `MaterialStore &materials()` and `const MaterialStore &materials() const`: the renderer's
+    materials, made on its device with `frameGroupLayout()` and `passGroupLayout()` as their
+    `Frame` and `Pass` layouts. They are destroyed with the renderer.
 
 **Requirements:**
 - `create` creates the sprite shader and pipeline on the device, and, when a configured stage
@@ -157,8 +158,8 @@ items or sprites, in stage order.
   `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in the
   list, and begins no frame. It then checks every camera: its stage is configured, or
   `InvalidArgument` naming the stage's index; then every mesh item: its stage is configured, its
-  `indexCount` is above 0, and its stage has a camera in the list, or `InvalidArgument` naming
-  the mesh item's index in the list. Each begins no frame.
+  `indexCount` is above 0, its stage has a camera in the list, and its material is live in the
+  renderer's store, or `InvalidArgument` naming the mesh item's index in the list. Each begins no frame.
 - `render` also checks every sprite before beginning a frame: its stage is configured and both
   `size` components are above 0 (a NaN component fails). A breach returns `InvalidArgument`
   naming the sprite's index in the list. Texture and sampler handles are checked by the device.
@@ -178,11 +179,11 @@ items or sprites, in stage order.
   (skipping the bind when it is the pipeline already bound in that pass), binds each of its
   vertex buffers, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
   Then the stage's mesh items are drawn, in list order: for each, the renderer binds its
-  pipeline (always for the pass's first mesh item, then skipping the bind when it is the
-  pipeline the previous mesh item bound), binds each of its vertex buffers, binds its index
+  material's pipeline (always for the pass's first mesh item, then skipping the bind when the
+  previous mesh item had the same material), binds each of its vertex buffers, binds its index
   buffer with its type and offset, pushes its `world` as 64 bytes, then calls
   `drawIndexed(indexCount, 1, firstIndex, vertexOffset, 0)`. Mesh items track their own bound
-  pipeline, so one a draw item bound is bound again for a mesh item and its groups follow it.
+  material, so a pipeline a draw item bound is bound again for a mesh item and its groups follow it.
   Then the stage's sprites are drawn, with the depth sprite pipeline in a pass with depth. Sprites are sorted by `layer`, lowest first, keeping list
   order among equal layers. Each run of neighbouring sprites, in that order, with the same
   texture and sampler is one batch, drawn as `draw(4, n, 0, first)` where `n` is the run's length
@@ -198,7 +199,7 @@ items or sprites, in stage order.
   holding the stage's camera and one bind group of `passGroupLayout()` over it, before the
   sprites' resources, and destroys both after `endFrame`. After every `bindPipeline` of a mesh
   item it binds the frame group at `BindingSlot::Frame`, then the stage's camera group at
-  `BindingSlot::Pass`, before any draw. Draw item and sprite pipelines declare no `Pass` layout,
+  `BindingSlot::Pass`, then the material's group at `BindingSlot::Material` when it has one, before any draw. Draw item and sprite pipelines declare no `Pass` layout,
   so the camera group is bound only after a mesh item's pipeline.
 - For each frame with sprites, after `beginFrame` returns a command list, `render` creates one
   host-visible vertex buffer holding every sprite's instance data, in draw order across the
@@ -233,15 +234,22 @@ items or sprites, in stage order.
   `BufferUsage::Uniform` and 16 bytes and holds (0, −1, 1, 0). With `Identity` the push constants
   are the same and the rotation written is (1, 0, 0, 1). `Rotate90` takes clip (1, 0) to (0, 1).
 - With Opaque given `depth`, Opaque's camera set to view V (elements 1 to 16 in order) and
-  projection P (17 to 32), and one Opaque mesh item (pipeline m, vertex buffer v at binding 0,
+  projection P (17 to 32), and one Opaque mesh item (material m, made through `materials()` from a test material with 16
+  parameter bytes and `depth` true, vertex buffer v at binding 0,
   index buffer i `Uint16` at offset 0, 36 indices, world W with elements 33 to 48), the frame
   records: `Barrier{SwapChainImage, Undefined, ColorAttachment}`,
   `Barrier{SwapChainDepth, Undefined, DepthAttachment}`, `beginRendering(Clear (0, 0, 0, 1),
-  depth Clear 0)`, `bindPipeline(m)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`,
+  depth Clear 0)`, `bindPipeline(m's pipeline)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`,
+  `bindGroup(Material, m's group)`,
   `bindVertexBuffer(0, v)`, `bindIndexBuffer(i, Uint16, 0)`, `pushConstants` of 64 bytes holding
   33 to 48 as floats, `drawIndexed(36, 1, 0, 0, 0)`, `endRendering`. The camera's buffer is
   created with `BufferUsage::Uniform` and 128 bytes and holds 1 to 32 as floats. It returns
-  `Presented`.
+  `Presented`. Two such mesh items with the same material record one `bindPipeline` and one bind
+  of each group; two with different materials record both, each followed by its three groups.
+- A mesh item whose material has no parameters and no textures records no
+  `bindGroup(Material)`, and nothing reaches the sink.
+- A mesh item naming a destroyed material makes `render` return `InvalidArgument` naming mesh
+  item 0, and begins no frame.
 - With Opaque given `depth`, a list with an Opaque mesh item and a UI sprite records one depth
   barrier; the UI pass's `beginRendering` has no depth, and its sprite is drawn with the sprite
   pipeline. An Opaque sprite in the same list is drawn in the Opaque pass with a different
@@ -260,105 +268,13 @@ items or sprites, in stage order.
 - After a frame with sprites, `liveBuffers()` and `liveBindGroups()` return to their values
   before it once `completeFrames()` and the next `beginFrame` have run.
 - Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
-  was created, after `completeFrames()` and a `beginFrame`.
+  was created, after `completeFrames()` and a `beginFrame`; with two live materials,
+  `liveBuffers()` and `liveBindGroups()` return to theirs too.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on, a window attached):** creating a `Renderer` and
 rendering a list holding one sprite for 3 frames returns `Presented` each time and sends no
 `Warning` or `Error` message to the sink; this proves the sprite shader and pipeline are
 accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLayout()` at
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
-Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item through a pipeline
-that declares the frame and camera groups, the 64-byte push constant and `DepthState{true,
-true}`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Material mesh items  [ready]
-
-**Blocked by:** [Materials](material/material.md)
-**Milestone:** [Lit meshes (forward)](../../README.md)
-
-**Brief:** A mesh item names a material instead of a pipeline. The renderer owns a
-`MaterialStore` on its device, which games create materials through, and draws each mesh item
-with its material's pipeline and `Material` group. Draw items and sprites are unchanged.
-
-**Changes:**
-- **Replace** (Scope › Out): "Materials and lighting: a mesh item names its pipeline directly." →
-  "Lighting: a material shades without lights."
-- **Replace** (RenderList › Interface): "`struct MeshItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`"
-  → "`struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`"
-  (`MaterialHandle` from the [Materials](material/material.md) spec).
-- **Remove** (RenderList › Interface): "A mesh item's pipeline declares `frameGroupLayout()` at
-  `BindingSlot::Frame`, `passGroupLayout()` at `BindingSlot::Pass`, and `pushConstantSize` 64; its
-  depth use matches its stage's `depth`."
-- **Add** (RenderList › Interface): "A mesh item's material is made with `depth` set exactly when
-  its stage has depth."
-- **Add** (Renderer › Interface): "`MaterialStore &materials()` and
-  `const MaterialStore &materials() const`: the renderer's materials, made on its device with
-  `frameGroupLayout()` and `passGroupLayout()` as their `Frame` and `Pass` layouts. They are
-  destroyed with the renderer."
-- **Add** (header › Blocked by): [Materials](material/material.md), since the renderer is made
-  of it.
-- **Add** (Renderer › Requirements, the mesh item checks): "its material is live in the
-  renderer's store", with a breach returning `InvalidArgument` naming the mesh item's index, as
-  the other mesh item checks do.
-- **Replace** (Renderer › Requirements, within a pass): "the renderer binds its
-  pipeline (always for the pass's first mesh item, then skipping the bind when it is the
-  pipeline the previous mesh item bound)" → "the renderer binds its material's pipeline (always
-  for the pass's first mesh item, then skipping the bind when the previous mesh item had the same
-  material)".
-- **Replace** (Renderer › Requirements, the camera group): "then the stage's camera group at
-  `BindingSlot::Pass`, before any draw." → "then the stage's camera group at `BindingSlot::Pass`,
-  then the material's group at `BindingSlot::Material` when it has one, before any draw."
-- **Replace** (Renderer › Acceptance, against `FakeDevice`): in the V/P/W criterion, "pipeline m"
-  → "material m (made through `materials()` from a test material with 16 parameter bytes, and
-  `depth` true)", and "`bindPipeline(m)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`," →
-  "`bindPipeline(m's pipeline)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`,
-  `bindGroup(Material, m's group)`,". In the other mesh item criteria, each pipeline a mesh item
-  names becomes a material made the same way. Two mesh items
-  with the same material record one `bindPipeline` and one bind of each group; two with
-  different materials record both, each followed by its three groups.
-- **Add** (Renderer › Acceptance, against `FakeDevice`):
-  - A mesh item whose material has no parameters and no textures records no
-    `bindGroup(Material)`, and nothing reaches the sink.
-  - A mesh item naming a destroyed material makes `render` return `InvalidArgument` naming mesh
-    item 0, and begins no frame.
-  - Destroying the renderer with two live materials returns `liveShaders()`, `livePipelines()`,
-    `liveBuffers()` and `liveBindGroups()` to their values before it was created, after
-    `completeFrames()` and a `beginFrame`.
-- **Replace** (Renderer › Acceptance, `gpu`): "an Opaque indexed mesh item through a pipeline
-  that declares the frame and camera groups, the 64-byte push constant and `DepthState{true,
-  true}`" → "an Opaque indexed mesh item whose material is a `Standard` test material made with
-  `depth` true".
-
-**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h`, `material.h`,
-`ngen_renderer/source/renderer.cpp`, `ngen_renderer/tests/renderer_tests.cpp` and
-`vulkan_renderer_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/render_list.h `MeshItem` | modify | code |
-| ngen_renderer/include/ngen/renderer/renderer.h `Renderer::materials` | modify | code |
-| ngen_renderer/source/renderer.cpp | modify | code |
-| ngen_renderer/tests/renderer_tests.cpp, vulkan_renderer_tests.cpp, tests/CMakeLists.txt | modify | code |
-| ngen_renderer/tests/shaders/test_mesh.slang | modify or remove | code |
-
-**Fixed:** `MeshItem::material`; `Renderer::materials()`; the bind order after a mesh item's
-pipeline (Frame, Pass, then Material).
-**Free:** whether the hand-written test mesh shader is kept for other tests; the tests.
-**Guardrails:**
-- The renderer reads a material's pipeline and group through `MaterialStore::find` at record
-  time; it holds no copies across frames.
-- Mesh item tests that named a pipeline are rewritten to name a material, checking what they
-  checked; draw item and sprite tests are unchanged.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
-  test · the Windows build and tests pass, existing ones each checking what it checked, the mesh
-  item ones through a material.
-- *Human check:* none of its own; the mesh example shows it at the milestone check.
-
-**Delegation:** Sonnet implementer, full review. A change to the renderer's public mesh
-interface, with its behaviour stated in full.
+Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
+with `depth` true, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.

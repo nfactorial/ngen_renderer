@@ -96,9 +96,11 @@ namespace ngen::renderer
             return nullptr;
         }
 
-        // Checks every draw item, camera, mesh item and sprite, in that order, against the configured stages.
+        // Checks every draw item, camera, mesh item and sprite, in that order, against the configured stages, and each
+        // mesh item's material against the renderer's store.
         [[nodiscard]] std::expected<void, ngen::Error> validateList(const RenderList &list,
-                                                                    const RendererConfiguration &configuration)
+                                                                    const RendererConfiguration &configuration,
+                                                                    const MaterialStore &materials)
         {
             const size_t stageCount = configuration.stages.size();
             const std::span<const DrawItem> items = list.items();
@@ -151,6 +153,12 @@ namespace ngen::renderer
                                                         configuration.stages[meshes[i].stage.index].name +
                                                         "\", which has no camera in the list"));
                 }
+                if (materials.find(meshes[i].material) == nullptr)
+                {
+                    return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                     "render: mesh item " + std::to_string(i) +
+                                                         " names a material that is not live in the renderer"));
+                }
             }
 
             const std::span<const Sprite> sprites = list.sprites();
@@ -196,22 +204,29 @@ namespace ngen::renderer
             }
         }
 
-        // Draws the mesh items in order. They track their own bound pipeline, starting unbound, so the first one binds
-        // its pipeline even when a draw item left the same one bound: that bind is what the camera group follows,
-        // since a draw item's pipeline declares no Pass layout. Binding a pipeline clears every group, so the frame
-        // and camera groups are bound after each one.
+        // Draws the mesh items in order with their materials' pipelines and groups. They track their own bound
+        // material, starting unbound, so the first one binds its pipeline even when a draw item left the same one
+        // bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass layout.
+        // Binding a pipeline clears every group, so the frame, camera and material groups are bound after each one.
+        // Validation guarantees every material is live, and nothing destroys one while the graph runs.
         void recordMeshes(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
-                          const rhi::BindGroupHandle cameraGroup, const std::span<const MeshItem *const> meshes)
+                          const rhi::BindGroupHandle cameraGroup, const MaterialStore &materials,
+                          const std::span<const MeshItem *const> meshes)
         {
-            std::optional<rhi::PipelineHandle> bound;
+            std::optional<MaterialHandle> bound;
             for (const MeshItem *mesh : meshes)
             {
-                if (!bound || !(*bound == mesh->pipeline))
+                if (!bound || !(*bound == mesh->material))
                 {
-                    commands.bindPipeline(mesh->pipeline);
+                    const MaterialBinding &binding = *materials.find(mesh->material);
+                    commands.bindPipeline(binding.pipeline);
                     commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
                     commands.bindGroup(rhi::BindingSlot::Pass, cameraGroup);
-                    bound = mesh->pipeline;
+                    if (!binding.group.isNull())
+                    {
+                        commands.bindGroup(rhi::BindingSlot::Material, binding.group);
+                    }
+                    bound = mesh->material;
                 }
                 for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
                 {
@@ -225,7 +240,8 @@ namespace ngen::renderer
     } // namespace
 
     Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
-        : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites))
+        : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites)),
+          materials_(device, frameGroupLayout(), passGroupLayout())
     {
     }
 
@@ -278,9 +294,19 @@ namespace ngen::renderer
         return configuration_;
     }
 
+    MaterialStore &Renderer::materials()
+    {
+        return materials_;
+    }
+
+    const MaterialStore &Renderer::materials() const
+    {
+        return materials_;
+    }
+
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list)
     {
-        if (auto valid = validateList(list, configuration_); !valid)
+        if (auto valid = validateList(list, configuration_, materials_); !valid)
         {
             return std::unexpected(std::move(valid.error()));
         }
@@ -385,10 +411,10 @@ namespace ngen::renderer
                 }
                 pass.depth = DepthWrite{*depthImage, 0};
             }
-            pass.record = [&draws, stage = i, hasDepth, frameGroupHandle,
+            pass.record = [&draws, stage = i, hasDepth, frameGroupHandle, &materials = materials_,
                            &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
                 recordItems(recorder, frameGroupHandle, draws.items);
-                recordMeshes(recorder, frameGroupHandle, draws.cameraGroup, draws.meshes);
+                recordMeshes(recorder, frameGroupHandle, draws.cameraGroup, materials, draws.meshes);
                 frameSprites.record(stage, hasDepth, frameGroupHandle, recorder);
             };
             graph.addPass(std::move(pass));
