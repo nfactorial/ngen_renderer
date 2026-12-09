@@ -1,0 +1,555 @@
+// Spec: material. Behaviour changes go through it.
+#include "forwarding_device.h"
+
+#include <ngen/renderer/material.h>
+#include <ngen/renderer/renderer.h>
+#include <ngen/rhi/fake_device.h>
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+using namespace ngen::renderer;
+using namespace ngen::rhi;
+using ngen::platform::NativeWindow;
+using ngen::platform::PixelSize;
+using ngen::platform::Win32Handles;
+using ngen::renderer::tests::ForwardingDevice;
+
+namespace
+{
+    const std::array<std::byte, 4> kSpirv{};
+
+    // Distinct from the frame layout, so a pipeline that swapped the two would show it.
+    const BindGroupLayout kPassLayout{{{0, BindingKind::UniformBuffer}, {1, BindingKind::UniformBuffer}}};
+
+    // `count` bytes holding 0, 1, 2, ...
+    std::vector<std::byte> counting(const size_t count)
+    {
+        std::vector<std::byte> bytes(count);
+        for (size_t i = 0; i < count; ++i)
+        {
+            bytes[i] = static_cast<std::byte>(i);
+        }
+        return bytes;
+    }
+
+    bool mentions(const ngen::Error &error, const std::string &text)
+    {
+        return error.message.find(text) != std::string::npos;
+    }
+
+    // What the device holds, freed or not.
+    struct LiveCounts
+    {
+        size_t shaders;
+        size_t pipelines;
+        size_t buffers;
+        size_t groups;
+
+        friend bool operator==(const LiveCounts &, const LiveCounts &) = default;
+    };
+
+    class MaterialStoreTest : public ::testing::Test
+    {
+    protected:
+        MaterialStoreTest()
+            : device([this] {
+                  DeviceDescription description;
+                  description.messageSink = [this](const Severity severity, const std::string_view text) {
+                      if (severity != Severity::Info)
+                      {
+                          problems.emplace_back(text);
+                      }
+                  };
+                  return FakeDevice(std::move(description));
+              }()),
+              forwarding(device)
+        {
+            EXPECT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, PixelSize{640, 480}).has_value());
+        }
+
+        // Nothing the store does should make the device report a warning or error.
+        void TearDown() override
+        {
+            EXPECT_TRUE(problems.empty()) << (problems.empty() ? "" : problems.front());
+        }
+
+        LiveCounts live() const
+        {
+            return {device.liveShaders(), device.livePipelines(), device.liveBuffers(), device.liveBindGroups()};
+        }
+
+        // Ends a frame so resources destroyed now wait for it, as they would on a GPU.
+        void runFrame()
+        {
+            ASSERT_TRUE(device.beginFrame().has_value());
+            ASSERT_TRUE(device.endFrame().has_value());
+        }
+
+        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
+        void finishFrames()
+        {
+            device.completeFrames();
+            runFrame();
+        }
+
+        MaterialStore makeStore()
+        {
+            return MaterialStore(forwarding, Renderer::frameGroupLayout(), kPassLayout);
+        }
+
+        static MaterialDescription plain()
+        {
+            MaterialDescription description;
+            description.spirv = kSpirv;
+            return description;
+        }
+
+        std::vector<std::string> problems;
+        FakeDevice device;
+        ForwardingDevice forwarding;
+    };
+} // namespace
+
+TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineBufferAndGroup)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialStore store = makeStore();
+    const LiveCounts before = live();
+
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.textures = {{t, s}};
+    const auto created = store.create(description);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    EXPECT_EQ(live(), (LiveCounts{before.shaders + 1, before.pipelines + 1, before.buffers + 1, before.groups + 1}));
+    EXPECT_EQ(store.size(), 1u);
+
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 1u);
+    const GraphicsPipelineDescription &pipeline = forwarding.pipelineDescriptions[0];
+    EXPECT_FALSE(pipeline.vertex.shader.isNull());
+    EXPECT_EQ(pipeline.vertex.entryPoint, "vertexMain");
+    EXPECT_EQ(pipeline.fragment.shader, pipeline.vertex.shader);
+    EXPECT_EQ(pipeline.fragment.entryPoint, "fragmentMain");
+    ASSERT_EQ(pipeline.bindings.size(), 1u);
+    EXPECT_EQ(pipeline.bindings[0].binding, 0u);
+    EXPECT_EQ(pipeline.bindings[0].stride, 48u);
+    EXPECT_FALSE(pipeline.bindings[0].perInstance);
+    const std::array<VertexAttribute, 4> attributes{{
+        {0, 0, Format::R32G32B32Float, 0},
+        {1, 0, Format::R32G32B32Float, 12},
+        {2, 0, Format::R32G32B32A32Float, 24},
+        {3, 0, Format::R32G32Float, 40},
+    }};
+    ASSERT_EQ(pipeline.attributes.size(), attributes.size());
+    for (size_t i = 0; i < attributes.size(); ++i)
+    {
+        EXPECT_EQ(pipeline.attributes[i].location, attributes[i].location) << "attribute " << i;
+        EXPECT_EQ(pipeline.attributes[i].binding, attributes[i].binding) << "attribute " << i;
+        EXPECT_EQ(pipeline.attributes[i].format, attributes[i].format) << "attribute " << i;
+        EXPECT_EQ(pipeline.attributes[i].offset, attributes[i].offset) << "attribute " << i;
+    }
+    EXPECT_EQ(pipeline.topology, Topology::TriangleList);
+    EXPECT_EQ(pipeline.cull, CullMode::Back);
+    EXPECT_EQ(pipeline.frontFace, FrontFace::CounterClockwise);
+    EXPECT_EQ(pipeline.blend, BlendMode::Opaque);
+    const BindGroupLayout materialLayout{
+        {{0, BindingKind::UniformBuffer}, {1, BindingKind::SampledTexture}, {2, BindingKind::Sampler}}};
+    EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Frame)], Renderer::frameGroupLayout());
+    EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Pass)], kPassLayout);
+    EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Material)], materialLayout);
+    EXPECT_EQ(pipeline.pushConstantSize, 64u);
+    EXPECT_EQ(pipeline.depth, (DepthState{true, true, CompareOp::Greater}));
+
+    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 16u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Uniform);
+    ASSERT_EQ(forwarding.bufferWrites.size(), 1u);
+    EXPECT_EQ(forwarding.bufferWrites[0], counting(16));
+
+    // The FakeDevice accepted entry 0 only as a live buffer with Uniform usage, and the material's is the only one.
+    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
+    const BindGroupDescription &group = forwarding.bindGroupDescriptions[0];
+    EXPECT_EQ(group.layout, materialLayout);
+    ASSERT_EQ(group.entries.size(), 3u);
+    EXPECT_EQ(group.entries[0].binding, 0u);
+    ASSERT_TRUE(std::holds_alternative<BufferHandle>(group.entries[0].resource));
+    EXPECT_FALSE(std::get<BufferHandle>(group.entries[0].resource).isNull());
+    EXPECT_EQ(group.entries[1].binding, 1u);
+    ASSERT_TRUE(std::holds_alternative<TextureHandle>(group.entries[1].resource));
+    EXPECT_EQ(std::get<TextureHandle>(group.entries[1].resource), t);
+    EXPECT_EQ(group.entries[2].binding, 2u);
+    ASSERT_TRUE(std::holds_alternative<SamplerHandle>(group.entries[2].resource));
+    EXPECT_EQ(std::get<SamplerHandle>(group.entries[2].resource), s);
+
+    const MaterialBinding *binding = store.find(*created);
+    ASSERT_NE(binding, nullptr);
+    ASSERT_EQ(forwarding.createdPipelines.size(), 1u);
+    EXPECT_EQ(binding->pipeline, forwarding.createdPipelines[0]);
+    ASSERT_EQ(forwarding.createdBindGroups.size(), 1u);
+    EXPECT_EQ(binding->group, forwarding.createdBindGroups[0]);
+}
+
+TEST_F(MaterialStoreTest, CreateWithNoParametersOrTexturesMakesNoBufferOrGroup)
+{
+    MaterialStore store = makeStore();
+    const LiveCounts before = live();
+
+    const auto created = store.create(plain());
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    EXPECT_EQ(live(), (LiveCounts{before.shaders + 1, before.pipelines + 1, before.buffers, before.groups}));
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 1u);
+    EXPECT_TRUE(forwarding.pipelineDescriptions[0].groups[static_cast<size_t>(BindingSlot::Material)].bindings.empty());
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_TRUE(forwarding.bindGroupDescriptions.empty());
+
+    const MaterialBinding *binding = store.find(*created);
+    ASSERT_NE(binding, nullptr);
+    EXPECT_EQ(binding->pipeline, forwarding.createdPipelines[0]);
+    EXPECT_TRUE(binding->group.isNull());
+}
+
+TEST_F(MaterialStoreTest, CreateWithTexturesAndNoParametersMakesAGroupOfTheTexturesAlone)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialStore store = makeStore();
+
+    MaterialDescription description = plain();
+    description.textures = {{t, s}};
+    const auto created = store.create(description);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
+    const BindGroupDescription &group = forwarding.bindGroupDescriptions[0];
+    EXPECT_EQ(group.layout, (BindGroupLayout{{{1, BindingKind::SampledTexture}, {2, BindingKind::Sampler}}}));
+    ASSERT_EQ(group.entries.size(), 2u);
+    EXPECT_EQ(group.entries[0].binding, 1u);
+    EXPECT_EQ(std::get<TextureHandle>(group.entries[0].resource), t);
+    EXPECT_EQ(group.entries[1].binding, 2u);
+    EXPECT_EQ(std::get<SamplerHandle>(group.entries[1].resource), s);
+    EXPECT_EQ(store.find(*created)->group, forwarding.createdBindGroups[0]);
+}
+
+TEST_F(MaterialStoreTest, PipelineTakesTheDescriptionsCullFrontFaceBlendAndDepth)
+{
+    MaterialStore store = makeStore();
+
+    MaterialDescription description = plain();
+    description.depth = false;
+    description.blend = BlendMode::Alpha;
+    description.cull = CullMode::Front;
+    description.frontFace = FrontFace::Clockwise;
+    ASSERT_TRUE(store.create(description).has_value());
+
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 1u);
+    const GraphicsPipelineDescription &pipeline = forwarding.pipelineDescriptions[0];
+    EXPECT_EQ(pipeline.depth, DepthState{});
+    EXPECT_EQ(pipeline.blend, BlendMode::Alpha);
+    EXPECT_EQ(pipeline.cull, CullMode::Front);
+    EXPECT_EQ(pipeline.frontFace, FrontFace::Clockwise);
+}
+
+TEST_F(MaterialStoreTest, CreateRejectsABadDescriptionNamingTheFieldAndCreatesNothing)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    const std::array<std::byte, 6> unaligned{};
+
+    struct Case
+    {
+        const char *what;
+        MaterialDescription description;
+        const char *field;
+    };
+    std::vector<Case> cases;
+    cases.push_back({"empty spirv", MaterialDescription{}, "spirv"});
+    cases.push_back({"spirv of 6 bytes", plain(), "spirv"});
+    cases.back().description.spirv = unaligned;
+    cases.push_back({"12 parameter bytes", plain(), "parameters"});
+    cases.back().description.parameters = counting(12);
+    cases.push_back({"16400 parameter bytes", plain(), "parameters"});
+    cases.back().description.parameters = counting(16400);
+    cases.push_back({"17 textures", plain(), "textures"});
+    cases.back().description.textures.assign(17, MaterialTexture{t, s});
+
+    MaterialStore store = makeStore();
+    const LiveCounts before = live();
+    for (const Case &c : cases)
+    {
+        const auto created = store.create(c.description);
+        ASSERT_FALSE(created.has_value()) << c.what;
+        EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument) << c.what;
+        EXPECT_TRUE(mentions(created.error(), c.field)) << c.what << ": " << created.error().message;
+    }
+    EXPECT_EQ(live(), before);
+    EXPECT_EQ(store.size(), 0u);
+    EXPECT_TRUE(forwarding.pipelineDescriptions.empty());
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
+}
+
+TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTextures)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialStore store = makeStore();
+
+    MaterialDescription largest = plain();
+    largest.parameters = counting(16384);
+    EXPECT_TRUE(store.create(largest).has_value());
+
+    MaterialDescription sixteen = plain();
+    sixteen.parameters = counting(16);
+    sixteen.textures.assign(16, MaterialTexture{t, s});
+    const auto created = store.create(sixteen);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 2u);
+    const BindGroupLayout &layout =
+        forwarding.pipelineDescriptions[1].groups[static_cast<size_t>(BindingSlot::Material)];
+    EXPECT_EQ(layout.bindings.size(), 33u);
+    EXPECT_EQ(layout, MaterialStore::groupLayout(sixteen));
+    EXPECT_EQ(store.size(), 2u);
+}
+
+TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTextureAndSampler)
+{
+    MaterialDescription description;
+    description.parameters = counting(32);
+    description.textures.resize(2);
+    EXPECT_EQ(MaterialStore::groupLayout(description),
+              (BindGroupLayout{{{0, BindingKind::UniformBuffer},
+                                {1, BindingKind::SampledTexture},
+                                {2, BindingKind::Sampler},
+                                {3, BindingKind::SampledTexture},
+                                {4, BindingKind::Sampler}}}));
+
+    description.parameters.clear();
+    EXPECT_EQ(MaterialStore::groupLayout(description),
+              (BindGroupLayout{{{1, BindingKind::SampledTexture},
+                                {2, BindingKind::Sampler},
+                                {3, BindingKind::SampledTexture},
+                                {4, BindingKind::Sampler}}}));
+
+    description.textures.clear();
+    EXPECT_TRUE(MaterialStore::groupLayout(description).bindings.empty());
+
+    description.textures.resize(16);
+    const BindGroupLayout sixteen = MaterialStore::groupLayout(description);
+    ASSERT_EQ(sixteen.bindings.size(), 32u);
+    EXPECT_EQ(sixteen.bindings[30], (LayoutBinding{31, BindingKind::SampledTexture}));
+    EXPECT_EQ(sixteen.bindings[31], (LayoutBinding{32, BindingKind::Sampler}));
+}
+
+TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheBindGroupFails)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    device.destroy(t); // a destroyed texture makes createBindGroup fail
+    MaterialStore store = makeStore();
+    runFrame();
+    const LiveCounts before = live();
+
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.textures = {{t, s}};
+    const auto created = store.create(description);
+    ASSERT_FALSE(created.has_value());
+
+    // The device's own error for that group.
+    BindGroupDescription group;
+    group.layout = MaterialStore::groupLayout(description);
+    group.entries = {{0, device.createBuffer(BufferDescription{16, BufferUsage::Uniform}).value()}, {1, t}, {2, s}};
+    const auto expected = device.createBindGroup(group);
+    ASSERT_FALSE(expected.has_value());
+    device.destroy(std::get<BufferHandle>(group.entries[0].resource));
+    EXPECT_EQ(created.error().code, expected.error().code);
+    EXPECT_EQ(created.error().message, expected.error().message);
+
+    EXPECT_EQ(store.size(), 0u);
+    finishFrames();
+    EXPECT_EQ(live(), before);
+}
+
+TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenAnyStepFails)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.textures = {{t, s}};
+
+    struct Case
+    {
+        const char *message;
+        void (*arrange)(ForwardingDevice &);
+    };
+    const std::array<Case, 5> cases{{
+        {"createShader failed for the test", [](ForwardingDevice &d) { d.failCreateShader = true; }},
+        {"createPipeline failed for the test", [](ForwardingDevice &d) { d.failCreatePipeline = true; }},
+        {"createBuffer failed for the test", [](ForwardingDevice &d) { d.failCreateBuffer = true; }},
+        {"writeBuffer failed for the test", [](ForwardingDevice &d) { d.failWriteBuffer = true; }},
+        {"createBindGroup failed for the test", [](ForwardingDevice &d) { d.bindGroupsAllowed = 0; }},
+    }};
+    for (const Case &c : cases)
+    {
+        ForwardingDevice failing(device);
+        c.arrange(failing);
+        MaterialStore store(failing, Renderer::frameGroupLayout(), kPassLayout);
+        runFrame();
+        const LiveCounts before = live();
+
+        const auto created = store.create(description);
+        ASSERT_FALSE(created.has_value()) << c.message;
+        EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost) << c.message;
+        EXPECT_EQ(created.error().message, c.message);
+        EXPECT_EQ(store.size(), 0u) << c.message;
+
+        finishFrames();
+        EXPECT_EQ(live(), before) << c.message;
+    }
+}
+
+TEST_F(MaterialStoreTest, DestroyFreesTheMaterialOnceItsFramesFinishAndIgnoresItsHandleAfterwards)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialStore store = makeStore();
+    runFrame();
+    const LiveCounts before = live();
+
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.textures = {{t, s}};
+    const MaterialHandle material = store.create(description).value();
+    const LiveCounts created = live();
+    EXPECT_EQ(created, (LiveCounts{before.shaders + 1, before.pipelines + 1, before.buffers + 1, before.groups + 1}));
+
+    store.destroy(material);
+    EXPECT_EQ(store.size(), 0u);
+    EXPECT_EQ(store.find(material), nullptr);
+    // A frame in flight may still use them, so the device keeps them until it finishes.
+    EXPECT_EQ(live(), created);
+
+    finishFrames();
+    EXPECT_EQ(live(), before);
+    EXPECT_EQ(store.find(material), nullptr);
+
+    store.destroy(material);
+    store.destroy(MaterialHandle{});
+    EXPECT_EQ(live(), before);
+    EXPECT_EQ(store.size(), 0u);
+}
+
+TEST_F(MaterialStoreTest, FindReturnsNullForANullHandle)
+{
+    MaterialStore store = makeStore();
+    ASSERT_TRUE(store.create(plain()).has_value());
+    EXPECT_EQ(store.find(MaterialHandle{}), nullptr);
+}
+
+TEST_F(MaterialStoreTest, DestroyingTheStoreDestroysEveryLiveMaterial)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    runFrame();
+    const LiveCounts before = live();
+    {
+        MaterialStore store = makeStore();
+        MaterialDescription description = plain();
+        description.parameters = counting(16);
+        description.textures = {{t, s}};
+        ASSERT_TRUE(store.create(description).has_value());
+        ASSERT_TRUE(store.create(plain()).has_value());
+        EXPECT_EQ(store.size(), 2u);
+        EXPECT_EQ(live(), (LiveCounts{before.shaders + 2, before.pipelines + 2, before.buffers + 1, before.groups + 1}));
+    }
+    finishFrames();
+    EXPECT_EQ(live(), before);
+}
+
+TEST_F(MaterialStoreTest, AMovedStoreOwnsTheMaterialsAndTheSourceIsEmpty)
+{
+    runFrame();
+    const LiveCounts before = live();
+    MaterialStore source = makeStore();
+    const MaterialHandle material = source.create(plain()).value();
+    {
+        MaterialStore moved = std::move(source);
+        EXPECT_EQ(source.size(), 0u);
+        EXPECT_EQ(source.find(material), nullptr);
+        EXPECT_EQ(moved.size(), 1u);
+        EXPECT_NE(moved.find(material), nullptr);
+    }
+    finishFrames();
+    EXPECT_EQ(live(), before);
+}
+
+namespace
+{
+    // The (execution model, name) of each OpEntryPoint in a SPIR-V module.
+    std::set<std::pair<uint32_t, std::string>> entryPoints(const std::vector<uint32_t> &words)
+    {
+        constexpr uint32_t kOpEntryPoint = 15;
+        std::set<std::pair<uint32_t, std::string>> found;
+        for (size_t i = 5; i < words.size();)
+        {
+            const uint32_t count = words[i] >> 16;
+            if (count == 0 || i + count > words.size())
+            {
+                break;
+            }
+            if ((words[i] & 0xffff) == kOpEntryPoint && count > 3)
+            {
+                // The name is a nul-terminated string packed into the words after the execution model and id.
+                const std::string_view packed(reinterpret_cast<const char *>(&words[i + 3]),
+                                              (count - 3) * sizeof(uint32_t));
+                found.emplace(words[i + 1], std::string(packed.substr(0, packed.find('\0'))));
+            }
+            i += count;
+        }
+        return found;
+    }
+
+    std::vector<uint32_t> readWords(const char *const path)
+    {
+        std::ifstream file(path, std::ios::binary);
+        const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        std::vector<uint32_t> words(bytes.size() / sizeof(uint32_t));
+        std::memcpy(words.data(), bytes.data(), words.size() * sizeof(uint32_t));
+        return words;
+    }
+} // namespace
+
+TEST(MaterialBuildTest, EachTestMaterialIsSpirv13WithVertexMainAndFragmentMain)
+{
+    constexpr uint32_t kVertex = 0;
+    constexpr uint32_t kFragment = 4;
+    const std::set<std::pair<uint32_t, std::string>> expected{{kVertex, "vertexMain"}, {kFragment, "fragmentMain"}};
+    for (const char *const path :
+         {NGEN_TEST_UNLIT_MATERIAL_PATH, NGEN_TEST_STANDARD_MATERIAL_PATH, NGEN_TEST_MODEL_MATERIAL_PATH})
+    {
+        const std::vector<uint32_t> words = readWords(path);
+        ASSERT_GE(words.size(), 5u) << path << " is missing or too short";
+        EXPECT_EQ(words[0], 0x07230203u) << path << " is not SPIR-V";
+        EXPECT_EQ(words[1], 0x00010300u) << path << " is not SPIR-V 1.3";
+        EXPECT_EQ(entryPoints(words), expected) << path;
+    }
+}

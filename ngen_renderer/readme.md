@@ -2,8 +2,10 @@
 The renderer: what a game draws through, and the render graph beneath it. The renderer takes a render list of draw
 items, mesh items, cameras and sprites and, each frame, builds a render graph with one pass per stage that has
 something to draw, records it and presents. The render graph orders a frame's passes, works out their barriers and
-load ops, and records the frame onto an RHI `CommandList`.
+load ops, and records the frame onto an RHI `CommandList`. `MaterialStore` makes each material's pipeline and bind group
+from its SPIR-V, which `ngen_compile_material` (`cmake/materials.cmake`) builds from Slang with the shading models in
+`shaders/material/`.
 
-- **Specs:** [documents/specs/graphics/renderer/renderer.md](../documents/specs/graphics/renderer/renderer.md), the renderer's definition, and [documents/specs/graphics/renderer/render_graph/render_graph.md](../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's.
+- **Specs:** [documents/specs/graphics/renderer/renderer.md](../documents/specs/graphics/renderer/renderer.md), the renderer's definition, [documents/specs/graphics/renderer/render_graph/render_graph.md](../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's, and [documents/specs/graphics/renderer/material/material.md](../documents/specs/graphics/renderer/material/material.md), materials'.
 - **Target:** `ngen_renderer` (alias `ngen::renderer`). Public headers are in `include/ngen/renderer/`.
 - **Tests:** `ngen_renderer_tests`, run with the root readme's `ctest` command.

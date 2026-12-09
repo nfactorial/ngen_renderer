@@ -1,0 +1,125 @@
+// Spec: material. Behaviour changes go through it.
+#pragma once
+
+#include <ngen/error.h>
+#include <ngen/rhi/descriptions.h>
+#include <ngen/rhi/device.h>
+#include <ngen/rhi/handle.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace ngen::renderer
+{
+    using MaterialHandle = rhi::Handle<struct MaterialTag>;
+
+    struct MaterialTexture
+    {
+        rhi::TextureHandle texture;
+        rhi::SamplerHandle sampler;
+    };
+
+    // The most textures a material has: the RHI allows 16 SampledTexture and 16 Sampler bindings across a pipeline,
+    // and the Frame and Pass groups hold none. Raising it for devices with more is a change to this constant and the
+    // RHI's limit.
+    constexpr uint32_t kMaxMaterialTextures = 16;
+
+    // How a surface renders: the one entry point for configuring it, so later settings are added as fields whose
+    // defaults keep existing materials as they are.
+    //
+    // The description and its spirv agree, as the caller's contract the store cannot check: `parameters` are byte
+    // for byte the material's parameter block; the material declares binding 0 of set 2 exactly when `parameters` is
+    // not empty; texture i is at bindings 1 + 2i (texture) and 2 + 2i (sampler); and it declares no other bound
+    // resource.
+    struct MaterialDescription
+    {
+        // ngen_compile_material's output, copied by create.
+        std::span<const std::byte> spirv;
+        // The bytes of the material's parameter block.
+        std::vector<std::byte> parameters;
+        std::vector<MaterialTexture> textures;
+        rhi::BlendMode blend = rhi::BlendMode::Opaque;
+        rhi::CullMode cull = rhi::CullMode::Back;
+        rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise;
+        // The pipeline tests and writes depth (DepthState{true, true, Greater}), for a stage with depth.
+        bool depth = true;
+    };
+
+    // What a draw with the material binds. `group` is null for a material with no parameters and no textures.
+    struct MaterialBinding
+    {
+        rhi::PipelineHandle pipeline;
+        rhi::BindGroupHandle group;
+    };
+
+    // Owns the materials made on a device: for each, its shader, pipeline, parameter buffer and bind group, named by
+    // a handle. Destroying the store destroys every material still live.
+    class MaterialStore
+    {
+    public:
+        // `device` is not owned and must outlive the store. `frameLayout` and `passLayout` are the layouts of the
+        // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials, each {0: UniformBuffer} over the
+        // forward shader's frame and camera blocks.
+        MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout);
+
+        // Each material's Resources destroys it, so the store needs no destructor of its own. A moved-from store holds
+        // no device and no materials: only destroying it or assigning to it is valid (create would dereference a
+        // null device).
+        MaterialStore(const MaterialStore &) = delete;
+        MaterialStore &operator=(const MaterialStore &) = delete;
+        MaterialStore(MaterialStore &&other) noexcept;
+        MaterialStore &operator=(MaterialStore &&other) noexcept;
+
+        // Checks the description, then creates the shader, the pipeline, the parameter buffer (when there are
+        // parameters) and the bind group (when the material's layout is not empty). InvalidArgument naming the field
+        // for a bad description, creating nothing; a step that fails returns the device's error and leaves nothing
+        // of the material live.
+        [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
+
+        // Destroys the material's bind group, buffer, pipeline and shader; the device frees them once the frames
+        // using them have finished. A null or stale handle is ignored.
+        void destroy(MaterialHandle material);
+
+        // Null for a null or stale handle.
+        [[nodiscard]] const MaterialBinding *find(MaterialHandle material) const;
+
+        // The number of live materials.
+        [[nodiscard]] size_t size() const;
+
+        // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for texture i
+        // 1 + 2i: SampledTexture and 2 + 2i: Sampler, in that order.
+        [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
+
+    private:
+        // One material's resources on the device, destroyed with it. Null handles are ignored by the device, so a
+        // material still being created destroys only what it has.
+        class Resources
+        {
+        public:
+            explicit Resources(rhi::Device &device);
+            ~Resources();
+            Resources(const Resources &) = delete;
+            Resources &operator=(const Resources &) = delete;
+            Resources(Resources &&other) noexcept;
+            Resources &operator=(Resources &&other) noexcept;
+
+            rhi::ShaderHandle shader;
+            rhi::BufferHandle parameters;
+            MaterialBinding binding;
+
+        private:
+            // Destroys the group, buffer, pipeline and shader, leaving the object empty.
+            void release();
+
+            rhi::Device *device_;
+        };
+
+        rhi::Device *device_;
+        rhi::BindGroupLayout frameLayout_;
+        rhi::BindGroupLayout passLayout_;
+        rhi::HandlePool<MaterialTag, Resources> materials_;
+    };
+} // namespace ngen::renderer

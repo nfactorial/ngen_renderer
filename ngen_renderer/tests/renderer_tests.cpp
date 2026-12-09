@@ -1,4 +1,6 @@
 // Spec: renderer. Behaviour changes go through it.
+#include "forwarding_device.h"
+
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/fake_device.h>
 
@@ -19,6 +21,7 @@ using namespace ngen::rhi;
 using ngen::platform::NativeWindow;
 using ngen::platform::PixelSize;
 using ngen::platform::Win32Handles;
+using ngen::renderer::tests::ForwardingDevice;
 
 namespace
 {
@@ -171,136 +174,6 @@ namespace
         size_t expectedProblems = 0;
         FakeDevice device;
         std::unique_ptr<Renderer> renderer;
-    };
-
-
-    // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
-    // A failing call returns DeviceLost and does not reach the FakeDevice.
-    class ForwardingDevice final : public Device
-    {
-    public:
-        explicit ForwardingDevice(FakeDevice &inner) : inner_(inner) {}
-
-        bool failCreateShader = false;
-        bool failCreatePipeline = false;
-        bool failCreateBuffer = false;
-        bool failEndFrame = false;
-        bool failWriteBuffer = false;
-        // createBuffer / createBindGroup / createPipeline / writeBuffer fail once this many have succeeded, so a test
-        // can reach the second one.
-        size_t buffersAllowed = SIZE_MAX;
-        size_t bindGroupsAllowed = SIZE_MAX;
-        size_t pipelinesAllowed = SIZE_MAX;
-        size_t writesAllowed = SIZE_MAX;
-
-        std::optional<GraphicsPipelineDescription> lastPipeline;
-        std::vector<GraphicsPipelineDescription> pipelineDescriptions;
-        std::vector<PipelineHandle> createdPipelines;
-        std::vector<BufferDescription> bufferDescriptions;
-        std::vector<std::vector<std::byte>> bufferWrites;
-        size_t bindGroupsCreated = 0;
-
-        static ngen::Error lost(const char *const what)
-        {
-            return ngen::makeError(ngen::ErrorCode::DeviceLost, what);
-        }
-
-        std::expected<BufferHandle, ngen::Error> createBuffer(const BufferDescription &d) override
-        {
-            if (failCreateBuffer || bufferDescriptions.size() >= buffersAllowed)
-            {
-                return std::unexpected(lost("createBuffer failed for the test"));
-            }
-            bufferDescriptions.push_back(d);
-            return inner_.createBuffer(d);
-        }
-        std::expected<void, ngen::Error> writeBuffer(const BufferHandle b, const uint64_t offset,
-                                                     const std::span<const std::byte> data) override
-        {
-            if (failWriteBuffer || bufferWrites.size() >= writesAllowed)
-            {
-                return std::unexpected(lost("writeBuffer failed for the test"));
-            }
-            bufferWrites.emplace_back(data.begin(), data.end());
-            return inner_.writeBuffer(b, offset, data);
-        }
-        std::expected<ShaderHandle, ngen::Error> createShader(const ShaderDescription &d) override
-        {
-            if (failCreateShader)
-            {
-                return std::unexpected(lost("createShader failed for the test"));
-            }
-            return inner_.createShader(d);
-        }
-        std::expected<PipelineHandle, ngen::Error> createPipeline(const GraphicsPipelineDescription &d) override
-        {
-            if (failCreatePipeline || createdPipelines.size() >= pipelinesAllowed)
-            {
-                return std::unexpected(lost("createPipeline failed for the test"));
-            }
-            lastPipeline = d;
-            auto created = inner_.createPipeline(d);
-            if (created)
-            {
-                pipelineDescriptions.push_back(d);
-                createdPipelines.push_back(*created);
-            }
-            return created;
-        }
-        std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &d) override
-        {
-            return inner_.createTexture(d);
-        }
-        std::expected<void, ngen::Error> writeTexture(const TextureHandle t,
-                                                      const std::span<const std::byte> pixels) override
-        {
-            return inner_.writeTexture(t, pixels);
-        }
-        std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &d) override
-        {
-            return inner_.createSampler(d);
-        }
-        std::expected<BindGroupHandle, ngen::Error> createBindGroup(const BindGroupDescription &d) override
-        {
-            if (bindGroupsCreated++ >= bindGroupsAllowed)
-            {
-                return std::unexpected(lost("createBindGroup failed for the test"));
-            }
-            return inner_.createBindGroup(d);
-        }
-        void destroy(const BufferHandle h) override { inner_.destroy(h); }
-        void destroy(const ShaderHandle h) override { inner_.destroy(h); }
-        void destroy(const PipelineHandle h) override { inner_.destroy(h); }
-        void destroy(const TextureHandle h) override { inner_.destroy(h); }
-        void destroy(const SamplerHandle h) override { inner_.destroy(h); }
-        void destroy(const BindGroupHandle h) override { inner_.destroy(h); }
-        std::expected<void, ngen::Error> attachWindow(const NativeWindow &window, const PixelSize size) override
-        {
-            return inner_.attachWindow(window, size);
-        }
-        void onResized(const PixelSize size) override { inner_.onResized(size); }
-        void onSuspended() override { inner_.onSuspended(); }
-        std::expected<void, ngen::Error> onResumed(const NativeWindow &window, const PixelSize size) override
-        {
-            return inner_.onResumed(window, size);
-        }
-        std::expected<CommandList *, ngen::Error> beginFrame() override { return inner_.beginFrame(); }
-        std::expected<void, ngen::Error> endFrame() override
-        {
-            if (failEndFrame)
-            {
-                return std::unexpected(lost("endFrame failed for the test"));
-            }
-            return inner_.endFrame();
-        }
-        PixelSize swapChainSize() const override { return inner_.swapChainSize(); }
-        SurfaceTransform swapChainTransform() const override { return inner_.swapChainTransform(); }
-        PixelSize swapChainWindowSize() const override { return inner_.swapChainWindowSize(); }
-        DepthFormat depthFormat() const override { return inner_.depthFormat(); }
-        void waitIdle() override { inner_.waitIdle(); }
-
-    private:
-        FakeDevice &inner_;
     };
 
     constexpr Barrier kInitial{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment};

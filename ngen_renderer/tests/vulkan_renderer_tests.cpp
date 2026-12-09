@@ -2,8 +2,10 @@
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item's pipeline reading
-// the frame and camera groups and its world push constants draws with depth. Labelled gpu.
+// the frame and camera groups and its world push constants draws with depth, and that a material's pipeline from each
+// test material is accepted. Labelled gpu.
 #include <ngen/platform/sdl_window.h>
+#include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
@@ -263,5 +265,63 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     device->destroy(*indexBuffer);
     device->destroy(*sampler);
     device->destroy(*texture);
+    EXPECT_TRUE(problems.empty()) << problems.front();
+}
+
+TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDepthWithoutAWarningOrError)
+{
+    const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    std::vector<MaterialTexture> textures;
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto texture = device->createTexture(TextureDescription{1, 1});
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
+        const auto sampler = device->createSampler(SamplerDescription{});
+        ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+        textures.push_back({*texture, *sampler});
+    }
+
+    // Each test material's parameter block and textures, as its module declares them: unlit_textured declares and
+    // uses binding 0 and bindings 1 to 4 of set 2.
+    struct TestMaterial
+    {
+        const char *path;
+        size_t parameterBytes;
+        size_t textureCount;
+    };
+    const std::array<TestMaterial, 3> materials{{
+        {NGEN_TEST_UNLIT_MATERIAL_PATH, 16, 2},
+        {NGEN_TEST_STANDARD_MATERIAL_PATH, 0, 0},
+        {NGEN_TEST_MODEL_MATERIAL_PATH, 16, 0},
+    }};
+
+    {
+        MaterialStore store(*device, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+        for (const TestMaterial &material : materials)
+        {
+            const std::vector<char> raw = readShader(material.path);
+            ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << material.path;
+            for (const bool depth : {true, false})
+            {
+                MaterialDescription description;
+                description.spirv = std::as_bytes(std::span(raw));
+                description.parameters.assign(material.parameterBytes, std::byte{0x3f});
+                description.textures.assign(textures.begin(),
+                                            textures.begin() + static_cast<std::ptrdiff_t>(material.textureCount));
+                description.depth = depth;
+                const auto created = store.create(description);
+                ASSERT_TRUE(created.has_value()) << material.path << ": " << created.error().message;
+            }
+        }
+        EXPECT_EQ(store.size(), 2 * materials.size());
+    }
+
+    device->waitIdle();
+    for (const MaterialTexture &texture : textures)
+    {
+        device->destroy(texture.sampler);
+        device->destroy(texture.texture);
+    }
     EXPECT_TRUE(problems.empty()) << problems.front();
 }

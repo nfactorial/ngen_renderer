@@ -1,0 +1,20 @@
+# Spec: material. Behaviour changes go through it.
+# The project material_build.cmake configures: ngen_compile_material from a copy of ngen's cmake and material shader
+# folders (NGEN_COPY) and of the test shaders (TEST_SHADERS), so a test can touch the sources without touching
+# ngen's own. Each target is built only when named.
+cmake_minimum_required(VERSION 3.24)
+project(ngen_material_build_test LANGUAGES NONE)
+
+include(${NGEN_COPY}/cmake/shaders.cmake)
+include(${NGEN_COPY}/cmake/materials.cmake)
+
+function(addMaterial name material model)
+    ngen_compile_material(${TEST_SHADERS}/${material} MODEL ${model} OUTPUT ${name}.spv)
+    add_custom_target(${name} DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${name}.spv)
+endfunction()
+
+addMaterial(unlit_textured materials/unlit_textured.slang unlit)
+addMaterial(test_model_material materials/test_model_material.slang ${TEST_SHADERS}/models/test_model.slang)
+addMaterial(no_export materials/no_export.slang unlit)
+# A material written for the Standard model, built with Unlit.
+addMaterial(wrong_model materials/standard_plain.slang unlit)

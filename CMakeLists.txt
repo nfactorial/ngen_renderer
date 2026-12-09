@@ -15,6 +15,7 @@ find_package(Vulkan REQUIRED)
 
 include(cmake/dependencies.cmake)
 include(cmake/shaders.cmake)
+include(cmake/materials.cmake)
 
 if (NGEN_BUILD_TESTS)
     enable_testing()

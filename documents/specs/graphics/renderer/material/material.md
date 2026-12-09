@@ -1,7 +1,7 @@
 # Materials — Spec
 
 > - **Template:** v1 · **ID:** material
-> - **Status:** ready
+> - **Status:** built
 > - **Blocked by:** [RHI](../../rhi.md)
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
@@ -104,7 +104,7 @@ model.
   the world normal and the world tangent's xyz (each `mul(world, float4(v, 0))`, normalised;
   correct for worlds with uniform scale); the tangent's w; and the uv.
 - `fragmentMain` builds a `MaterialInput` from them, normalising the interpolated normal and
-  tangent, and returns `Model.shade(input)`.
+  tangent, and returns `shade(input)` of a `Model` instance.
 - A material's own values are declared in its module: its parameter block at
   `[[vk::binding(0, 2)]]` as a `ConstantBuffer`, texture i at `[[vk::binding(1 + 2i, 2)]]` and its
   sampler at `[[vk::binding(2 + 2i, 2)]]`.
@@ -125,6 +125,13 @@ Builds a material and its shading model into one SPIR-V at build time.
 - The output is rebuilt when `forward.slang`, `shading.slang`, the model's source or the
   material's source changes. A material that names no export, or
   one for another model's interface, fails the build.
+- A relative material or model path is resolved from the calling folder's source directory,
+  and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
+  is a path to the game's model module, whose folder is added to the import path so its
+  material imports it by name. A missing `MODEL` or `OUTPUT`, or an extra argument, stops
+  configure with the function's usage.
+- A material imports only `shading` and its model: a module that a precompiled module imports
+  must itself be among the linked modules, and the function links only these.
 - The function is available to every project that adds ngen with `add_subdirectory`.
 
 ### MaterialStore  (ngen_renderer/include/ngen/renderer/material.h)
@@ -145,7 +152,8 @@ group, named by a handle.
   (`DepthState{true, true, Greater}`), for a stage with depth.
 - `struct MaterialBinding { rhi::PipelineHandle pipeline; rhi::BindGroupHandle group; }`: `group`
   is null for a material with no parameters and no textures.
-- `class MaterialStore`, move-only, constructed as
+- `class MaterialStore`, move-only (a moved-from store holds no device and no materials, and may
+  only be destroyed or assigned to), constructed as
   `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`:
   the device it creates on (not owned; it must outlive the store), and the layouts of the groups
   bound at `BindingSlot::Frame` and `BindingSlot::Pass` with its materials, each `{0:
@@ -166,7 +174,7 @@ group, named by a handle.
 - `create` checks first: `spirv` is not empty and its size is a multiple of 4; `parameters`' size
   is a multiple of 16 and at most 16384 (the uniform size every Vulkan device supports);
   `textures` holds at most `kMaxMaterialTextures` entries. A breach returns `InvalidArgument`
-  naming the field, and creates nothing.
+  whose message begins `create:` and names the field, and creates nothing.
 - `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
   `fragmentMain`, the vertex layout above, `TriangleList`, the description's `cull`, `frontFace`
   and `blend`, groups `Frame` = `frameLayout`, `Pass` = `passLayout`
@@ -210,45 +218,5 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 is a material with a parameter block and two textures, which declares and uses binding 0 and
 bindings 1 to 4 of set 2.
-
-## Build
-
-**Milestone:** [Lit meshes (forward)](../../../README.md)
-
-**Read first:** `cmake/shaders.cmake`;
-`ngen_renderer/CMakeLists.txt` and `ngen_renderer/tests/CMakeLists.txt` (how shaders are
-compiled for the library and its tests); `ngen_renderer/tests/shaders/test_mesh.slang`;
-`ngen_renderer/source/sprite_path.cpp` (creating a shader and pipeline and cleaning up on
-failure).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/shaders/material/shading.slang, unlit.slang, standard.slang, forward.slang | create | code |
-| cmake/materials.cmake `ngen_compile_material`, and where the root CMakeLists includes cmake files | create | code |
-| ngen_renderer/include/ngen/renderer/material.h, ngen_renderer/source/material.cpp | create | code |
-| ngen_renderer/CMakeLists.txt | modify | config |
-| ngen_renderer/tests/material_tests.cpp, test materials under ngen_renderer/tests/shaders/ | create | code |
-| ngen_renderer/tests/CMakeLists.txt, vulkan_renderer_tests.cpp | modify | code |
-
-**Fixed:** the Slang module names, interfaces, pins and bindings above; `kMaxMaterialTextures`; `ngen_compile_material`'s
-signature; the public names in `material.h`; the vertex layout; the material group's binding
-numbers; each new file opens with `// Spec: material. Behaviour changes go through it.` (`#` for
-CMake).
-**Free:** how the built-in shading model modules are compiled and cached in the build tree; the
-store's internals; the test materials; the tests.
-**Guardrails:**
-- Every module is compiled on its own to a `.slang-module` and then linked; source files given
-  together to one `slangc` call conflict.
-- The store records the device's own error from a failed step and still destroys what it made.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test · the
-  Windows build and tests pass, existing ones each checking what it checked.
-- *Human check:* none of its own; the mesh example shows it at the milestone check.
-
-**Delegation:** deep implementer, full review. A new public interface and a build-time shader
-toolchain that every material and the lighting path build on.
 
 ## Pending changes
