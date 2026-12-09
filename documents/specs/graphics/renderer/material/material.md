@@ -192,8 +192,8 @@ group, named by a handle.
 - With `depth` false the pipeline has the default `DepthState`; with `blend` `Alpha` its blend is
   `Alpha`.
 - Empty `spirv`, `parameters` of 12 bytes, `parameters` of 16400 bytes and 17 textures each
-  return `InvalidArgument` naming the field and create nothing. 16 textures create a material
-  whose `Material` layout has 33 bindings.
+  return `InvalidArgument` naming the field and create nothing. 16 textures and 16 parameter bytes
+  create a material whose `Material` layout has 33 bindings.
 - When the bind group fails (a destroyed texture), `create` returns the device's error and
   `liveShaders()`, `livePipelines()`, `liveBuffers()` and `liveBindGroups()` return to their
   values before it once frames complete.
