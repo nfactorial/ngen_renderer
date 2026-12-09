@@ -122,7 +122,8 @@ Builds a material and its shading model into one SPIR-V at build time.
   on the import path, then links them with `forward.slang` to SPIR-V 1.3, as
   `ngen_compile_slang` compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`,
   both entry points).
-- The output is rebuilt when any of those sources changes. A material that names no export, or
+- The output is rebuilt when `forward.slang`, `shading.slang`, the model's source or the
+  material's source changes. A material that names no export, or
   one for another model's interface, fails the build.
 - The function is available to every project that adds ngen with `add_subdirectory`.
 
@@ -134,6 +135,10 @@ group, named by a handle.
 **Interface:**
 - `using MaterialHandle = rhi::Handle<struct MaterialTag>`
 - `struct MaterialTexture { rhi::TextureHandle texture; rhi::SamplerHandle sampler; }`
+- `constexpr uint32_t kMaxMaterialTextures = 16`: the most textures a material has, because the
+  RHI allows 16 `SampledTexture` and 16 `Sampler` bindings across a pipeline, and the `Frame` and
+  `Pass` groups hold none. Raising it for devices with more is a change to this constant and the
+  RHI's limit.
 - `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialTexture> textures; rhi::BlendMode blend = rhi::BlendMode::Opaque; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; }`:
   `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
   the material's parameter block; `depth` makes the pipeline test and write depth
@@ -154,9 +159,14 @@ group, named by a handle.
     `1 + 2i: SampledTexture` and `2 + 2i: Sampler`, in that order.
 
 **Requirements:**
+- A description and its `spirv` agree, as the caller's contract: `parameters` are byte for byte
+  the material's parameter block; the material declares binding 0 of set 2 exactly when
+  `parameters` is not empty; texture i is at bindings 1 + 2i (texture) and 2 + 2i (sampler); and
+  the material declares no other bound resource. The store cannot check this.
 - `create` checks first: `spirv` is not empty and its size is a multiple of 4; `parameters`' size
-  is a multiple of 16 and at most 16384 (the uniform size every Vulkan device supports). A breach
-  returns `InvalidArgument` naming the field, and creates nothing.
+  is a multiple of 16 and at most 16384 (the uniform size every Vulkan device supports);
+  `textures` holds at most `kMaxMaterialTextures` entries. A breach returns `InvalidArgument`
+  naming the field, and creates nothing.
 - `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
   `fragmentMain`, the vertex layout above, `TriangleList`, the description's `cull`, `frontFace`
   and `blend`, groups `Frame` = `frameLayout`, `Pass` = `passLayout`
@@ -181,8 +191,9 @@ group, named by a handle.
   empty `Material` layout, no buffer and no group; `find` gives a null group.
 - With `depth` false the pipeline has the default `DepthState`; with `blend` `Alpha` its blend is
   `Alpha`.
-- Empty `spirv`, `parameters` of 12 bytes and `parameters` of 16400 bytes each return
-  `InvalidArgument` naming the field and create nothing.
+- Empty `spirv`, `parameters` of 12 bytes, `parameters` of 16400 bytes and 17 textures each
+  return `InvalidArgument` naming the field and create nothing. 16 textures create a material
+  whose `Material` layout has 33 bindings.
 - When the bind group fails (a destroyed texture), `create` returns the device's error and
   `liveShaders()`, `livePipelines()`, `liveBuffers()` and `liveBindGroups()` return to their
   values before it once frames complete.
@@ -191,11 +202,14 @@ group, named by a handle.
   nothing. Destroying a store with two live materials does the same for both.
 
 **Acceptance (build):**
-- A test material for each built-in model, compiled through `ngen_compile_material`, is valid
-  SPIR-V 1.3 for Vulkan 1.1 with entry points `vertexMain` and `fragmentMain`.
+- A test material for each built-in model, and a test-only shading model given by path with a
+  material for it, each compiled through `ngen_compile_material`, are valid SPIR-V 1.3 for
+  Vulkan 1.1 with entry points `vertexMain` and `fragmentMain`.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material from each
-test material, with `depth` true and false, sends no `Warning` or `Error` to the sink.
+test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
+is a material with a parameter block and two textures, which declares and uses binding 0 and
+bindings 1 to 4 of set 2.
 
 ## Build
 
@@ -218,7 +232,7 @@ failure).
 | ngen_renderer/tests/material_tests.cpp, test materials under ngen_renderer/tests/shaders/ | create | code |
 | ngen_renderer/tests/CMakeLists.txt, vulkan_renderer_tests.cpp | modify | code |
 
-**Fixed:** the Slang module names, interfaces, pins and bindings above; `ngen_compile_material`'s
+**Fixed:** the Slang module names, interfaces, pins and bindings above; `kMaxMaterialTextures`; `ngen_compile_material`'s
 signature; the public names in `material.h`; the vertex layout; the material group's binding
 numbers; each new file opens with `// Spec: material. Behaviour changes go through it.` (`#` for
 CMake).
