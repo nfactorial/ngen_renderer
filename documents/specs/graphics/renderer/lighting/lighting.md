@@ -1,7 +1,7 @@
 # Forward lighting — Spec
 
 > - **Template:** v1 · **ID:** lighting
-> - **Status:** ready
+> - **Status:** built
 > - **Blocked by:** none
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
@@ -71,8 +71,10 @@ The frame's light descriptions, their checks, and the bytes they are uploaded as
 
 **Requirements:**
 - `packLightPool` checks first: at most `kMaxLights` lights; every value is finite; `ambient`
-  and each light's `color` and `intensity` are at or above 0; a directional light's `direction`
-  has a length above 0, and is written normalised; a point light's `range` is above 0. A breach
+  and each light's `color` and `intensity` are at or above 0, and every component of its
+  `color × intensity` is finite; a directional light's `direction`
+  has a finite length above 0 (computed directly, so one that overflows or underflows fails), and
+  is written normalised; a point light's `range` is above 0. A breach
   returns `InvalidArgument` whose message begins `packLightPool:` and names the light's index (or
   `ambient`, or the count).
 - `packLightSet` checks `count` is at most `kMaxLightsPerSet` and each of the first `count`
@@ -87,8 +89,8 @@ The frame's light descriptions, their checks, and the bytes they are uploaded as
   64; zero from 96 to the end.
 - No lights gives a count of 0 and zero from 32 to the end. 256 lights pack; 257 return
   `InvalidArgument`.
-- A directional light of direction (0, 0, 0), a point light of range 0, a negative intensity and
-  a NaN colour component, each as light 1 of two, return `InvalidArgument` naming light 1.
+- A directional light of direction (0, 0, 0), a point light of range 0, a negative intensity, a
+  NaN colour component and colour (3e38, 1, 1) with intensity 2, each as light 1 of two, return `InvalidArgument` naming light 1.
 - `packLightSet` of indices (5, 3) with count 2 and pool size 6 gives uints (2, 0, 0, 0),
   (5, 3, 0, 0), (0, 0, 0, 0). A count of 9 fails naming the count; index 6 at position 1 with pool
   size 6 fails naming position 1.
@@ -124,37 +126,3 @@ sample and adds up the responses.
 - A test module that implements `ILitSurface`, compiled with `lighting.slang` to modules and
   linked into a fragment shader calling `sumLights` and `ambientLight`, is valid SPIR-V 1.3 for
   Vulkan 1.1 and declares binding 1 of set 0.
-
-## Build
-
-**Read first:** `ngen_renderer/include/ngen/renderer/material.h` and
-`ngen_renderer/source/material.cpp` (the error and validation style),
-`ngen_renderer/tests/CMakeLists.txt` (how shader builds are tested with `spirv-val`), and the
-[Materials](../material/material.md) spec as a map to the Slang module layout.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/lighting.h | create | code |
-| ngen_renderer/source/lighting.cpp | create | code |
-| ngen_renderer/shaders/lighting/lighting.slang | create | code |
-| ngen_renderer/CMakeLists.txt | modify | config |
-| ngen_renderer/tests/lighting_tests.cpp, tests/CMakeLists.txt, tests/shaders/ (the build test's shaders) | create / modify | code |
-
-**Fixed:** every name in *Interface*; the byte layouts and `[[vk::binding(1, 0)]]`; the falloff
-formula; each new file opens with `// Spec: lighting. Behaviour changes go through it.`
-**Free:** the tests, and how the build test compiles and links its modules.
-**Guardrails:**
-- `packLightPool` writes `kLightPoolBytes` bytes whatever the light count, since a uniform
-  buffer's size is fixed when it is created.
-- A pool and a set are checked whole before any byte is written; the result is an error or the
-  full bytes, never partial.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test · the
-  Windows build and tests pass, existing ones each checking what it checked.
-- *Human check:* none of its own; the lit mesh in the example shows it at the milestone check.
-
-**Delegation:** Sonnet implementer, full review. A new public interface and data layout that the
-Standard model and the renderer build on.

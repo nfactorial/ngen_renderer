@@ -1,4 +1,5 @@
 add_executable(ngen_renderer_tests
+    lighting_tests.cpp
     material_tests.cpp
     render_graph_tests.cpp
     renderer_tests.cpp
@@ -98,3 +99,50 @@ add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
         -DSLANGC=${SLANGC_EXECUTABLE}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/material_parent.cmake
 )
+
+# lighting.slang and a test surface compiled to modules, then linked into a fragment shader. The test surface's module
+# imports lighting, so it depends on it.
+set(LIGHTING_SOURCE ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting/lighting.slang)
+set(TEST_LIT_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting/test_lit.slang)
+set(TEST_LIT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/lighting)
+set(TEST_LIT_OUTPUT ${TEST_LIT_DIRECTORY}/test_lit.spv)
+set(LIGHTING_IMPORT_PATH -I ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting)
+add_custom_command(
+    OUTPUT  ${TEST_LIT_DIRECTORY}/lighting.slang-module
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
+    COMMAND ${SLANGC_EXECUTABLE} ${LIGHTING_SOURCE} ${LIGHTING_IMPORT_PATH}
+            -o ${TEST_LIT_DIRECTORY}/lighting.slang-module
+    DEPENDS ${LIGHTING_SOURCE}
+    COMMENT "Compiling lighting.slang"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT  ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
+    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_SOURCE} ${LIGHTING_IMPORT_PATH}
+            -o ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+    DEPENDS ${TEST_LIT_SOURCE} ${LIGHTING_SOURCE}
+    COMMENT "Compiling test_lit.slang"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT  ${TEST_LIT_OUTPUT}
+    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_DIRECTORY}/lighting.slang-module
+            ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+            -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name -entry fragmentMain -stage fragment
+            -o ${TEST_LIT_OUTPUT}
+    DEPENDS ${TEST_LIT_DIRECTORY}/lighting.slang-module ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+    COMMENT "Linking test_lit.spv"
+    VERBATIM
+)
+add_custom_target(ngen_renderer_test_lighting DEPENDS ${TEST_LIT_OUTPUT})
+add_dependencies(ngen_renderer_tests ngen_renderer_test_lighting)
+
+# The linked fragment shader is valid SPIR-V for Vulkan 1.1 and declares binding 1 of set 0 (the pool), and no other
+# binding.
+add_test(NAME LightingBuild.FragmentShaderIsValidSpirvForVulkan11
+    COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${TEST_LIT_OUTPUT})
+find_program(SPIRV_DIS_EXECUTABLE spirv-dis HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+add_test(NAME LightingBuild.FragmentShaderDeclaresOnlyBinding1OfSet0
+    COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${TEST_LIT_OUTPUT}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/lighting_bindings.cmake)

@@ -37,6 +37,8 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Vulkan binding state (change to `rhi-vulkan`): the Vulkan command list tracks its vertex bindings through `BindingState` rather than its own `pipelineBindings_` and `boundBindings_`.
 - Draw range checks (change to `rhi`): `draw` and `drawIndexed` are rejected with an `Error` when they would read past the bound vertex or index buffer.
 - Const helpers (change to `rhi-vulkan`): the Vulkan command list's `requireRecording` and `requireRendering` are `const`.
+- Const local pointers (change to `rhi` and `material`): pointers that are never reassigned, such as in `material.cpp` and `fake_device.cpp`, are declared `*const`.
+- Shared Slang module build (change to `material`): one CMake helper compiles Slang modules and links them, used by `ngen_compile_material` and the lighting build test.
 - Const if-init locals (project convention): make `if (auto x = …; !x)` locals `const` throughout, or exempt them in CLAUDE.md.
 - Frame resource owner (change to `renderer`): one owner type for a frame's device handles, shared by the sprite frame and the frame group, in place of their two copies of release and move code.
 - Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.

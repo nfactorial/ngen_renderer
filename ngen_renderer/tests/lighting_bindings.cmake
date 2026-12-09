@@ -1,0 +1,15 @@
+# Spec: lighting. Behaviour changes go through it.
+# Fails unless the SPIR-V's only resource is binding 1 of descriptor set 0. Needs SPIRV_DIS and SPIRV.
+execute_process(COMMAND ${SPIRV_DIS} ${SPIRV} OUTPUT_VARIABLE disassembly RESULT_VARIABLE result)
+if (NOT result EQUAL 0)
+    message(FATAL_ERROR "spirv-dis failed on ${SPIRV}")
+endif()
+string(REGEX MATCHALL "OpDecorate [^ ]+ Binding [0-9]+" bindings "${disassembly}")
+string(REGEX MATCHALL "OpDecorate [^ ]+ DescriptorSet [0-9]+" sets "${disassembly}")
+list(LENGTH bindings bindingCount)
+if (NOT bindingCount EQUAL 1)
+    message(FATAL_ERROR "expected one binding, found: ${bindings}")
+endif()
+if (NOT bindings MATCHES "Binding 1$" OR NOT sets MATCHES "DescriptorSet 0$")
+    message(FATAL_ERROR "expected binding 1 of set 0, found: ${bindings} ${sets}")
+endif()
