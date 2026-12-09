@@ -172,3 +172,11 @@ subsurface as further shading models.
   shader's at bind time; the vertex factory is the simpler fit for a fixed set of mesh kinds.
 - **Overriding a built-in shading model in place:** deemed unacceptable because it needs a
   name-keyed registry and rebuild rules; a game adds a shading model of its own instead.
+
+**Spike evidence, a shading model owning its material interface (2026-12-09, same `slangc`):**
+the forward shader declares `extern struct Model : IShadingModel;`; the `standard` module declares
+`extern struct Material : IStandardMaterial;`, defines its model calling it, and exports `Model`;
+the material module imports `standard` and exports `Material`. Compiling `standard` and the
+material to modules and linking them with `forward.slang` gives SPIR-V that passes `spirv-val`
+for Vulkan 1.1, holding both entry points and the material's and model's code. Linking without
+the material fails with `E45001 unresolved external symbol` naming `Material`.

@@ -273,48 +273,92 @@ true}`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
 
 ## Pending changes
 
-### Materials and forward lighting  [draft]
+### Material mesh items  [ready]
 
-**Blocked by:** [Renderer](renderer.md)
+**Blocked by:** [Materials](material/material.md)
 **Milestone:** [Lit meshes (forward)](../../README.md)
 
-**Brief:** Mesh draw items are drawn with a material, and the forward lighting path lights them
-with the frame's lights. Lighting is replaceable: each material chooses a **shading model**, and
-each shading model declares its inputs (its "pins", e.g. albedo, normal, roughness and metalness
-for a standard PBR model; others for unlit or toon). A material is a Slang function that outputs
-exactly the pins its shading model takes, and the renderer combines the material with its shading
-model to light the surface. Games add their own shading models and materials beside ngen's. The
-same material and shading model will serve the deferred path later.
+**Brief:** A mesh item names a material instead of a pipeline. The renderer owns a
+`MaterialStore` on its device, which games create materials through, and draws each mesh item
+with its material's pipeline and `Material` group. Draw items and sprites are unchanged.
 
 **Changes:**
-- **Add** (RenderList, Renderer, Constraints and key decisions): to be written once the questions below are answered. They will cover: the Slang interfaces
-for a shading model and a material, and the pins of ngen's built-in models; how a game registers
-or selects a material and shading model, and its parameters (the `Material` binding slot); lights
-in the render list and their uniform block; the forward pass's shader structure; and acceptance on
-`FakeDevice` and a `gpu` test.
+- **Replace** (Scope › Out): "Materials and lighting: a mesh item names its pipeline directly." →
+  "Lighting: a material shades without lights."
+- **Replace** (RenderList › Interface): "`struct MeshItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`"
+  → "`struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; }`"
+  (`MaterialHandle` from the [Materials](material/material.md) spec).
+- **Remove** (RenderList › Interface): "A mesh item's pipeline declares `frameGroupLayout()` at
+  `BindingSlot::Frame`, `passGroupLayout()` at `BindingSlot::Pass`, and `pushConstantSize` 64; its
+  depth use matches its stage's `depth`."
+- **Add** (RenderList › Interface): "A mesh item's material is made with `depth` set exactly when
+  its stage has depth."
+- **Add** (Renderer › Interface): "`MaterialStore &materials()` and
+  `const MaterialStore &materials() const`: the renderer's materials, made on its device with
+  `frameGroupLayout()` and `passGroupLayout()` as their `Frame` and `Pass` layouts. They are
+  destroyed with the renderer."
+- **Add** (header › Blocked by): [Materials](material/material.md), since the renderer is made
+  of it.
+- **Add** (Renderer › Requirements, the mesh item checks): "its material is live in the
+  renderer's store", with a breach returning `InvalidArgument` naming the mesh item's index, as
+  the other mesh item checks do.
+- **Replace** (Renderer › Requirements, within a pass): "the renderer binds its
+  pipeline (always for the pass's first mesh item, then skipping the bind when it is the
+  pipeline the previous mesh item bound)" → "the renderer binds its material's pipeline (always
+  for the pass's first mesh item, then skipping the bind when the previous mesh item had the same
+  material)".
+- **Replace** (Renderer › Requirements, the camera group): "then the stage's camera group at
+  `BindingSlot::Pass`, before any draw." → "then the stage's camera group at `BindingSlot::Pass`,
+  then the material's group at `BindingSlot::Material` when it has one, before any draw."
+- **Replace** (Renderer › Acceptance, against `FakeDevice`): in the V/P/W criterion, "pipeline m"
+  → "material m (made through `materials()` from a test material with 16 parameter bytes, and
+  `depth` true)", and "`bindPipeline(m)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`," →
+  "`bindPipeline(m's pipeline)`, `bindGroup(Frame, f)`, `bindGroup(Pass, c)`,
+  `bindGroup(Material, m's group)`,". In the other mesh item criteria, each pipeline a mesh item
+  names becomes a material made the same way. Two mesh items
+  with the same material record one `bindPipeline` and one bind of each group; two with
+  different materials record both, each followed by its three groups.
+- **Add** (Renderer › Acceptance, against `FakeDevice`):
+  - A mesh item whose material has no parameters and no textures records no
+    `bindGroup(Material)`, and nothing reaches the sink.
+  - A mesh item naming a destroyed material makes `render` return `InvalidArgument` naming mesh
+    item 0, and begins no frame.
+  - Destroying the renderer with two live materials returns `liveShaders()`, `livePipelines()`,
+    `liveBuffers()` and `liveBindGroups()` to their values before it was created, after
+    `completeFrames()` and a `beginFrame`.
+- **Replace** (Renderer › Acceptance, `gpu`): "an Opaque indexed mesh item through a pipeline
+  that declares the frame and camera groups, the 64-byte push constant and `DepthState{true,
+  true}`" → "an Opaque indexed mesh item whose material is a `Standard` test material made with
+  `depth` true".
 
-**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h`,
-`ngen_renderer/shaders/sprite.slang`, and how `ngen_renderer` compiles and embeds shaders.
+**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `renderer.h`, `material.h`,
+`ngen_renderer/source/renderer.cpp`, `ngen_renderer/tests/renderer_tests.cpp` and
+`vulkan_renderer_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/include/ngen/renderer/render_list.h `MeshItem` | modify | code |
+| ngen_renderer/include/ngen/renderer/renderer.h `Renderer::materials` | modify | code |
+| ngen_renderer/source/renderer.cpp | modify | code |
+| ngen_renderer/tests/renderer_tests.cpp, vulkan_renderer_tests.cpp, tests/CMakeLists.txt | modify | code |
+| ngen_renderer/tests/shaders/test_mesh.slang | modify or remove | code |
+
+**Fixed:** `MeshItem::material`; `Renderer::materials()`; the bind order after a mesh item's
+pipeline (Frame, Pass, then Material).
+**Free:** whether the hand-written test mesh shader is kept for other tests; the tests.
+**Guardrails:**
+- The renderer reads a material's pipeline and group through `MaterialStore::find` at record
+  time; it holds no copies across frames.
+- Mesh item tests that named a pipeline are rewritten to name a material, checking what they
+  checked; draw item and sprite tests are unchanged.
 
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
-  test · the Windows build and tests pass, existing ones each checking what it checked.
+  test · the Windows build and tests pass, existing ones each checking what it checked, the mesh
+  item ones through a material.
 - *Human check:* none of its own; the mesh example shows it at the milestone check.
 
-**Delegation:** deep implementer, full review. The material model both lighting paths share.
-
-**Unanswered questions:**
-- **Combining a material with its shading model:** at build time (`slangc` links the material's
-  and the shading model's Slang modules into one SPIR-V per pair, so the renderer receives finished
-  bytecode), or when a pipeline is created (Slang's API specialises a generic shader at run time,
-  which puts the Slang compiler inside `ngen_renderer`). The design keeps shader compilation out
-  of the renderer, which favours build time.
-- **Replacing lighting:** besides a material choosing a shading model, can a game replace a
-  built-in shading model wholesale (its own BRDF under the standard pins), and how does a shading
-  model that does its own lighting fit the deferred path later (forward only, as now designed)?
-- **Built-in shading models this milestone:** which ship with ngen (e.g. unlit and a standard PBR
-  model), and their pins.
-- **Lights this milestone:** which types (directional, point, spot), how many per frame, and
-  whether ambient light is a light or a frame value.
-- **Material parameters:** how a material's values and textures reach the `Material` slot (a
-  material object the renderer owns, created from a description, or a bind group the game makes).
+**Delegation:** Sonnet implementer, full review. A change to the renderer's public mesh
+interface, with its behaviour stated in full.
