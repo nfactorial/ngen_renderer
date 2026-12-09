@@ -160,6 +160,11 @@ vertex layout (position, normal, tangent with sign, uv) at binding 0, as an engi
 vertex factory does. Other layouts come later as further vertex factories a material
 description chooses.
 
+The material description is the entry point for configuring how a surface renders, so it stays
+open to settings added later without changing its shape: transparency arrives as material
+settings (its blend mode and the stage it draws in), not as a shading model, and foliage or
+subsurface as further shading models.
+
 - **A bind group and pipeline the game makes:** deemed unacceptable because every game would
   repeat pipeline setup, and the deferred path could not reuse a material.
 - **A vertex layout in each material description:** deemed unacceptable for now because every
