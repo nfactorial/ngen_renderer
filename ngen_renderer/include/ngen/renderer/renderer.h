@@ -21,9 +21,9 @@ namespace ngen::renderer
 
     class SpritePath;
 
-    // Turns a render list into a frame on the device: one render graph pass per stage that has items or sprites,
-    // in stage order. Uses the device it was created with, does not own it, and must be destroyed before it. It
-    // owns the sprite shader and pipeline it created on the device and destroys them with itself.
+    // Turns a render list into a frame on the device: one render graph pass per stage that has draw items, mesh items
+    // or sprites, in stage order. Uses the device it was created with, does not own it, and must be destroyed before
+    // it. It owns the sprite shader and pipelines it created on the device and destroys them with itself.
     class Renderer
     {
     public:
@@ -49,6 +49,13 @@ namespace ngen::renderer
         // that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
         // c*x + d*y), so the frame is drawn pre-rotated to the swap chain's transform.
         [[nodiscard]] static rhi::BindGroupLayout frameGroupLayout();
+
+        // The layout of the camera group (`BindingSlot::Pass`) the renderer binds after a mesh item's bindPipeline:
+        // {0: UniformBuffer}, 128 bytes holding the stage camera's `view` then `projection`, each 16 floats in Matrix4
+        // order. In Slang it is `[[vk::binding(0, 1)]]` holding `column_major float4x4 view` then
+        // `column_major float4x4 projection`; a mesh's push constants hold `column_major float4x4 world`, and its clip
+        // position is mul(projection, mul(view, mul(world, position))), then rotated by the frame's rotation.
+        [[nodiscard]] static rhi::BindGroupLayout passGroupLayout();
 
     private:
         Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites);

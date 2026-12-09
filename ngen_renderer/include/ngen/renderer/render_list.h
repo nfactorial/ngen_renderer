@@ -1,6 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
 #include <array>
@@ -24,6 +25,34 @@ namespace ngen::renderer
         uint64_t offset = 0;
     };
 
+    // A 4 x 4 matrix of 16 floats, column-major: the element in row r, column c is at index c * 4 + r, and a point is
+    // a column vector transformed as M * p. The renderer copies matrices into GPU memory as they are.
+    using Matrix4 = std::array<float, 16>;
+
+    // A stage's view and projection. The projection produces Vulkan's clip space (x right, y down, depth 1 at the
+    // near plane to 0 at the far plane, for the RHI's reversed-Z) for the window's orientation, because the frame's
+    // rotation is applied after it.
+    struct Camera
+    {
+        Matrix4 view{};
+        Matrix4 projection{};
+    };
+
+    struct StageCamera
+    {
+        StageId stage;
+        Camera camera;
+    };
+
+    struct IndexBufferBinding
+    {
+        rhi::BufferHandle buffer;
+        rhi::IndexType type = rhi::IndexType::Uint32;
+        uint64_t offset = 0;
+    };
+
+    // A draw item's pipeline declares the renderer's frameGroupLayout() at BindingSlot::Frame, and its depth use
+    // matches its stage's `depth`; its vertex shader applies the frame's rotation to its clip position.
     struct DrawItem
     {
         StageId stage;
@@ -33,6 +62,22 @@ namespace ngen::renderer
         uint32_t instanceCount = 1;
         uint32_t firstVertex = 0;
         uint32_t firstInstance = 0;
+    };
+
+    // An indexed draw from buffers the game created, placed by `world` and drawn through its stage's camera: its clip
+    // position is projection * view * world * position. Its pipeline declares frameGroupLayout() at
+    // BindingSlot::Frame, passGroupLayout() at BindingSlot::Pass and a pushConstantSize of 64 (the world matrix), and
+    // its depth use matches its stage's `depth`. Its stage must have a camera in the list.
+    struct MeshItem
+    {
+        StageId stage;
+        rhi::PipelineHandle pipeline;
+        std::vector<VertexBufferBinding> vertexBuffers;
+        IndexBufferBinding indexBuffer;
+        uint32_t indexCount = 0;
+        uint32_t firstIndex = 0;
+        int32_t vertexOffset = 0;
+        Matrix4 world{};
     };
 
     // A textured, tinted rectangle. `position` is its top-left corner in window pixels, from the window's top-left,
@@ -50,19 +95,28 @@ namespace ngen::renderer
         std::array<float, 4> tint = {1, 1, 1, 1};
     };
 
-    // One frame's request: the draw items and the sprites, each in the order the game added them.
+    // One frame's request: the draw items, mesh items and sprites, each in the order the game added them, and a
+    // camera for each stage that has one.
     class RenderList
     {
     public:
         void add(DrawItem item);
+        void add(MeshItem mesh);
         void add(Sprite sprite);
-        // Removes the sprites too.
+        // Setting a stage's camera again replaces it.
+        void setCamera(StageId stage, const Camera &camera);
+        // Removes the mesh items, cameras and sprites too.
         void clear();
         [[nodiscard]] std::span<const DrawItem> items() const;
+        [[nodiscard]] std::span<const MeshItem> meshes() const;
+        // One per stage, in the order each stage's camera was first set.
+        [[nodiscard]] std::span<const StageCamera> cameras() const;
         [[nodiscard]] std::span<const Sprite> sprites() const;
 
     private:
         std::vector<DrawItem> items_;
+        std::vector<MeshItem> meshes_;
+        std::vector<StageCamera> cameras_;
         std::vector<Sprite> sprites_;
     };
 } // namespace ngen::renderer

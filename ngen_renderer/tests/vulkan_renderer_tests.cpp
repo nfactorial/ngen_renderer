@@ -1,15 +1,18 @@
 // Spec: renderer. Behaviour changes go through it.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
-// sprite SPIR-V, its entry points and the sprite pipeline are accepted by Vulkan, and that a draw item's pipeline
-// declaring the frame group, with a shader that reads it, is accepted too. Labelled gpu.
+// sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
+// declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item's pipeline reading
+// the frame and camera groups and its world push constants draws with depth. Labelled gpu.
 #include <ngen/platform/sdl_window.h>
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -24,133 +27,241 @@ using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
 using ngen::platform::SdlWindow;
 
-TEST(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan)
+namespace
 {
-    ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
+    // A real SDL window and a Vulkan device with validation on, attached to it. Every message above Info the device
+    // sends is kept in `problems`.
+    class VulkanRendererTest : public ::testing::Test
     {
-        auto window = SdlWindow::create({"ngen_renderer vulkan test", 640, 480});
-        ASSERT_TRUE(window.has_value()) << window.error().message;
-
-        auto problems = std::make_shared<std::vector<std::string>>();
-        DeviceDescription description{"ngen_renderer_tests", true,
-                                      [problems](const Severity severity, const std::string_view text) {
-                                          if (severity != Severity::Info)
-                                          {
-                                              problems->emplace_back(text);
-                                          }
-                                      }};
-        auto device = VulkanDevice::create(std::move(description), WindowSupport::Expected);
-        ASSERT_TRUE(device.has_value()) << device.error().message;
-        const auto handles = (*window)->nativeWindow();
-        ASSERT_TRUE(handles.has_value()) << handles.error().message;
-        ASSERT_TRUE((*device)->attachWindow(*handles, (*window)->pixelSize()).has_value());
-
-        // A 2 x 2 texture of opaque red, green, blue and white pixels.
-        const auto texture = (*device)->createTexture(TextureDescription{2, 2});
-        ASSERT_TRUE(texture.has_value()) << texture.error().message;
-        const std::array<std::byte, 16> pixels{
-            std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{0},   std::byte{255},
-            std::byte{0},   std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{255},
-            std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-        ASSERT_TRUE((*device)->writeTexture(*texture, pixels).has_value());
-        const auto sampler = (*device)->createSampler(SamplerDescription{});
-        ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
-
-        auto renderer = Renderer::create(**device, RendererConfiguration{});
-        ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
-
-        RenderList list;
-        Sprite sprite;
-        sprite.stage = (*renderer)->stage("UI").value();
-        sprite.texture = *texture;
-        sprite.sampler = *sampler;
-        sprite.position = {100, 80};
-        sprite.size = {200, 150};
-        sprite.tint = {1, 1, 1, 0.75f};
-        list.add(sprite);
-
-        for (int frame = 0; frame < 3; ++frame)
+    protected:
+        void SetUp() override
         {
-            const auto result = (*renderer)->render(list);
-            ASSERT_TRUE(result.has_value()) << result.error().message;
-            EXPECT_EQ(*result, FrameResult::Presented);
+            ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
+            sdlStarted_ = true;
+            auto createdWindow = SdlWindow::create({"ngen_renderer vulkan test", 640, 480});
+            ASSERT_TRUE(createdWindow.has_value()) << createdWindow.error().message;
+            window = std::move(*createdWindow);
+
+            DeviceDescription description{"ngen_renderer_tests", true,
+                                          [this](const Severity severity, const std::string_view text) {
+                                              if (severity != Severity::Info)
+                                              {
+                                                  problems.emplace_back(text);
+                                              }
+                                          }};
+            auto createdDevice = VulkanDevice::create(std::move(description), WindowSupport::Expected);
+            ASSERT_TRUE(createdDevice.has_value()) << createdDevice.error().message;
+            device = std::move(*createdDevice);
+            const auto handles = window->nativeWindow();
+            ASSERT_TRUE(handles.has_value()) << handles.error().message;
+            ASSERT_TRUE(device->attachWindow(*handles, window->pixelSize()).has_value());
         }
 
-        EXPECT_TRUE(problems->empty()) << problems->front();
-        // The renderer is destroyed before the device it uses.
-        renderer->reset();
+        // The device goes before the window it presents to, and both before SDL_Quit.
+        void TearDown() override
+        {
+            device.reset();
+            window.reset();
+            if (sdlStarted_)
+            {
+                SDL_Quit();
+            }
+        }
+
+        // The bytes of a compiled test shader, empty when the file is missing.
+        static std::vector<char> readShader(const char *const path)
+        {
+            std::ifstream file(path, std::ios::binary);
+            return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        }
+
+        std::vector<std::string> problems;
+        std::unique_ptr<SdlWindow> window;
+        std::unique_ptr<Device> device;
+
+    private:
+        bool sdlStarted_ = false;
+    };
+} // namespace
+
+TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan)
+{
+    // A 2 x 2 texture of opaque red, green, blue and white pixels.
+    const auto texture = device->createTexture(TextureDescription{2, 2});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::array<std::byte, 16> pixels{
+        std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{0},   std::byte{255},
+        std::byte{0},   std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{255},
+        std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    ASSERT_TRUE(device->writeTexture(*texture, pixels).has_value());
+    const auto sampler = device->createSampler(SamplerDescription{});
+    ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+
+    auto renderer = Renderer::create(*device, RendererConfiguration{});
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+
+    RenderList list;
+    Sprite sprite;
+    sprite.stage = (*renderer)->stage("UI").value();
+    sprite.texture = *texture;
+    sprite.sampler = *sampler;
+    sprite.position = {100, 80};
+    sprite.size = {200, 150};
+    sprite.tint = {1, 1, 1, 0.75f};
+    list.add(sprite);
+
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
     }
-    SDL_Quit();
+
+    EXPECT_TRUE(problems.empty()) << problems.front();
+    // The renderer is destroyed before the device it uses.
+    renderer->reset();
 }
 
-TEST(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
+TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
 {
-    ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
+    const std::vector<char> raw = readShader(NGEN_TEST_FRAME_SHADER_PATH);
+    ASSERT_FALSE(raw.empty()) << "the compiled frame shader is missing: " << NGEN_TEST_FRAME_SHADER_PATH;
+    const std::span<const std::byte> code = std::as_bytes(std::span(raw));
+    const auto shader = device->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+    GraphicsPipelineDescription pipelineDescription;
+    pipelineDescription.vertex = {*shader, "vertexMain"};
+    pipelineDescription.fragment = {*shader, "fragmentMain"};
+    pipelineDescription.bindings = {{0, 2 * sizeof(float)}};
+    pipelineDescription.attributes = {{0, 0, Format::R32G32Float, 0}};
+    pipelineDescription.cull = CullMode::None;
+    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
+    const auto pipeline = device->createPipeline(pipelineDescription);
+    ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+
+    const std::array<float, 6> vertices{0.0f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f};
+    const auto buffer = device->createBuffer({sizeof(vertices), BufferUsage::Vertex});
+    ASSERT_TRUE(buffer.has_value()) << buffer.error().message;
+    ASSERT_TRUE(device->writeBuffer(*buffer, 0, std::as_bytes(std::span(vertices))).has_value());
+
+    auto renderer = Renderer::create(*device, RendererConfiguration{});
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+
+    RenderList list;
+    DrawItem item;
+    item.stage = (*renderer)->stage("Opaque").value();
+    item.pipeline = *pipeline;
+    item.vertexBuffers = {{0, *buffer}};
+    item.vertexCount = 3;
+    list.add(item);
+
+    for (int frame = 0; frame < 3; ++frame)
     {
-        auto window = SdlWindow::create({"ngen_renderer vulkan test", 640, 480});
-        ASSERT_TRUE(window.has_value()) << window.error().message;
-
-        auto problems = std::make_shared<std::vector<std::string>>();
-        DeviceDescription description{"ngen_renderer_tests", true,
-                                      [problems](const Severity severity, const std::string_view text) {
-                                          if (severity != Severity::Info)
-                                          {
-                                              problems->emplace_back(text);
-                                          }
-                                      }};
-        auto device = VulkanDevice::create(std::move(description), WindowSupport::Expected);
-        ASSERT_TRUE(device.has_value()) << device.error().message;
-        const auto handles = (*window)->nativeWindow();
-        ASSERT_TRUE(handles.has_value()) << handles.error().message;
-        ASSERT_TRUE((*device)->attachWindow(*handles, (*window)->pixelSize()).has_value());
-
-        std::ifstream file(NGEN_TEST_FRAME_SHADER_PATH, std::ios::binary);
-        const std::vector<char> raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-        ASSERT_FALSE(raw.empty()) << "the compiled frame shader is missing: " << NGEN_TEST_FRAME_SHADER_PATH;
-        const std::span<const std::byte> code = std::as_bytes(std::span(raw));
-        const auto shader = (*device)->createShader({code});
-        ASSERT_TRUE(shader.has_value()) << shader.error().message;
-
-        GraphicsPipelineDescription pipelineDescription;
-        pipelineDescription.vertex = {*shader, "vertexMain"};
-        pipelineDescription.fragment = {*shader, "fragmentMain"};
-        pipelineDescription.bindings = {{0, 2 * sizeof(float)}};
-        pipelineDescription.attributes = {{0, 0, Format::R32G32Float, 0}};
-        pipelineDescription.cull = CullMode::None;
-        pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
-        const auto pipeline = (*device)->createPipeline(pipelineDescription);
-        ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
-
-        const std::array<float, 6> vertices{0.0f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f};
-        const auto buffer = (*device)->createBuffer({sizeof(vertices), BufferUsage::Vertex});
-        ASSERT_TRUE(buffer.has_value()) << buffer.error().message;
-        ASSERT_TRUE((*device)->writeBuffer(*buffer, 0, std::as_bytes(std::span(vertices))).has_value());
-
-        auto renderer = Renderer::create(**device, RendererConfiguration{});
-        ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
-
-        RenderList list;
-        DrawItem item;
-        item.stage = (*renderer)->stage("Opaque").value();
-        item.pipeline = *pipeline;
-        item.vertexBuffers = {{0, *buffer}};
-        item.vertexCount = 3;
-        list.add(item);
-
-        for (int frame = 0; frame < 3; ++frame)
-        {
-            const auto result = (*renderer)->render(list);
-            ASSERT_TRUE(result.has_value()) << result.error().message;
-            EXPECT_EQ(*result, FrameResult::Presented);
-        }
-
-        // Everything is destroyed before the device: the renderer first, as it uses the pipeline's device.
-        renderer->reset();
-        (*device)->waitIdle();
-        (*device)->destroy(*pipeline);
-        (*device)->destroy(*shader);
-        (*device)->destroy(*buffer);
-        EXPECT_TRUE(problems->empty()) << problems->front();
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
     }
-    SDL_Quit();
+
+    // Everything is destroyed before the device: the renderer first, as it uses the pipeline's device.
+    renderer->reset();
+    device->waitIdle();
+    device->destroy(*pipeline);
+    device->destroy(*shader);
+    device->destroy(*buffer);
+    EXPECT_TRUE(problems.empty()) << problems.front();
+}
+
+TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
+{
+    const std::vector<char> raw = readShader(NGEN_TEST_MESH_SHADER_PATH);
+    ASSERT_FALSE(raw.empty()) << "the compiled mesh shader is missing: " << NGEN_TEST_MESH_SHADER_PATH;
+    const auto shader = device->createShader({std::as_bytes(std::span(raw))});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+    GraphicsPipelineDescription pipelineDescription;
+    pipelineDescription.vertex = {*shader, "vertexMain"};
+    pipelineDescription.fragment = {*shader, "fragmentMain"};
+    pipelineDescription.bindings = {{0, 3 * sizeof(float)}};
+    pipelineDescription.attributes = {{0, 0, Format::R32G32B32Float, 0}};
+    pipelineDescription.cull = CullMode::None;
+    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
+    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Pass)] = Renderer::passGroupLayout();
+    pipelineDescription.pushConstantSize = 64;
+    pipelineDescription.depth = {true, true};
+    const auto pipeline = device->createPipeline(pipelineDescription);
+    ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+
+    // A cube of side 2 about the origin: 8 corners, 12 triangles.
+    const std::array<float, 24> corners{-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1,
+                                        -1, -1, 1,  1, -1, 1,  -1, 1, 1,  1, 1, 1};
+    const std::array<uint16_t, 36> indices{0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 2, 4, 4, 2, 6,
+                                           1, 5, 3, 3, 5, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7};
+    const auto vertexBuffer = device->createBuffer({sizeof(corners), BufferUsage::Vertex});
+    ASSERT_TRUE(vertexBuffer.has_value()) << vertexBuffer.error().message;
+    ASSERT_TRUE(device->writeBuffer(*vertexBuffer, 0, std::as_bytes(std::span(corners))).has_value());
+    const auto indexBuffer = device->createBuffer({sizeof(indices), BufferUsage::Index});
+    ASSERT_TRUE(indexBuffer.has_value()) << indexBuffer.error().message;
+    ASSERT_TRUE(device->writeBuffer(*indexBuffer, 0, std::as_bytes(std::span(indices))).has_value());
+
+    const auto texture = device->createTexture(TextureDescription{1, 1});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
+    const auto sampler = device->createSampler(SamplerDescription{});
+    ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+
+    RendererConfiguration configuration;
+    const auto opaqueStage = std::ranges::find_if(
+        configuration.stages, [](const StageDescription &stage) { return stage.name == "Opaque"; });
+    ASSERT_NE(opaqueStage, configuration.stages.end());
+    opaqueStage->depth = true;
+    auto renderer = Renderer::create(*device, configuration);
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+    const StageId opaque = (*renderer)->stage("Opaque").value();
+
+    // Column-major matrices: an identity view, and a projection keeping x and y and mapping z from -1..1 to the
+    // reversed-Z range 1..0; the world scales the cube by a half.
+    const Matrix4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    Matrix4 projection = identity;
+    projection[10] = -0.5f;
+    projection[14] = 0.5f;
+    Matrix4 world = identity;
+    world[0] = world[5] = world[10] = 0.5f;
+
+    RenderList list;
+    list.setCamera(opaque, {identity, projection});
+    MeshItem cube;
+    cube.stage = opaque;
+    cube.pipeline = *pipeline;
+    cube.vertexBuffers = {{0, *vertexBuffer}};
+    cube.indexBuffer = {*indexBuffer, IndexType::Uint16};
+    cube.indexCount = static_cast<uint32_t>(indices.size());
+    cube.world = world;
+    list.add(cube);
+    Sprite sprite;
+    sprite.stage = opaque;
+    sprite.texture = *texture;
+    sprite.sampler = *sampler;
+    sprite.position = {20, 20};
+    sprite.size = {100, 60};
+    list.add(sprite);
+
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
+    }
+
+    // Everything is destroyed before the device: the renderer first, as it uses the device.
+    renderer->reset();
+    device->waitIdle();
+    device->destroy(*pipeline);
+    device->destroy(*shader);
+    device->destroy(*vertexBuffer);
+    device->destroy(*indexBuffer);
+    device->destroy(*sampler);
+    device->destroy(*texture);
+    EXPECT_TRUE(problems.empty()) << problems.front();
 }

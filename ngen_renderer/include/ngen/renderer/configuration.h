@@ -15,12 +15,14 @@ namespace ngen::renderer
         Forward,
     };
 
+    // A stage with `depth` draws with the swap chain's depth image.
     struct StageDescription
     {
         std::string name;
+        bool depth = false;
     };
 
-    // Shadow, Opaque, Transparent, PostProcess and UI, in that order.
+    // Shadow, Opaque, Transparent, PostProcess and UI, in that order, none with depth.
     std::vector<StageDescription> defaultStages();
 
     // The fixed description of a renderer: its lighting path and its stages, in order.

@@ -11,6 +11,11 @@ namespace ngen::renderer
         return {{{0, rhi::BindingKind::UniformBuffer}}};
     }
 
+    rhi::BindGroupLayout passGroupLayout()
+    {
+        return {{{0, rhi::BindingKind::UniformBuffer}}};
+    }
+
     std::array<float, 4> frameRotation(const rhi::SurfaceTransform transform)
     {
         switch (transform)
@@ -27,52 +32,52 @@ namespace ngen::renderer
         return {1, 0, 0, 1};
     }
 
-    std::expected<FrameGroup, ngen::Error> FrameGroup::create(rhi::Device &device)
+    std::expected<UniformGroup, ngen::Error> UniformGroup::create(rhi::Device &device,
+                                                                  const rhi::BindGroupLayout &layout,
+                                                                  const std::span<const std::byte> data)
     {
-        const std::array<float, 4> rotation = frameRotation(device.swapChainTransform());
-
-        auto buffer = device.createBuffer(rhi::BufferDescription{sizeof(rotation), rhi::BufferUsage::Uniform});
+        auto buffer = device.createBuffer(rhi::BufferDescription{data.size(), rhi::BufferUsage::Uniform});
         if (!buffer)
         {
             return std::unexpected(std::move(buffer.error()));
         }
-        // From here the frame group owns the buffer, so an early return frees it.
-        FrameGroup frameGroup(device, *buffer);
+        // From here the uniform group owns the buffer, so an early return frees it.
+        UniformGroup uniformGroup(device, *buffer);
 
-        if (auto written = device.writeBuffer(*buffer, 0, std::as_bytes(std::span(rotation))); !written)
+        if (auto written = device.writeBuffer(*buffer, 0, data); !written)
         {
             return std::unexpected(std::move(written.error()));
         }
 
         rhi::BindGroupDescription description;
-        description.layout = frameGroupLayout();
+        description.layout = layout;
         description.entries = {{0, *buffer}};
         auto group = device.createBindGroup(description);
         if (!group)
         {
             return std::unexpected(std::move(group.error()));
         }
-        frameGroup.group_ = *group;
-        return frameGroup;
+        uniformGroup.group_ = *group;
+        return uniformGroup;
     }
 
-    FrameGroup::FrameGroup(rhi::Device &device, const rhi::BufferHandle buffer) : device_(&device), buffer_(buffer)
+    UniformGroup::UniformGroup(rhi::Device &device, const rhi::BufferHandle buffer) : device_(&device), buffer_(buffer)
     {
     }
 
-    FrameGroup::~FrameGroup()
+    UniformGroup::~UniformGroup()
     {
         release();
     }
 
-    FrameGroup::FrameGroup(FrameGroup &&other) noexcept
+    UniformGroup::UniformGroup(UniformGroup &&other) noexcept
         : device_(std::exchange(other.device_, nullptr)),
           buffer_(std::exchange(other.buffer_, {})),
           group_(std::exchange(other.group_, {}))
     {
     }
 
-    FrameGroup &FrameGroup::operator=(FrameGroup &&other) noexcept
+    UniformGroup &UniformGroup::operator=(UniformGroup &&other) noexcept
     {
         if (this != &other)
         {
@@ -84,12 +89,12 @@ namespace ngen::renderer
         return *this;
     }
 
-    rhi::BindGroupHandle FrameGroup::handle() const
+    rhi::BindGroupHandle UniformGroup::handle() const
     {
         return group_;
     }
 
-    void FrameGroup::release()
+    void UniformGroup::release()
     {
         if (device_ == nullptr)
         {

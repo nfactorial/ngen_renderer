@@ -65,4 +65,6 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Depth state use fall-through (change to `rhi-vulkan`): the colour image's `imageStateUse` handles `DepthAttachment` explicitly instead of falling through to the `Present` return.
 - Depth read message (change to `render-graph`): a pass reading the swap chain's depth image fails with a message naming the depth image, not "the swap chain image".
 - One import per image (change to `render-graph`): `compile` rejects a second import of the same `BarrierTarget`, so one image never has two independent state tracks that clear, barrier and store it apart (Depth attachments item F2).
-- Mesh example blocker (change to `example`): the `Mesh example` change lists `Renderer` › `Meshes and cameras` in its *Blocked by*, since it uses mesh items and cameras directly.
+- Graph `[[nodiscard]]` (change to `render-graph`): `validatePass` in `render_graph.cpp` is `[[nodiscard]]`, as CLAUDE.md requires of every function returning `std::expected`.
+- GPU test cleanup (change to `renderer`): the renderer's gpu tests destroy what they created even when an assertion fails partway (RAII guards or `TearDown`), and the sprite test destroys its texture and sampler, so validation reports a leak while the test is still judged.
+- `DrawItem` defaults (change to `renderer`): `DrawItem::vertexCount` gets a default member initialiser of 0, which `render` already rejects, as plain data has.

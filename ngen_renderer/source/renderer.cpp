@@ -6,6 +6,8 @@
 
 #include <ngen/renderer/render_graph.h>
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -20,20 +22,49 @@ namespace ngen::renderer
         items_.push_back(std::move(item));
     }
 
+    void RenderList::add(MeshItem mesh)
+    {
+        meshes_.push_back(std::move(mesh));
+    }
+
     void RenderList::add(Sprite sprite)
     {
         sprites_.push_back(std::move(sprite));
     }
 
+    void RenderList::setCamera(const StageId stage, const Camera &camera)
+    {
+        const auto existing =
+            std::ranges::find_if(cameras_, [stage](const StageCamera &entry) { return entry.stage == stage; });
+        if (existing != cameras_.end())
+        {
+            existing->camera = camera;
+            return;
+        }
+        cameras_.push_back({stage, camera});
+    }
+
     void RenderList::clear()
     {
         items_.clear();
+        meshes_.clear();
+        cameras_.clear();
         sprites_.clear();
     }
 
     std::span<const DrawItem> RenderList::items() const
     {
         return items_;
+    }
+
+    std::span<const MeshItem> RenderList::meshes() const
+    {
+        return meshes_;
+    }
+
+    std::span<const StageCamera> RenderList::cameras() const
+    {
+        return cameras_;
     }
 
     std::span<const Sprite> RenderList::sprites() const
@@ -43,6 +74,106 @@ namespace ngen::renderer
 
     namespace
     {
+        // What one stage's pass draws besides its sprites: its draw items and mesh items in list order, and the camera
+        // group its mesh items bind (null when it has none).
+        struct StageDraws
+        {
+            std::vector<const DrawItem *> items;
+            std::vector<const MeshItem *> meshes;
+            rhi::BindGroupHandle cameraGroup;
+        };
+
+        // The stage's camera in the list, or null when it has none.
+        const Camera *cameraOf(const RenderList &list, const StageId stage)
+        {
+            for (const StageCamera &entry : list.cameras())
+            {
+                if (entry.stage == stage)
+                {
+                    return &entry.camera;
+                }
+            }
+            return nullptr;
+        }
+
+        // Checks every draw item, camera, mesh item and sprite, in that order, against the configured stages.
+        [[nodiscard]] std::expected<void, ngen::Error> validateList(const RenderList &list,
+                                                                    const RendererConfiguration &configuration)
+        {
+            const size_t stageCount = configuration.stages.size();
+            const std::span<const DrawItem> items = list.items();
+            for (size_t i = 0; i < items.size(); ++i)
+            {
+                if (items[i].stage.index >= stageCount)
+                {
+                    return std::unexpected(makeError(
+                        ErrorCode::InvalidArgument, "render: draw item " + std::to_string(i) + " names stage " +
+                                                        std::to_string(items[i].stage.index) +
+                                                        ", which is not configured"));
+                }
+                if (items[i].vertexCount == 0)
+                {
+                    return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                     "render: draw item " + std::to_string(i) + " has no vertices"));
+                }
+            }
+
+            for (const StageCamera &entry : list.cameras())
+            {
+                if (entry.stage.index >= stageCount)
+                {
+                    return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                     "render: a camera is set for stage " +
+                                                         std::to_string(entry.stage.index) +
+                                                         ", which is not configured"));
+                }
+            }
+
+            const std::span<const MeshItem> meshes = list.meshes();
+            for (size_t i = 0; i < meshes.size(); ++i)
+            {
+                if (meshes[i].stage.index >= stageCount)
+                {
+                    return std::unexpected(makeError(
+                        ErrorCode::InvalidArgument, "render: mesh item " + std::to_string(i) + " names stage " +
+                                                        std::to_string(meshes[i].stage.index) +
+                                                        ", which is not configured"));
+                }
+                if (meshes[i].indexCount == 0)
+                {
+                    return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                     "render: mesh item " + std::to_string(i) + " has no indices"));
+                }
+                if (cameraOf(list, meshes[i].stage) == nullptr)
+                {
+                    return std::unexpected(makeError(
+                        ErrorCode::InvalidArgument, "render: mesh item " + std::to_string(i) + " is in stage \"" +
+                                                        configuration.stages[meshes[i].stage.index].name +
+                                                        "\", which has no camera in the list"));
+                }
+            }
+
+            const std::span<const Sprite> sprites = list.sprites();
+            for (size_t i = 0; i < sprites.size(); ++i)
+            {
+                if (sprites[i].stage.index >= stageCount)
+                {
+                    return std::unexpected(makeError(
+                        ErrorCode::InvalidArgument, "render: sprite " + std::to_string(i) + " names stage " +
+                                                        std::to_string(sprites[i].stage.index) +
+                                                        ", which is not configured"));
+                }
+                // Written so a NaN component is rejected too.
+                if (!(sprites[i].size[0] > 0) || !(sprites[i].size[1] > 0))
+                {
+                    return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                     "render: sprite " + std::to_string(i) +
+                                                         " has a width or height that is not above 0"));
+                }
+            }
+            return {};
+        }
+
         // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass. Binding a
         // pipeline clears every group, so the frame group is bound after each one.
         void recordItems(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
@@ -64,6 +195,33 @@ namespace ngen::renderer
                 commands.draw(item->vertexCount, item->instanceCount, item->firstVertex, item->firstInstance);
             }
         }
+
+        // Draws the mesh items in order. They track their own bound pipeline, starting unbound, so the first one binds
+        // its pipeline even when a draw item left the same one bound: that bind is what the camera group follows,
+        // since a draw item's pipeline declares no Pass layout. Binding a pipeline clears every group, so the frame
+        // and camera groups are bound after each one.
+        void recordMeshes(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
+                          const rhi::BindGroupHandle cameraGroup, const std::span<const MeshItem *const> meshes)
+        {
+            std::optional<rhi::PipelineHandle> bound;
+            for (const MeshItem *mesh : meshes)
+            {
+                if (!bound || !(*bound == mesh->pipeline))
+                {
+                    commands.bindPipeline(mesh->pipeline);
+                    commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
+                    commands.bindGroup(rhi::BindingSlot::Pass, cameraGroup);
+                    bound = mesh->pipeline;
+                }
+                for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
+                {
+                    commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
+                }
+                commands.bindIndexBuffer(mesh->indexBuffer.buffer, mesh->indexBuffer.type, mesh->indexBuffer.offset);
+                commands.pushConstants(std::as_bytes(std::span(mesh->world)));
+                commands.drawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
+            }
+        }
     } // namespace
 
     Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
@@ -82,7 +240,9 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(valid.error()));
         }
-        auto sprites = SpritePath::create(device);
+        const bool anyDepth = std::ranges::any_of(configuration.stages,
+                                                  [](const StageDescription &stage) { return stage.depth; });
+        auto sprites = SpritePath::create(device, anyDepth);
         if (!sprites)
         {
             return std::unexpected(std::move(sprites.error()));
@@ -108,6 +268,11 @@ namespace ngen::renderer
         return ngen::renderer::frameGroupLayout();
     }
 
+    rhi::BindGroupLayout Renderer::passGroupLayout()
+    {
+        return ngen::renderer::passGroupLayout();
+    }
+
     const RendererConfiguration &Renderer::configuration() const
     {
         return configuration_;
@@ -115,39 +280,9 @@ namespace ngen::renderer
 
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list)
     {
-        const std::span<const DrawItem> items = list.items();
-        const std::span<const Sprite> sprites = list.sprites();
-        for (size_t i = 0; i < items.size(); ++i)
+        if (auto valid = validateList(list, configuration_); !valid)
         {
-            if (items[i].stage.index >= configuration_.stages.size())
-            {
-                return std::unexpected(makeError(
-                    ErrorCode::InvalidArgument, "render: draw item " + std::to_string(i) + " names stage " +
-                                                    std::to_string(items[i].stage.index) +
-                                                    ", which is not configured"));
-            }
-            if (items[i].vertexCount == 0)
-            {
-                return std::unexpected(
-                    makeError(ErrorCode::InvalidArgument, "render: draw item " + std::to_string(i) + " has no vertices"));
-            }
-        }
-
-        for (size_t i = 0; i < sprites.size(); ++i)
-        {
-            if (sprites[i].stage.index >= configuration_.stages.size())
-            {
-                return std::unexpected(makeError(
-                    ErrorCode::InvalidArgument, "render: sprite " + std::to_string(i) + " names stage " +
-                                                    std::to_string(sprites[i].stage.index) +
-                                                    ", which is not configured"));
-            }
-            // Written so a NaN component is rejected too.
-            if (!(sprites[i].size[0] > 0) || !(sprites[i].size[1] > 0))
-            {
-                return std::unexpected(makeError(ErrorCode::InvalidArgument,
-                                                 "render: sprite " + std::to_string(i) + " has a width or height that is not above 0"));
-            }
+            return std::unexpected(std::move(valid.error()));
         }
 
         auto frame = device_->beginFrame();
@@ -161,44 +296,78 @@ namespace ngen::renderer
             return FrameResult::Skipped;
         }
 
-        // The frame group, and the sprite buffer and bind groups, live until render returns, so after endFrame has
-        // been called. A frame with nothing to draw binds no pipeline, so it needs no frame group.
-        std::optional<FrameGroup> frameGroup;
-        if (!items.empty() || !sprites.empty())
+        // Closes the frame so the device is not left recording, and returns the error that stopped it.
+        const auto endFrameAndFail = [this](ngen::Error error) -> std::expected<FrameResult, ngen::Error> {
+            [[maybe_unused]] const auto closed = device_->endFrame();
+            return std::unexpected(std::move(error));
+        };
+
+        // The frame group, the camera groups, and the sprite buffer and bind groups live until render returns, so
+        // after endFrame has been called. A frame with nothing to draw binds no pipeline, so it needs no frame group.
+        std::optional<UniformGroup> frameGroup;
+        if (!list.items().empty() || !list.meshes().empty() || !list.sprites().empty())
         {
-            auto created = FrameGroup::create(*device_);
+            const std::array<float, 4> rotation = frameRotation(device_->swapChainTransform());
+            auto created = UniformGroup::create(*device_, frameGroupLayout(), std::as_bytes(std::span(rotation)));
             if (!created)
             {
-                [[maybe_unused]] const auto closed = device_->endFrame();
-                return std::unexpected(std::move(created.error()));
+                return endFrameAndFail(std::move(created.error()));
             }
             frameGroup.emplace(std::move(*created));
         }
         const rhi::BindGroupHandle frameGroupHandle = frameGroup ? frameGroup->handle() : rhi::BindGroupHandle{};
 
-        auto spriteFrame = sprites_->prepare(sprites, configuration_.stages.size());
-        if (!spriteFrame)
+        // Draw items and mesh items of each stage, in list order. The graph runs its passes before render returns.
+        std::vector<StageDraws> stages(configuration_.stages.size());
+        for (const DrawItem &item : list.items())
         {
-            [[maybe_unused]] const auto closed = device_->endFrame();
-            return std::unexpected(std::move(spriteFrame.error()));
+            stages[item.stage.index].items.push_back(&item);
+        }
+        for (const MeshItem &mesh : list.meshes())
+        {
+            stages[mesh.stage.index].meshes.push_back(&mesh);
         }
 
-        // Items of each stage, in list order. The graph runs its passes before render returns.
-        std::vector<std::vector<const DrawItem *>> byStage(configuration_.stages.size());
-        for (const DrawItem &item : items)
+        std::vector<UniformGroup> cameraGroups;
+        for (size_t i = 0; i < stages.size(); ++i)
         {
-            byStage[item.stage.index].push_back(&item);
+            if (stages[i].meshes.empty())
+            {
+                continue;
+            }
+            // Validation guarantees a stage with mesh items has a camera. The block is view then projection, copied
+            // as they are.
+            const Camera &camera = *cameraOf(list, StageId{static_cast<uint32_t>(i)});
+            std::array<float, 32> block{};
+            std::ranges::copy(camera.view, block.begin());
+            std::ranges::copy(camera.projection, block.begin() + camera.view.size());
+            auto created = UniformGroup::create(*device_, passGroupLayout(), std::as_bytes(std::span(block)));
+            if (!created)
+            {
+                return endFrameAndFail(std::move(created.error()));
+            }
+            stages[i].cameraGroup = created->handle();
+            cameraGroups.push_back(std::move(*created));
+        }
+
+        auto spriteFrame = sprites_->prepare(list.sprites(), configuration_.stages.size());
+        if (!spriteFrame)
+        {
+            return endFrameAndFail(std::move(spriteFrame.error()));
         }
 
         RenderGraph graph;
         const ResourceId image = graph.importTarget(rhi::SwapChainImage{}, rhi::ResourceState::Undefined);
+        std::optional<ResourceId> depthImage; // imported once, by the first pass with depth
         bool addedPass = false;
-        for (size_t i = 0; i < byStage.size(); ++i)
+        for (size_t i = 0; i < stages.size(); ++i)
         {
-            if (byStage[i].empty() && !spriteFrame->hasSprites(i))
+            const StageDraws &draws = stages[i];
+            if (draws.items.empty() && draws.meshes.empty() && !spriteFrame->hasSprites(i))
             {
                 continue;
             }
+            const bool hasDepth = configuration_.stages[i].depth;
             PassDescription pass;
             pass.name = configuration_.stages[i].name;
             pass.order = static_cast<int32_t>(i);
@@ -208,10 +377,19 @@ namespace ngen::renderer
                 pass.color.clear = configuration_.clearColor;
                 addedPass = true;
             }
-            pass.record = [stageItems = &byStage[i], stage = i, frameGroupHandle,
+            if (hasDepth)
+            {
+                if (!depthImage)
+                {
+                    depthImage = graph.importTarget(rhi::SwapChainDepth{}, rhi::ResourceState::Undefined);
+                }
+                pass.depth = DepthWrite{*depthImage, 0};
+            }
+            pass.record = [&draws, stage = i, hasDepth, frameGroupHandle,
                            &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
-                recordItems(recorder, frameGroupHandle, *stageItems);
-                frameSprites.record(stage, frameGroupHandle, recorder);
+                recordItems(recorder, frameGroupHandle, draws.items);
+                recordMeshes(recorder, frameGroupHandle, draws.cameraGroup, draws.meshes);
+                frameSprites.record(stage, hasDepth, frameGroupHandle, recorder);
             };
             graph.addPass(std::move(pass));
         }
@@ -226,9 +404,8 @@ namespace ngen::renderer
 
         if (auto executed = graph.execute(*commands); !executed)
         {
-            // Close the frame so the device is not left recording; the execute error is the one reported.
-            [[maybe_unused]] const auto closed = device_->endFrame();
-            return std::unexpected(std::move(executed.error()));
+            // The execute error is the one reported.
+            return endFrameAndFail(std::move(executed.error()));
         }
         if (auto ended = device_->endFrame(); !ended)
         {

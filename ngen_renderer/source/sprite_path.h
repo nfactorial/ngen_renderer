@@ -31,10 +31,11 @@ namespace ngen::renderer
         // Whether the stage has sprites to draw.
         [[nodiscard]] bool hasSprites(size_t stage) const;
 
-        // Records the stage's sprites inside a pass: the pipeline, the frame group at BindingSlot::Frame, the instance
-        // buffer and the push constants once, then each batch's group (when it differs from the one bound) and its
-        // draw.
-        void record(size_t stage, rhi::BindGroupHandle frameGroup, rhi::CommandList &commands) const;
+        // Records the stage's sprites inside a pass: the pipeline (the depth one when the pass has depth), the frame
+        // group at BindingSlot::Frame, the instance buffer and the push constants once, then each batch's group (when
+        // it differs from the one bound) and its draw.
+        void record(size_t stage, bool passHasDepth, rhi::BindGroupHandle frameGroup,
+                    rhi::CommandList &commands) const;
 
     private:
         friend class SpritePath;
@@ -52,17 +53,20 @@ namespace ngen::renderer
 
         rhi::Device *device_ = nullptr;
         rhi::PipelineHandle pipeline_;
+        rhi::PipelineHandle depthPipeline_;
         rhi::BufferHandle instances_;
         std::vector<rhi::BindGroupHandle> groups_;
         std::array<float, 2> targetSize_{}; // the window's size in pixels, in window orientation
         std::vector<std::vector<Batch>> stages_; // indexed by stage; empty when the frame has no sprites
     };
 
-    // The renderer's sprite shader and pipeline, on a device, destroyed with it.
+    // The renderer's sprite shader and pipelines, on a device, destroyed with it.
     class SpritePath
     {
     public:
-        [[nodiscard]] static std::expected<SpritePath, ngen::Error> create(rhi::Device &device);
+        // Creates the shader and the sprite pipeline and, when `withDepth`, a second pipeline for passes with depth.
+        // A failure leaves nothing it created live.
+        [[nodiscard]] static std::expected<SpritePath, ngen::Error> create(rhi::Device &device, bool withDepth);
 
         ~SpritePath();
         SpritePath(const SpritePath &) = delete;
@@ -77,13 +81,14 @@ namespace ngen::renderer
                                                                       size_t stageCount) const;
 
     private:
-        SpritePath(rhi::Device &device, rhi::ShaderHandle shader, rhi::PipelineHandle pipeline);
+        SpritePath(rhi::Device &device, rhi::ShaderHandle shader);
 
-        // Destroys the pipeline and shader, leaving the object empty.
+        // Destroys the pipelines and shader, leaving the object empty.
         void release();
 
         rhi::Device *device_;
         rhi::ShaderHandle shader_;
         rhi::PipelineHandle pipeline_;
+        rhi::PipelineHandle depthPipeline_; // null when no stage has depth
     };
 } // namespace ngen::renderer
