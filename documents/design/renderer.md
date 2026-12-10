@@ -25,6 +25,8 @@ The renderer draws what a game tells it to. It holds no game state.
 - **Asset management** (loading files, compiling shaders) is a separate, self-contained module
   (`ngen_assets`), designed and built later. The renderer accepts only in-memory data: pixels,
   vertices and compiled SPIR-V.
+- **Resource ownership above the renderer** (who owns a game's meshes, textures and materials,
+  and how they are released before the device) is designed with those modules, not yet.
 - **Dependency rule:** modules above the renderer depend on it, never the reverse.
 - A game, or the example application, ties the modules together.
 
