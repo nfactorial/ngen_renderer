@@ -143,30 +143,129 @@ reports failures, loads shaders, and shuts down in reverse order; defines `Scene
 
 ## Pending changes
 
-### Mesh example  [draft]
+### Mesh example  [ready]
 
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Materials and forward lighting`
+**Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Forward lighting](../graphics/renderer/lighting/lighting.md)
 **Milestone:** [Lit meshes (forward)](../README.md)
 
-**Brief:** A third executable, `example_mesh`, over `example_support`: a 3D mesh generated in code
-(the examples load no files beyond their compiled shaders) rotates in front of a camera, drawn with
-depth and lit by the forward path with one of ngen's shading models, with the sprites example's
-sprites drawn over it in the UI stage. It is the milestone check.
+**Brief:** A third executable, `example_mesh`, over `example_support`: a cube generated in code
+turns in front of a fixed camera. It is drawn with depth in the Opaque stage with a Standard
+material and lit by one directional light, with the sprites example's three sprites drawn over it
+in the UI stage. `example::run` takes the renderer's configuration, so this example can give its
+Opaque stage depth. It is the milestone check.
 
 **Changes:**
-- **Add** (Constraints and key decisions, Modules and interfaces): to be written once `Renderer` ›
-  `Meshes and cameras` and `Materials and forward lighting` are planned: the mesh (a cube or
-  sphere, its vertex layout), the camera and its placement, the rotation per frame, the light and
-  the material, and the module `Mesh example (example/mesh/)`.
+- **Replace** (Goal): "`example_triangle` draws a vertex-coloured triangle and `example_sprites`
+  textured sprites." with "`example_triangle` draws a vertex-coloured triangle, `example_sprites`
+  textured sprites, and `example_mesh` a lit, turning cube with the sprites over it."; and
+  "`triangle/` and `sprites/` one executable each" with "`triangle/`, `sprites/` and `mesh/` one
+  executable each".
+- **Replace** (Scope, Out): "Any rendering feature beyond the triangle and the sprites." with
+  "Any rendering feature beyond the triangle, the sprites and the lit cube."
+- **Replace** (Constraints and key decisions): "`int example::run(Scene&)` runs one example: it
+  starts SDL, creates the window, device and renderer," with
+  "`int example::run(Scene&, const renderer::RendererConfiguration& = {})` runs one example: it
+  starts SDL, creates the window, the device and the renderer with that configuration,"; and "The
+  triangle and the sprites are the two concrete scenes." with "The triangle, the sprites and the
+  mesh are the three concrete scenes."
+- **Replace** (Constraints and key decisions): "and `ngen::renderer::Renderer` with the default
+  configuration." with "and `ngen::renderer::Renderer`, with the default configuration except
+  where an example below says otherwise."
+- **Add** (Constraints and key decisions), after the sprites' per-frame bullet:
+  - `example_mesh` creates its renderer with `defaultStages()`, Opaque's `depth` set to true, and
+    the default clear colour. Its scene owns a sprites scene, created after the cube's
+    resources, drawn after the mesh item and destroyed first, so its UI stage holds exactly the
+    sprites example's three sprites.
+  - The cube is centred on the origin with half-extent 0.5. It is 24 vertices in the materials'
+    vertex layout (stride 48: position, normal, tangent, uv) in one `Vertex` buffer, and 36
+    `Uint32` indices in one `Index` buffer, both written once at start-up. Each face has its
+    own 4 vertices with the face's outward unit normal, a unit tangent along the face's +u
+    direction with w = 1, and uv (0, 0), (1, 0), (1, 1), (0, 1) around it. Its two triangles are
+    wound counter-clockwise seen from outside the cube, because with the projection below that
+    is counter-clockwise on screen, which the material's `CullMode::Back` and
+    `FrontFace::CounterClockwise` draw.
+  - The material is `example/mesh/mesh_material.slang`, for the Standard model, built with
+    `ngen_compile_material` to `shaders/mesh.spv` beside the executable. Its parameter block is
+    32 bytes: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
+    roughness, y metalness, zw 0). `evaluate` returns those values, a flat normal (0, 0, 1) and
+    no emissive. The description takes the material defaults (`Opaque`, back culling,
+    counter-clockwise, `depth` true) with those 32 bytes and no textures; the material is made
+    and destroyed through the renderer's `materials()` store.
+  - The camera is set on the Opaque stage each frame. Its `view` is the translation (0, 0, −3)
+    (elements 12, 13, 14), so it sits at (0, 0, 3) looking down −Z with +Y up. Its `projection`
+    is a perspective of vertical field of view 60° (f = 1 / tan(30°)), near n = 0.1 and far
+    F = 100, with aspect = width / height of `swapChainWindowSize()` (1 when either is 0):
+    element 0 is f / aspect, 5 is −f, 10 is n / (F − n), 11 is −1, 14 is n·F / (F − n), and the
+    rest 0. A point at view depth −n then has depth 1 and one at −F depth 0, and +Y is up on
+    screen.
+  - The mesh item's `world` is Rx(0.5 rad) × Ry(ω·t): a turn about Y at ω rad/s under a fixed
+    tilt about X, t being the seconds since the scene was created, read from `SDL_GetTicksNS`
+    when the frame is drawn. Its `lights` names light 0 alone.
+  - Each frame the list's ambient colour is (0.05, 0.05, 0.05), and its one light is a
+    `DirectionalLight` of direction (−0.4, −1, −0.6), colour (1, 1, 1) and intensity 3.
+  - The cube's material is read by `example_mesh`'s `main` with `loadShader` before it calls
+    `run`, as the triangle's shader is.
+- **Replace** (Constraints and key decisions): "creating the triangle or sprite resources," with
+  "creating the triangle, sprite or cube resources or the cube's material,".
+- **Replace** (Constraints and key decisions): "every handle the example creates (the textures
+  and sampler with the triangle's resources)," with "every handle the example creates (the
+  textures and sampler, the triangle's resources, the cube's buffers and material),".
+- **Replace** (Constraints and key decisions): "(`example_sprites` is not built for Android)"
+  with "(`example_sprites` and `example_mesh` are not built for Android)".
+- **Add** (Modules and interfaces), after *Sprites example*: a module *Mesh example
+  (example/mesh/)*, "`example_mesh`: loads the cube's material, creates the cube's buffers and
+  material, and draws the turning, lit cube with the sprites over it.", with acceptance:
+  - Started with the compiled material missing, `example_mesh` prints an error naming
+    `shaders/mesh.spv` and exits with status 1, printing nothing to `stdout`.
+  - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
+
+**Read first:** [Renderer](../graphics/renderer/renderer.md),
+[Materials](../graphics/renderer/material/material.md) and
+[Forward lighting](../graphics/renderer/lighting/lighting.md), as maps to
+`ngen_renderer/include/ngen/renderer/` and `cmake/materials.cmake`; `example/sprites/` and
+`example/triangle/` for a scene's shape.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/scene.h `example::run`, example/support/run.cpp | modify | code |
+| example/mesh/main.cpp, mesh.h, mesh.cpp | create | code |
+| example/mesh/mesh_material.slang | create | code |
+| example/CMakeLists.txt | modify | config |
+| example/tests/ (the missing-material test) | create or modify | config |
+
+**Fixed:** `run`'s new signature, its configuration defaulting to `{}`, so `example_triangle` and
+`example_sprites` keep the default configuration and are otherwise unchanged. Each new source
+file opens with `// Spec: example. Behaviour changes go through it.` The cube, camera, light and
+material values above.
+**Free:** how the cube's vertices are generated; how the material's SPIR-V reaches the
+executable's `shaders/` folder (a helper beside `example_add_shader`, or a call of its own); how
+the missing-material test is written (a script of its own, or `missing_shader.cmake` taking the
+example and the file name).
+**Guardrails:** the mesh scene holds the sprites scene as a member and forwards to it; the
+sprites' code stays in `example/sprites/` and is compiled into `example_mesh` too. The −f at
+projection element 5 is what puts +Y up in Vulkan's y-down clip space, and the cube's winding is
+correct only together with it.
+
+**Tunables:**
+
+| Knob | Range | Default |
+|---|---|---|
+| Turn speed ω | 0 – 3 rad/s | 0.6 |
+| Albedo | each 0 – 1 | (0.8, 0.35, 0.2) |
+| Roughness / metalness | 0 – 1 | 0.4 / 0 |
+| Light intensity | 0 – 10 | 3 |
+
+Settled by tweaks at the human check (`L-tweak`).
 
 **Done when:**
 - *Agent-checkable:* the Windows build and tests pass, existing ones each checking what it checked
-  · `example_mesh` run and closed exits with status 0 and prints nothing.
-- *Human check:* the milestone check: run `example_mesh`: a rotating, lit 3D mesh draws with depth
-  beside the sprites, through resize, minimise and restore, with no validation message.
+  · a ctest runs `example_mesh` from a folder with no `shaders/mesh.spv` and checks that it names
+  the file on `stderr`, prints nothing to `stdout` and exits with status 1 · `example_mesh` run
+  and closed exits with status 0 and prints nothing.
+- *Human check:* the milestone check: run `example_mesh`. A turning cube, lit from the upper left
+  with its faces shaded differently and no face showing through another, draws under the three
+  sprites, through resize, minimise and restore, with no validation message.
 
 **Delegation:** Sonnet implementer, light review. An example; nothing relies on it.
-
-**Unanswered questions:**
-- Waits on `Renderer` › `Meshes and cameras` and `Materials and forward lighting`, whose answers
-  fix its interfaces; it adds none of its own.
