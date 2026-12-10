@@ -8,6 +8,19 @@ target_link_libraries(example_support PUBLIC ngen::platform ngen::renderer ngen:
 function(example_add_shader target name)
     set(output ${CMAKE_CURRENT_BINARY_DIR}/${target}_shaders/${name}.spv)
     ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang ${output})
+    example_install_shader(${target} ${name} ${output})
+endfunction()
+
+# Compiles a material (ngen_compile_material, for the Standard model) to shaders/<name>.spv next to <target>'s executable.
+function(example_add_material target name material)
+    set(output ${CMAKE_CURRENT_BINARY_DIR}/${target}_shaders/${name}.spv)
+    ngen_compile_material(${material} MODEL standard OUTPUT ${output})
+    example_install_shader(${target} ${name} ${output})
+endfunction()
+
+# Makes <target> depend on the compiled <output> and copies it to shaders/<name>.spv beside the executable (or into the
+# APK's assets on Android).
+function(example_install_shader target name output)
     add_custom_target(${target}_shaders DEPENDS ${output})
     add_dependencies(${target} ${target}_shaders)
 
@@ -59,20 +72,36 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites example is not built for Android: the APK packages the triangle only.
+# The sprites and mesh examples are not built for Android: the APK packages the triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
+
+    # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
+    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
+    example_configure(example_mesh)
+    example_add_material(example_mesh mesh mesh/mesh_material.slang)
 endif()
 
-# With the compiled shader missing, example_triangle reports it and exits with status 1, printing nothing to stdout.
+# With the compiled shader (the triangle's) or material (the mesh's) missing, the example reports it and exits with
+# status 1, printing nothing to stdout.
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
     add_test(NAME example_missing_shader
         COMMAND ${CMAKE_COMMAND}
             -DEXAMPLE=$<TARGET_FILE:example_triangle>
+            -DMISSING_FILE=shaders/triangle.spv
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_shader_cwd
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
     )
+    if (NOT ANDROID)
+        add_test(NAME example_mesh_missing_material
+            COMMAND ${CMAKE_COMMAND}
+                -DEXAMPLE=$<TARGET_FILE:example_mesh>
+                -DMISSING_FILE=shaders/mesh.spv
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_material_cwd
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
+        )
+    endif()
 endif()

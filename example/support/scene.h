@@ -33,8 +33,8 @@ namespace example
         virtual void destroy() noexcept = 0;
     };
 
-    // Runs one example: starts SDL, creates the window, device and renderer, creates the scene, runs the frame loop
-    // until the window is closed, shuts down in reverse order and returns the exit status (0, or 1 after printing a
-    // failure once).
-    [[nodiscard]] int run(Scene &scene);
+    // Runs one example: starts SDL, creates the window, the device and the renderer with `configuration`, creates the
+    // scene, runs the frame loop until the window is closed, shuts down in reverse order and returns the exit status
+    // (0, or 1 after printing a failure once).
+    [[nodiscard]] int run(Scene &scene, const ngen::renderer::RendererConfiguration &configuration = {});
 } // namespace example

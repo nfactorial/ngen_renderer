@@ -87,7 +87,7 @@ namespace
 
     // Everything lives in this scope, so the scene and renderer are destroyed before the device and the device
     // before the window; the caller runs SDL_Quit after.
-    std::expected<void, ngen::Error> runScene(example::Scene &scene)
+    std::expected<void, ngen::Error> runScene(example::Scene &scene, const ngen::renderer::RendererConfiguration &configuration)
     {
         auto window = ngen::platform::SdlWindow::create({kApplicationTitle, kWindowWidth, kWindowHeight, true});
         if (!window)
@@ -114,7 +114,7 @@ namespace
             return std::unexpected(std::move(attached.error()));
         }
 
-        auto renderer = ngen::renderer::Renderer::create(**device, {});
+        auto renderer = ngen::renderer::Renderer::create(**device, configuration);
         if (!renderer)
         {
             return std::unexpected(std::move(renderer.error()));
@@ -168,7 +168,7 @@ namespace
 
 namespace example
 {
-    int run(Scene &scene)
+    int run(Scene &scene, const ngen::renderer::RendererConfiguration &configuration)
     {
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
@@ -176,7 +176,7 @@ namespace example
             return 1;
         }
 
-        const auto result = runScene(scene);
+        const auto result = runScene(scene, configuration);
         SDL_Quit();
 
         if (!result)

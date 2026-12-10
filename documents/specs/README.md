@@ -13,7 +13,7 @@ backend) and renderer.
 - [RHI](graphics/rhi.md): the backend-neutral device, handles, resource descriptions, command lists and the fake backend for tests.
 - [RHI Vulkan backend](graphics/rhi_vulkan.md): the Vulkan implementation of the RHI.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle and textured sprites drawn through ngen, the visual check.
+- [Example application](examples/example.md): the triangle, textured sprites and a lit, turning cube drawn through ngen, the visual checks.
 
 ## Not yet planned
 
@@ -21,10 +21,6 @@ backend) and renderer.
 
 Check: install the example on an Android phone: the triangle draws, and survives backgrounding, foregrounding and rotation with no validation messages.
 
-
-### Milestone: Lit meshes (forward)
-
-Check: run the example: a rotating, lit 3D mesh draws with depth beside the sprites.
 
 ### Later
 
@@ -43,6 +39,9 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Renderer test fixtures (change to `renderer`): `renderer_tests.cpp` shares its device, renderer and frame-completion setup through fixtures or helpers, or splits by area (sprites, meshes, frame group, failures).
 - Material build test sources (change to `material`): `material_build.cmake` copies ngen's whole `shaders/` folder, not a hand-kept list of module folders.
 - Photometric lights and exposure (change to `lighting` and `renderer`): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target.
+- Shorter example run loop (change to `example`): `runScene` in `example/support/run.cpp` moves its frame loop into a function of its own, apart from creating the window, device and renderer.
+- Viewport size for scenes (change to `example`): `Scene::draw` is given the window's size, so `Mesh` no longer keeps the device only to read `swapChainWindowSize()`.
+- No console window on Windows (change to `example`): the examples open no console before their window on Windows (a `WIN32_EXECUTABLE` build with SDL's `SDL_main`), with failures still reported where a user and ctest can read them.
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
 - Vulkan 1.3 path (change to `rhi-vulkan`): dynamic rendering and synchronization2 where the device has them.

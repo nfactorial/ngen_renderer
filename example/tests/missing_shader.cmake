@@ -1,4 +1,4 @@
-# Runs example_triangle from a folder with no shaders/triangle.spv and checks it names the file on stderr,
+# Runs EXAMPLE from a folder with no MISSING_FILE (shaders/<name>.spv) and checks it names the file on stderr,
 # prints nothing to stdout and exits with status 1.
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
@@ -14,8 +14,9 @@ execute_process(
 if (NOT exit_code EQUAL 1)
     message(FATAL_ERROR "Expected exit status 1, got '${exit_code}'.")
 endif()
-if (NOT err MATCHES "shaders/triangle\.spv")
-    message(FATAL_ERROR "stderr does not name shaders/triangle.spv: '${err}'")
+string(REPLACE "." "\\." missing_pattern "${MISSING_FILE}")
+if (NOT err MATCHES "${missing_pattern}")
+    message(FATAL_ERROR "stderr does not name ${MISSING_FILE}: '${err}'")
 endif()
 if (NOT out STREQUAL "")
     message(FATAL_ERROR "Expected nothing on stdout, got: '${out}'")
