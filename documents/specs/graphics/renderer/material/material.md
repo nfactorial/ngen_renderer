@@ -224,3 +224,76 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 is a material with a parameter block and two textures, which declares and uses binding 0 and
 bindings 1 to 4 of set 2.
+
+## Pending changes
+
+### Lit shading models  [ready]
+
+**Blocked by:** [Forward lighting](../lighting/lighting.md)
+**Milestone:** [Lit meshes (forward)](../../../README.md)
+
+**Brief:** Standard shades with the mesh's lights: a physically based metallic-roughness BRDF
+(GGX, height-correlated Smith visibility, Schlick Fresnel, Lambert diffuse) summed over its light
+set with `lighting`'s `sumLights`, plus ambient × albedo and emissive. It lights with the
+material's tangent-space normal. Light values are radiometric, so a white matte surface lit head
+on by a directional light of radiance π shades to 1. Unlit stays unlit.
+
+**Changes:**
+- **Replace** (Standard, its responsibility): "The metallic-roughness shading model. Until lights
+  exist it outputs its emitted and base colour." → "The metallic-roughness shading model: a
+  physically based BRDF over the mesh's lights, plus ambient and emitted light."
+- **Replace** (Standard › Interface): "- `shade` ignores `lights` and returns `float4(albedo + emissive, alpha)`."
+  → "- `shade` returns `float4(ambientLight() × albedo + sumLights(surface, worldPosition, lights) + emissive, alpha)`,
+  where `surface` is an `ILitSurface` built from the pins and the input as *Requirements* says."
+- **Add** (Standard, a **Requirements:** part after its Interface):
+  - "The shading normal n is `normalize(T·nₜ.x + B·nₜ.y + N·nₜ.z)`, where nₜ is the pins'
+    `normal`, N and T are the input's `worldNormal` and `worldTangent.xyz`, and
+    B = `cross(N, T) × worldTangent.w`. A pins normal of (0, 0, 1) gives n = N."
+  - "Roughness r is the pins' `roughness` clamped to [0.045, 1], and α = r², because a smaller
+    α makes a highlight too thin to show and overflows half precision."
+  - "F0 = `lerp(float3(0.04), albedo, metalness)`; the diffuse colour c = albedo × (1 − metalness)."
+  - "For one light, with l its `direction`, E its `radiance`, v the input's `viewDirection`,
+    h = `normalize(l + v)`, NoL = `dot(n, l)`, NoV = `max(dot(n, v), 1e-4)`, NoH = `saturate(dot(n, h))`
+    and LoH = `saturate(dot(l, h))`: `respond` is 0 when NoL ≤ 0, else
+    (c / π + D × Vis × F) × E × NoL, where D = α² / (π × (NoH² × (α² − 1) + 1)²),
+    Vis = 0.5 / (NoL × √(NoV² × (1 − α²) + α²) + NoV × √(NoL² × (1 − α²) + α²)) and
+    F = F0 + (1 − F0) × (1 − LoH)⁵."
+  - "Light values are radiometric: a light's radiance is used as it is, with no scale."
+- **Add** (Standard › Acceptance, worked values the milestone check shows): "With albedo
+  (1, 1, 1), metalness 0, roughness 1, a flat normal, black ambient and no emissive, a surface lit
+  head on (l = n = v) by one directional light of radiance (π, π, π) shades to (1.01, 1.01, 1.01):
+  diffuse 1 plus a specular of D × Vis × F × π = 0.01, with D = 1/π, Vis = 0.25 and F = 0.04.
+  With an empty light set it shades to black; with ambient (0.2, 0.2, 0.2) and albedo
+  (0.5, 0.25, 1) and no lights, to (0.1, 0.05, 0.2)."
+- **Replace** (Scope › Out): "Using lights: a shading model receives the mesh's light set and the
+  view direction, and Unlit and Standard shade without them." → "Lit shading for Unlit: it
+  shades without lights. Photometric light units and exposure: light values are radiometric."
+
+**Read first:** `ngen_renderer/shaders/material/standard.slang`, `shading.slang`,
+`ngen_renderer/shaders/lighting/lighting.slang`, and the [Forward lighting](../lighting/lighting.md)
+spec as a map.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/shaders/material/standard.slang `Standard` | modify | code |
+
+**Fixed:** the formulas, constants and clamp in *Changes*; `IStandardMaterial` and
+`StandardPins` unchanged; Unlit unchanged.
+**Free:** the `ILitSurface` type's name and layout inside `standard.slang`; helper functions.
+**Guardrails:**
+- `respond` includes the cosine term NoL, as `ILitSurface` requires; `sumLights` adds no
+  cosine of its own.
+- The diffuse term divides by π; no π is folded into the light.
+
+**Done when:**
+- *Agent-checkable:* the Windows build and tests pass, existing ones each checking what it
+  checked; every test material using Standard builds to valid SPIR-V 1.3, and the `gpu`
+  renderer test with a Standard mesh lit by a directional and a point light sends no `Warning`
+  or `Error`.
+- *Human check:* none of its own; the worked values and lit shading show at the milestone check,
+  since the project has no shader readback.
+
+**Delegation:** Sonnet implementer, full review. Shader maths in a shared shading model that every
+Standard material uses.
