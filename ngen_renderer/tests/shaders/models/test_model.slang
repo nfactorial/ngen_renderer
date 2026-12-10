@@ -19,7 +19,7 @@ extern struct Material : ITestModelMaterial;
 
 struct TestModel : IShadingModel
 {
-    float4 shade(MaterialInput input)
+    float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;
         const TestModelPins pins = material.evaluate(input);

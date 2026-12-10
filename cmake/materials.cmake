@@ -10,7 +10,7 @@
 # a relative OUTPUT from the current binary folder. The caller depends on <file.spv> (a custom target, or as a source
 # of a target).
 #
-# shading.slang, the model and the material are each compiled on their own to a .slang-module, then linked with
+# lighting.slang, shading.slang, the model and the material are each compiled on their own to a .slang-module, then linked with
 # forward.slang: given to one slangc call as sources they form one unit, and their declarations conflict. Each
 # material keeps its own copies of the modules beside its output, so no two materials share a rule for one file. A
 # material that exports no Material, or one for another model's interface, fails at the link.
@@ -22,6 +22,8 @@ function(ngen_compile_material material)
     endif()
 
     cmake_path(SET shaderDirectory NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../ngen_renderer/shaders/material")
+    cmake_path(SET lightingDirectory NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../ngen_renderer/shaders/lighting")
+    set(lighting ${lightingDirectory}/lighting.slang)
     set(shading ${shaderDirectory}/shading.slang)
     set(forward ${shaderDirectory}/forward.slang)
 
@@ -41,17 +43,26 @@ function(ngen_compile_material material)
     cmake_path(GET output FILENAME outputName)
 
     set(moduleDirectory ${output}.modules)
+    set(lightingModule ${moduleDirectory}/lighting.slang-module)
     set(shadingModule ${moduleDirectory}/shading.slang-module)
     set(modelModule ${moduleDirectory}/${modelName}.slang-module)
     set(materialModule ${moduleDirectory}/${materialName}.slang-module)
     # A game's model is imported by name, so its folder is on the import path beside ngen's.
-    set(importPath -I ${shaderDirectory} -I ${modelDirectory})
+    set(importPath -I ${shaderDirectory} -I ${lightingDirectory} -I ${modelDirectory})
 
+    add_custom_command(
+        OUTPUT  ${lightingModule}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
+        COMMAND ${SLANGC_EXECUTABLE} ${lighting} ${importPath} -o ${lightingModule}
+        DEPENDS ${lighting}
+        COMMENT "Compiling lighting.slang for ${outputName}"
+        VERBATIM
+    )
     add_custom_command(
         OUTPUT  ${shadingModule}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
         COMMAND ${SLANGC_EXECUTABLE} ${shading} ${importPath} -o ${shadingModule}
-        DEPENDS ${shading}
+        DEPENDS ${shading} ${lighting}
         COMMENT "Compiling shading.slang for ${outputName}"
         VERBATIM
     )
@@ -60,7 +71,7 @@ function(ngen_compile_material material)
         OUTPUT  ${modelModule}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
         COMMAND ${SLANGC_EXECUTABLE} ${model} ${importPath} -o ${modelModule}
-        DEPENDS ${model} ${shading}
+        DEPENDS ${model} ${shading} ${lighting}
         COMMENT "Compiling ${modelName}.slang for ${outputName}"
         VERBATIM
     )
@@ -68,17 +79,17 @@ function(ngen_compile_material material)
         OUTPUT  ${materialModule}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
         COMMAND ${SLANGC_EXECUTABLE} ${material} ${importPath} -o ${materialModule}
-        DEPENDS ${material} ${model} ${shading}
+        DEPENDS ${material} ${model} ${shading} ${lighting}
         COMMENT "Compiling ${materialName}.slang for ${outputName}"
         VERBATIM
     )
     add_custom_command(
         OUTPUT  ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${forward} ${shadingModule} ${modelModule} ${materialModule} ${importPath}
+        COMMAND ${SLANGC_EXECUTABLE} ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule} ${importPath}
                 -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
-        DEPENDS ${forward} ${shadingModule} ${modelModule} ${materialModule}
+        DEPENDS ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
         COMMENT "Linking material ${outputName}"
         VERBATIM
     )

@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** material
 > - **Status:** built
-> - **Blocked by:** [RHI](../../rhi.md)
+> - **Blocked by:** [RHI](../../rhi.md), [Forward lighting](../lighting/lighting.md)
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -24,7 +24,8 @@ time into one SPIR-V, and `MaterialStore` makes a pipeline and a bind group from
   on an RHI device.
 
 **Out (non-goals):**
-- Lights and lighting: a shading model in this spec shades without lights.
+- Using lights: a shading model receives the mesh's light set and the view direction, and Unlit and
+  Standard shade without them.
 - Vertex layouts other than the one below.
 - Transparency in use: a description's blend mode is the setting it will use.
 - Compiling Slang at run time: the store accepts only finished SPIR-V.
@@ -59,11 +60,13 @@ The Slang module every shading model and material imports: what a surface point 
 material, and what a shading model provides.
 
 **Interface:**
-- `module shading;`
-- `public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; }`:
+- `module shading;`, with `__exported import lighting;`, so a module that imports `shading` also
+  sees the [Forward lighting](../lighting/lighting.md) spec's declarations.
+- `public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; public float3 viewDirection; }`:
   the interpolated surface point; `worldNormal` is unit length, `worldTangent.w` is the
   bitangent's sign.
-- `public interface IShadingModel { public float4 shade(MaterialInput input); }`: the colour and
+- `public interface IShadingModel { public float4 shade(MaterialInput input, LightSetData lights); }`: `lights` is the mesh's
+  light set, for `lighting`'s `sumLights`; the colour and
   alpha of a surface point.
 
 ### Unlit  (ngen_renderer/shaders/material/unlit.slang)
@@ -74,7 +77,7 @@ The shading model that outputs its material's colour as it is.
 - `module unlit;`, importing `shading`.
 - `public struct UnlitPins { public float3 color; public float alpha; }`
 - `public interface IUnlitMaterial { public UnlitPins evaluate(MaterialInput input); }`
-- `shade` returns `float4(color, alpha)`.
+- `shade` ignores `lights` and returns `float4(color, alpha)`.
 
 ### Standard  (ngen_renderer/shaders/material/standard.slang)
 
@@ -86,7 +89,7 @@ The metallic-roughness shading model. Until lights exist it outputs its emitted 
   `normal` is in tangent space, (0, 0, 1) for a flat surface; `roughness` and `metalness` are
   from 0 to 1.
 - `public interface IStandardMaterial { public StandardPins evaluate(MaterialInput input); }`
-- `shade` returns `float4(albedo + emissive, alpha)`.
+- `shade` ignores `lights` and returns `float4(albedo + emissive, alpha)`.
 
 ### Forward shader  (ngen_renderer/shaders/material/forward.slang)
 
@@ -95,16 +98,19 @@ model.
 
 **Requirements:**
 - It reads a frame block (`[[vk::binding(0, 0)]]`, 16 bytes: `float4 rotation` holding
-  (a, b, c, d)), a camera block (`[[vk::binding(0, 1)]]`, 128 bytes: `column_major float4x4 view`
-  then `column_major float4x4 projection`) and the world matrix (`[[vk::push_constant]]`, 64 bytes:
-  `column_major float4x4 world`), with the vertex layout above. Matrices are column-major and
+  (a, b, c, d)), the light pool (declared by `lighting`,
+  `[[vk::binding(1, 0)]]`), a camera block (`[[vk::binding(0, 1)]]`, 144 bytes: `column_major
+  float4x4 view`, `column_major float4x4 projection`, then `float4 position`) and the mesh's push
+  constants (`[[vk::push_constant]]`, 112 bytes: `column_major float4x4 world` then `LightSetData
+  lights`), with the vertex layout above. Matrices are column-major and
   multiply column vectors, `mul(M, p)`.
 - `vertexMain` outputs the clip position `mul(projection, mul(view, mul(world, position)))`, with
   its (x, y) then rotated to (a·x + b·y, c·x + d·y); the world position;
   the world normal and the world tangent's xyz (each `mul(world, float4(v, 0))`, normalised;
   correct for worlds with uniform scale); the tangent's w; and the uv.
 - `fragmentMain` builds a `MaterialInput` from them, normalising the interpolated normal and
-  tangent, and returns `shade(input)` of a `Model` instance.
+  tangent, with `viewDirection` the unit vector from the world position to the camera's position
+  (the unit normal when they coincide), and returns `shade(input, lights)` of a `Model` instance.
 - A material's own values are declared in its module: its parameter block at
   `[[vk::binding(0, 2)]]` as a `ConstantBuffer`, texture i at `[[vk::binding(1 + 2i, 2)]]` and its
   sampler at `[[vk::binding(2 + 2i, 2)]]`.
@@ -117,12 +123,13 @@ Builds a material and its shading model into one SPIR-V at build time.
 - `ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)`
 
 **Requirements:**
-- It compiles `shading.slang`, the shading model (a built-in named by its name, or a game's
+- It compiles `lighting.slang` (with its folder on the import path), `shading.slang`, the shading
+  model (a built-in named by its name, or a game's
   module by path) and the material, each to a `.slang-module` with ngen's material shader folder
   on the import path, then links them with `forward.slang` to SPIR-V 1.3, as
   `ngen_compile_slang` compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`,
   both entry points).
-- The output is rebuilt when `forward.slang`, `shading.slang`, the model's source or the
+- The output is rebuilt when `forward.slang`, `lighting.slang`, `shading.slang`, the model's source or the
   material's source changes. A material that names no export, or
   one for another model's interface, fails the build.
 - A relative material or model path is resolved from the calling folder's source directory,
@@ -130,7 +137,7 @@ Builds a material and its shading model into one SPIR-V at build time.
   is a path to the game's model module, whose folder is added to the import path so its
   material imports it by name. A missing `MODEL` or `OUTPUT`, or an extra argument, stops
   configure with the function's usage.
-- A material imports only `shading` and its model: a module that a precompiled module imports
+- A material imports only `shading`, `lighting` and its model: a module that a precompiled module imports
   must itself be among the linked modules, and the function links only these.
 - The function is available to every project that adds ngen with `add_subdirectory`.
 
@@ -156,8 +163,8 @@ group, named by a handle.
   only be destroyed or assigned to), constructed as
   `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`:
   the device it creates on (not owned; it must outlive the store), and the layouts of the groups
-  bound at `BindingSlot::Frame` and `BindingSlot::Pass` with its materials, each `{0:
-  UniformBuffer}` over the frame and camera blocks above:
+  bound at `BindingSlot::Frame` and `BindingSlot::Pass` with its materials, `{0: UniformBuffer, 1: UniformBuffer}` over the frame block and the light pool and `{0:
+  UniformBuffer}` over the camera block above:
   - `std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription&)`
   - `void destroy(MaterialHandle)`: ignores a null or stale handle.
   - `const MaterialBinding *find(MaterialHandle) const`: null for a null or stale handle.
@@ -178,8 +185,7 @@ group, named by a handle.
 - `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
   `fragmentMain`, the vertex layout above, `TriangleList`, the description's `cull`, `frontFace`
   and `blend`, groups `Frame` = `frameLayout`, `Pass` = `passLayout`
-  and `Material` = `groupLayout(description)`, `pushConstantSize`
-  64, and the depth state `depth` gives, or none); a host-visible `Uniform` buffer of
+  and `Material` = `groupLayout(description)`, `pushConstantSize` 112, and the depth state `depth` gives, or none); a host-visible `Uniform` buffer of
   `parameters`' size holding them, when not empty; and the bind group over the buffer and each
   texture and sampler, when the layout is not empty.
 - When any step fails, `create` destroys what it created for that material and returns the error
@@ -192,7 +198,7 @@ group, named by a handle.
 - A description with 16 parameter bytes and one texture t with sampler s creates one shader, one
   pipeline whose description has one binding `{0, 48}`, the four attributes above, `Material`
   layout `{0: UniformBuffer, 1: SampledTexture, 2: Sampler}`, `Frame` and `Pass` layouts equal to
-  those the store was given, `pushConstantSize` 64 and depth `{true, true, Greater}`; one `Uniform` buffer
+  those the store was given, `pushConstantSize` 112 and depth `{true, true, Greater}`; one `Uniform` buffer
   of 16 bytes holding the parameters; and one group with entries `{0: buffer, 1: t, 2: s}`.
   `find` gives that pipeline and group.
 - A description with no parameters and no textures creates a shader and a pipeline with an
@@ -218,7 +224,3 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 is a material with a parameter block and two textures, which declares and uses binding 0 and
 bindings 1 to 4 of set 2.
-
-## Pending changes
-
-### Lit mesh items  (in [Renderer](../renderer.md))

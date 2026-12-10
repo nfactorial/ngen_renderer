@@ -44,12 +44,25 @@ namespace ngen::renderer
         cameras_.push_back({stage, camera});
     }
 
+    void RenderList::setAmbient(const std::array<float, 3> &ambient)
+    {
+        ambient_ = ambient;
+    }
+
+    uint32_t RenderList::addLight(const Light &light)
+    {
+        lights_.push_back(light);
+        return static_cast<uint32_t>(lights_.size() - 1);
+    }
+
     void RenderList::clear()
     {
         items_.clear();
         meshes_.clear();
         cameras_.clear();
         sprites_.clear();
+        ambient_ = {};
+        lights_.clear();
     }
 
     std::span<const DrawItem> RenderList::items() const
@@ -70,6 +83,16 @@ namespace ngen::renderer
     std::span<const Sprite> RenderList::sprites() const
     {
         return sprites_;
+    }
+
+    std::array<float, 3> RenderList::ambient() const
+    {
+        return ambient_;
+    }
+
+    std::span<const Light> RenderList::lights() const
+    {
+        return lights_;
     }
 
     namespace
@@ -96,8 +119,27 @@ namespace ngen::renderer
             return nullptr;
         }
 
+        // The forward shader's push constants: a mesh's world matrix then its packed light set.
+        constexpr size_t kMeshPushBytes = sizeof(Matrix4) + kLightSetBytes;
+
+        // The camera's world position, -Rᵀ·t with w = 1 (R the view's upper-left 3 x 3, t its translation): a view is
+        // rigid, so the inverse of R is its transpose.
+        // `view` is column-major, so element (row r, column c) is at c * 4 + r and the translation is 12 to 14.
+        std::array<float, 4> cameraPosition(const Matrix4 &view)
+        {
+            std::array<float, 4> position{0, 0, 0, 1};
+            for (size_t column = 0; column < 3; ++column)
+            {
+                for (size_t row = 0; row < 3; ++row)
+                {
+                    position[column] -= view[column * 4 + row] * view[12 + row];
+                }
+            }
+            return position;
+        }
+
         // Checks every draw item, camera, mesh item and sprite, in that order, against the configured stages, and each
-        // mesh item's material against the renderer's store.
+        // mesh item's material and light set against the renderer's store and the list's pool.
         [[nodiscard]] std::expected<void, ngen::Error> validateList(const RenderList &list,
                                                                     const RendererConfiguration &configuration,
                                                                     const MaterialStore &materials)
@@ -159,6 +201,13 @@ namespace ngen::renderer
                                                      "render: mesh item " + std::to_string(i) +
                                                          " names a material that is not live in the renderer"));
                 }
+                if (const auto packed = packLightSet(meshes[i].lights, list.lights().size()); !packed)
+                {
+                    return std::unexpected(
+                        makeError(ErrorCode::InvalidArgument,
+                                  "render: mesh item " + std::to_string(i) + " has lights that are not valid: " +
+                                      packed.error().message));
+                }
             }
 
             const std::span<const Sprite> sprites = list.sprites();
@@ -208,10 +257,11 @@ namespace ngen::renderer
         // material, starting unbound, so the first one binds its pipeline even when a draw item left the same one
         // bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass layout.
         // Binding a pipeline clears every group, so the frame, camera and material groups are bound after each one.
-        // Validation guarantees every material is live, and nothing destroys one while the graph runs.
+        // Validation guarantees every material is live and every light set fits the pool of `poolSize` lights, and
+        // nothing destroys a material while the graph runs.
         void recordMeshes(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
                           const rhi::BindGroupHandle cameraGroup, const MaterialStore &materials,
-                          const std::span<const MeshItem *const> meshes)
+                          const size_t poolSize, const std::span<const MeshItem *const> meshes)
         {
             std::optional<MaterialHandle> bound;
             for (const MeshItem *mesh : meshes)
@@ -233,7 +283,12 @@ namespace ngen::renderer
                     commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
                 }
                 commands.bindIndexBuffer(mesh->indexBuffer.buffer, mesh->indexBuffer.type, mesh->indexBuffer.offset);
-                commands.pushConstants(std::as_bytes(std::span(mesh->world)));
+                std::array<std::byte, kMeshPushBytes> push;
+                const std::span<const std::byte> world = std::as_bytes(std::span(mesh->world));
+                const auto lights = packLightSet(mesh->lights, poolSize).value();
+                std::ranges::copy(world, push.begin());
+                std::ranges::copy(lights, push.begin() + world.size());
+                commands.pushConstants(push);
                 commands.drawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
             }
         }
@@ -311,6 +366,12 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
+        auto lightPool = packLightPool(list.ambient(), list.lights());
+        if (!lightPool)
+        {
+            return std::unexpected(std::move(lightPool.error()));
+        }
+
         auto frame = device_->beginFrame();
         if (!frame)
         {
@@ -334,7 +395,9 @@ namespace ngen::renderer
         if (!list.items().empty() || !list.meshes().empty() || !list.sprites().empty())
         {
             const std::array<float, 4> rotation = frameRotation(device_->swapChainTransform());
-            auto created = UniformGroup::create(*device_, frameGroupLayout(), std::as_bytes(std::span(rotation)));
+            const std::array<std::span<const std::byte>, 2> blocks{std::as_bytes(std::span(rotation)),
+                                                                   std::span<const std::byte>(*lightPool)};
+            auto created = UniformGroup::create(*device_, frameGroupLayout(), blocks);
             if (!created)
             {
                 return endFrameAndFail(std::move(created.error()));
@@ -362,12 +425,14 @@ namespace ngen::renderer
                 continue;
             }
             // Validation guarantees a stage with mesh items has a camera. The block is view then projection, copied
-            // as they are.
+            // as they are, then the camera's world position.
             const Camera &camera = *cameraOf(list, StageId{static_cast<uint32_t>(i)});
-            std::array<float, 32> block{};
+            std::array<float, 36> block{};
             std::ranges::copy(camera.view, block.begin());
             std::ranges::copy(camera.projection, block.begin() + camera.view.size());
-            auto created = UniformGroup::create(*device_, passGroupLayout(), std::as_bytes(std::span(block)));
+            std::ranges::copy(cameraPosition(camera.view), block.begin() + camera.view.size() * 2);
+            const std::array<std::span<const std::byte>, 1> blocks{std::as_bytes(std::span(block))};
+            auto created = UniformGroup::create(*device_, passGroupLayout(), blocks);
             if (!created)
             {
                 return endFrameAndFail(std::move(created.error()));
@@ -412,9 +477,9 @@ namespace ngen::renderer
                 pass.depth = DepthWrite{*depthImage, 0};
             }
             pass.record = [&draws, stage = i, hasDepth, frameGroupHandle, &materials = materials_,
-                           &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
+                           poolSize = list.lights().size(), &frameSprites = *spriteFrame](rhi::CommandList &recorder) {
                 recordItems(recorder, frameGroupHandle, draws.items);
-                recordMeshes(recorder, frameGroupHandle, draws.cameraGroup, materials, draws.meshes);
+                recordMeshes(recorder, frameGroupHandle, draws.cameraGroup, materials, poolSize, draws.meshes);
                 frameSprites.record(stage, hasDepth, frameGroupHandle, recorder);
             };
             graph.addPass(std::move(pass));

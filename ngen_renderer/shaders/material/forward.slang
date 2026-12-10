@@ -2,8 +2,9 @@
 //
 // ngen's mesh shader, linked by ngen_compile_material with a shading model and a material. Set numbers are
 // BindingSlot values: the Frame group (set 0) holds the frame's rotation (a, b, c, d), which turns clip (x, y) into
-// (a*x + b*y, c*x + d*y); the camera group (set 1) holds the view then the projection; the push constants hold the
-// mesh's world matrix. A material declares its own values in set 2: its parameter block at binding 0, texture i at
+// (a*x + b*y, c*x + d*y), and, at binding 1, the light pool that `lighting` declares; the camera group (set 1) holds
+// the view, the projection, then the camera's world position; the push constants hold the mesh's world matrix then its
+// light set. A material declares its own values in set 2: its parameter block at binding 0, texture i at
 // binding 1 + 2i and its sampler at 2 + 2i. Matrices are column-major, so mul(M, p) transforms a column vector.
 
 import shading;
@@ -19,11 +20,13 @@ struct CameraData
 {
     column_major float4x4 view;
     column_major float4x4 projection;
+    float4 position;
 }
 
 struct MeshData
 {
     column_major float4x4 world;
+    LightSetData lights;
 }
 
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
@@ -75,7 +78,11 @@ float4 fragmentMain(VertexOutput vertex) : SV_Target
     input.worldNormal = normalize(vertex.worldNormal);
     input.worldTangent = float4(normalize(vertex.worldTangent.xyz), vertex.worldTangent.w);
     input.uv = vertex.uv;
+    // The unit normal stands in when the camera is at the surface point, where the direction is undefined.
+    const float3 toCamera = camera.position.xyz - vertex.worldPosition;
+    const float distance = length(toCamera);
+    input.viewDirection = distance > 0.0 ? toCamera / distance : input.worldNormal;
 
     Model model;
-    return model.shade(input);
+    return model.shade(input, mesh.lights);
 }

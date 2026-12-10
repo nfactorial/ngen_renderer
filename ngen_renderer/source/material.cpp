@@ -11,8 +11,8 @@ namespace ngen::renderer
         // The largest parameter block: the uniform buffer range every Vulkan device supports.
         constexpr size_t kMaxParameterBytes = 16384;
 
-        // The forward shader's push constants: the 64-byte world matrix.
-        constexpr uint32_t kPushConstantSize = 64;
+        // The forward shader's push constants: the 64-byte world matrix then the 48-byte packed light set.
+        constexpr uint32_t kPushConstantSize = 112;
 
         // The forward shader's vertex layout: one interleaved binding 0 of position, normal, tangent (with the
         // bitangent's sign in w) and uv.

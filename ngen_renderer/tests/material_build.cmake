@@ -1,7 +1,8 @@
 # Spec: material. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
-# - rebuild: each output is rebuilt when forward.slang, shading.slang, its model's source or its material's source
+# - rebuild: each output is rebuilt when forward.slang, lighting.slang,
+#   shading.slang, its model's source or its material's source
 #   changes, and not when nothing has.
 # - no_export: a material that exports no Material fails the build, at the link.
 # - wrong_model: a material written for another model's interface fails the build.
@@ -11,7 +12,8 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
 file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake" DESTINATION "${copy}/cmake")
-file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders/material" DESTINATION "${copy}/ngen_renderer/shaders")
+file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders/material" "${SOURCE_ROOT}/ngen_renderer/shaders/lighting"
+     DESTINATION "${copy}/ngen_renderer/shaders")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/materials" "${SOURCE_ROOT}/ngen_renderer/tests/shaders/models"
      DESTINATION "${shaders}")
 
@@ -85,6 +87,7 @@ if (CHECK STREQUAL "rebuild")
 
     set(materialShaders "${copy}/ngen_renderer/shaders/material")
     expectRelinkedAfterTouching("${materialShaders}/forward.slang" unlit_textured)
+    expectRelinkedAfterTouching("${copy}/ngen_renderer/shaders/lighting/lighting.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/shading.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/unlit.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)

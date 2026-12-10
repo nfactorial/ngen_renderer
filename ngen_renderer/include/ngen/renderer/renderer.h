@@ -52,15 +52,17 @@ namespace ngen::renderer
         [[nodiscard]] const MaterialStore &materials() const;
 
         // The layout of the Frame group (`BindingSlot::Frame`) the renderer binds after every bindPipeline: {0:
-        // UniformBuffer}, 16 bytes holding a float4 `rotation` (a, b, c, d). A draw item's pipeline declares it at
-        // that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
+        // UniformBuffer, 1: UniformBuffer}. Binding 0's block is 16 bytes holding a float4 `rotation` (a, b, c, d);
+        // binding 1's is the light pool, `kLightPoolBytes` in `LightPoolData`'s layout. A draw item's pipeline declares
+        // it at that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
         // c*x + d*y), so the frame is drawn pre-rotated to the swap chain's transform.
         [[nodiscard]] static rhi::BindGroupLayout frameGroupLayout();
 
         // The layout of the camera group (`BindingSlot::Pass`) the renderer binds after a mesh item's bindPipeline:
-        // {0: UniformBuffer}, 128 bytes holding the stage camera's `view` then `projection`, each 16 floats in Matrix4
-        // order. In Slang it is `[[vk::binding(0, 1)]]` holding `column_major float4x4 view` then
-        // `column_major float4x4 projection`; a mesh's push constants hold `column_major float4x4 world`, and its clip
+        // {0: UniformBuffer}, 144 bytes holding the stage camera's `view` then `projection`, each 16 floats in Matrix4
+        // order, then the camera's world position as 4 floats. In Slang it is `[[vk::binding(0, 1)]]` holding
+        // `column_major float4x4 view`, `column_major float4x4 projection`, then `float4 position`; a mesh's push
+        // constants hold `column_major float4x4 world` then `LightSetData lights`, and its clip
         // position is mul(projection, mul(view, mul(world, position))), then rotated by the frame's rotation.
         [[nodiscard]] static rhi::BindGroupLayout passGroupLayout();
 

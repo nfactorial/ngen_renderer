@@ -172,7 +172,7 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineB
     EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Frame)], Renderer::frameGroupLayout());
     EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Pass)], kPassLayout);
     EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Material)], materialLayout);
-    EXPECT_EQ(pipeline.pushConstantSize, 64u);
+    EXPECT_EQ(pipeline.pushConstantSize, 112u);
     EXPECT_EQ(pipeline.depth, (DepthState{true, true, CompareOp::Greater}));
 
     ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);

@@ -1,7 +1,7 @@
 // Spec: material. Behaviour changes go through it.
 //
-// The Standard (metallic-roughness) shading model. Until lights exist it outputs its emitted and base colour. A
-// material for it imports `standard` and ends with `export struct Material : IStandardMaterial = <its type>;`.
+// The Standard (metallic-roughness) shading model. It ignores its light set for now: it outputs its emitted and base
+// colour. A material for it imports `standard` and ends with `export struct Material : IStandardMaterial = <its type>;`.
 module standard;
 
 import shading;
@@ -26,7 +26,7 @@ extern struct Material : IStandardMaterial;
 
 struct Standard : IShadingModel
 {
-    float4 shade(MaterialInput input)
+    float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;
         const StandardPins pins = material.evaluate(input);

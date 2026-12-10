@@ -232,6 +232,9 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
 
     RenderList list;
     list.setCamera(opaque, {identity, projection});
+    list.setAmbient({0.1f, 0.1f, 0.1f});
+    const uint32_t directional = list.addLight(DirectionalLight{});
+    const uint32_t point = list.addLight(PointLight{});
     MeshItem cube;
     cube.stage = opaque;
     cube.material = *material;
@@ -239,6 +242,8 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     cube.indexBuffer = {*indexBuffer, IndexType::Uint16};
     cube.indexCount = static_cast<uint32_t>(indices.size());
     cube.world = world;
+    cube.lights.count = 2;
+    cube.lights.indices = {directional, point};
     list.add(cube);
     Sprite sprite;
     sprite.stage = opaque;

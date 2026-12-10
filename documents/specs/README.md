@@ -26,7 +26,7 @@ Check: install the example on an Android phone: the triangle draws, and survives
 
 Check: run the example: a rotating, lit 3D mesh draws with depth beside the sprites.
 
-- Lit shading models (change to `material`, blocked by `Lit mesh items`): the Standard model implements `ILitSurface` with GGX, height-correlated Smith and Schlick Fresnel (F0 = mix(0.04, albedo, metalness)) over Lambert diffuse, and outputs ambient × albedo, plus `sumLights` over its set, plus emissive; Unlit stays unlit.
+- Lit shading models (change to `material`, blocked by `renderer`): the Standard model implements `ILitSurface` with GGX, height-correlated Smith and Schlick Fresnel (F0 = mix(0.04, albedo, metalness)) over Lambert diffuse, and outputs ambient × albedo, plus `sumLights` over its set, plus emissive; Unlit stays unlit.
 
 
 ### Later
@@ -42,6 +42,8 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 - Frame resource owner (change to `renderer`): one owner type for a frame's device handles, shared by the sprite frame and the frame group, in place of their two copies of release and move code.
 - Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
 - Triangle shader spec line (change to `example`): `example/shaders/triangle.slang` opens with `// Spec: example.`, as CLAUDE.md requires of every source file.
+- Renderer test fixtures (change to `renderer`): `renderer_tests.cpp` shares its device, renderer and frame-completion setup through fixtures or helpers, or splits by area (sprites, meshes, frame group, failures).
+- Material build test sources (change to `material`): `material_build.cmake` copies ngen's whole `shaders/` folder, not a hand-kept list of module folders.
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
 - Vulkan 1.3 path (change to `rhi-vulkan`): dynamic rendering and synchronization2 where the device has them.
