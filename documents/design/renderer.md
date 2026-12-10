@@ -28,6 +28,25 @@ The renderer draws what a game tells it to. It holds no game state.
 - **Dependency rule:** modules above the renderer depend on it, never the reverse.
 - A game, or the example application, ties the modules together.
 
+## Built for agents and people alike
+
+ngen aims to be easy to use with agentic coding from the start. Engines such as Unreal and Unity
+are adding AI support to designs made without it. ngen is shaped so that an AI agent and a human
+can both work in it well, and that matters most once the game framework above the renderer
+exists. It is not meant to grow into an engine of their size.
+
+What makes it so, and is kept as it grows:
+
+- **Behaviour is written down before it is built.** Each thing has a spec that states what it
+  does, and the code keeps that spec true, so an agent can work from the spec rather than
+  guessing from the code.
+- **Interfaces say what they do.** Types and functions are explicit, and dispatch is something
+  go-to-definition can follow, so neither a reader nor an agent has to trace hidden behaviour.
+- **Failures explain themselves.** An error names the call that failed and why, and diagnostics
+  are reported rather than printed, so an agent can act on a failure without a debugger.
+- **Logic is testable without a GPU.** The fake backend lets an agent check its own work,
+  quickly and on any machine.
+
 ## Layers and modules
 
 Each module is an `ngen_` library with a matching `ngen::` CMake target.
