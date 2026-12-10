@@ -8,7 +8,7 @@ interface (the RHI).
 - [`ngen_platform`](ngen_platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
 - [`ngen_rhi`](ngen_rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
 - [`ngen_rhi_vulkan`](ngen_rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
-- [`example`](example/readme.md): an application that draws a vertex-coloured triangle through the above.
+- [`example`](example/readme.md): applications that draw a vertex-coloured triangle and textured sprites through the above.
 
 See [documents/design/renderer.md](documents/design/renderer.md) for the planned structure.
 
@@ -24,18 +24,18 @@ See [documents/design/renderer.md](documents/design/renderer.md) for the planned
 cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
-The example is written to `build/windows/example/Debug/`, with its compiled shaders in a `shaders`
-folder beside it. Run it from that folder, as it loads the shaders by relative path.
+The examples (`example_triangle`, `example_sprites`) are written to `build/windows/example/Debug/`; `example_triangle` has its compiled shaders in a `shaders`
+folder beside it. Run it from that folder, as it loads the shader by relative path.
 
 # Running the tests
 ```
 ctest --test-dir build/windows -C Debug --output-on-failure     # macOS: ctest --test-dir build/macos
 ```
-This includes `example_missing_shader`, which runs the example without its compiled shader and checks it
+This includes `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
 reports the missing file and exits with status 1.
 
 Options (pass with `-D<option>=ON|OFF`):
-- `NGEN_BUILD_EXAMPLE` (default ON): the example application.
+- `NGEN_BUILD_EXAMPLE` (default ON): the example applications.
 
 macOS support through MoltenVK has not been tested yet. The instance and device enable the Vulkan
 portability extensions MoltenVK requires, but the build has only been run on Windows.

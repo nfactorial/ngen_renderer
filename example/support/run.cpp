@@ -1,5 +1,7 @@
 // Spec: example. Behaviour changes go through it.
-#include "render.h"
+#include "scene.h"
+
+#include "failure.h"
 
 #include <ngen/error.h>
 #include <ngen/platform/sdl_window.h>
@@ -10,9 +12,7 @@
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h> // on Android, renames main to SDL_main; elsewhere SDL_MAIN_HANDLED keeps it as is
 
-#include <cstdio>
 #include <expected>
 #include <memory>
 #include <string>
@@ -26,15 +26,23 @@ namespace
     constexpr uint32_t kWindowHeight = 480;
     constexpr Sint32 kIdleWaitMs = 100;
 
-    // Prints a failure once: to stderr, or on Android, where stderr goes nowhere useful, to logcat.
-    void reportFailure(const char *const message)
+    // Destroys the scene's resources when the scope ends, which is before the renderer and device declared ahead of it.
+    class SceneGuard
     {
-#ifdef __ANDROID__
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", message);
-#else
-        std::fprintf(stderr, "%s\n", message);
-#endif
-    }
+    public:
+        explicit SceneGuard(example::Scene &scene) : scene_(scene)
+        {
+        }
+        ~SceneGuard()
+        {
+            scene_.destroy();
+        }
+        SceneGuard(const SceneGuard &) = delete;
+        SceneGuard &operator=(const SceneGuard &) = delete;
+
+    private:
+        example::Scene &scene_;
+    };
 
     // Drains the window's events into the device. Returns false once the window asks to close.
     std::expected<bool, ngen::Error> forwardWindowEvents(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
@@ -77,9 +85,9 @@ namespace
         return running;
     }
 
-    // Everything lives in this scope, so the sprites, triangle and renderer are destroyed before the device and the device
+    // Everything lives in this scope, so the scene and renderer are destroyed before the device and the device
     // before the window; the caller runs SDL_Quit after.
-    std::expected<void, ngen::Error> runExample(const std::vector<std::byte> &shaderBytes)
+    std::expected<void, ngen::Error> runScene(example::Scene &scene)
     {
         auto window = ngen::platform::SdlWindow::create({kApplicationTitle, kWindowWidth, kWindowHeight, true});
         if (!window)
@@ -111,25 +119,9 @@ namespace
         {
             return std::unexpected(std::move(renderer.error()));
         }
-        const auto opaque = (*renderer)->stage("Opaque");
-        if (!opaque)
-        {
-            return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no Opaque stage"));
-        }
 
-        const auto ui = (*renderer)->stage("UI");
-        if (!ui)
-        {
-            return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no UI stage"));
-        }
-
-        example::Triangle triangle(**device);
-        if (auto created = triangle.create(shaderBytes, (*renderer)->frameGroupLayout()); !created)
-        {
-            return std::unexpected(std::move(created.error()));
-        }
-        example::Sprites sprites(**device);
-        if (auto created = sprites.create(); !created)
+        const SceneGuard guard(scene);
+        if (auto created = scene.create(**device, **renderer); !created)
         {
             return std::unexpected(std::move(created.error()));
         }
@@ -160,8 +152,7 @@ namespace
             }
 
             list.clear();
-            triangle.draw(list, *opaque);
-            sprites.draw(list, *ui);
+            scene.draw(list);
             const auto frame = (*renderer)->render(list);
             if (!frame)
             {
@@ -175,29 +166,24 @@ namespace
     }
 } // namespace
 
-int main(int /*argc*/, char * /*argv*/[])
+namespace example
 {
-    // The shader is read before SDL_Init, so a missing one is reported before anything is created.
-    const auto shaderBytes = example::loadShader(example::kTriangleShaderPath);
-    if (!shaderBytes)
+    int run(Scene &scene)
     {
-        reportFailure(shaderBytes.error().message.c_str());
-        return 1;
-    }
+        if (!SDL_Init(SDL_INIT_VIDEO))
+        {
+            reportFailure((std::string("Failed to initialise SDL: ") + SDL_GetError()).c_str());
+            return 1;
+        }
 
-    if (!SDL_Init(SDL_INIT_VIDEO))
-    {
-        reportFailure((std::string("Failed to initialise SDL: ") + SDL_GetError()).c_str());
-        return 1;
-    }
+        const auto result = runScene(scene);
+        SDL_Quit();
 
-    const auto result = runExample(*shaderBytes);
-    SDL_Quit();
-
-    if (!result)
-    {
-        reportFailure(result.error().message.c_str());
-        return 1;
+        if (!result)
+        {
+            reportFailure(result.error().message.c_str());
+            return 1;
+        }
+        return 0;
     }
-    return 0;
-}
+} // namespace example

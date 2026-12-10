@@ -1,4 +1,4 @@
-# Runs the example from a folder with no shaders/triangle.spv and checks it names the file on stderr,
+# Runs example_triangle from a folder with no shaders/triangle.spv and checks it names the file on stderr,
 # prints nothing to stdout and exits with status 1.
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")

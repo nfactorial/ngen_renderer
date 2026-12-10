@@ -28,6 +28,7 @@ Check: run the example: a rotating, lit 3D mesh draws with depth beside the spri
 
 ### Later
 
+- Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
 - Shared vertex-buffer checks (change to `rhi`): `BindingState` checks `bindVertexBuffer`'s usage and offset, as it does `bindIndexBuffer`'s, in place of the copies in `FakeDevice` and the Vulkan command list.
 - Fake draw checks (change to `rhi`): `FakeDevice` rejects `draw` and `drawIndexed` with no pipeline bound or a vertex binding the pipeline reads unbound, as the Vulkan backend does, by moving those checks into `BindingState`.
 - Vulkan binding state (change to `rhi-vulkan`): the Vulkan command list tracks its vertex bindings through `BindingState` rather than its own `pipelineBindings_` and `boundBindings_`.
