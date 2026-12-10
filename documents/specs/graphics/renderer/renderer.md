@@ -338,6 +338,11 @@ take the set and still ignore it; making Standard use it is a later Materials ch
 - **Replace** (Renderer › Requirements, the camera group): "creates one 128-byte host-visible
   uniform buffer holding the stage's camera" → "creates one 144-byte host-visible uniform buffer
   holding the stage's camera and its world position".
+- **Add** (RenderList › Interface, after `Camera`): "A camera's `view` is rigid (a rotation and a
+  translation only); `render` does not check this."
+- **Replace** (Renderer › Requirements): "When creating or writing the frame's uniform buffer or
+  its group," → "When creating or writing either of the frame's buffers (its rotation and its
+  light pool) or its group,".
 - **Replace** (Renderer › Acceptance, against `FakeDevice`), in the V/P/W criterion:
   "`pushConstants` of 64 bytes holding 33 to 48 as floats" → "`pushConstants` of 112 bytes
   holding 33 to 48 as floats, then uints (0, 0, 0, 0) and eight 0s", and "created with
@@ -354,6 +359,7 @@ take the set and still ignore it; making Standard use it is a later Materials ch
     `InvalidArgument` naming mesh item 0, and begins no frame.
   - A list with a point light of range 0 makes `render` return `InvalidArgument` naming light 0,
     and begins no frame.
+  - A list with 257 lights makes `render` return `packLightPool`'s error, and begins no frame.
   - `clear()` leaves `ambient()` black and `lights()` empty; `addLight` returns 0, then 1.
 - **Replace** (Renderer › Acceptance, `gpu`): "an Opaque indexed mesh item whose material is a
   `Standard` test material made with `depth` true" → "an Opaque indexed mesh item whose material
@@ -364,9 +370,11 @@ take the set and still ignore it; making Standard use it is a later Materials ch
   the mesh's light set and the view direction, and Unlit and Standard shade without them."
 - **Replace** (Materials › Shading interfaces › Interface): "`public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; }`"
   → "`public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; public float3 viewDirection; }`",
-  and add: "`viewDirection` is unit length, from the surface point towards the camera."
+  and add: "`viewDirection` is unit length, from the surface point towards the camera; it is the
+  surface normal when the camera is at the surface point."
 - **Replace** (Materials › Shading interfaces): "`module shading;`" → "`module shading;`,
-  importing `lighting`", and "`public interface IShadingModel { public float4 shade(MaterialInput input); }`"
+  with `__exported import lighting;`, so a module that imports `shading` also sees `lighting`'s
+  declarations", and "`public interface IShadingModel { public float4 shade(MaterialInput input); }`"
   → "`public interface IShadingModel { public float4 shade(MaterialInput input, LightSetData lights); }`:
   `lights` is the mesh's light set, for `lighting`'s `sumLights`".
 - **Replace** (Materials › Forward shader › Requirements): "a camera block (`[[vk::binding(0, 1)]]`,
@@ -380,7 +388,7 @@ take the set and still ignore it; making Standard use it is a later Materials ch
   `MaterialInput` from them, normalising the interpolated normal and tangent, and returns
   `shade(input)` of a `Model` instance." → "`fragmentMain` builds a `MaterialInput` from them,
   normalising the interpolated normal and tangent, with `viewDirection` the unit vector from the
-  world position to the camera's position, and returns `shade(input, lights)` of a `Model`
+  world position to the camera's position (the unit normal when they coincide), and returns `shade(input, lights)` of a `Model`
   instance."
 - **Replace** (Materials › Unlit and Standard › Interface): "`shade` returns" → "`shade` ignores
   `lights` and returns", in each.
@@ -394,7 +402,8 @@ take the set and still ignore it; making Standard use it is a later Materials ch
   "`pushConstantSize` 112".
 
 **Read first:** `ngen_renderer/source/renderer.cpp`, `render_list.h`, `renderer.h`,
-`lighting.h`, `ngen_renderer/source/material.cpp`, `cmake/materials.cmake`, the Slang files
+`lighting.h`, `ngen_renderer/source/frame_group.h` and `frame_group.cpp`,
+`ngen_renderer/source/material.cpp`, `cmake/materials.cmake`, the Slang files
 in `ngen_renderer/shaders/material/` and `shaders/lighting/lighting.slang`, and the
 [Forward lighting](lighting/lighting.md) and [Materials](material/material.md) specs as maps.
 
@@ -403,7 +412,8 @@ in `ngen_renderer/shaders/material/` and `shaders/lighting/lighting.slang`, and 
 | Path / symbol | Create / modify | Kind |
 |---|---|---|
 | ngen_renderer/include/ngen/renderer/render_list.h `RenderList`, `MeshItem` | modify | code |
-| ngen_renderer/include/ngen/renderer/renderer.h, source/renderer.cpp, source/render_list.cpp | modify | code |
+| ngen_renderer/include/ngen/renderer/renderer.h, source/renderer.cpp (`RenderList` and `Renderer`) | modify | code |
+| ngen_renderer/source/frame_group.h, frame_group.cpp `frameGroupLayout`, `UniformGroup` | modify | code |
 | ngen_renderer/source/material.cpp `kPushConstantSize` | modify | code |
 | ngen_renderer/shaders/material/shading.slang, forward.slang, unlit.slang, standard.slang | modify | code |
 | cmake/materials.cmake | modify | config |
@@ -413,6 +423,8 @@ in `ngen_renderer/shaders/material/` and `shaders/lighting/lighting.slang`, and 
 camera position formula; the 112-byte push constant.
 **Free:** how the frame group's two buffers are made; the tests.
 **Guardrails:**
+- A failure creating or writing either frame buffer or the group destroys whatever of them was
+  already created.
 - Every frame group, a draw item's or a sprite's included, has both bindings, since every
   pipeline declares `frameGroupLayout()`; a frame with no lights still uploads a pool of count 0.
 - The light checks run with the other list checks, before `beginFrame`.
