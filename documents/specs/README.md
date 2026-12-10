@@ -24,6 +24,7 @@ Check: install the example on an Android phone: the triangle draws, and survives
 
 ### Later
 
+- Surface lost mid-frame (change to `rhi-vulkan` and `example`): a frame that gets `VK_ERROR_SURFACE_LOST_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present in the moments between Android destroying the surface and the app handling the pause is treated as a skipped frame, not a failure that ends the example (Android lifecycle second opinion G1).
 - Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
 - Shared vertex-buffer checks (change to `rhi`): `BindingState` checks `bindVertexBuffer`'s usage and offset, as it does `bindIndexBuffer`'s, in place of the copies in `FakeDevice` and the Vulkan command list.
 - Fake draw checks (change to `rhi`): `FakeDevice` rejects `draw` and `drawIndexed` with no pipeline bound or a vertex binding the pipeline reads unbound, as the Vulkan backend does, by moving those checks into `BindingState`.

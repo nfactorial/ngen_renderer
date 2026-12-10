@@ -183,36 +183,39 @@ the material fails with `E45001 unresolved external symbol` naming `Material`.
 
 ## Android suspension: the surface is destroyed from SDL's event watch
 
-When an Android app goes to the background, its `ANativeWindow` is released at the end of
-`surfaceDestroyed`, so the `VkSurfaceKHR` made from it must be destroyed before then. Chosen:
-`SdlWindow` takes `SDL_EVENT_WILL_ENTER_BACKGROUND` and `SDL_EVENT_DID_ENTER_FOREGROUND` from an
-SDL event watch, and on the first calls the application's suspend handler synchronously, on the
-thread SDL raised it on; the device's `onSuspended` may be called from that thread while the
-application keeps every other device call from running at the same time.
+SDL raises `SDL_EVENT_WILL_ENTER_BACKGROUND` and `SDL_EVENT_DID_ENTER_FOREGROUND` only to event
+watches, in the call stack that raises them; it never queues them (`SDL_SendAppEvent`, SDL
+`release-3.2.30`). On Android, Java's `surfaceDestroyed` queues a pause for SDL and releases SDL's
+reference to the `ANativeWindow` at once; the application's thread handles the pause the next time
+it pumps SDL's events, raising those events to the watches there, and then blocks until the app
+returns. Chosen: `SdlWindow` takes the two events from an event watch of its own and, on entering
+the background, calls the application's suspend handler before the watch returns, so the device
+destroys its swap chain and `VkSurfaceKHR` on its own thread before that thread blocks. The surface
+holds its own reference to the `ANativeWindow`, so destroying it after Java's release is valid.
 
 - **Turning off `SDL_HINT_ANDROID_BLOCK_ON_PAUSE` and suspending from the frame loop:** deemed
-  unacceptable because the loop sees the event only after `surfaceDestroyed` may have returned,
-  so the surface can outlive its window.
-- **Recreating the surface on resume, with no work on suspend:** deemed unacceptable because it
-  destroys a `VkSurfaceKHR` whose window was already released, which a driver or the validation
-  layer may report.
+  unacceptable because the events are never queued, so the loop needs a watch anyway, and an
+  unblocked loop would keep drawing to a window that is gone.
+- **Recreating the surface on resume, with no work on suspend:** deemed unacceptable because the
+  device keeps a swap chain for an abandoned window for the whole time in the background, and
+  learns of it only from failing calls on return.
 
 **Spike evidence (2026-12-10, SDL `release-3.2.30`, Xiaomi 2201117TY (`spesn`), Adreno, the
-example's debug APK logging every SDL event from an event watch and from the poll loop, the
-`ANativeWindow` pointer, and every non-success acquire and present result):**
+example's debug APK logging every SDL event from an event watch and from the poll loop, with the
+calling thread and the `ANativeWindow` pointer, and every non-success acquire and present result):**
 
 - **Home, and lock, with the app in front** give the same sequence; only the gap differs
   (Home: `surfaceDestroyed` 1.1 s after `onPause`; lock: 17 ms). `onPause` →
-  `SDL_EVENT_WINDOW_FOCUS_LOST` (polled normally) → `surfaceDestroyed` → `nativePause`, inside
-  which the event watch receives `SDL_EVENT_WINDOW_MINIMIZED`, `SDL_EVENT_WILL_ENTER_BACKGROUND`
-  and `SDL_EVENT_DID_ENTER_BACKGROUND` on the Java UI thread, with the old `ANativeWindow` still
-  reported. The application's thread then stays blocked inside SDL's event pump until the app
-  returns.
-- **Returning:** `surfaceCreated` → `surfaceChanged` → `nativeResume`; the watch receives
-  `SDL_EVENT_WILL_ENTER_FOREGROUND`, `SDL_EVENT_DID_ENTER_FOREGROUND`, `SDL_EVENT_WINDOW_FOCUS_GAINED`
-  and `SDL_EVENT_WINDOW_RESTORED`, and `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER` is already a new
-  pointer. The poll loop then receives `MINIMIZED`, `FOCUS_GAINED` and `RESTORED`, but **none of
-  the four background and foreground events**: on Android those reach only event watches.
+  `SDL_EVENT_WINDOW_FOCUS_LOST` (polled normally) → `surfaceDestroyed` → `nativePause`; about 5 ms
+  later, on the application's thread, the event watch receives `SDL_EVENT_WINDOW_MINIMIZED`,
+  `SDL_EVENT_WILL_ENTER_BACKGROUND` and `SDL_EVENT_DID_ENTER_BACKGROUND`. That thread then stays
+  blocked inside SDL's event pump until the app returns.
+- **Returning:** `surfaceCreated` → `surfaceChanged` → `nativeResume`; on the application's thread
+  the watch receives `SDL_EVENT_WILL_ENTER_FOREGROUND`, `SDL_EVENT_DID_ENTER_FOREGROUND`,
+  `SDL_EVENT_WINDOW_FOCUS_GAINED` and `SDL_EVENT_WINDOW_RESTORED`, and
+  `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER` is already a new pointer. The poll loop then receives
+  `MINIMIZED`, `FOCUS_GAINED` and `RESTORED`, but none of the four background and foreground
+  events.
 - With the event mapping in `handleEvent`, the device therefore never saw `onSuspended`; after
   returning it saw `onResized` 0 × 0 then 1080 × 2177, and the next frame failed with
   `VK_ERROR_SURFACE_LOST_KHR` from `vkGetPhysicalDeviceSurfacePresentModesKHR`.
