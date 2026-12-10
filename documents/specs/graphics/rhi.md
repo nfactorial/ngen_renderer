@@ -508,3 +508,5 @@ code built on the RHI.
 
 
 ## Pending changes
+
+### Android lifecycle  (in [Platform](../platform/platform.md))

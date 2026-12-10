@@ -180,3 +180,48 @@ the material module imports `standard` and exports `Material`. Compiling `standa
 material to modules and linking them with `forward.slang` gives SPIR-V that passes `spirv-val`
 for Vulkan 1.1, holding both entry points and the material's and model's code. Linking without
 the material fails with `E45001 unresolved external symbol` naming `Material`.
+
+## Android suspension: the surface is destroyed from SDL's event watch
+
+When an Android app goes to the background, its `ANativeWindow` is released at the end of
+`surfaceDestroyed`, so the `VkSurfaceKHR` made from it must be destroyed before then. Chosen:
+`SdlWindow` takes `SDL_EVENT_WILL_ENTER_BACKGROUND` and `SDL_EVENT_DID_ENTER_FOREGROUND` from an
+SDL event watch, and on the first calls the application's suspend handler synchronously, on the
+thread SDL raised it on; the device's `onSuspended` may be called from that thread while the
+application keeps every other device call from running at the same time.
+
+- **Turning off `SDL_HINT_ANDROID_BLOCK_ON_PAUSE` and suspending from the frame loop:** deemed
+  unacceptable because the loop sees the event only after `surfaceDestroyed` may have returned,
+  so the surface can outlive its window.
+- **Recreating the surface on resume, with no work on suspend:** deemed unacceptable because it
+  destroys a `VkSurfaceKHR` whose window was already released, which a driver or the validation
+  layer may report.
+
+**Spike evidence (2026-12-10, SDL `release-3.2.30`, Xiaomi 2201117TY (`spesn`), Adreno, the
+example's debug APK logging every SDL event from an event watch and from the poll loop, the
+`ANativeWindow` pointer, and every non-success acquire and present result):**
+
+- **Home, and lock, with the app in front** give the same sequence; only the gap differs
+  (Home: `surfaceDestroyed` 1.1 s after `onPause`; lock: 17 ms). `onPause` →
+  `SDL_EVENT_WINDOW_FOCUS_LOST` (polled normally) → `surfaceDestroyed` → `nativePause`, inside
+  which the event watch receives `SDL_EVENT_WINDOW_MINIMIZED`, `SDL_EVENT_WILL_ENTER_BACKGROUND`
+  and `SDL_EVENT_DID_ENTER_BACKGROUND` on the Java UI thread, with the old `ANativeWindow` still
+  reported. The application's thread then stays blocked inside SDL's event pump until the app
+  returns.
+- **Returning:** `surfaceCreated` → `surfaceChanged` → `nativeResume`; the watch receives
+  `SDL_EVENT_WILL_ENTER_FOREGROUND`, `SDL_EVENT_DID_ENTER_FOREGROUND`, `SDL_EVENT_WINDOW_FOCUS_GAINED`
+  and `SDL_EVENT_WINDOW_RESTORED`, and `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER` is already a new
+  pointer. The poll loop then receives `MINIMIZED`, `FOCUS_GAINED` and `RESTORED`, but **none of
+  the four background and foreground events**: on Android those reach only event watches.
+- With the event mapping in `handleEvent`, the device therefore never saw `onSuspended`; after
+  returning it saw `onResized` 0 × 0 then 1080 × 2177, and the next frame failed with
+  `VK_ERROR_SURFACE_LOST_KHR` from `vkGetPhysicalDeviceSurfacePresentModesKHR`.
+- **Rotation by 90° (four times, through portrait):** the `ANativeWindow` is kept and no
+  background event arrives. About 120 ms before SDL hears of it, `vkQueuePresentKHR` returns
+  `VK_SUBOPTIMAL_KHR`; then, polled together, a display orientation event,
+  `SDL_EVENT_WINDOW_RESIZED`, `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` (with the new size, e.g.
+  2177 × 987) and a safe-area change. The device recreated its swap chain and kept drawing, with
+  no validation message.
+- **A direct 180° turn** (landscape to the other landscape) was not run. The size does not
+  change, so SDL may send no resize; the device recreates the swap chain on `VK_SUBOPTIMAL_KHR`
+  from present, which every observed rotation returned.
