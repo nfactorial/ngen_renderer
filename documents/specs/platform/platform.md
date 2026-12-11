@@ -204,7 +204,8 @@ locking, foregrounding and rotation with no validation message.
   events to the device; `Suspended` reaches the device through the window's suspend handler,
   which calls `onSuspended`, so the queued `Suspended` event is not forwarded again", and **Add**
   after that sentence: "The suspend handler is set once the device has a window attached, and
-  cleared before the device is destroyed."
+  cleared before the device is destroyed. The handler logs `suspend handler: calling onSuspended` with `SDL_Log` before calling
+  `onSuspended`."
 
 **Read first:** `ngen_platform/source/sdl_window.cpp` and `ngen_platform/tests/sdl_window_tests.cpp`;
 `example/support/run.cpp`; [RHI Vulkan backend](../graphics/rhi_vulkan.md)'s `onSuspended` (it
@@ -234,7 +235,8 @@ added in `create` and removed in the destructor; `Window` and `FakeWindow` are u
   one named in *Guardrails* · `./gradlew assembleDebug` in `example/android` succeeds.
 - *Human check:* the milestone check, on your phone: Home and return, lock and unlock with the
   app in front, rotate by 90° and straight from one landscape to the other; the triangle draws
-  throughout, and `adb logcat` shows no validation message and no `SURFACE_LOST`.
+  throughout, and `adb logcat` shows no validation message and no `SURFACE_LOST`. On Home and on lock,
+  `adb logcat` shows `suspend handler: calling onSuspended` once for each.
 
 **Delegation:** Sonnet implementer, full review. Platform event timing the device and example
 rely on.
