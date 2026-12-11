@@ -110,6 +110,9 @@ the application.
 - `SDL_Window *SdlWindow::sdlWindow() const`: the SDL window, for games that use SDL directly.
 - `void SdlWindow::handleEvent(const SDL_Event&)`: the application passes every SDL event it
   polls; the window turns those about itself into `WindowEvent`s for `pollEvents`.
+- `void SdlWindow::setSuspendHandler(std::function<void()> handler)`: the function called when the
+  application is about to lose its native window; an empty function (the default) calls nothing.
+  It is called only from the thread pumping SDL's events.
 
 **Requirements:**
 - `create` with a width or height of 0, or an empty title, returns `InvalidArgument`.
@@ -124,13 +127,31 @@ the application.
 - SDL's `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` becomes `Resized`;
   `SDL_EVENT_WINDOW_MINIMIZED` becomes `Resized` with size `{0, 0}` (some backends, Windows among
   them, send no size change on minimise); `SDL_EVENT_WINDOW_RESTORED` becomes `Resized` with the
-  current pixel size; `SDL_EVENT_WILL_ENTER_BACKGROUND` becomes `Suspended`; `SDL_EVENT_DID_ENTER_FOREGROUND` becomes
-  `Resumed`; `SDL_EVENT_WINDOW_CLOSE_REQUESTED` and `SDL_EVENT_QUIT` become `CloseRequested`.
-  Window events for other windows are ignored; the background and foreground events carry no
-  window and always apply. The window tracks suspension itself, and `Resumed` carries the pixel
-  size at that moment.
+  current pixel size; `SDL_EVENT_WINDOW_CLOSE_REQUESTED` and `SDL_EVENT_QUIT` become `CloseRequested`.
+  Window events for other windows are ignored.
+- `create` adds an SDL event watch (`SDL_AddEventWatch`) for the window; destroying the window
+  removes it. The watch takes `SDL_EVENT_WILL_ENTER_BACKGROUND` and
+  `SDL_EVENT_DID_ENTER_FOREGROUND`, because SDL delivers them only to event watches, on the
+  thread pumping SDL's events; `handleEvent` ignores both.
+- When `SDL_AddEventWatch` fails, `create` returns `Internal` with SDL's error text, having
+  destroyed the Metal view (if any) and the SDL window it made.
+- On `SDL_EVENT_WILL_ENTER_BACKGROUND`, when not already suspended, the window marks itself
+  suspended, queues `Suspended`, then calls the suspend handler, if one is set, before the watch
+  returns, because on Android SDL blocks that thread once the watch returns. When already
+  suspended it does nothing.
+- On `SDL_EVENT_DID_ENTER_FOREGROUND`, when suspended, the window clears its suspension and
+  queues `Resumed` with the pixel size at that moment; otherwise it does nothing.
 - `pixelSize()` returns `{0, 0}` while `SDL_WINDOW_MINIMIZED` is set.
 - Destroying the `SdlWindow` destroys its Metal view (if any) and its SDL window.
+
+**Acceptance** (an event pushed with `SDL_PushEvent` reaches the watch before `SDL_PushEvent` returns):
+- Pushing `SDL_EVENT_WILL_ENTER_BACKGROUND` calls a set handler once before the push returns;
+  inside the handler `nativeWindow()` returns `SurfaceLost`; the next `pollEvents` delivers one
+  `Suspended`. Pushing it a second time calls the handler no more and queues nothing.
+- Pushing `SDL_EVENT_DID_ENTER_FOREGROUND` then makes `pollEvents` deliver one `Resumed` carrying
+  `pixelSize()`, and `nativeWindow()` returns handles again.
+- Passing either event to `handleEvent` queues nothing and calls no handler.
+- Once the window is destroyed, pushing `SDL_EVENT_WILL_ENTER_BACKGROUND` calls no handler.
 
 ### FakeWindow  (ngen_platform/include/ngen/platform/fake_window.h)
 
@@ -149,94 +170,3 @@ A `Window` whose state and events a test sets directly.
 - After `suspend()`, `nativeWindow()` returns `SurfaceLost`; after `resume(h)`, it returns `h`, and
   `pollEvents` delivers `Suspended` then `Resumed` carrying the current size.
 - A second `pollEvents` call with nothing new appends nothing.
-
-
-## Pending changes
-
-### Android lifecycle  [ready]
-
-**Blocked by:** [Example application](../examples/example.md), [RHI Vulkan backend](../graphics/rhi_vulkan.md)
-**Milestone:** [Android triangle](../README.md)
-
-**Brief:** SDL raises its background and foreground events only to event watches, never to its
-event queue, so `SdlWindow` never sees them through `handleEvent`. On Android they reach the
-watches on the application's thread, inside SDL's event pump, and once the watch returns SDL
-blocks that thread until the app comes back. `SdlWindow` therefore takes those events from an
-event watch of its own and, on entering the background, calls an application-set suspend handler
-before the watch returns, so the device destroys its surface before the application's thread
-blocks. Android can still destroy the surface before SDL raises the background event, because
-with Vulkan SDL releases the native window without waiting for the application's thread; the
-device reports those frames as `SurfaceLost`, which the example skips. The example sets the
-handler to the device's `onSuspended`, so it survives backgrounding,
-locking, foregrounding and rotation with no validation message.
-
-**Changes:**
-- **Add** (SdlWindow, Interface): `void SdlWindow::setSuspendHandler(std::function<void()> handler)`:
-  the function called when the application is about to lose its native window; an empty
-  function (the default) calls nothing.
-- **Replace** (SdlWindow, Requirements): "`SDL_EVENT_WILL_ENTER_BACKGROUND` becomes `Suspended`;
-  `SDL_EVENT_DID_ENTER_FOREGROUND` becomes `Resumed`;" and "the background and foreground events
-  carry no window and always apply. The window tracks suspension itself, and `Resumed` carries the
-  pixel size at that moment." with requirements of their own:
-  - `create` adds an SDL event watch (`SDL_AddEventWatch`) for the window; destroying the window
-    removes it. The watch takes `SDL_EVENT_WILL_ENTER_BACKGROUND` and
-    `SDL_EVENT_DID_ENTER_FOREGROUND`, because SDL delivers them only to event watches, on the
-    thread pumping SDL's events; `handleEvent` ignores both.
-  - When `SDL_AddEventWatch` fails, `create` returns `Internal` with SDL's error text, having
-    destroyed the Metal view (if any) and the SDL window it made.
-  - On `SDL_EVENT_WILL_ENTER_BACKGROUND`, when not already suspended, the window marks itself
-    suspended, queues `Suspended`, then calls the suspend handler, if one is set, before the watch
-    returns. When already suspended it does nothing.
-  - On `SDL_EVENT_DID_ENTER_FOREGROUND`, when suspended, the window clears its suspension and
-    queues `Resumed` with the pixel size at that moment; otherwise it does nothing.
-- **Add** (SdlWindow, Acceptance), a new list under the module (an event pushed with
-  `SDL_PushEvent` reaches the watch before `SDL_PushEvent` returns):
-  - Pushing `SDL_EVENT_WILL_ENTER_BACKGROUND` calls a set handler once before the push returns;
-    inside the handler `nativeWindow()` returns `SurfaceLost`; the next `pollEvents` delivers one
-    `Suspended`.
-  - Pushing it a second time calls the handler no more and queues nothing.
-  - Pushing `SDL_EVENT_DID_ENTER_FOREGROUND` then makes `pollEvents` deliver one `Resumed` carrying
-    `pixelSize()`, and `nativeWindow()` returns handles again.
-  - Passing either event to `handleEvent` queues nothing and calls no handler.
-  - Once the window is destroyed, pushing `SDL_EVENT_WILL_ENTER_BACKGROUND` calls no handler.
-- **Replace** (Example application › Constraints and key decisions): "forwards its `Resized`,
-  `Suspended` and `Resumed` events to the device" with "forwards its `Resized` and `Resumed`
-  events to the device; `Suspended` reaches the device through the window's suspend handler,
-  which calls `onSuspended`, so the queued `Suspended` event is not forwarded again", and **Add**
-  after that sentence: "The suspend handler is set once the device has a window attached, and
-  cleared before the device is destroyed. The handler logs `suspend handler: calling onSuspended` with `SDL_Log` before calling
-  `onSuspended`."
-
-**Read first:** `ngen_platform/source/sdl_window.cpp` and `ngen_platform/tests/sdl_window_tests.cpp`;
-`example/support/run.cpp`; [RHI Vulkan backend](../graphics/rhi_vulkan.md)'s `onSuspended` (it
-waits for the GPU and destroys the swap chain and the surface before returning).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_platform/include/ngen/platform/sdl_window.h` `SdlWindow` | modify | code |
-| `ngen_platform/source/sdl_window.cpp` | modify | code |
-| `ngen_platform/tests/sdl_window_tests.cpp` | modify | code |
-| `example/support/run.cpp` `runScene`, `forwardWindowEvents` | modify | code |
-
-**Fixed:** the name and signature of `setSuspendHandler`; the watch is SDL's `SDL_AddEventWatch`,
-added in `create` and removed in the destructor; `Window` and `FakeWindow` are unchanged.
-**Free:** how the watch finds its window (the watch's user data); the tests.
-**Guardrails:**
-- The handler is called inside the watch, synchronously: queuing it for the frame loop is too
-  late, because on Android SDL blocks the loop's thread as soon as the watch returns.
-- The existing test that passes the background and foreground events to `handleEvent` now checks
-  that they queue nothing (`T-kept-tests`); the watch path is checked with `SDL_PushEvent`.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a
-  test · the Windows build and tests pass, existing ones each checking what it checked, bar the
-  one named in *Guardrails* · `./gradlew assembleDebug` in `example/android` succeeds.
-- *Human check:* the milestone check, on your phone: Home and return, lock and unlock with the
-  app in front, rotate by 90° and straight from one landscape to the other; the triangle draws
-  throughout, and `adb logcat` shows no validation message and no `SURFACE_LOST`. On Home and on lock,
-  `adb logcat` shows `suspend handler: calling onSuspended` once for each.
-
-**Delegation:** Sonnet implementer, full review. Platform event timing the device and example
-rely on.

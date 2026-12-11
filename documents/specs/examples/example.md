@@ -115,8 +115,12 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
 - The frame loop passes every SDL event, polled or returned by `SDL_WaitEventTimeout`, to
-  `SdlWindow::handleEvent`, then drains the window's `pollEvents` and forwards its `Resized`,
-  `Suspended` and `Resumed` events to the device, and stops on `CloseRequested`, drawing no further frame. On `Resumed` it
+  `SdlWindow::handleEvent`, then drains the window's `pollEvents` and forwards its `Resized`
+  and `Resumed` events to the device; `Suspended` reaches the device through the window's suspend
+  handler, which calls `onSuspended`, so the queued `Suspended` event is not forwarded again. The
+  suspend handler is set once the device has a window attached, and cleared before the device is
+  destroyed. The handler logs `suspend handler: calling onSuspended` with `SDL_Log` before calling
+  `onSuspended`. The loop stops on `CloseRequested`, drawing no further frame. On `Resumed` it
   fetches fresh handles with `nativeWindow()` before calling `onResumed`, because handles from
   before a suspension are invalid.
   While `render` returns `Skipped` or fails with `SurfaceLost`, it waits for events
@@ -199,7 +203,3 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Android lifecycle  (in [Platform](../platform/platform.md))

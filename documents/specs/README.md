@@ -17,11 +17,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Android triangle
-
-Check: install the example on an Android phone: the triangle draws, and survives backgrounding, foregrounding and rotation with no validation messages.
-
-
 ### Later
 
 - Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
@@ -53,6 +48,8 @@ Check: install the example on an Android phone: the triangle draws, and survives
 - Parallel recording (change to `rhi` and `ngen_renderer`): record command lists on several threads.
 - `ngen_scene` (new spec): scene management built on the renderer.
 - `ngen_assets` (new spec): asset management.
+- Testable event-watch failure (change to `platform`): `SdlWindow`'s event-watch registration goes through a seam a test can make fail, so `create`'s `Internal` path on an `SDL_AddEventWatch` failure has a test.
+- Scope guard convention (change to `example`, or project convention): `SceneGuard` and `SuspendHandlerGuard` in `example/support/run.cpp` declare a destructor and deleted copies but own no resource; add a CLAUDE.md rule for scope guards, or make them move-only owners.
 - SDL platform target (change to `platform`): move `SdlWindow` into its own target that links SDL3 publicly, so `ngen::platform` and the modules on it (`ngen_rhi_vulkan`) carry no SDL3 dependency, and code including `sdl_window.h` need not link SDL3 itself.
 - Shared misuse checks (change to `rhi` and `rhi-vulkan`): one call-order and handle checker in `ngen_rhi` used by both `FakeCommandList` and the Vulkan command list, adopting the Vulkan backend's extra misuse rules (negative scissor offset, vertex binding past the device limit, draw with no pipeline, draw with a binding the pipeline reads unbound) in the RHI contract and `FakeDevice`.
 - Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.

@@ -2,6 +2,7 @@
 #include <ngen/platform/sdl_window.h>
 
 #include <string>
+#include <utility>
 
 namespace ngen::platform
 {
@@ -50,7 +51,13 @@ namespace ngen::platform
             return std::unexpected(makeError(ErrorCode::Internal, message));
         }
 #endif
-        return std::unique_ptr<SdlWindow>(new SdlWindow(window, metalView));
+        // Owned from here, so a failing SDL_AddEventWatch destroys the Metal view and the window.
+        std::unique_ptr<SdlWindow> result(new SdlWindow(window, metalView));
+        if (!SDL_AddEventWatch(&SdlWindow::lifecycleWatch, result.get()))
+        {
+            return std::unexpected(makeError(ErrorCode::Internal, sdlFailure("SDL_AddEventWatch failed")));
+        }
+        return result;
     }
 
     SdlWindow::SdlWindow(SDL_Window *const window, const SDL_MetalView metalView) : window_(window), metalView_(metalView)
@@ -59,6 +66,7 @@ namespace ngen::platform
 
     SdlWindow::~SdlWindow()
     {
+        SDL_RemoveEventWatch(&SdlWindow::lifecycleWatch, this);
 #if defined(__APPLE__)
         if (metalView_ != nullptr)
         {
@@ -97,14 +105,6 @@ namespace ngen::platform
                 pending_.push_back({WindowEvent::Kind::Resized, pixelSize()});
             }
             break;
-        case SDL_EVENT_WILL_ENTER_BACKGROUND:
-            suspended_ = true;
-            pending_.push_back({WindowEvent::Kind::Suspended, {0, 0}});
-            break;
-        case SDL_EVENT_DID_ENTER_FOREGROUND:
-            suspended_ = false;
-            pending_.push_back({WindowEvent::Kind::Resumed, pixelSize()});
-            break;
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             if (event.window.windowID == SDL_GetWindowID(window_))
             {
@@ -113,6 +113,44 @@ namespace ngen::platform
             break;
         case SDL_EVENT_QUIT:
             pending_.push_back({WindowEvent::Kind::CloseRequested, {0, 0}});
+            break;
+        default:
+            break;
+        }
+    }
+
+    void SdlWindow::setSuspendHandler(std::function<void()> handler)
+    {
+        suspendHandler_ = std::move(handler);
+    }
+
+    bool SDLCALL SdlWindow::lifecycleWatch(void *const userdata, SDL_Event *const event)
+    {
+        static_cast<SdlWindow *>(userdata)->handleLifecycleEvent(*event);
+        return true;
+    }
+
+    void SdlWindow::handleLifecycleEvent(const SDL_Event &event)
+    {
+        switch (event.type)
+        {
+        case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            if (!suspended_)
+            {
+                suspended_ = true;
+                pending_.push_back({WindowEvent::Kind::Suspended, {0, 0}});
+                if (suspendHandler_)
+                {
+                    suspendHandler_();
+                }
+            }
+            break;
+        case SDL_EVENT_DID_ENTER_FOREGROUND:
+            if (suspended_)
+            {
+                suspended_ = false;
+                pending_.push_back({WindowEvent::Kind::Resumed, pixelSize()});
+            }
             break;
         default:
             break;

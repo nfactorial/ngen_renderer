@@ -44,6 +44,32 @@ namespace
         example::Scene &scene_;
     };
 
+    // Clears the window's suspend handler when the scope ends, which is before the device the handler calls is destroyed.
+    class SuspendHandlerGuard
+    {
+    public:
+        SuspendHandlerGuard(ngen::platform::SdlWindow &window, ngen::rhi::Device &device) : window_(window)
+        {
+            // Runs inside SDL's event watch: on Android the thread blocks as soon as the watch returns, so the
+            // device must drop its surface here and not from the frame loop.
+            window_.setSuspendHandler(
+                [&device]
+                {
+                    SDL_Log("suspend handler: calling onSuspended");
+                    device.onSuspended();
+                });
+        }
+        ~SuspendHandlerGuard()
+        {
+            window_.setSuspendHandler({});
+        }
+        SuspendHandlerGuard(const SuspendHandlerGuard &) = delete;
+        SuspendHandlerGuard &operator=(const SuspendHandlerGuard &) = delete;
+
+    private:
+        ngen::platform::SdlWindow &window_;
+    };
+
     // Drains the window's events into the device. Returns false once the window asks to close.
     std::expected<bool, ngen::Error> forwardWindowEvents(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
                                                          std::vector<ngen::platform::WindowEvent> &events)
@@ -61,7 +87,7 @@ namespace
                 device.onResized(event.size);
                 break;
             case Kind::Suspended:
-                device.onSuspended();
+                // The window's suspend handler has already called onSuspended.
                 break;
             case Kind::Resumed:
             {
@@ -113,6 +139,8 @@ namespace
         {
             return std::unexpected(std::move(attached.error()));
         }
+
+        const SuspendHandlerGuard suspendGuard(**window, **device);
 
         auto renderer = ngen::renderer::Renderer::create(**device, configuration);
         if (!renderer)

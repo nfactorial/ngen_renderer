@@ -165,17 +165,71 @@ TEST_F(SdlWindowTest, CloseRequestedAndQuitBecomeCloseRequested)
     EXPECT_EQ(events[1], (WindowEvent{WindowEvent::Kind::CloseRequested, {0, 0}}));
 }
 
-TEST_F(SdlWindowTest, BackgroundAndForegroundBecomeSuspendedAndResumed)
+TEST_F(SdlWindowTest, HandleEventIgnoresBackgroundAndForeground)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+    int calls = 0;
+    window->setSuspendHandler([&calls] { ++calls; });
+
+    window->handleEvent(plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND));
+    window->handleEvent(plainEvent(SDL_EVENT_DID_ENTER_FOREGROUND));
+
+    EXPECT_TRUE(poll(*window).empty());
+    EXPECT_EQ(calls, 0);
+    const auto handles = window->nativeWindow();
+    EXPECT_TRUE(handles.has_value() || handles.error().code != ngen::ErrorCode::SurfaceLost);
+}
+
+TEST_F(SdlWindowTest, PushedBackgroundCallsTheHandlerOnceBeforePushReturns)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+    int calls = 0;
+    ngen::ErrorCode insideHandler{};
+    window->setSuspendHandler(
+        [&]
+        {
+            ++calls;
+            const auto handles = window->nativeWindow();
+            insideHandler = handles.has_value() ? ngen::ErrorCode::Internal : handles.error().code;
+        });
+
+    SDL_Event event = plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND);
+    SDL_PushEvent(&event);
+
+    EXPECT_EQ(calls, 1);
+    EXPECT_EQ(insideHandler, ngen::ErrorCode::SurfaceLost);
+    const std::vector<WindowEvent> events = poll(*window);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], (WindowEvent{WindowEvent::Kind::Suspended, {0, 0}}));
+}
+
+TEST_F(SdlWindowTest, PushedBackgroundWhileSuspendedDoesNothing)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+    int calls = 0;
+    window->setSuspendHandler([&calls] { ++calls; });
+
+    SDL_Event event = plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND);
+    SDL_PushEvent(&event);
+    ASSERT_EQ(poll(*window).size(), 1u);
+    SDL_PushEvent(&event);
+
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(poll(*window).empty());
+}
+
+TEST_F(SdlWindowTest, PushedForegroundResumesWithThePixelSize)
 {
     const auto window = makeWindow();
     ASSERT_NE(window, nullptr);
 
-    window->handleEvent(plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND));
-    const auto lost = window->nativeWindow();
-    ASSERT_FALSE(lost.has_value());
-    EXPECT_EQ(lost.error().code, ngen::ErrorCode::SurfaceLost);
-
-    window->handleEvent(plainEvent(SDL_EVENT_DID_ENTER_FOREGROUND));
+    SDL_Event event = plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND);
+    SDL_PushEvent(&event);
+    event = plainEvent(SDL_EVENT_DID_ENTER_FOREGROUND);
+    SDL_PushEvent(&event);
 
     const std::vector<WindowEvent> events = poll(*window);
     ASSERT_EQ(events.size(), 2u);
@@ -185,6 +239,45 @@ TEST_F(SdlWindowTest, BackgroundAndForegroundBecomeSuspendedAndResumed)
     // The dummy video driver has no native handles, so only "not SurfaceLost" holds everywhere.
     const auto resumed = window->nativeWindow();
     EXPECT_TRUE(resumed.has_value() || resumed.error().code != ngen::ErrorCode::SurfaceLost);
+}
+
+TEST_F(SdlWindowTest, PushedForegroundWhenNotSuspendedQueuesNothing)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+
+    SDL_Event event = plainEvent(SDL_EVENT_DID_ENTER_FOREGROUND);
+    SDL_PushEvent(&event);
+
+    EXPECT_TRUE(poll(*window).empty());
+}
+
+TEST_F(SdlWindowTest, PushedBackgroundWithoutAHandlerStillSuspends)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+
+    SDL_Event event = plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND);
+    SDL_PushEvent(&event);
+
+    const auto lost = window->nativeWindow();
+    ASSERT_FALSE(lost.has_value());
+    EXPECT_EQ(lost.error().code, ngen::ErrorCode::SurfaceLost);
+}
+
+TEST_F(SdlWindowTest, PushedBackgroundAfterDestructionCallsNoHandler)
+{
+    int calls = 0;
+    {
+        const auto window = makeWindow();
+        ASSERT_NE(window, nullptr);
+        window->setSuspendHandler([&calls] { ++calls; });
+    }
+
+    SDL_Event event = plainEvent(SDL_EVENT_WILL_ENTER_BACKGROUND);
+    SDL_PushEvent(&event);
+
+    EXPECT_EQ(calls, 0);
 }
 
 TEST_F(SdlWindowTest, EventsForOtherWindowsAreIgnored)
@@ -276,9 +369,9 @@ TEST_F(SdlWindowWin32, NativeWindowHoldsAValidWin32Handle)
 
         SDL_Event event{};
         event.type = SDL_EVENT_WILL_ENTER_BACKGROUND;
-        window.handleEvent(event);
+        SDL_PushEvent(&event);
         event.type = SDL_EVENT_DID_ENTER_FOREGROUND;
-        window.handleEvent(event);
+        SDL_PushEvent(&event);
         checkHandles();
     }
 }
