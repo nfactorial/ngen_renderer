@@ -128,7 +128,7 @@ namespace
 
         std::vector<ngen::platform::WindowEvent> events;
         ngen::renderer::RenderList list;
-        bool idle = false; // the frame was skipped last frame, so wait for events instead of spinning
+        bool idle = false; // the last frame was skipped or its surface lost, so wait for events instead of spinning
         for (;;)
         {
             SDL_Event event;
@@ -154,11 +154,12 @@ namespace
             list.clear();
             scene.draw(list);
             const auto frame = (*renderer)->render(list);
-            if (!frame)
+            if (!frame && frame.error().code != ngen::ErrorCode::SurfaceLost)
             {
                 return std::unexpected(frame.error());
             }
-            idle = *frame == ngen::renderer::FrameResult::Skipped;
+            // A lost surface is not a failure: the device has dropped it and draws nothing until onResumed.
+            idle = !frame || *frame == ngen::renderer::FrameResult::Skipped;
         }
 
         (*device)->waitIdle();

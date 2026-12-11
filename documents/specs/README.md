@@ -37,6 +37,7 @@ Check: install the example on an Android phone: the triangle draws, and survives
 - Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
 - Triangle shader spec line (change to `example`): `example/shaders/triangle.slang` opens with `// Spec: example.`, as CLAUDE.md requires of every source file.
 - Renderer test fixtures (change to `renderer`): `renderer_tests.cpp` shares its device, renderer and frame-completion setup through fixtures or helpers, or splits by area (sprites, meshes, frame group, failures).
+- Testable frame step (change to `example`): `runScene` decides from each `render` result whether to draw on, wait for events or fail through a pure function, so a unit test covers it without SDL or a window.
 - Material build test sources (change to `material`): `material_build.cmake` copies ngen's whole `shaders/` folder, not a hand-kept list of module folders.
 - Photometric lights and exposure (change to `lighting` and `renderer`): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target.
 - Shorter example run loop (change to `example`): `runScene` in `example/support/run.cpp` moves its frame loop into a function of its own, apart from creating the window, device and renderer.

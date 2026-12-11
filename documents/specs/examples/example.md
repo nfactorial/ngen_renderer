@@ -112,15 +112,15 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   closed. Any failure, at start-up or after it (starting SDL, fetching the window's handles,
   creating the renderer, the renderer having no Opaque or UI stage, creating the triangle, sprite
   or cube resources or the cube's material, `onResumed` or `render` returning an error), is printed once to `stderr`;
-  the example then shuts down in the order below and exits with status 1. `render` returning `Skipped` is not a failure.
+  the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
 - The frame loop passes every SDL event, polled or returned by `SDL_WaitEventTimeout`, to
   `SdlWindow::handleEvent`, then drains the window's `pollEvents` and forwards its `Resized`,
   `Suspended` and `Resumed` events to the device, and stops on `CloseRequested`, drawing no further frame. On `Resumed` it
   fetches fresh handles with `nativeWindow()` before calling `onResumed`, because handles from
   before a suspension are invalid.
-  While `render` returns `Skipped`, it waits for events (`SDL_WaitEventTimeout`, 100 ms)
-  instead of spinning.
+  While `render` returns `Skipped` or fails with `SurfaceLost`, it waits for events
+  (`SDL_WaitEventTimeout`, 100 ms) instead of spinning.
 - Beyond the ngen modules, the examples and `example_support` link SDL3 only.
 - Shutdown runs in reverse order of creation: every handle the example creates (the
   textures and sampler, the triangle's resources, the cube's buffers and material), and the renderer, are destroyed before the device,
@@ -201,54 +201,5 @@ compiled into `example_mesh` too.
 | Light intensity | 0 – 10 | 3 | 3 |
 
 ## Pending changes
-
-### Surface lost mid-frame  [ready]
-
-**Blocked by:** none
-
-**Brief:** On Android the surface can be destroyed while a frame is being drawn, before SDL tells
-the application it is going to the background: with Vulkan, SDL releases the native window on
-Android's UI thread without waiting for the application's thread. The device then reports
-`SurfaceLost` from `render`, and the example treats that as a failure and exits. A lost surface
-is not a failure: the device has already dropped its swap chain and surface, and draws nothing
-until `onResumed`. The example treats `render` returning `SurfaceLost` as it treats `Skipped`:
-it draws nothing that frame and waits for events.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "`render` returning `Skipped` is not a failure."
-  with "`render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure."
-- **Replace** (Constraints and key decisions): "While `render` returns `Skipped`, it waits for
-  events (`SDL_WaitEventTimeout`, 100 ms) instead of spinning." with "While `render` returns
-  `Skipped` or fails with `SurfaceLost`, it waits for events (`SDL_WaitEventTimeout`, 100 ms)
-  instead of spinning."
-
-**Read first:** `example/support/run.cpp` (`runScene`'s frame loop); the
-[RHI Vulkan backend](../graphics/rhi_vulkan.md)'s *Surface loss* requirement (after
-`SurfaceLost`, `beginFrame` returns `nullptr` until `onResumed` succeeds).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/run.cpp` `runScene` | modify | code |
-
-**Fixed:** only `ErrorCode::SurfaceLost` is treated this way; every other error from `render`
-stays a failure.
-**Free:** how the loop expresses it.
-**Guardrails:**
-- The device needs no call from the example after `SurfaceLost`: the next `Resumed` event's
-  `onResumed` restores drawing, as after a suspension.
-
-**Done when:**
-- *Agent-checkable:* the Windows build and tests pass, existing ones each checking what it
-  checked · `./gradlew assembleDebug` in `example/android` succeeds · a grep of `run.cpp` shows
-  `SurfaceLost` handled in the frame loop.
-- *Human check:* on your phone, with the example in front, press Home: `adb logcat` shows no
-  `Finished main function` from SDL and no failure from `SDL/APP`; returning to the app does not restart it (no new `onCreate()`). The
-  triangle may stay black on return until Platform's *Android lifecycle* is built, which
-  delivers `Resumed`.
-
-**Delegation:** Sonnet implementer, light review. One branch in the example's frame loop;
-nothing else relies on it.
 
 ### Android lifecycle  (in [Platform](../platform/platform.md))
