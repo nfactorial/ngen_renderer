@@ -202,4 +202,53 @@ compiled into `example_mesh` too.
 
 ## Pending changes
 
+### Surface lost mid-frame  [ready]
+
+**Blocked by:** none
+
+**Brief:** On Android the surface can be destroyed while a frame is being drawn, before SDL tells
+the application it is going to the background: with Vulkan, SDL releases the native window on
+Android's UI thread without waiting for the application's thread. The device then reports
+`SurfaceLost` from `render`, and the example treats that as a failure and exits. A lost surface
+is not a failure: the device has already dropped its swap chain and surface, and draws nothing
+until `onResumed`. The example treats `render` returning `SurfaceLost` as it treats `Skipped`:
+it draws nothing that frame and waits for events.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "`render` returning `Skipped` is not a failure."
+  with "`render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure."
+- **Replace** (Constraints and key decisions): "While `render` returns `Skipped`, it waits for
+  events (`SDL_WaitEventTimeout`, 100 ms) instead of spinning." with "While `render` returns
+  `Skipped` or fails with `SurfaceLost`, it waits for events (`SDL_WaitEventTimeout`, 100 ms)
+  instead of spinning."
+
+**Read first:** `example/support/run.cpp` (`runScene`'s frame loop); the
+[RHI Vulkan backend](../graphics/rhi_vulkan.md)'s *Surface loss* requirement (after
+`SurfaceLost`, `beginFrame` returns `nullptr` until `onResumed` succeeds).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/run.cpp` `runScene` | modify | code |
+
+**Fixed:** only `ErrorCode::SurfaceLost` is treated this way; every other error from `render`
+stays a failure.
+**Free:** how the loop expresses it.
+**Guardrails:**
+- The device needs no call from the example after `SurfaceLost`: the next `Resumed` event's
+  `onResumed` restores drawing, as after a suspension.
+
+**Done when:**
+- *Agent-checkable:* the Windows build and tests pass, existing ones each checking what it
+  checked · `./gradlew assembleDebug` in `example/android` succeeds · a grep of `run.cpp` shows
+  `SurfaceLost` handled in the frame loop.
+- *Human check:* on your phone, with the example in front, press Home: `adb logcat` shows no
+  `Finished main function` from SDL and no failure from `SDL/APP`; returning to the app does not restart it (no new `onCreate()`). The
+  triangle may stay black on return until Platform's *Android lifecycle* is built, which
+  delivers `Resumed`.
+
+**Delegation:** Sonnet implementer, light review. One branch in the example's frame loop;
+nothing else relies on it.
+
 ### Android lifecycle  (in [Platform](../platform/platform.md))

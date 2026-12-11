@@ -164,7 +164,10 @@ watches on the application's thread, inside SDL's event pump, and once the watch
 blocks that thread until the app comes back. `SdlWindow` therefore takes those events from an
 event watch of its own and, on entering the background, calls an application-set suspend handler
 before the watch returns, so the device destroys its surface before the application's thread
-blocks. The example sets that handler to the device's `onSuspended`, so it survives backgrounding,
+blocks. Android can still destroy the surface before SDL raises the background event, because
+with Vulkan SDL releases the native window without waiting for the application's thread; the
+device reports those frames as `SurfaceLost`, which the example skips. The example sets the
+handler to the device's `onSuspended`, so it survives backgrounding,
 locking, foregrounding and rotation with no validation message.
 
 **Changes:**
