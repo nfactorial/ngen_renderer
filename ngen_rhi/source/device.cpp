@@ -12,7 +12,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            const char *label = severity == Severity::Error ? "error" : "warning";
+            const char *const label = severity == Severity::Error ? "error" : "warning";
             std::fprintf(stderr, "ngen [%s] %.*s\n", label, static_cast<int>(message.size()), message.data());
         };
     }

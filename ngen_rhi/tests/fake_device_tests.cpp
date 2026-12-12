@@ -975,7 +975,7 @@ TEST_F(FakeDeviceTest, BeginRenderingWithoutDepthRecordsNoDepthBarrierAndNoDepth
     commands->endRendering();
     ASSERT_TRUE(device.endFrame().has_value());
 
-    const auto *begun = std::get_if<BeginRenderingCommand>(&device.frames()[0][1]);
+    const auto *const begun = std::get_if<BeginRenderingCommand>(&device.frames()[0][1]);
     ASSERT_NE(begun, nullptr);
     EXPECT_FALSE(begun->depth.has_value());
     EXPECT_EQ(device.frames()[0].size(), 3u);
@@ -1023,7 +1023,7 @@ TEST_F(FakeDeviceTest, ThePassWithoutDepthBetweenTwoWithDepthLeavesTheDepthImage
     size_t depthBarriers = 0;
     for (const RecordedCommand &command : device.frames()[0])
     {
-        const auto *barrier = std::get_if<Barrier>(&command);
+        const auto *const barrier = std::get_if<Barrier>(&command);
         depthBarriers += barrier != nullptr && barrier->target == BarrierTarget{SwapChainDepth{}} ? 1 : 0;
     }
     EXPECT_EQ(depthBarriers, 1u);
@@ -1458,7 +1458,7 @@ TEST_F(FakeDeviceTest, FailedBeginFrameBeginsNoFrame)
 TEST_F(FakeDeviceTest, FailNextEndFrameEndsTheFrameWithoutKeepingItOrReporting)
 {
     attach();
-    CommandList *commands = begin();
+    CommandList *const commands = begin();
     ASSERT_NE(commands, nullptr);
     commands->beginRendering(ColorTarget{});
     commands->draw(3);
@@ -1482,7 +1482,7 @@ TEST_F(FakeDeviceTest, FailNextEndFrameEndsTheFrameWithoutKeepingItOrReporting)
 TEST_F(FakeDeviceTest, FailedEndFrameWithOpenPassSendsNoMessage)
 {
     attach();
-    CommandList *commands = begin();
+    CommandList *const commands = begin();
     commands->beginRendering(ColorTarget{});
     device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
     EXPECT_FALSE(device.endFrame().has_value());

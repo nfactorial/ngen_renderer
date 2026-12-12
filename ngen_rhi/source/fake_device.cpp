@@ -92,7 +92,7 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
                 return;
             }
-            if (auto valid = validate(barrier, *state); !valid)
+            if (const auto valid = validate(barrier, *state); !valid)
             {
                 device_.report(Severity::Error, valid.error().message);
                 return;
@@ -114,7 +114,7 @@ namespace ngen::rhi
             }
             if (depth != nullptr)
             {
-                if (auto valid = validate(*depth); !valid)
+                if (const auto valid = validate(*depth); !valid)
                 {
                     device_.report(Severity::Error, "beginRendering: " + valid.error().message);
                     return;
@@ -178,13 +178,13 @@ namespace ngen::rhi
             {
                 return;
             }
-            const GraphicsPipelineDescription *target = device_.pipelines_.get(pipeline);
+            const GraphicsPipelineDescription *const target = device_.pipelines_.get(pipeline);
             if (target == nullptr)
             {
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
-            if (auto bound = bindingState_.bindPipeline(*target); !bound)
+            if (const auto bound = bindingState_.bindPipeline(*target); !bound)
             {
                 device_.report(Severity::Error, bound.error().message);
                 return;
@@ -198,7 +198,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            const FakeDevice::FakeBuffer *target = device_.buffers_.get(buffer);
+            const FakeDevice::FakeBuffer *const target = device_.buffers_.get(buffer);
             if (target == nullptr)
             {
                 device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
@@ -224,13 +224,13 @@ namespace ngen::rhi
             {
                 return;
             }
-            const FakeDevice::FakeBuffer *target = device_.buffers_.get(buffer);
+            const FakeDevice::FakeBuffer *const target = device_.buffers_.get(buffer);
             if (target == nullptr)
             {
                 device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if (auto bound = bindingState_.bindIndexBuffer(target->usage, target->size, type, offset); !bound)
+            if (const auto bound = bindingState_.bindIndexBuffer(target->usage, target->size, type, offset); !bound)
             {
                 device_.report(Severity::Error, bound.error().message);
                 return;
@@ -244,7 +244,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (auto bound = bindingState_.bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_));
+            if (const auto bound = bindingState_.bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_));
                 !bound)
             {
                 device_.report(Severity::Error, bound.error().message);
@@ -259,7 +259,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (auto set = bindingState_.pushConstants(data.size()); !set)
+            if (const auto set = bindingState_.pushConstants(data.size()); !set)
             {
                 device_.report(Severity::Error, set.error().message);
                 return;
@@ -274,7 +274,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (auto ready = bindingState_.draw(); !ready)
+            if (const auto ready = bindingState_.draw(); !ready)
             {
                 device_.report(Severity::Error, ready.error().message);
                 return;
@@ -289,7 +289,7 @@ namespace ngen::rhi
             {
                 return;
             }
-            if (auto ready = bindingState_.drawIndexed(); !ready)
+            if (const auto ready = bindingState_.drawIndexed(); !ready)
             {
                 device_.report(Severity::Error, ready.error().message);
                 return;
@@ -396,7 +396,7 @@ namespace ngen::rhi
     std::expected<void, ngen::Error> FakeDevice::writeBuffer(const BufferHandle buffer, const uint64_t offset,
                                                              const std::span<const std::byte> data)
     {
-        FakeBuffer *target = buffers_.get(buffer);
+        FakeBuffer *const target = buffers_.get(buffer);
         if (target == nullptr)
         {
             return invalid("writeBuffer: the buffer handle is null or stale");
@@ -446,7 +446,7 @@ namespace ngen::rhi
     std::expected<void, ngen::Error> FakeDevice::writeTexture(const TextureHandle texture,
                                                               const std::span<const std::byte> pixels)
     {
-        const TextureDescription *target = textures_.get(texture);
+        const TextureDescription *const target = textures_.get(texture);
         if (target == nullptr)
         {
             return invalid("writeTexture: the texture handle is null or stale");

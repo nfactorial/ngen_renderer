@@ -59,20 +59,20 @@ namespace ngen::rhi
         // The value, or nullptr for a null, stale or out-of-range handle.
         T *get(const Handle<Tag> handle)
         {
-            Slot *slot = find(handle);
+            Slot *const slot = find(handle);
             return slot != nullptr ? &*slot->value : nullptr;
         }
 
         const T *get(const Handle<Tag> handle) const
         {
-            const Slot *slot = find(handle);
+            const Slot *const slot = find(handle);
             return slot != nullptr ? &*slot->value : nullptr;
         }
 
         // Removes and returns the value; empty for a handle get would reject.
         std::optional<T> remove(const Handle<Tag> handle)
         {
-            Slot *slot = find(handle);
+            Slot *const slot = find(handle);
             if (slot == nullptr)
             {
                 return std::nullopt;

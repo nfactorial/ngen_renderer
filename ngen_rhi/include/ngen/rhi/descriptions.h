@@ -342,8 +342,8 @@ namespace ngen::rhi
     struct Barrier
     {
         BarrierTarget target;
-        ResourceState before;
-        ResourceState after;
+        ResourceState before = ResourceState::Undefined;
+        ResourceState after = ResourceState::Undefined;
 
         friend bool operator==(const Barrier &, const Barrier &) = default;
     };

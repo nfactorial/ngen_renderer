@@ -155,7 +155,7 @@ The plain values that say what to create.
 - `using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>`: what a barrier applies to.
   Every place that visits it uses `std::visit` with one case per alternative, so a target
   added later fails to compile wherever it is unhandled.
-- `struct Barrier { BarrierTarget target; ResourceState before; ResourceState after; }`,
+- `struct Barrier { BarrierTarget target; ResourceState before = ResourceState::Undefined; ResourceState after = ResourceState::Undefined; }`,
   comparable with `==`.
 - `std::expected<void, ngen::Error> validate(const Barrier&, ResourceState trackedState)`: the
   barrier rules below, for every backend to share. A barrier breaking several rules gets one
