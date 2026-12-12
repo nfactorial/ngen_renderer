@@ -97,7 +97,7 @@ with every barrier and load op decided.
   twice; a pass names a `ResourceId` the graph did not issue; a pass reads its own colour
   target; a pass reads a resource with no defined contents at that point; or a pass reads the
   swap chain image or the swap chain's depth image, because the RHI never lets shaders read
-  them; or a pass's colour target is the depth image, because it cannot be rendered to as
+  them, the message naming which of the two it reads; or a pass's colour target is the depth image, because it cannot be rendered to as
   colour, checked right after the target's id is found issued. For a pass with depth, it also
   returns `InvalidArgument` when: its depth target is an id the graph did not issue; it is the
   swap chain image, because that cannot be rendered to as depth; it is the pass's own colour

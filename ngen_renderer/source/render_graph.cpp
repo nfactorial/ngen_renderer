@@ -45,6 +45,27 @@ namespace ngen::renderer
             return std::visit([](const auto &alternative) { return alternativeShaderReadable(alternative); }, target);
         }
 
+        // What an error message calls the target.
+        const char *alternativeName(const rhi::SwapChainImage &)
+        {
+            return "the swap chain image";
+        }
+
+        const char *alternativeName(const rhi::SwapChainDepth &)
+        {
+            return "the swap chain's depth image";
+        }
+
+        const char *alternativeName(const rhi::TestImage &)
+        {
+            return "a test image";
+        }
+
+        const char *targetName(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeName(alternative); }, target);
+        }
+
         // Whether a device has an image behind the target, so a pass may record against it.
         bool alternativeHasDeviceImage(const rhi::SwapChainImage &)
         {
@@ -130,7 +151,7 @@ namespace ngen::renderer
 
         // Checks that a pass is legal against the graph's state before it runs. A valid pass's name is added to
         // names; index is its position in addPass order, used to name a pass with no name.
-        std::expected<void, ngen::Error> validatePass(const PassDescription &pass, const size_t index,
+        [[nodiscard]] std::expected<void, ngen::Error> validatePass(const PassDescription &pass, const size_t index,
                                                       std::unordered_set<std::string> &names,
                                                       const std::vector<ResourceTrack> &tracks)
         {
@@ -194,7 +215,8 @@ namespace ngen::renderer
                 }
                 if (!shaderReadable(tracks[read.index].target))
                 {
-                    return invalid(pass.name, "reads the swap chain image or its depth image, which shaders cannot read");
+                    return invalid(pass.name, std::string("reads ") + targetName(tracks[read.index].target) +
+                                                  ", which shaders cannot read");
                 }
             }
             return {};

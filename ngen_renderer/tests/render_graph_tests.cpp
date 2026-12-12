@@ -228,7 +228,18 @@ TEST(RenderGraphTest, ReadingTheSwapChainImageIsInvalidArgumentNamingPass)
     PassDescription reader = pass("sampler", 1, target);
     reader.reads = {image};
     graph.addPass(std::move(reader));
-    expectInvalidNaming(graph, "sampler", "swap chain");
+    expectInvalidNaming(graph, "sampler", "reads the swap chain image");
+}
+
+TEST(RenderGraphTest, ReadingTheSwapChainDepthImageIsInvalidArgumentNamingTheDepthImage)
+{
+    RenderGraph graph;
+    const ResourceId target = graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::DepthAttachment);
+    PassDescription reader = pass("sampler", 0, target);
+    reader.reads = {depth};
+    graph.addPass(std::move(reader));
+    expectInvalidNaming(graph, "sampler", "reads the swap chain's depth image");
 }
 
 TEST(RenderGraphTest, ReadingAnUndefinedImportAfterAPassWritesItFailsOnlyForTheSwapChain)
