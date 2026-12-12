@@ -1,3 +1,4 @@
+// Spec: example. Behaviour changes go through it.
 // Vertex-coloured triangle. Both stages live in one module; the pipeline selects them by entry point name.
 
 // The renderer's Frame group (set 0, binding 0): rotation (a, b, c, d) pre-rotates the frame to the swap chain.

@@ -80,6 +80,9 @@ already guarantees instead of re-checking it defensively.
   operations that leave the source empty (`std::exchange` with a null value).
 - Types that own nothing follow the rule of zero: no user-declared copy, move or destructor. This
   includes public concrete classes; the deleted copies below are for interfaces only.
+- A scope guard, which owns no resource but undoes an action when its scope ends (clearing a
+  handler, destroying a scene's resources), declares that destructor and deletes its copies,
+  which leaves it unmovable too: what it undoes belongs to its scope.
 - A public class that forwards to a hidden implementation (`unique_ptr<Impl>`, the type only
   forward-declared in the header) declares its destructor and move operations in the header and
   defaults them in the `.cpp`, where `Impl` is complete. It deletes its copies. That is the only

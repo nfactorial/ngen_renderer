@@ -1,3 +1,4 @@
+# Spec: renderer. Behaviour changes go through it.
 # Writes a C++ source file defining a binary file's bytes as an array.
 # Run with: cmake -DINPUT=<file> -DOUTPUT=<cpp> -DSYMBOL=<name> -P embed_binary.cmake
 # The source defines `const unsigned char <SYMBOL>[]` and `const size_t <SYMBOL>Size` in namespace ngen::renderer.

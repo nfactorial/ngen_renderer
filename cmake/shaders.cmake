@@ -1,3 +1,4 @@
+# Spec: renderer, example. Behaviour changes go through them.
 # Compiles Slang shaders with slangc, which ships with the Vulkan SDK.
 find_program(SLANGC_EXECUTABLE slangc HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 

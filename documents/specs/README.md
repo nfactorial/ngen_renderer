@@ -21,18 +21,6 @@ backend) and renderer.
 
 Check: build and ctest pass on Windows and macOS, and every source and CMake file opens with its spec line.
 
-- Const helpers (change to `rhi-vulkan`): the Vulkan command list's `requireRecording` and `requireRendering` are `const`.
-- Const local pointers (change to `rhi` and `material`): pointers that are never reassigned, such as in `material.cpp` and `fake_device.cpp`, are declared `*const`.
-- Const if-init locals (project convention): `if (auto x = …; !x)` locals are `const` wherever they are not moved from, as CLAUDE.md's const-locals rule already says.
-- Triangle shader spec line (change to `example`): `example/shaders/triangle.slang` opens with `// Spec: example.`, as CLAUDE.md requires of every source file.
-- CMake spec lines (concerns no spec; project convention): `cmake/shaders.cmake`, `cmake/dependencies.cmake` and `cmake/embed_binary.cmake` open with the `# Spec:` line CLAUDE.md requires of every source file (Materials item F1).
-- Graph `[[nodiscard]]` (change to `render-graph`): `validatePass` in `render_graph.cpp` is `[[nodiscard]]`, as CLAUDE.md requires of every function returning `std::expected`.
-- `Barrier` defaults (change to `rhi`): default member initialisers for `Barrier`'s `before` and `after`, as plain data has.
-- `DrawItem` defaults (change to `renderer`): `DrawItem::vertexCount` gets a default member initialiser of 0, which `render` already rejects, as plain data has.
-- Depth state use fall-through (change to `rhi-vulkan`): the colour image's `imageStateUse` handles `DepthAttachment` explicitly instead of falling through to the `Present` return.
-- Depth read message (change to `render-graph`): a pass reading the swap chain's depth image fails with a message naming the depth image, not "the swap chain image".
-- Scope guard convention (project convention): CLAUDE.md gains a rule that a scope guard, which undoes an action when its scope ends, declares its destructor and deletes its copies and moves; `SceneGuard` and `SuspendHandlerGuard` in `example/support/run.cpp` follow it.
-
 ### Milestone: One RHI contract
 
 Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
