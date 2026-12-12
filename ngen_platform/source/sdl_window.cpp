@@ -34,7 +34,7 @@ namespace ngen::platform
             flags |= SDL_WINDOW_RESIZABLE;
         }
 
-        SDL_Window *window = SDL_CreateWindow(description.title.c_str(), static_cast<int>(description.width),
+        SDL_Window *const window = SDL_CreateWindow(description.title.c_str(), static_cast<int>(description.width),
                                               static_cast<int>(description.height), flags);
         if (window == nullptr)
         {
@@ -166,8 +166,8 @@ namespace ngen::platform
 
 #if defined(_WIN32)
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window_);
-        void *hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-        void *hinstance = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
+        void *const hwnd = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        void *const hinstance = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, nullptr);
         if (hwnd == nullptr)
         {
             return std::unexpected(makeError(ErrorCode::Internal, "SDL reports no Win32 window handle for this window"));
@@ -175,14 +175,14 @@ namespace ngen::platform
         return NativeWindow{Win32Handles{hwnd, hinstance}};
 #elif defined(__ANDROID__)
         const SDL_PropertiesID properties = SDL_GetWindowProperties(window_);
-        void *nativeWindow = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+        void *const nativeWindow = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
         if (nativeWindow == nullptr)
         {
             return std::unexpected(makeError(ErrorCode::SurfaceLost, "SDL reports no Android native window"));
         }
         return NativeWindow{AndroidHandles{nativeWindow}};
 #elif defined(__APPLE__)
-        void *layer = SDL_Metal_GetLayer(metalView_);
+        void *const layer = SDL_Metal_GetLayer(metalView_);
         if (layer == nullptr)
         {
             return std::unexpected(makeError(ErrorCode::Internal, sdlFailure("SDL_Metal_GetLayer failed")));
