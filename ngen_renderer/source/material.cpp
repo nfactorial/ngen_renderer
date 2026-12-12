@@ -217,7 +217,7 @@ namespace ngen::renderer
 
     const MaterialBinding *MaterialStore::find(const MaterialHandle material) const
     {
-        const Resources *resources = materials_.get(material);
+        const Resources *const resources = materials_.get(material);
         return resources != nullptr ? &resources->binding : nullptr;
     }
 

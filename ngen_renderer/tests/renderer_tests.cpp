@@ -463,7 +463,7 @@ TEST_F(RendererTest, RenderClearsToConfiguredColorWhenTheListIsEmpty)
     ASSERT_TRUE(created.has_value());
     ASSERT_TRUE((*created)->render(RenderList{}).has_value());
     ASSERT_EQ(device.frames().size(), 1u);
-    const auto *begin = std::get_if<BeginRenderingCommand>(&device.frames().front()[1]);
+    const auto *const begin = std::get_if<BeginRenderingCommand>(&device.frames().front()[1]);
     ASSERT_NE(begin, nullptr);
     EXPECT_EQ(begin->target.clearColor, custom.clearColor);
 }
@@ -617,8 +617,8 @@ TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextur
     // Frame: barrier, beginRendering, then the sprite pass.
     ASSERT_EQ(frame.size(), 13u);
     EXPECT_EQ(frame[12], RecordedCommand(EndRenderingCommand{}));
-    const auto *pipeline = std::get_if<BindPipelineCommand>(&frame[2]);
-    const auto *instances = std::get_if<BindVertexBufferCommand>(&frame[4]);
+    const auto *const pipeline = std::get_if<BindPipelineCommand>(&frame[2]);
+    const auto *const instances = std::get_if<BindVertexBufferCommand>(&frame[4]);
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(frame[3], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
     ASSERT_NE(instances, nullptr);

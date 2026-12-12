@@ -196,7 +196,7 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineB
     ASSERT_TRUE(std::holds_alternative<SamplerHandle>(group.entries[2].resource));
     EXPECT_EQ(std::get<SamplerHandle>(group.entries[2].resource), s);
 
-    const MaterialBinding *binding = store.find(*created);
+    const MaterialBinding *const binding = store.find(*created);
     ASSERT_NE(binding, nullptr);
     ASSERT_EQ(forwarding.createdPipelines.size(), 1u);
     EXPECT_EQ(binding->pipeline, forwarding.createdPipelines[0]);
@@ -218,7 +218,7 @@ TEST_F(MaterialStoreTest, CreateWithNoParametersOrTexturesMakesNoBufferOrGroup)
     EXPECT_TRUE(forwarding.bufferDescriptions.empty());
     EXPECT_TRUE(forwarding.bindGroupDescriptions.empty());
 
-    const MaterialBinding *binding = store.find(*created);
+    const MaterialBinding *const binding = store.find(*created);
     ASSERT_NE(binding, nullptr);
     EXPECT_EQ(binding->pipeline, forwarding.createdPipelines[0]);
     EXPECT_TRUE(binding->group.isNull());

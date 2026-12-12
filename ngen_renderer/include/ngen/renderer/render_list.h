@@ -61,7 +61,7 @@ namespace ngen::renderer
         StageId stage;
         rhi::PipelineHandle pipeline;
         std::vector<VertexBufferBinding> vertexBuffers;
-        uint32_t vertexCount;
+        uint32_t vertexCount = 0;
         uint32_t instanceCount = 1;
         uint32_t firstVertex = 0;
         uint32_t firstInstance = 0;
