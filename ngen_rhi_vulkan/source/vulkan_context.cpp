@@ -81,7 +81,7 @@ namespace ngen::rhi::vulkan
                                                      const VkDebugUtilsMessengerCallbackDataEXT *const data,
                                                      void *const userData)
         {
-            const auto *context = static_cast<const VulkanContext *>(userData);
+            const auto *const context = static_cast<const VulkanContext *>(userData);
             const Severity level =
                 (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0 ? Severity::Error : Severity::Warning;
             context->report(level, data->pMessage != nullptr ? data->pMessage : "(no message text)");

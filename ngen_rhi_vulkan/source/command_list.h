@@ -122,8 +122,8 @@ namespace ngen::rhi::vulkan
         void applyViewport(const VkViewport &viewport);
         void applyScissor(const VkRect2D &scissor);
 
-        bool requireRecording(const char *command);
-        bool requireRendering(const char *command);
+        bool requireRecording(const char *command) const;
+        bool requireRendering(const char *command) const;
 
         // Whether the bound pipeline's vertex bindings all have a buffer; sends an Error naming `command` if not.
         bool requireVertexBuffers(const char *command) const;

@@ -20,13 +20,13 @@ namespace ngen::rhi::vulkan
             // A barrier from Undefined waits at the colour output stage, where the acquire semaphore's wait is.
             return ImageStateUse{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0};
         case ResourceState::ColorAttachment:
+        case ResourceState::DepthAttachment: // validate(Barrier) keeps DepthAttachment off a colour image
             return ImageStateUse{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                  VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                                  VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
         case ResourceState::ShaderRead:
             return ImageStateUse{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
                                  VK_ACCESS_SHADER_READ_BIT};
-        case ResourceState::DepthAttachment: // validate(Barrier) keeps it off a colour image
         case ResourceState::Present:
             break;
         }
@@ -152,7 +152,7 @@ namespace ngen::rhi::vulkan
         recording_ = false;
     }
 
-    bool VulkanCommandList::requireRecording(const char *const command)
+    bool VulkanCommandList::requireRecording(const char *const command) const
     {
         if (recording_)
         {
@@ -162,7 +162,7 @@ namespace ngen::rhi::vulkan
         return false;
     }
 
-    bool VulkanCommandList::requireRendering(const char *const command)
+    bool VulkanCommandList::requireRendering(const char *const command) const
     {
         if (rendering_)
         {
@@ -191,7 +191,7 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
             return;
         }
-        if (auto valid = validate(barrier, *image->state); !valid)
+        if (const auto valid = validate(barrier, *image->state); !valid)
         {
             device_.report(Severity::Error, valid.error().message);
             return;
@@ -212,7 +212,7 @@ namespace ngen::rhi::vulkan
         }
         if (depth != nullptr)
         {
-            if (auto valid = validate(*depth); !valid)
+            if (const auto valid = validate(*depth); !valid)
             {
                 device_.report(Severity::Error, "beginRendering: " + valid.error().message);
                 return;
@@ -314,7 +314,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        Pipeline *target = device_.findPipeline(pipeline);
+        Pipeline *const target = device_.findPipeline(pipeline);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
@@ -328,7 +328,7 @@ namespace ngen::rhi::vulkan
             return;
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
-        if (auto bound = bindingState_.bindPipeline(target->description()); !bound)
+        if (const auto bound = bindingState_.bindPipeline(target->description()); !bound)
         {
             device_.report(Severity::Error, bound.error().message);
             return;
@@ -351,8 +351,8 @@ namespace ngen::rhi::vulkan
         }
         // A group whose resource was destroyed is rejected: its set still names that resource's Vulkan object, which
         // may already be freed.
-        const BindGroup *target = device_.findBindGroup(group);
-        if (auto bound = bindingState_.bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_);
+        const BindGroup *const target = device_.findBindGroup(group);
+        if (const auto bound = bindingState_.bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_);
             !bound)
         {
             device_.report(Severity::Error, bound.error().message);
@@ -370,7 +370,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        if (auto set = bindingState_.pushConstants(data.size()); !set)
+        if (const auto set = bindingState_.pushConstants(data.size()); !set)
         {
             device_.report(Severity::Error, set.error().message);
             return;
@@ -389,7 +389,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        const Buffer *target = device_.findBuffer(buffer);
+        const Buffer *const target = device_.findBuffer(buffer);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
@@ -431,7 +431,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        if (auto ready = bindingState_.draw(); !ready)
+        if (const auto ready = bindingState_.draw(); !ready)
         {
             device_.report(Severity::Error, ready.error().message);
             return;
@@ -445,13 +445,13 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        const Buffer *target = device_.findBuffer(buffer);
+        const Buffer *const target = device_.findBuffer(buffer);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
             return;
         }
-        if (auto bound = bindingState_.bindIndexBuffer(target->usage(), target->size(), type, offset); !bound)
+        if (const auto bound = bindingState_.bindIndexBuffer(target->usage(), target->size(), type, offset); !bound)
         {
             device_.report(Severity::Error, bound.error().message);
             return;
@@ -472,7 +472,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        if (auto ready = bindingState_.drawIndexed(); !ready)
+        if (const auto ready = bindingState_.drawIndexed(); !ready)
         {
             device_.report(Severity::Error, ready.error().message);
             return;

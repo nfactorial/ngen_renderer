@@ -229,7 +229,7 @@ namespace ngen::rhi::vulkan
     std::expected<void, ngen::Error> DeviceImpl::writeBuffer(const BufferHandle buffer, const uint64_t offset,
                                                              const std::span<const std::byte> data)
     {
-        Buffer *target = buffers_.get(buffer);
+        Buffer *const target = buffers_.get(buffer);
         if (target == nullptr)
         {
             return invalid("writeBuffer: the buffer handle is null or stale");
@@ -264,12 +264,12 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(valid.error()));
         }
-        const VulkanShader *vertex = shaders_.get(description.vertex.shader);
+        const VulkanShader *const vertex = shaders_.get(description.vertex.shader);
         if (vertex == nullptr)
         {
             return invalid("GraphicsPipelineDescription.vertex.shader is a null or stale handle");
         }
-        const VulkanShader *fragment = shaders_.get(description.fragment.shader);
+        const VulkanShader *const fragment = shaders_.get(description.fragment.shader);
         if (fragment == nullptr)
         {
             return invalid("GraphicsPipelineDescription.fragment.shader is a null or stale handle");
@@ -326,7 +326,7 @@ namespace ngen::rhi::vulkan
     std::expected<void, ngen::Error> DeviceImpl::writeTexture(const TextureHandle texture,
                                                               const std::span<const std::byte> pixels)
     {
-        const Texture *target = textures_.get(texture);
+        const Texture *const target = textures_.get(texture);
         if (target == nullptr)
         {
             return invalid("writeTexture: the texture handle is null or stale");
@@ -397,7 +397,7 @@ namespace ngen::rhi::vulkan
                                                                             const BufferHandle buffer) const
     {
         const std::string field = "BindGroupDescription.entries: binding " + std::to_string(binding);
-        const Buffer *target = buffers_.get(buffer);
+        const Buffer *const target = buffers_.get(buffer);
         if (target == nullptr)
         {
             return invalid(field + " names a null or stale BufferHandle");
@@ -423,7 +423,7 @@ namespace ngen::rhi::vulkan
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
                                                                             const TextureHandle texture) const
     {
-        const Texture *target = textures_.get(texture);
+        const Texture *const target = textures_.get(texture);
         if (target == nullptr)
         {
             return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +
@@ -440,7 +440,7 @@ namespace ngen::rhi::vulkan
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
                                                                             const SamplerHandle sampler) const
     {
-        const Sampler *target = samplers_.get(sampler);
+        const Sampler *const target = samplers_.get(sampler);
         if (target == nullptr)
         {
             return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +

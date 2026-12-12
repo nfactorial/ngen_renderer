@@ -60,7 +60,7 @@ namespace ngen::rhi::vulkan
     {
         [[maybe_unused]] VkSurfaceKHR surface = VK_NULL_HANDLE;
 #if defined(VK_USE_PLATFORM_WIN32_KHR)
-        const auto *handles = std::get_if<ngen::platform::Win32Handles>(&window);
+        const auto *const handles = std::get_if<ngen::platform::Win32Handles>(&window);
         if (handles == nullptr)
         {
             return unsupportedKind(kindName(window));
@@ -71,7 +71,7 @@ namespace ngen::rhi::vulkan
         info.hwnd = static_cast<HWND>(handles->hwnd);
         const VkResult result = vkCreateWin32SurfaceKHR(instance, &info, nullptr, &surface);
 #elif defined(VK_USE_PLATFORM_ANDROID_KHR)
-        const auto *handles = std::get_if<ngen::platform::AndroidHandles>(&window);
+        const auto *const handles = std::get_if<ngen::platform::AndroidHandles>(&window);
         if (handles == nullptr)
         {
             return unsupportedKind(kindName(window));
@@ -81,7 +81,7 @@ namespace ngen::rhi::vulkan
         info.window = static_cast<ANativeWindow *>(handles->nativeWindow);
         const VkResult result = vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface);
 #elif defined(VK_USE_PLATFORM_METAL_EXT)
-        const auto *handles = std::get_if<ngen::platform::AppleHandles>(&window);
+        const auto *const handles = std::get_if<ngen::platform::AppleHandles>(&window);
         if (handles == nullptr)
         {
             return unsupportedKind(kindName(window));

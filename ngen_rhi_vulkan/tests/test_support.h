@@ -132,7 +132,7 @@ namespace ngen::rhi::vulkan::test_support
     {
         const float vertices[] = {-0.5f, -0.5f, 0.0f, 0.0f, 0.5f,  -0.5f, 1.0f, 0.0f,
                                   -0.5f, 0.5f,  0.0f, 1.0f, 0.5f,  0.5f,  1.0f, 1.0f};
-        const auto *bytes = reinterpret_cast<const std::byte *>(vertices);
+        const auto *const bytes = reinterpret_cast<const std::byte *>(vertices);
         return std::vector<std::byte>(bytes, bytes + sizeof(vertices));
     }
 
@@ -140,7 +140,7 @@ namespace ngen::rhi::vulkan::test_support
     inline std::vector<std::byte> triangleVertices()
     {
         const float positions[] = {0.0f, -0.5f, 0.0f, 0.5f, 0.5f, 0.0f, -0.5f, 0.5f, 0.0f};
-        const auto *bytes = reinterpret_cast<const std::byte *>(positions);
+        const auto *const bytes = reinterpret_cast<const std::byte *>(positions);
         return std::vector<std::byte>(bytes, bytes + sizeof(positions));
     }
 } // namespace ngen::rhi::vulkan::test_support

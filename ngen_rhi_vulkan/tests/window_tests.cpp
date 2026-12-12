@@ -606,7 +606,7 @@ namespace
     std::vector<std::byte> triangleAtDepth(const float z)
     {
         const float positions[] = {0.0f, -0.5f, z, 0.5f, 0.5f, z, -0.5f, 0.5f, z};
-        const auto *bytes = reinterpret_cast<const std::byte *>(positions);
+        const auto *const bytes = reinterpret_cast<const std::byte *>(positions);
         return std::vector<std::byte>(bytes, bytes + sizeof(positions));
     }
 } // namespace
