@@ -17,10 +17,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Conventions sweep
-
-Check: build and ctest pass on Windows and macOS, and every source and CMake file opens with its spec line.
-
 ### Milestone: One RHI contract
 
 Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
