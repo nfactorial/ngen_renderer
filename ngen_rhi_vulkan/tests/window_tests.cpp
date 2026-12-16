@@ -1247,6 +1247,7 @@ namespace
         PipelineHandle pipeline;         // the test pipeline: vertex binding 0, no depth
         PipelineHandle depthPipeline;    // the test pipeline with depth test and write
         PipelineHandle texturedPipeline; // Frame and Material layouts, 8 bytes of push constants
+        PipelineHandle instancePipeline; // the test pipeline with its vertex binding per-instance
         PipelineHandle stalePipeline;
         BufferHandle vertices; // 1024 bytes, Vertex
         BufferHandle indices;  // 64 bytes, Index
@@ -1278,6 +1279,9 @@ namespace
         resources.depthPipeline = made(device.createPipeline(depthDescription), "depth pipeline");
         resources.texturedPipeline =
             made(device.createPipeline(test_support::texturedPipelineDescription(textured)), "textured pipeline");
+        GraphicsPipelineDescription instanceDescription = description;
+        instanceDescription.bindings = {VertexBinding{0, 3 * sizeof(float), true}};
+        resources.instancePipeline = made(device.createPipeline(instanceDescription), "instance pipeline");
         resources.stalePipeline = made(device.createPipeline(description), "stale pipeline");
         device.destroy(resources.stalePipeline);
         device.destroy(triangle);
@@ -1506,6 +1510,33 @@ namespace
                  c.bindGroup(BindingSlot::Frame, r.frameGroup);
                  c.bindGroup(BindingSlot::Material, r.materialGroup);
                  c.draw(4);
+                 c.endRendering();
+             }},
+
+            // Draws that read past the end of a buffer: 1024 bytes of 12-byte vertices, 64 bytes of 2-byte indices.
+            {"draw past the end of a per-vertex binding",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.draw(86);
+                 c.endRendering();
+             }},
+            {"draw past the end of a per-instance binding",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.instancePipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.draw(3, 86);
+                 c.endRendering();
+             }},
+            {"drawIndexed past the end of the index buffer",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.bindIndexBuffer(r.indices, IndexType::Uint16);
+                 c.drawIndexed(33);
                  c.endRendering();
              }},
 
