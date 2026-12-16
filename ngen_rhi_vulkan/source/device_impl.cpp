@@ -66,22 +66,11 @@ namespace ngen::rhi::vulkan
     {
         (void)waitForGpu();
 
-        // Reverse order of creation: resources and the swap chain were made after the frame slots, and render
-        // passes on first use after them.
+        // The raw handles no member owns. The members then release the rest in reverse declaration order, which is
+        // the order of creation (see the member list in the header).
         commandList_.reset();
-        bindGroups_.clear();
-        samplers_.clear();
-        textures_.clear();
-        pipelines_.clear();
-        shaders_ = {};
-        buffers_.clear();
         destroySwapChainAndSurface();
-        descriptorPools_.reset();
-        setLayouts_.reset();
-        renderPasses_.reset();
-        uploader_.reset();
         destroyFrameSlots();
-        context_.reset();
     }
 
     std::expected<void, ngen::Error> DeviceImpl::createFrameSlots()

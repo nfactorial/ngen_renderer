@@ -149,6 +149,9 @@ namespace ngen::rhi::vulkan
         // so the slot can be used again. Then records the failure as frameFailure does.
         [[nodiscard]] std::unexpected<ngen::Error> abandonAcquiredImage(FrameSlot &slot, ngen::Error error);
 
+        // Declared in order of creation: members are destroyed in reverse, so each owner is released before what it
+        // needs (the context last; the bind groups before the descriptor pools). The destructor body handles the
+        // swap chain, surface, frame slots and command list, which are not owned by a member that releases them.
         std::unique_ptr<VulkanContext> context_;
         std::unique_ptr<RenderPassCache> renderPasses_;
         std::unique_ptr<SetLayoutCache> setLayouts_;
