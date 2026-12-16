@@ -66,8 +66,9 @@ namespace ngen::rhi::vulkan
     {
         (void)waitForGpu();
 
-        // The raw handles no member owns. The members then release the rest in reverse declaration order, which is
-        // the order of creation (see the member list in the header).
+        // commandList_ is declared last though created in the constructor, so it is reset first. The swap chain goes
+        // before its surface. The surface and frame slots are raw handles, so they are released here. The members
+        // then release the rest in reverse declaration order (see the member list in the header).
         commandList_.reset();
         destroySwapChainAndSurface();
         destroyFrameSlots();
