@@ -1,5 +1,6 @@
 add_library(ngen_rhi STATIC
     source/binding_state.cpp
+    source/command_state.cpp
     source/descriptions.cpp
     source/device.cpp
     source/fake_device.cpp

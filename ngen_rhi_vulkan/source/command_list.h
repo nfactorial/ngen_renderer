@@ -3,8 +3,8 @@
 
 #include "swap_chain.h"
 
-#include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/command_list.h>
+#include <ngen/rhi/command_state.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <span>
 
@@ -53,8 +54,8 @@ namespace ngen::rhi::vulkan
         VkExtent2D extent{0, 0};
     };
 
-    // Records one frame's commands into its command buffer, after checking call order and handles. Misuse
-    // skips the command and sends an Error message to the device's sink.
+    // Records one frame's commands into its command buffer, after checking them with the RHI's CommandState and
+    // their handles. Misuse skips the command and sends an Error message to the device's sink.
     class VulkanCommandList final : public CommandList
     {
     public:
@@ -100,42 +101,41 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        // A barrier target's image, and the state the command list tracks for it.
+        // A barrier target's image.
         struct TrackedImage
         {
             VkImage image;
-            ResourceState *state;
             VkImageAspectFlags aspect;
         };
 
-        [[nodiscard]] std::optional<TrackedImage> tracked(const BarrierTarget &target);
-        [[nodiscard]] TrackedImage alternativeImage(const SwapChainImage &);
-        [[nodiscard]] TrackedImage alternativeImage(const SwapChainDepth &);
-        [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &);
+        // The image behind a target, or none for one with no image behind it. One overload of alternativeImage per
+        // BarrierTarget alternative, named apart from this entry point so a target added later has no viable
+        // overload and fails to compile here.
+        [[nodiscard]] std::optional<TrackedImage> tracked(const BarrierTarget &target) const;
+        [[nodiscard]] TrackedImage alternativeImage(const SwapChainImage &) const;
+        [[nodiscard]] TrackedImage alternativeImage(const SwapChainDepth &) const;
+        [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &) const;
 
-        // Records one vkCmdPipelineBarrier with one image barrier moving the image from before to after, and
-        // leaves the tracked state in after.
-        void transition(const TrackedImage &image, ResourceState after);
+        // Records one vkCmdPipelineBarrier with one image barrier moving the target's image from before to after.
+        // The target is one CommandState tracks, which has accepted the transition.
+        void transition(const Barrier &barrier);
 
         // Record the state and remember it.
         void applyViewport(const VkViewport &viewport);
         void applyScissor(const VkRect2D &scissor);
 
-        bool requireRecording(const char *command) const;
-        bool requireRendering(const char *command) const;
+        // Whether the check passed; when it did not, its message goes to the device's sink.
+        bool passes(const std::expected<void, ngen::Error> &check) const;
 
         DeviceImpl &device_;
         FrameTarget target_;
-        bool recording_ = false;
-        bool rendering_ = false;
         VkViewport viewport_{};
         VkRect2D scissor_{};
-        ResourceState imageState_ = ResourceState::Undefined; // the swap chain image's tracked state
-        ResourceState depthState_ = ResourceState::Undefined; // the depth image's tracked state
         uint32_t pipelineBarrierCount_ = 0;
 
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-        // The bound pipeline, bind groups, push constants, index buffer and vertex buffers.
-        BindingState bindingState_;
+        // Recording and pass state, the images' tracked states, and the bound pipeline, bind groups, push constants,
+        // index buffer and vertex buffers.
+        CommandState state_;
     };
 } // namespace ngen::rhi::vulkan

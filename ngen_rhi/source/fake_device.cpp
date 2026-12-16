@@ -2,6 +2,7 @@
 #include <ngen/rhi/fake_device.h>
 
 #include <ngen/rhi/binding_state.h>
+#include <ngen/rhi/command_state.h>
 
 #include <string>
 #include <utility>
@@ -36,7 +37,7 @@ namespace ngen::rhi
         const FakeDevice &device_;
     };
 
-    // Records its calls as RecordedCommand values, after checking call order and handles.
+    // Records its calls as RecordedCommand values, after checking them with a CommandState and their handles.
     class FakeCommandList final : public CommandList
     {
     public:
@@ -47,23 +48,17 @@ namespace ngen::rhi
         void begin()
         {
             commands_.clear();
-            rendering_ = false;
-            recording_ = true;
-            swapChainImageState_ = ResourceState::Undefined;
-            depthImageState_ = ResourceState::Undefined;
-            bindingState_.beginFrame();
+            state_.beginFrame();
         }
 
         // Hands over the recorded commands; reports a rendering pass left open. The image's move to Present is
         // not recorded.
         std::vector<RecordedCommand> finish()
         {
-            if (rendering_)
+            if (const CommandState::FrameEnd end = state_.endFrame(); end.openPass)
             {
-                device_.report(Severity::Error, "endFrame: beginRendering has no matching endRendering");
-                rendering_ = false;
+                device_.report(Severity::Error, end.openPass->message);
             }
-            recording_ = false;
             return std::move(commands_);
         }
 
@@ -71,92 +66,53 @@ namespace ngen::rhi
         void discard()
         {
             commands_.clear();
-            rendering_ = false;
-            recording_ = false;
+            state_.abandonFrame();
         }
 
         void barrier(const Barrier &barrier) override
         {
-            if (!requireRecording("barrier"))
+            if (!passes(state_.barrier(barrier)))
             {
                 return;
             }
-            if (rendering_)
-            {
-                device_.report(Severity::Error, "barrier: called inside beginRendering and endRendering");
-                return;
-            }
-            ResourceState *const state = trackedState(barrier.target);
-            if (state == nullptr)
-            {
-                device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
-                return;
-            }
-            if (const auto valid = validate(barrier, *state); !valid)
-            {
-                device_.report(Severity::Error, valid.error().message);
-                return;
-            }
-            *state = barrier.after;
             commands_.push_back(barrier);
         }
 
         void beginRendering(const ColorTarget &target, const DepthTarget *const depth) override
         {
-            if (!requireRecording("beginRendering"))
+            const auto pass = state_.checkBeginRendering(depth);
+            if (!pass)
             {
+                device_.report(Severity::Error, pass.error().message);
                 return;
-            }
-            if (rendering_)
-            {
-                device_.report(Severity::Error, "beginRendering: already rendering");
-                return;
-            }
-            if (depth != nullptr)
-            {
-                if (const auto valid = validate(*depth); !valid)
-                {
-                    device_.report(Severity::Error, "beginRendering: " + valid.error().message);
-                    return;
-                }
             }
             // The images' own moves to their attachment states are recorded as the barriers they stand for.
-            if (swapChainImageState_ != ResourceState::ColorAttachment)
+            if (pass->color)
             {
-                commands_.push_back(
-                    Barrier{SwapChainImage{}, swapChainImageState_, ResourceState::ColorAttachment});
-                swapChainImageState_ = ResourceState::ColorAttachment;
+                commands_.push_back(*pass->color);
             }
-            if (depth != nullptr && depthImageState_ != ResourceState::DepthAttachment)
+            if (pass->depth)
             {
-                commands_.push_back(Barrier{SwapChainDepth{}, depthImageState_, ResourceState::DepthAttachment});
-                depthImageState_ = ResourceState::DepthAttachment;
+                commands_.push_back(*pass->depth);
             }
-            rendering_ = true;
-            bindingState_.beginPass(depth != nullptr);
+            state_.beginRendering(*pass, depth != nullptr);
             commands_.push_back(BeginRenderingCommand{
                 target, depth != nullptr ? std::optional<DepthTarget>(*depth) : std::nullopt});
         }
 
         void endRendering() override
         {
-            if (!requireRecording("endRendering"))
+            if (!passes(state_.endRendering()))
             {
                 return;
             }
-            if (!rendering_)
-            {
-                device_.report(Severity::Error, "endRendering: not rendering");
-                return;
-            }
-            rendering_ = false;
             commands_.push_back(EndRenderingCommand{});
         }
 
         void setViewport(const float x, const float y, const float width, const float height, const float minDepth,
                          const float maxDepth) override
         {
-            if (!requireRecording("setViewport"))
+            if (!passes(state_.require("setViewport", false)))
             {
                 return;
             }
@@ -165,7 +121,7 @@ namespace ngen::rhi
 
         void setScissor(const int32_t x, const int32_t y, const uint32_t width, const uint32_t height) override
         {
-            if (!requireRecording("setScissor"))
+            if (!passes(state_.setScissor(x, y)))
             {
                 return;
             }
@@ -174,7 +130,7 @@ namespace ngen::rhi
 
         void bindPipeline(const PipelineHandle pipeline) override
         {
-            if (!requireRecording("bindPipeline") || !requireRendering("bindPipeline"))
+            if (!passes(state_.require("bindPipeline", true)))
             {
                 return;
             }
@@ -184,9 +140,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
-            if (const auto bound = bindingState_.bindPipeline(*target); !bound)
+            if (!passes(state_.bindings().bindPipeline(*target)))
             {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindPipelineCommand{pipeline});
@@ -194,7 +149,7 @@ namespace ngen::rhi
 
         void bindVertexBuffer(const uint32_t binding, const BufferHandle buffer, const uint64_t offset) override
         {
-            if (!requireRecording("bindVertexBuffer") || !requireRendering("bindVertexBuffer"))
+            if (!passes(state_.require("bindVertexBuffer", true)))
             {
                 return;
             }
@@ -204,9 +159,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if (const auto bound = bindingState_.bindVertexBuffer(binding, target->usage, target->size, offset); !bound)
+            if (!passes(state_.bindings().bindVertexBuffer(binding, target->usage, target->size, offset)))
             {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});
@@ -214,7 +168,7 @@ namespace ngen::rhi
 
         void bindIndexBuffer(const BufferHandle buffer, const IndexType type, const uint64_t offset) override
         {
-            if (!requireRecording("bindIndexBuffer") || !requireRendering("bindIndexBuffer"))
+            if (!passes(state_.require("bindIndexBuffer", true)))
             {
                 return;
             }
@@ -224,9 +178,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if (const auto bound = bindingState_.bindIndexBuffer(target->usage, target->size, type, offset); !bound)
+            if (!passes(state_.bindings().bindIndexBuffer(target->usage, target->size, type, offset)))
             {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindIndexBufferCommand{buffer, type, offset});
@@ -234,14 +187,9 @@ namespace ngen::rhi
 
         void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
         {
-            if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
+            if (!passes(state_.require("bindGroup", true)) ||
+                !passes(state_.bindings().bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_))))
             {
-                return;
-            }
-            if (const auto bound = bindingState_.bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_));
-                !bound)
-            {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindGroupCommand{slot, group});
@@ -249,13 +197,8 @@ namespace ngen::rhi
 
         void pushConstants(const std::span<const std::byte> data) override
         {
-            if (!requireRecording("pushConstants") || !requireRendering("pushConstants"))
+            if (!passes(state_.require("pushConstants", true)) || !passes(state_.bindings().pushConstants(data.size())))
             {
-                return;
-            }
-            if (const auto set = bindingState_.pushConstants(data.size()); !set)
-            {
-                device_.report(Severity::Error, set.error().message);
                 return;
             }
             commands_.push_back(PushConstantsCommand{std::vector<std::byte>(data.begin(), data.end())});
@@ -264,13 +207,8 @@ namespace ngen::rhi
         void draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                   const uint32_t firstInstance) override
         {
-            if (!requireRecording("draw") || !requireRendering("draw"))
+            if (!passes(state_.require("draw", true)) || !passes(state_.bindings().draw()))
             {
-                return;
-            }
-            if (const auto ready = bindingState_.draw(); !ready)
-            {
-                device_.report(Severity::Error, ready.error().message);
                 return;
             }
             commands_.push_back(DrawCommand{vertexCount, instanceCount, firstVertex, firstInstance});
@@ -279,69 +217,28 @@ namespace ngen::rhi
         void drawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex,
                          const int32_t vertexOffset, const uint32_t firstInstance) override
         {
-            if (!requireRecording("drawIndexed") || !requireRendering("drawIndexed"))
+            if (!passes(state_.require("drawIndexed", true)) || !passes(state_.bindings().drawIndexed()))
             {
-                return;
-            }
-            if (const auto ready = bindingState_.drawIndexed(); !ready)
-            {
-                device_.report(Severity::Error, ready.error().message);
                 return;
             }
             commands_.push_back(DrawIndexedCommand{indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
         }
 
     private:
-        // The state tracked for a target, or null for one with no image behind it. One overload per BarrierTarget
-        // alternative (alternativeState, named apart from this entry point so an unhandled target has no
-        // viable overload), so a target added later fails to compile here.
-        ResourceState *trackedState(const BarrierTarget &target)
+        // Whether the check passed; when it did not, its message goes to the sink.
+        bool passes(const std::expected<void, ngen::Error> &check) const
         {
-            return std::visit([this](const auto &alternative) { return alternativeState(alternative); }, target);
-        }
-
-        ResourceState *alternativeState(const SwapChainImage &)
-        {
-            return &swapChainImageState_;
-        }
-
-        ResourceState *alternativeState(const SwapChainDepth &)
-        {
-            return &depthImageState_;
-        }
-
-        ResourceState *alternativeState(const TestImage &)
-        {
-            return nullptr;
-        }
-
-        bool requireRecording(const char *const command)
-        {
-            if (recording_)
+            if (check)
             {
                 return true;
             }
-            device_.report(Severity::Error, std::string(command) + " called after endFrame");
-            return false;
-        }
-
-        bool requireRendering(const char *const command)
-        {
-            if (rendering_)
-            {
-                return true;
-            }
-            device_.report(Severity::Error, std::string(command) + ": called outside beginRendering and endRendering");
+            device_.report(Severity::Error, check.error().message);
             return false;
         }
 
         FakeDevice &device_;
         std::vector<RecordedCommand> commands_;
-        bool rendering_ = false;
-        bool recording_ = false;
-        ResourceState swapChainImageState_ = ResourceState::Undefined;
-        ResourceState depthImageState_ = ResourceState::Undefined;
-        BindingState bindingState_;
+        CommandState state_;
     };
 
     namespace

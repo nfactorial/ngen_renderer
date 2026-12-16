@@ -4,10 +4,12 @@
 #include "test_support.h"
 
 #include <ngen/platform/sdl_window.h>
+#include <ngen/rhi/fake_device.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -1233,6 +1235,485 @@ TEST_F(VulkanDeviceTexturedTest, GroupsCreatedAndDestroyedWhileRecordingAreUsedS
     }
 
     ASSERT_TRUE(presentFrames(3));
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+namespace
+{
+    // The resources the parity cases use, made the same way on each device.
+    struct ParityResources
+    {
+        PipelineHandle pipeline;         // the test pipeline: vertex binding 0, no depth
+        PipelineHandle depthPipeline;    // the test pipeline with depth test and write
+        PipelineHandle texturedPipeline; // Frame and Material layouts, 8 bytes of push constants
+        PipelineHandle stalePipeline;
+        BufferHandle vertices; // 1024 bytes, Vertex
+        BufferHandle indices;  // 64 bytes, Index
+        BufferHandle uniform;  // 256 bytes, Uniform
+        BufferHandle staleBuffer;
+        BindGroupHandle frameGroup;
+        BindGroupHandle materialGroup;
+        BindGroupHandle staleGroup;
+        BindGroupHandle orphanedGroup; // a Material group whose texture has been destroyed
+    };
+
+    template <typename T>
+    T made(std::expected<T, ngen::Error> result, const char *const what)
+    {
+        EXPECT_TRUE(result.has_value()) << what << ": " << (result.has_value() ? "" : result.error().message);
+        return result.value_or(T{});
+    }
+
+    ParityResources makeParityResources(Device &device, const std::vector<std::byte> &triangleCode,
+                                        const std::vector<std::byte> &texturedCode)
+    {
+        ParityResources resources;
+        const ShaderHandle triangle = made(device.createShader({triangleCode}), "triangle shader");
+        const ShaderHandle textured = made(device.createShader({texturedCode}), "textured shader");
+        const GraphicsPipelineDescription description = test_support::testPipelineDescription(triangle);
+        resources.pipeline = made(device.createPipeline(description), "pipeline");
+        GraphicsPipelineDescription depthDescription = description;
+        depthDescription.depth = DepthState{true, true};
+        resources.depthPipeline = made(device.createPipeline(depthDescription), "depth pipeline");
+        resources.texturedPipeline =
+            made(device.createPipeline(test_support::texturedPipelineDescription(textured)), "textured pipeline");
+        resources.stalePipeline = made(device.createPipeline(description), "stale pipeline");
+        device.destroy(resources.stalePipeline);
+        device.destroy(triangle);
+        device.destroy(textured);
+
+        resources.vertices = made(device.createBuffer({1024, BufferUsage::Vertex}), "vertices");
+        resources.indices = made(device.createBuffer({64, BufferUsage::Index}), "indices");
+        resources.uniform = made(device.createBuffer({256, BufferUsage::Uniform}), "uniform");
+        resources.staleBuffer = made(device.createBuffer({256, BufferUsage::Vertex}), "stale buffer");
+        device.destroy(resources.staleBuffer);
+
+        const TextureHandle texture = made(device.createTexture({4, 4}), "texture");
+        const TextureHandle doomed = made(device.createTexture({4, 4}), "doomed texture");
+        const SamplerHandle sampler = made(device.createSampler({}), "sampler");
+        resources.frameGroup = made(
+            device.createBindGroup({test_support::texturedFrameLayout(), {{0, resources.uniform}}}), "frame group");
+        resources.materialGroup = made(
+            device.createBindGroup({test_support::texturedMaterialLayout(), {{0, texture}, {1, sampler}}}),
+            "material group");
+        resources.staleGroup = made(
+            device.createBindGroup({test_support::texturedMaterialLayout(), {{0, texture}, {1, sampler}}}),
+            "stale group");
+        device.destroy(resources.staleGroup);
+        resources.orphanedGroup = made(
+            device.createBindGroup({test_support::texturedMaterialLayout(), {{0, doomed}, {1, sampler}}}),
+            "orphaned group");
+        device.destroy(doomed);
+        return resources;
+    }
+
+    // One misuse case: recorded in a frame (or, with afterEndFrame, once the frame has ended), it must send
+    // exactly one Error message over the whole frame, or `errors` when it is a misuse that needs another first.
+    struct ParityCase
+    {
+        const char *name;
+        void (*record)(CommandList &commands, const ParityResources &resources);
+        bool afterEndFrame = false;
+        size_t errors = 1;
+    };
+
+    constexpr std::array<std::byte, 8> kPushConstants{};
+
+    // Binds the textured pipeline and the quad's binding inside a pass.
+    void bindTextured(CommandList &commands, const ParityResources &resources)
+    {
+        commands.bindPipeline(resources.texturedPipeline);
+        commands.bindVertexBuffer(0, resources.vertices);
+    }
+
+    // Every CommandList and Binding state misuse case. Each case closes any pass it opens, but the one whose
+    // misuse is the pass left open.
+    const std::vector<ParityCase> &parityCases()
+    {
+        static const std::vector<ParityCase> cases{
+            // Commands outside a pass.
+            {"draw outside a pass", [](CommandList &c, const ParityResources &) { c.draw(3); }},
+            {"drawIndexed outside a pass", [](CommandList &c, const ParityResources &) { c.drawIndexed(3); }},
+            {"bindPipeline outside a pass",
+             [](CommandList &c, const ParityResources &r) { c.bindPipeline(r.pipeline); }},
+            {"bindVertexBuffer outside a pass",
+             [](CommandList &c, const ParityResources &r) { c.bindVertexBuffer(0, r.vertices); }},
+            {"bindIndexBuffer outside a pass",
+             [](CommandList &c, const ParityResources &r) { c.bindIndexBuffer(r.indices, IndexType::Uint16); }},
+            {"bindGroup outside a pass",
+             [](CommandList &c, const ParityResources &r) { c.bindGroup(BindingSlot::Frame, r.frameGroup); }},
+            {"pushConstants outside a pass",
+             [](CommandList &c, const ParityResources &) { c.pushConstants(kPushConstants); }},
+            {"endRendering while not rendering", [](CommandList &c, const ParityResources &) { c.endRendering(); }},
+
+            // Scissor, barriers and beginRendering.
+            {"setScissor with a negative x",
+             [](CommandList &c, const ParityResources &) { c.setScissor(-1, 0, 4, 4); }},
+            {"setScissor with a negative y",
+             [](CommandList &c, const ParityResources &) { c.setScissor(0, -1, 4, 4); }},
+            {"barrier from a state the image is not in",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::Present});
+             }},
+            {"barrier to Undefined",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainImage{}, ResourceState::Undefined, ResourceState::Undefined});
+             }},
+            {"barrier moving the swap chain image to ShaderRead",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainImage{}, ResourceState::Undefined, ResourceState::ShaderRead});
+             }},
+            {"barrier moving the swap chain image to DepthAttachment",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainImage{}, ResourceState::Undefined, ResourceState::DepthAttachment});
+             }},
+            {"barrier moving the depth image to ColorAttachment",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainDepth{}, ResourceState::Undefined, ResourceState::ColorAttachment});
+             }},
+            {"barrier on a TestImage",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({TestImage{1}, ResourceState::Undefined, ResourceState::ShaderRead});
+             }},
+            {"barrier inside a pass",
+             [](CommandList &c, const ParityResources &) {
+                 c.beginRendering(ColorTarget{});
+                 c.barrier({SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment});
+                 c.endRendering();
+             }},
+            {"beginRendering with a NaN clearDepth",
+             [](CommandList &c, const ParityResources &) {
+                 const DepthTarget bad{LoadOp::Clear, StoreOp::Store, std::nanf("")};
+                 c.beginRendering(ColorTarget{}, &bad);
+             }},
+            {"beginRendering with a clearDepth above 1",
+             [](CommandList &c, const ParityResources &) {
+                 const DepthTarget bad{LoadOp::Clear, StoreOp::Store, 2.0f};
+                 c.beginRendering(ColorTarget{}, &bad);
+             }},
+            {"beginRendering while rendering",
+             [](CommandList &c, const ParityResources &) {
+                 c.beginRendering(ColorTarget{});
+                 c.beginRendering(ColorTarget{});
+                 c.endRendering();
+             }},
+            {"endFrame with a pass left open",
+             [](CommandList &c, const ParityResources &) { c.beginRendering(ColorTarget{}); }},
+
+            // Pipelines.
+            {"bindPipeline with a null handle",
+             [](CommandList &c, const ParityResources &) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(PipelineHandle{});
+                 c.endRendering();
+             }},
+            {"bindPipeline with a stale handle",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.stalePipeline);
+                 c.endRendering();
+             }},
+            {"bindPipeline using depth in a pass without depth",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.depthPipeline);
+                 c.endRendering();
+             }},
+            {"bindPipeline not using depth in a pass with depth",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth;
+                 c.beginRendering(ColorTarget{}, &depth);
+                 c.bindPipeline(r.pipeline);
+                 c.endRendering();
+             }},
+
+            // Draws.
+            {"draw with no pipeline bound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.draw(3);
+                 c.endRendering();
+             }},
+            {"drawIndexed with no pipeline bound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindIndexBuffer(r.indices, IndexType::Uint16);
+                 c.drawIndexed(6);
+                 c.endRendering();
+             }},
+            {"draw with the pipeline's vertex binding unbound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.draw(3);
+                 c.endRendering();
+             }},
+            {"drawIndexed with the pipeline's vertex binding unbound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindIndexBuffer(r.indices, IndexType::Uint16);
+                 c.drawIndexed(6);
+                 c.endRendering();
+             }},
+            {"drawIndexed with no index buffer bound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.drawIndexed(6);
+                 c.endRendering();
+             }},
+            {"draw with a pipeline from an earlier pass whose depth use differs from this pass's",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.endRendering();
+                 const DepthTarget depth;
+                 c.beginRendering(ColorTarget{}, &depth);
+                 c.draw(3);
+                 c.endRendering();
+             }},
+            // The refused bindPipeline is its own misuse, so this case sends two messages.
+            {"draw in a later pass after a refused bindPipeline",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.bindPipeline(r.depthPipeline);
+                 c.endRendering();
+                 const DepthTarget depth;
+                 c.beginRendering(ColorTarget{}, &depth);
+                 c.draw(3);
+                 c.endRendering();
+             },
+             false, 2},
+            {"draw with no group bound at a slot whose layout has bindings",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Frame, r.frameGroup);
+                 c.pushConstants(kPushConstants);
+                 c.draw(4);
+                 c.endRendering();
+             }},
+            {"draw with the pipeline's push constants unset",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Frame, r.frameGroup);
+                 c.bindGroup(BindingSlot::Material, r.materialGroup);
+                 c.draw(4);
+                 c.endRendering();
+             }},
+
+            // Vertex and index buffers.
+            {"bindVertexBuffer without BufferUsage::Vertex",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.uniform);
+                 c.endRendering();
+             }},
+            {"bindVertexBuffer at an offset at the buffer's size",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.vertices, 1024);
+                 c.endRendering();
+             }},
+            {"bindVertexBuffer at kMaxVertexBindings",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(kMaxVertexBindings, r.vertices);
+                 c.endRendering();
+             }},
+            {"bindVertexBuffer with a stale handle",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.staleBuffer);
+                 c.endRendering();
+             }},
+            {"bindIndexBuffer without BufferUsage::Index",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindIndexBuffer(r.vertices, IndexType::Uint16);
+                 c.endRendering();
+             }},
+            {"bindIndexBuffer at an offset past the buffer",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindIndexBuffer(r.indices, IndexType::Uint16, 64);
+                 c.endRendering();
+             }},
+            {"bindIndexBuffer at an offset that is not a multiple of the index size",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindIndexBuffer(r.indices, IndexType::Uint32, 2);
+                 c.endRendering();
+             }},
+            {"bindIndexBuffer with a stale handle",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindIndexBuffer(r.staleBuffer, IndexType::Uint16);
+                 c.endRendering();
+             }},
+
+            // Bind groups and push constants.
+            {"bindGroup with no pipeline bound",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindGroup(BindingSlot::Frame, r.frameGroup);
+                 c.endRendering();
+             }},
+            {"bindGroup at a slot that is not a BindingSlot",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(static_cast<BindingSlot>(kBindingSlotCount), r.frameGroup);
+                 c.endRendering();
+             }},
+            {"bindGroup with a null group",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Material, BindGroupHandle{});
+                 c.endRendering();
+             }},
+            {"bindGroup with a stale group",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Material, r.staleGroup);
+                 c.endRendering();
+             }},
+            {"bindGroup with a destroyed resource",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Material, r.orphanedGroup);
+                 c.endRendering();
+             }},
+            {"bindGroup whose layout differs from the pipeline's at the slot",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Pass, r.materialGroup);
+                 c.endRendering();
+             }},
+            {"pushConstants with no pipeline bound",
+             [](CommandList &c, const ParityResources &) {
+                 c.beginRendering(ColorTarget{});
+                 c.pushConstants(kPushConstants);
+                 c.endRendering();
+             }},
+            {"pushConstants of the wrong size",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.pushConstants(std::span(kPushConstants).first(4));
+                 c.endRendering();
+             }},
+
+            // Every command after endFrame.
+            {"barrier after endFrame",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment});
+             },
+             true},
+            {"beginRendering after endFrame",
+             [](CommandList &c, const ParityResources &) { c.beginRendering(ColorTarget{}); }, true},
+            {"endRendering after endFrame", [](CommandList &c, const ParityResources &) { c.endRendering(); }, true},
+            {"setViewport after endFrame",
+             [](CommandList &c, const ParityResources &) { c.setViewport(0, 0, 4, 4); }, true},
+            {"setScissor after endFrame",
+             [](CommandList &c, const ParityResources &) { c.setScissor(-1, 0, 4, 4); }, true},
+            {"bindPipeline after endFrame",
+             [](CommandList &c, const ParityResources &r) { c.bindPipeline(r.pipeline); }, true},
+            {"bindVertexBuffer after endFrame",
+             [](CommandList &c, const ParityResources &r) { c.bindVertexBuffer(0, r.vertices); }, true},
+            {"bindIndexBuffer after endFrame",
+             [](CommandList &c, const ParityResources &r) { c.bindIndexBuffer(r.indices, IndexType::Uint16); },
+             true},
+            {"bindGroup after endFrame",
+             [](CommandList &c, const ParityResources &r) { c.bindGroup(BindingSlot::Frame, r.frameGroup); }, true},
+            {"pushConstants after endFrame",
+             [](CommandList &c, const ParityResources &) { c.pushConstants(kPushConstants); }, true},
+            {"draw after endFrame", [](CommandList &c, const ParityResources &) { c.draw(3); }, true},
+            {"drawIndexed after endFrame", [](CommandList &c, const ParityResources &) { c.drawIndexed(3); }, true},
+        };
+        return cases;
+    }
+} // namespace
+
+// Acceptance (window test): each CommandList and Binding state misuse case, run once on a FakeDevice and once on this
+// device in a frame of the same recording, sends exactly one Error message to each sink, and the two messages are
+// equal.
+TEST_F(VulkanDeviceWindowTest, EachMisuseSendsOneErrorEqualToAFakeDevicesMessage)
+{
+    const std::vector<std::byte> triangleCode = test_support::loadTestShader();
+    const std::vector<std::byte> texturedCode = test_support::loadTexturedShader();
+    ASSERT_FALSE(triangleCode.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    ASSERT_FALSE(texturedCode.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+
+    const MessageLog fakeLog;
+    FakeDevice fake(DeviceDescription{"fake", false, fakeLog.sink()});
+    const auto handles = window_->nativeWindow();
+    ASSERT_TRUE(handles.has_value()) << handles.error().message;
+    ASSERT_TRUE(fake.attachWindow(*handles, window_->pixelSize()).has_value());
+
+    const ParityResources fakeResources = makeParityResources(fake, triangleCode, texturedCode);
+    const ParityResources resources = makeParityResources(*device_, triangleCode, texturedCode);
+    ASSERT_FALSE(HasFailure());
+    ASSERT_TRUE(fakeLog.messages().empty()) << fakeLog.problems();
+    ASSERT_TRUE(log_.messages().empty()) << log_.problems();
+
+    // The texts of a log's messages, in order.
+    const auto texts = [](const MessageLog &log) {
+        std::vector<std::string> sent;
+        for (const auto &message : log.messages())
+        {
+            sent.push_back(message.text);
+        }
+        return sent;
+    };
+
+    for (const ParityCase &parity : parityCases())
+    {
+        SCOPED_TRACE(parity.name);
+        const auto fakeFrame = fake.beginFrame();
+        ASSERT_TRUE(fakeFrame.has_value() && *fakeFrame != nullptr);
+        (void)pumpEvents();
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+
+        if (parity.afterEndFrame)
+        {
+            ASSERT_TRUE(fake.endFrame().has_value());
+            ASSERT_TRUE(device_->endFrame().has_value());
+        }
+        parity.record(**fakeFrame, fakeResources);
+        parity.record(**frame, resources);
+        if (!parity.afterEndFrame)
+        {
+            ASSERT_TRUE(fake.endFrame().has_value());
+            ASSERT_TRUE(device_->endFrame().has_value());
+        }
+
+        EXPECT_EQ(fakeLog.messages().size(), parity.errors) << fakeLog.problems();
+        EXPECT_EQ(log_.messages().size(), parity.errors) << log_.problems();
+        for (const MessageLog *const log : std::array<const MessageLog *, 2>{&fakeLog, &log_})
+        {
+            for (const auto &message : log->messages())
+            {
+                EXPECT_EQ(message.severity, Severity::Error) << message.text;
+            }
+        }
+        EXPECT_EQ(texts(log_), texts(fakeLog));
+        fakeLog.clear();
+        log_.clear();
+    }
+
     device_.reset();
     EXPECT_EQ(log_.problems(), "");
 }

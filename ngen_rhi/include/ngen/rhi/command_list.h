@@ -38,6 +38,8 @@ namespace ngen::rhi
 
         virtual void setViewport(float x, float y, float width, float height, float minDepth = 0,
                                  float maxDepth = 1) = 0;
+
+        // Skipped with an Error message when x or y is negative, because a GPU scissor's offset is 0 or more.
         virtual void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height) = 0;
 
         // bindPipeline, bindVertexBuffer, bindIndexBuffer, bindGroup, pushConstants, draw and drawIndexed are

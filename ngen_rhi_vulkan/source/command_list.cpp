@@ -61,64 +61,58 @@ namespace ngen::rhi::vulkan
     void VulkanCommandList::begin(const FrameTarget &target)
     {
         target_ = target;
-        recording_ = true;
-        rendering_ = false;
-        bindingState_.beginFrame();
-        // The images keep no record of being rendered across frames: whatever they hold may be discarded.
-        imageState_ = ResourceState::Undefined;
-        depthState_ = ResourceState::Undefined;
+        state_.beginFrame();
         pipelineBarrierCount_ = 0;
     }
 
-    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::tracked(const BarrierTarget &target)
+    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::tracked(const BarrierTarget &target) const
     {
         return std::visit(
             [this](const auto &alternative) -> std::optional<TrackedImage> { return alternativeImage(alternative); },
             target);
     }
 
-    // One overload per BarrierTarget alternative, named apart from `tracked` so a target added later has no viable
-    // overload and fails to compile here.
-    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &)
+    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &) const
     {
-        return TrackedImage{target_.image->image, &imageState_, VK_IMAGE_ASPECT_COLOR_BIT};
+        return TrackedImage{target_.image->image, VK_IMAGE_ASPECT_COLOR_BIT};
     }
 
-    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainDepth &)
+    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainDepth &) const
     {
-        return TrackedImage{target_.depthImage, &depthState_, VK_IMAGE_ASPECT_DEPTH_BIT};
+        return TrackedImage{target_.depthImage, VK_IMAGE_ASPECT_DEPTH_BIT};
     }
 
-    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::alternativeImage(const TestImage &)
+    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::alternativeImage(const TestImage &) const
     {
         return std::nullopt;
     }
 
-    void VulkanCommandList::transition(const TrackedImage &image, const ResourceState after)
+    void VulkanCommandList::transition(const Barrier &barrier)
     {
+        // CommandState accepts transitions only on the images it tracks, and each of those has an image.
+        const TrackedImage image = *tracked(barrier.target);
         const bool presents = device_.context().windowExpected();
         const auto useOf = [&image, presents](const ResourceState state) {
             return image.aspect == VK_IMAGE_ASPECT_DEPTH_BIT ? depthImageStateUse(state)
                                                              : imageStateUse(state, presents);
         };
-        const ImageStateUse from = useOf(*image.state);
-        const ImageStateUse to = useOf(after);
+        const ImageStateUse from = useOf(barrier.before);
+        const ImageStateUse to = useOf(barrier.after);
 
-        VkImageMemoryBarrier barrier{};
-        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        barrier.srcAccessMask = from.access;
-        barrier.dstAccessMask = to.access;
-        barrier.oldLayout = from.layout;
-        barrier.newLayout = to.layout;
-        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = image.image;
-        barrier.subresourceRange.aspectMask = image.aspect;
-        barrier.subresourceRange.levelCount = 1;
-        barrier.subresourceRange.layerCount = 1;
-        vkCmdPipelineBarrier(target_.commandBuffer, from.stage, to.stage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkImageMemoryBarrier imageBarrier{};
+        imageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        imageBarrier.srcAccessMask = from.access;
+        imageBarrier.dstAccessMask = to.access;
+        imageBarrier.oldLayout = from.layout;
+        imageBarrier.newLayout = to.layout;
+        imageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        imageBarrier.image = image.image;
+        imageBarrier.subresourceRange.aspectMask = image.aspect;
+        imageBarrier.subresourceRange.levelCount = 1;
+        imageBarrier.subresourceRange.layerCount = 1;
+        vkCmdPipelineBarrier(target_.commandBuffer, from.stage, to.stage, 0, 0, nullptr, 0, nullptr, 1, &imageBarrier);
         ++pipelineBarrierCount_;
-        *image.state = after;
     }
 
     void VulkanCommandList::applyViewport(const VkViewport &viewport)
@@ -133,97 +127,61 @@ namespace ngen::rhi::vulkan
         scissor_ = scissor;
     }
 
+    bool VulkanCommandList::passes(const std::expected<void, ngen::Error> &check) const
+    {
+        if (check)
+        {
+            return true;
+        }
+        device_.report(Severity::Error, check.error().message);
+        return false;
+    }
+
     void VulkanCommandList::finish()
     {
-        if (rendering_)
+        const CommandState::FrameEnd end = state_.endFrame();
+        if (end.openPass)
         {
-            device_.report(Severity::Error, "endFrame: beginRendering has no matching endRendering");
+            device_.report(Severity::Error, end.openPass->message);
             vkCmdEndRenderPass(target_.commandBuffer);
-            rendering_ = false;
         }
-
-        // Presenting needs the image in Present; in a frame that drew nothing it moves there from Undefined.
-        if (imageState_ != ResourceState::Present)
+        if (end.present)
         {
-            transition(alternativeImage(SwapChainImage{}), ResourceState::Present);
+            transition(*end.present);
         }
-        recording_ = false;
-    }
-
-    bool VulkanCommandList::requireRecording(const char *const command) const
-    {
-        if (recording_)
-        {
-            return true;
-        }
-        device_.report(Severity::Error, std::string(command) + " called after endFrame");
-        return false;
-    }
-
-    bool VulkanCommandList::requireRendering(const char *const command) const
-    {
-        if (rendering_)
-        {
-            return true;
-        }
-        device_.report(Severity::Error, std::string(command) + ": called outside beginRendering and endRendering");
-        return false;
     }
 
     void VulkanCommandList::barrier(const Barrier &barrier)
     {
-        if (!requireRecording("barrier"))
+        if (!passes(state_.barrier(barrier)))
         {
             return;
         }
-        // A pipeline barrier inside a render pass would need the pass to declare a self-dependency.
-        if (rendering_)
-        {
-            device_.report(Severity::Error, "barrier: called inside beginRendering and endRendering");
-            return;
-        }
-        // A device has no image behind a TestImage; rejecting it before tracking leaves the swap chain state alone.
-        const std::optional<TrackedImage> image = tracked(barrier.target);
-        if (!image)
-        {
-            device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
-            return;
-        }
-        if (const auto valid = validate(barrier, *image->state); !valid)
-        {
-            device_.report(Severity::Error, valid.error().message);
-            return;
-        }
-        transition(*image, barrier.after);
+        transition(barrier);
     }
 
     void VulkanCommandList::beginRendering(const ColorTarget &target, const DepthTarget *const depth)
     {
-        if (!requireRecording("beginRendering"))
+        const auto pass = state_.checkBeginRendering(depth);
+        if (!pass)
         {
+            device_.report(Severity::Error, pass.error().message);
             return;
-        }
-        if (rendering_)
-        {
-            device_.report(Severity::Error, "beginRendering: already rendering");
-            return;
-        }
-        if (depth != nullptr)
-        {
-            if (const auto valid = validate(*depth); !valid)
-            {
-                device_.report(Severity::Error, "beginRendering: " + valid.error().message);
-                return;
-            }
         }
 
+        // The render pass is chosen from the states the images start the pass in: a transition's before, or the
+        // tracked state of an image that needs none. It is looked up before any state changes, so a pass that
+        // cannot begin leaves every state as it was.
+        const auto startState = [this](const std::optional<Barrier> &transition, const BarrierTarget &image) {
+            return transition ? transition->before : *state_.state(image);
+        };
         std::optional<DepthOps> depthOps;
         if (depth != nullptr)
         {
-            depthOps = DepthOps{passLoad(depth->load, depthState_), depth->store};
+            depthOps = DepthOps{passLoad(depth->load, startState(pass->depth, SwapChainDepth{})), depth->store};
         }
-        const auto renderPass = device_.renderPasses().get(target_.format, passLoad(target.load, imageState_),
-                                                           target.store, depthOps);
+        const auto renderPass = device_.renderPasses().get(
+            target_.format, passLoad(target.load, startState(pass->color, SwapChainImage{})), target.store, depthOps);
         if (!renderPass)
         {
             device_.report(Severity::Error, "beginRendering: " + renderPass.error().message);
@@ -231,14 +189,15 @@ namespace ngen::rhi::vulkan
         }
 
         // Render passes start with their images attachments and never change their layouts.
-        if (imageState_ != ResourceState::ColorAttachment)
+        if (pass->color)
         {
-            transition(alternativeImage(SwapChainImage{}), ResourceState::ColorAttachment);
+            transition(*pass->color);
         }
-        if (depth != nullptr && depthState_ != ResourceState::DepthAttachment)
+        if (pass->depth)
         {
-            transition(alternativeImage(SwapChainDepth{}), ResourceState::DepthAttachment);
+            transition(*pass->depth);
         }
+        state_.beginRendering(*pass, depth != nullptr);
 
         std::array<VkClearValue, 2> clears{};
         std::ranges::copy(target.clearColor, clears[0].color.float32);
@@ -261,30 +220,21 @@ namespace ngen::rhi::vulkan
         applyViewport(VkViewport{0.0f, 0.0f, static_cast<float>(target_.extent.width),
                                  static_cast<float>(target_.extent.height), 0.0f, 1.0f});
         applyScissor(VkRect2D{{0, 0}, target_.extent});
-
-        rendering_ = true;
-        bindingState_.beginPass(depth != nullptr);
     }
 
     void VulkanCommandList::endRendering()
     {
-        if (!requireRecording("endRendering"))
+        if (!passes(state_.endRendering()))
         {
-            return;
-        }
-        if (!rendering_)
-        {
-            device_.report(Severity::Error, "endRendering: not rendering");
             return;
         }
         vkCmdEndRenderPass(target_.commandBuffer);
-        rendering_ = false;
     }
 
     void VulkanCommandList::setViewport(const float x, const float y, const float width, const float height,
                                         const float minDepth, const float maxDepth)
     {
-        if (!requireRecording("setViewport"))
+        if (!passes(state_.require("setViewport", false)))
         {
             return;
         }
@@ -293,14 +243,8 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::setScissor(const int32_t x, const int32_t y, const uint32_t width, const uint32_t height)
     {
-        if (!requireRecording("setScissor"))
+        if (!passes(state_.setScissor(x, y)))
         {
-            return;
-        }
-        // Vulkan requires a scissor offset of 0 or more.
-        if (x < 0 || y < 0)
-        {
-            device_.report(Severity::Error, "setScissor: x and y must not be negative");
             return;
         }
         applyScissor(VkRect2D{{x, y}, {width, height}});
@@ -308,7 +252,7 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::bindPipeline(const PipelineHandle pipeline)
     {
-        if (!requireRecording("bindPipeline") || !requireRendering("bindPipeline"))
+        if (!passes(state_.require("bindPipeline", true)))
         {
             return;
         }
@@ -326,9 +270,8 @@ namespace ngen::rhi::vulkan
             return;
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
-        if (const auto bound = bindingState_.bindPipeline(target->description()); !bound)
+        if (!passes(state_.bindings().bindPipeline(target->description())))
         {
-            device_.report(Severity::Error, bound.error().message);
             return;
         }
         vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *variant);
@@ -337,17 +280,15 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::bindGroup(const BindingSlot slot, const BindGroupHandle group)
     {
-        if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
+        if (!passes(state_.require("bindGroup", true)))
         {
             return;
         }
         // A group whose resource was destroyed is rejected: its set still names that resource's Vulkan object, which
         // may already be freed.
         const BindGroup *const target = device_.findBindGroup(group);
-        if (const auto bound = bindingState_.bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_);
-            !bound)
+        if (!passes(state_.bindings().bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_)))
         {
-            device_.report(Severity::Error, bound.error().message);
             return;
         }
 
@@ -358,13 +299,8 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::pushConstants(const std::span<const std::byte> data)
     {
-        if (!requireRecording("pushConstants") || !requireRendering("pushConstants"))
+        if (!passes(state_.require("pushConstants", true)) || !passes(state_.bindings().pushConstants(data.size())))
         {
-            return;
-        }
-        if (const auto set = bindingState_.pushConstants(data.size()); !set)
-        {
-            device_.report(Severity::Error, set.error().message);
             return;
         }
         // A pipeline with no push constants has no range to push to; setting none is still allowed.
@@ -377,7 +313,7 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::bindVertexBuffer(const uint32_t binding, const BufferHandle buffer, const uint64_t offset)
     {
-        if (!requireRecording("bindVertexBuffer") || !requireRendering("bindVertexBuffer"))
+        if (!passes(state_.require("bindVertexBuffer", true)))
         {
             return;
         }
@@ -387,9 +323,8 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
             return;
         }
-        if (const auto bound = bindingState_.bindVertexBuffer(binding, target->usage(), target->size(), offset); !bound)
+        if (!passes(state_.bindings().bindVertexBuffer(binding, target->usage(), target->size(), offset)))
         {
-            device_.report(Severity::Error, bound.error().message);
             return;
         }
 
@@ -401,13 +336,8 @@ namespace ngen::rhi::vulkan
     void VulkanCommandList::draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                                  const uint32_t firstInstance)
     {
-        if (!requireRecording("draw") || !requireRendering("draw"))
+        if (!passes(state_.require("draw", true)) || !passes(state_.bindings().draw()))
         {
-            return;
-        }
-        if (const auto ready = bindingState_.draw(); !ready)
-        {
-            device_.report(Severity::Error, ready.error().message);
             return;
         }
         vkCmdDraw(target_.commandBuffer, vertexCount, instanceCount, firstVertex, firstInstance);
@@ -415,7 +345,7 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::bindIndexBuffer(const BufferHandle buffer, const IndexType type, const uint64_t offset)
     {
-        if (!requireRecording("bindIndexBuffer") || !requireRendering("bindIndexBuffer"))
+        if (!passes(state_.require("bindIndexBuffer", true)))
         {
             return;
         }
@@ -425,9 +355,8 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
             return;
         }
-        if (const auto bound = bindingState_.bindIndexBuffer(target->usage(), target->size(), type, offset); !bound)
+        if (!passes(state_.bindings().bindIndexBuffer(target->usage(), target->size(), type, offset)))
         {
-            device_.report(Severity::Error, bound.error().message);
             return;
         }
         vkCmdBindIndexBuffer(target_.commandBuffer, target->handle(), offset,
@@ -438,13 +367,8 @@ namespace ngen::rhi::vulkan
                                         const uint32_t firstIndex, const int32_t vertexOffset,
                                         const uint32_t firstInstance)
     {
-        if (!requireRecording("drawIndexed") || !requireRendering("drawIndexed"))
+        if (!passes(state_.require("drawIndexed", true)) || !passes(state_.bindings().drawIndexed()))
         {
-            return;
-        }
-        if (const auto ready = bindingState_.drawIndexed(); !ready)
-        {
-            device_.report(Severity::Error, ready.error().message);
             return;
         }
         vkCmdDrawIndexed(target_.commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);

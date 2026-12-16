@@ -390,7 +390,7 @@ TEST_F(FakeDeviceTest, ViewportAndScissorAreRecordedWithTheirArguments)
     ASSERT_NE(commands, nullptr);
     commands->beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {1, 0, 0, 1}});
     commands->setViewport(1, 2, 3, 4);
-    commands->setScissor(-5, 6, 7, 8);
+    commands->setScissor(5, 6, 7, 8);
     commands->endRendering();
     ASSERT_TRUE(device.endFrame().has_value());
 
@@ -398,10 +398,28 @@ TEST_F(FakeDeviceTest, ViewportAndScissorAreRecordedWithTheirArguments)
         Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
         BeginRenderingCommand{ColorTarget{LoadOp::Clear, StoreOp::Store, {1, 0, 0, 1}}},
         SetViewportCommand{1, 2, 3, 4, 0, 1},
-        SetScissorCommand{-5, 6, 7, 8},
+        SetScissorCommand{5, 6, 7, 8},
         EndRenderingCommand{},
     };
     EXPECT_EQ(device.frames()[0], expected);
+}
+
+// Acceptance: setScissor(-1, 0, 4, 4) records nothing and sends one Error message; a negative y is refused too.
+TEST_F(FakeDeviceTest, SetScissorWithANegativeXOrYRecordsNothingAndSendsOneError)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->setScissor(-1, 0, 4, 4);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("setScissor"), std::string::npos) << messages[0].text;
+    commands->setScissor(0, -1, 4, 4);
+    EXPECT_EQ(errorCount(), 2u);
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_TRUE(device.frames()[0].empty());
+    EXPECT_EQ(messages.size(), 2u);
 }
 
 TEST_F(FakeDeviceTest, FramesAreKeptInOrder)
