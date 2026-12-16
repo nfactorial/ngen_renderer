@@ -13,6 +13,15 @@
 
 namespace ngen::rhi
 {
+    ngen::platform::PixelSize rotateSize(const ngen::platform::PixelSize size, const SurfaceTransform transform)
+    {
+        if (transform == SurfaceTransform::Rotate90 || transform == SurfaceTransform::Rotate270)
+        {
+            return ngen::platform::PixelSize{size.height, size.width};
+        }
+        return size;
+    }
+
     namespace
     {
         std::unexpected<ngen::Error> invalid(std::string message)

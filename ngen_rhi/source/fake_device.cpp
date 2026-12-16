@@ -523,12 +523,7 @@ namespace ngen::rhi
 
     ngen::platform::PixelSize FakeDevice::swapChainSize() const
     {
-        const ngen::platform::PixelSize windowSize = swapChainWindowSize();
-        if (transform_ == SurfaceTransform::Rotate90 || transform_ == SurfaceTransform::Rotate270)
-        {
-            return ngen::platform::PixelSize{windowSize.height, windowSize.width};
-        }
-        return windowSize;
+        return rotateSize(swapChainWindowSize(), transform_);
     }
 
     SurfaceTransform FakeDevice::swapChainTransform() const

@@ -482,3 +482,27 @@ TEST(BindGroupDescription, ALayoutPastAKindsLimitIsInvalidNamingTheKind)
     }
     expectInvalidNaming(validate(description), "UniformBuffer");
 }
+
+TEST(RotateSize, AQuarterTurnExchangesWidthAndHeight)
+{
+    using ngen::platform::PixelSize;
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate90), (PixelSize{480, 640}));
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate270), (PixelSize{480, 640}));
+}
+
+TEST(RotateSize, IdentityAndRotate180LeaveTheSizeUnchanged)
+{
+    using ngen::platform::PixelSize;
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Identity), (PixelSize{640, 480}));
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate180), (PixelSize{640, 480}));
+}
+
+TEST(RotateSize, RotatingTwiceByTheSameTransformRestoresTheSize)
+{
+    using ngen::platform::PixelSize;
+    for (const SurfaceTransform transform : {SurfaceTransform::Identity, SurfaceTransform::Rotate90,
+                                             SurfaceTransform::Rotate180, SurfaceTransform::Rotate270})
+    {
+        EXPECT_EQ(rotateSize(rotateSize({640, 480}, transform), transform), (PixelSize{640, 480}));
+    }
+}

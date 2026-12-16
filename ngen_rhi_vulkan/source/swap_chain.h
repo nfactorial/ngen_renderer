@@ -36,10 +36,6 @@ namespace ngen::rhi::vulkan
     // swap chain but maps to Identity.
     [[nodiscard]] ngen::rhi::SurfaceTransform toSurfaceTransform(VkSurfaceTransformFlagBitsKHR transform);
 
-    // An extent with width and height exchanged when the transform is Rotate90 or Rotate270. Converts between
-    // window orientation and native orientation (it is its own inverse).
-    [[nodiscard]] VkExtent2D rotateExtent(VkExtent2D extent, ngen::rhi::SurfaceTransform transform);
-
     // One more than the minimum, within the maximum (0 means none).
     [[nodiscard]] uint32_t chooseImageCount(const VkSurfaceCapabilitiesKHR &capabilities);
 

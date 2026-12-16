@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/platform/window.h>
 #include <ngen/rhi/handle.h>
 
 #include <array>
@@ -318,6 +319,10 @@ namespace ngen::rhi
         Rotate180,
         Rotate270,
     };
+
+    // The size with width and height exchanged for Rotate90 and Rotate270, else unchanged. Converts between window
+    // orientation and native orientation; it is its own inverse.
+    [[nodiscard]] ngen::platform::PixelSize rotateSize(ngen::platform::PixelSize size, SurfaceTransform transform);
 
     // Names this frame's swap chain image.
     struct SwapChainImage

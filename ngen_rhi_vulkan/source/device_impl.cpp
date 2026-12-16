@@ -951,8 +951,7 @@ namespace ngen::rhi::vulkan
         {
             return ngen::platform::PixelSize{0, 0};
         }
-        const VkExtent2D extent = rotateExtent(swapChain_->extent(), swapChain_->transform());
-        return ngen::platform::PixelSize{extent.width, extent.height};
+        return rotateSize(swapChainSize(), swapChain_->transform());
     }
 
     DepthFormat DeviceImpl::depthFormat() const
