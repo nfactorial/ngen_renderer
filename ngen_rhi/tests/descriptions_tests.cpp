@@ -71,6 +71,17 @@ TEST(GraphicsPipelineDescription, DuplicateBindingNumberIsInvalid)
     expectInvalidNaming(validate(description), "bindings[1].binding");
 }
 
+TEST(GraphicsPipelineDescription, VertexBindingAtOrPastKMaxVertexBindingsIsInvalidNamingBindings)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.bindings = {{0, 12}, {kMaxVertexBindings, 12}};
+    expectInvalidNaming(validate(description), "bindings[1].binding");
+
+    description.bindings = {{kMaxVertexBindings - 1, 12}};
+    description.attributes.clear();
+    EXPECT_TRUE(validate(description).has_value());
+}
+
 TEST(GraphicsPipelineDescription, EmptyEntryPointsAreInvalid)
 {
     GraphicsPipelineDescription description = validPipeline();

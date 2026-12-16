@@ -75,6 +75,10 @@ namespace ngen::rhi
         uint32_t offset;
     };
 
+    // The vertex binding numbers a pipeline and bindVertexBuffer may use: 16 is the maxVertexInputBindings every
+    // Vulkan device supports.
+    constexpr uint32_t kMaxVertexBindings = 16;
+
     struct VertexBinding
     {
         uint32_t binding;

@@ -218,6 +218,12 @@ namespace ngen::rhi
         for (size_t i = 0; i < description.bindings.size(); ++i)
         {
             const uint32_t binding = description.bindings[i].binding;
+            if (binding >= kMaxVertexBindings)
+            {
+                return invalid("GraphicsPipelineDescription.bindings[" + std::to_string(i) + "].binding " +
+                               std::to_string(binding) + " is not below kMaxVertexBindings (" +
+                               std::to_string(kMaxVertexBindings) + ")");
+            }
             if (!bindings.insert(binding).second)
             {
                 return invalid("GraphicsPipelineDescription.bindings[" + std::to_string(i) + "].binding " +

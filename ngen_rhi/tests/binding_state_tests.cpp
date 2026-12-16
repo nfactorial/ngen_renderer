@@ -92,13 +92,13 @@ TEST(BindingState, WithEverythingBoundADrawIsAccepted)
     EXPECT_TRUE(state.draw().has_value());
 }
 
-TEST(BindingState, WithNoPipelineBoundInTheFrameThereIsNothingForADrawToCheck)
+TEST(BindingState, ADrawWithNoPipelineBoundInTheFrameIsRejected)
 {
     BindingState state;
     state.beginFrame();
     state.beginPass(false);
     EXPECT_FALSE(state.pipelineBound());
-    EXPECT_TRUE(state.draw().has_value());
+    expectInvalidSaying(state.draw(), "draw: no pipeline is bound");
 }
 
 TEST(BindingState, BeginFrameUnbindsThePipeline)
@@ -106,8 +106,9 @@ TEST(BindingState, BeginFrameUnbindsThePipeline)
     BindingState state = boundTo(framedMaterialPipeline());
     EXPECT_TRUE(state.pipelineBound());
     state.beginFrame();
+    state.beginPass(false);
     EXPECT_FALSE(state.pipelineBound());
-    EXPECT_TRUE(state.draw().has_value());
+    expectInvalidSaying(state.draw(), "draw: no pipeline is bound");
 }
 
 TEST(BindingState, BindGroupAndPushConstantsNeedAPipelineBoundInThisPass)
@@ -394,7 +395,8 @@ TEST(BindingState, BeginFrameForgetsTheDepthUseOfThePassAndPipeline)
     ASSERT_FALSE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
     state.beginFrame();
     state.beginPass(false);
-    EXPECT_TRUE(state.draw().has_value());
+    // The depth mismatch is forgotten: all that is left to say is that no pipeline is bound.
+    expectInvalidSaying(state.draw(), "draw: no pipeline is bound");
 }
 
 TEST(BindingState, ARefusedPipelineStillRefusesDrawsInALaterPassThatWouldHaveMatchedIt)
@@ -427,5 +429,106 @@ TEST(BindingState, BeginFrameClearsARefusedPipeline)
     ASSERT_FALSE(state.bindPipeline(depthPipeline()).has_value());
     state.beginFrame();
     state.beginPass(true);
+    // The refusal is forgotten: all that is left to say is that no pipeline is bound.
+    expectInvalidSaying(state.draw(), "draw: no pipeline is bound");
+}
+
+namespace
+{
+    GraphicsPipelineDescription pipelineReadingBindings(const std::vector<uint32_t> &bindings)
+    {
+        GraphicsPipelineDescription pipeline;
+        for (const uint32_t binding : bindings)
+        {
+            pipeline.bindings.push_back(VertexBinding{binding, 16});
+        }
+        return pipeline;
+    }
+} // namespace
+
+TEST(BindingState, BindVertexBufferChecksUsageThenOffsetThenBinding)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(false);
+    // Each call breaks every rule at once; the first in the order is the one named.
+    expectInvalidSaying(state.bindVertexBuffer(kMaxVertexBindings, BufferUsage::Uniform, 64, 64),
+                        "bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
+    expectInvalidSaying(state.bindVertexBuffer(kMaxVertexBindings, BufferUsage::Vertex, 64, 64),
+                        "bindVertexBuffer: the offset is not inside the buffer");
+    expectInvalidSaying(state.bindVertexBuffer(kMaxVertexBindings, BufferUsage::Vertex, 64, 63),
+                        "bindVertexBuffer: binding 16 is not below kMaxVertexBindings (16)");
+    EXPECT_TRUE(state.bindVertexBuffer(kMaxVertexBindings - 1, BufferUsage::Vertex | BufferUsage::Uniform, 64, 63)
+                    .has_value());
+}
+
+TEST(BindingState, ADrawWithAVertexBindingTheBoundPipelineReadsUnboundNamesTheBinding)
+{
+    BindingState state = boundTo(pipelineReadingBindings({0, 1}));
+    ASSERT_TRUE(state.bindVertexBuffer(0, BufferUsage::Vertex, 64, 0).has_value());
+    expectInvalidSaying(state.draw(), "draw: the bound pipeline reads vertex binding 1, which has no buffer bound");
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: no index buffer is bound in this pass");
+
+    ASSERT_TRUE(state.bindVertexBuffer(1, BufferUsage::Vertex, 64, 0).has_value());
     EXPECT_TRUE(state.draw().has_value());
+}
+
+TEST(BindingState, AFailedBindVertexBufferBindsNothing)
+{
+    BindingState state = boundTo(pipelineReadingBindings({0}));
+    ASSERT_FALSE(state.bindVertexBuffer(0, BufferUsage::Uniform, 64, 0).has_value());
+    EXPECT_FALSE(state.draw().has_value());
+}
+
+TEST(BindingState, AVertexBufferStaysBoundAcrossPassesAndPipelineBindsButNotFrames)
+{
+    BindingState state = boundTo(pipelineReadingBindings({0}));
+    ASSERT_TRUE(state.bindVertexBuffer(0, BufferUsage::Vertex, 64, 0).has_value());
+    state.beginPass(false);
+    ASSERT_TRUE(state.bindPipeline(pipelineReadingBindings({0})).has_value());
+    EXPECT_TRUE(state.draw().has_value());
+
+    state.beginFrame();
+    state.beginPass(false);
+    ASSERT_TRUE(state.bindPipeline(pipelineReadingBindings({0})).has_value());
+    EXPECT_FALSE(state.draw().has_value());
+}
+
+TEST(BindingState, BindPipelineKeepsTheBindingNumbersOfTheNewPipeline)
+{
+    BindingState state = boundTo(pipelineReadingBindings({0}));
+    ASSERT_TRUE(state.bindVertexBuffer(0, BufferUsage::Vertex, 64, 0).has_value());
+    ASSERT_TRUE(state.bindPipeline(pipelineReadingBindings({2})).has_value());
+    expectInvalidSaying(state.draw(), "draw: the bound pipeline reads vertex binding 2, which has no buffer bound");
+}
+
+TEST(BindingState, DrawChecksVertexBindingsAfterDepthUseAndRefusalAndBeforeGroups)
+{
+    GraphicsPipelineDescription pipeline = pipelineReadingBindings({0});
+    pipeline.groups[0] = BindGroupLayout{{{0, BindingKind::UniformBuffer}}};
+    BindingState state = boundTo(pipeline);
+    expectInvalidSaying(state.draw(), "draw: the bound pipeline reads vertex binding 0, which has no buffer bound");
+    ASSERT_TRUE(state.bindVertexBuffer(0, BufferUsage::Vertex, 64, 0).has_value());
+    expectInvalidSaying(state.draw(),
+                        "draw: the bound pipeline's layout at slot 0 has bindings, but no group is bound there in "
+                        "this pass");
+
+    // In a later pass that matches the refused pipeline's depth use, the refusal is named before the unbound
+    // vertex binding.
+    BindingState refused;
+    refused.beginFrame();
+    refused.beginPass(true);
+    ASSERT_FALSE(refused.bindPipeline(pipelineReadingBindings({0})).has_value());
+    refused.beginPass(false);
+    expectInvalidSaying(refused.draw(),
+                        "draw: the last pipeline bound was refused for its depth use, so no pipeline is bound");
+}
+
+TEST(BindingState, ADrawIndexedWithAnIndexBufferButNoPipelineIsRejected)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(false);
+    ASSERT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
+    expectInvalidSaying(state.drawIndexed(), "drawIndexed: no pipeline is bound");
 }

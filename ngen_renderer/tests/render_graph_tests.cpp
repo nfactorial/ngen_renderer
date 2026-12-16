@@ -46,24 +46,36 @@ namespace
     }
 
     // The first acceptance's graph: "a" (order 2) and "b" (order 1, cleared) both write the swap chain image.
-    RenderGraph firstGraph(std::vector<std::string> *const log = nullptr)
+    // What a draw needs: the pipeline and a buffer for its vertex binding 0. The passes bind them when executed on a
+    // device, which refuses a draw without them.
+    struct DrawSetup
+    {
+        PipelineHandle pipeline;
+        BufferHandle vertices;
+    };
+
+    RenderGraph firstGraph(std::vector<std::string> *const log = nullptr, const DrawSetup setup = {})
     {
         RenderGraph graph;
         const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
         PassDescription a = pass("a", 2, image);
         PassDescription b = pass("b", 1, image, kBlack);
-        a.record = [log](CommandList &commands) {
+        a.record = [log, setup](CommandList &commands) {
             if (log)
             {
                 log->push_back("a");
             }
+            commands.bindPipeline(setup.pipeline);
+            commands.bindVertexBuffer(0, setup.vertices);
             commands.draw(1);
         };
-        b.record = [log](CommandList &commands) {
+        b.record = [log, setup](CommandList &commands) {
             if (log)
             {
                 log->push_back("b");
             }
+            commands.bindPipeline(setup.pipeline);
+            commands.bindVertexBuffer(0, setup.vertices);
             commands.draw(2);
         };
         graph.addPass(std::move(a));
@@ -309,18 +321,34 @@ TEST(RenderGraphTest, ExecuteRecordsBarriersRenderingAndCallbacksInOrder)
     auto frame = device.beginFrame();
     ASSERT_TRUE(frame.has_value());
 
+    const std::array<std::byte, 4> bytecode{};
+    const auto shader = device.createShader(ShaderDescription{bytecode});
+    ASSERT_TRUE(shader.has_value());
+    GraphicsPipelineDescription pipelineDescription;
+    pipelineDescription.vertex = {*shader, "main"};
+    pipelineDescription.fragment = {*shader, "main"};
+    pipelineDescription.bindings = {{0, 12}};
+    const auto pipeline = device.createPipeline(pipelineDescription);
+    ASSERT_TRUE(pipeline.has_value());
+    const auto vertices = device.createBuffer(BufferDescription{64, BufferUsage::Vertex});
+    ASSERT_TRUE(vertices.has_value());
+
     std::vector<std::string> log;
-    const RenderGraph graph = firstGraph(&log);
+    const RenderGraph graph = firstGraph(&log, DrawSetup{*pipeline, *vertices});
     ASSERT_TRUE(graph.execute(**frame).has_value());
     ASSERT_TRUE(device.endFrame().has_value());
 
     const std::vector<RecordedCommand> expected{
         Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
         BeginRenderingCommand{ColorTarget{LoadOp::Clear, StoreOp::Store, kBlack}},
+        BindPipelineCommand{*pipeline},
+        BindVertexBufferCommand{0, *vertices, 0},
         DrawCommand{2, 1, 0, 0},
         EndRenderingCommand{},
         Barrier{SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment},
         BeginRenderingCommand{ColorTarget{LoadOp::Load, StoreOp::Store, {0, 0, 0, 1}}},
+        BindPipelineCommand{*pipeline},
+        BindVertexBufferCommand{0, *vertices, 0},
         DrawCommand{1, 1, 0, 0},
         EndRenderingCommand{},
     };

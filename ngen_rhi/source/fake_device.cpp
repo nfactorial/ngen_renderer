@@ -204,15 +204,9 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if ((target->usage & BufferUsage::Vertex) == static_cast<BufferUsage>(0))
+            if (const auto bound = bindingState_.bindVertexBuffer(binding, target->usage, target->size, offset); !bound)
             {
-                device_.report(Severity::Error,
-                               "bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
-                return;
-            }
-            if (offset >= target->size)
-            {
-                device_.report(Severity::Error, "bindVertexBuffer: the offset is not inside the buffer");
+                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});

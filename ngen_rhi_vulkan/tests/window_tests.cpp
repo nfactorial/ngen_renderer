@@ -324,6 +324,8 @@ TEST_F(VulkanDeviceWindowTest, MisuseIsSkippedWithOneErrorMessageEach)
     expectOneError("bindVertexBuffer at an offset past the buffer");
     commands.bindVertexBuffer(0, *stale);
     expectOneError("bindVertexBuffer with a stale handle");
+    commands.bindVertexBuffer(kMaxVertexBindings, buffer_);
+    expectOneError("bindVertexBuffer at kMaxVertexBindings");
     commands.bindVertexBuffer(0, buffer_);
     commands.draw(3);
     EXPECT_TRUE(log_.messages().empty()) << log_.problems();
@@ -461,6 +463,7 @@ TEST_F(VulkanDeviceWindowTest, IndexedMisuseIsSkippedWithOneErrorMessageEach)
     expectOneError("drawIndexed outside rendering");
 
     commands.beginRendering(ColorTarget{});
+    commands.bindIndexBuffer(*indices, IndexType::Uint16);
     commands.drawIndexed(6);
     expectOneError("drawIndexed with no pipeline bound");
     commands.bindPipeline(pipeline_);

@@ -63,8 +63,6 @@ namespace ngen::rhi::vulkan
         target_ = target;
         recording_ = true;
         rendering_ = false;
-        pipelineBindings_.clear();
-        boundBindings_.clear();
         bindingState_.beginFrame();
         // The images keep no record of being rendered across frames: whatever they hold may be discarded.
         imageState_ = ResourceState::Undefined;
@@ -334,12 +332,6 @@ namespace ngen::rhi::vulkan
             return;
         }
         vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *variant);
-
-        pipelineBindings_.clear();
-        for (const VertexBinding &binding : target->description().bindings)
-        {
-            pipelineBindings_.push_back(binding.binding);
-        }
         pipelineLayout_ = target->layout();
     }
 
@@ -395,39 +387,21 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
             return;
         }
-        if ((target->usage() & BufferUsage::Vertex) == static_cast<BufferUsage>(0))
+        if (const auto bound = bindingState_.bindVertexBuffer(binding, target->usage(), target->size(), offset); !bound)
         {
-            device_.report(Severity::Error, "bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
-            return;
-        }
-        if (offset >= target->size())
-        {
-            device_.report(Severity::Error, "bindVertexBuffer: the offset is not inside the buffer");
-            return;
-        }
-        if (binding >= device_.context().limits().maxVertexInputBindings)
-        {
-            device_.report(Severity::Error, "bindVertexBuffer: the binding is past the device's maxVertexInputBindings");
+            device_.report(Severity::Error, bound.error().message);
             return;
         }
 
         const VkBuffer handle = target->handle();
         const VkDeviceSize vulkanOffset = offset;
         vkCmdBindVertexBuffers(target_.commandBuffer, binding, 1, &handle, &vulkanOffset);
-        if (std::ranges::find(boundBindings_, binding) == boundBindings_.end())
-        {
-            boundBindings_.push_back(binding);
-        }
     }
 
     void VulkanCommandList::draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                                  const uint32_t firstInstance)
     {
         if (!requireRecording("draw") || !requireRendering("draw"))
-        {
-            return;
-        }
-        if (!requireVertexBuffers("draw"))
         {
             return;
         }
@@ -468,35 +442,11 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        if (!requireVertexBuffers("drawIndexed"))
-        {
-            return;
-        }
         if (const auto ready = bindingState_.drawIndexed(); !ready)
         {
             device_.report(Severity::Error, ready.error().message);
             return;
         }
         vkCmdDrawIndexed(target_.commandBuffer, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
-    }
-
-    bool VulkanCommandList::requireVertexBuffers(const char *const command) const
-    {
-        // Drawing with no pipeline, or without a buffer on a binding the pipeline reads, is invalid in Vulkan.
-        if (!bindingState_.pipelineBound())
-        {
-            device_.report(Severity::Error, std::string(command) + ": no pipeline is bound");
-            return false;
-        }
-        for (const uint32_t binding : pipelineBindings_)
-        {
-            if (std::ranges::find(boundBindings_, binding) == boundBindings_.end())
-            {
-                device_.report(Severity::Error, std::string(command) + ": the bound pipeline reads vertex binding " +
-                                                    std::to_string(binding) + ", which has no buffer bound");
-                return false;
-            }
-        }
-        return true;
     }
 } // namespace ngen::rhi::vulkan

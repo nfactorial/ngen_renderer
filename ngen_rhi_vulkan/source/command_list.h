@@ -14,7 +14,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -125,9 +124,6 @@ namespace ngen::rhi::vulkan
         bool requireRecording(const char *command) const;
         bool requireRendering(const char *command) const;
 
-        // Whether the bound pipeline's vertex bindings all have a buffer; sends an Error naming `command` if not.
-        bool requireVertexBuffers(const char *command) const;
-
         DeviceImpl &device_;
         FrameTarget target_;
         bool recording_ = false;
@@ -138,12 +134,8 @@ namespace ngen::rhi::vulkan
         ResourceState depthState_ = ResourceState::Undefined; // the depth image's tracked state
         uint32_t pipelineBarrierCount_ = 0;
 
-        // Bound pipeline and vertex buffers last the whole frame (Vulkan keeps them across render passes in a
-        // command buffer). What draw needs of the pipeline is copied, as the pipeline may be destroyed while bound.
-        std::vector<uint32_t> pipelineBindings_; // the vertex bindings the bound pipeline reads
-        std::vector<uint32_t> boundBindings_;    // the bindings a vertex buffer is bound to
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-        // Whether a pipeline is bound, and its bind groups and push constants.
+        // The bound pipeline, bind groups, push constants, index buffer and vertex buffers.
         BindingState bindingState_;
     };
 } // namespace ngen::rhi::vulkan

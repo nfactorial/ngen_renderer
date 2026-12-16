@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <vector>
 
 namespace ngen::rhi
 {
@@ -30,10 +31,11 @@ namespace ngen::rhi
     // Whether the entry's handle names a live resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
-    // A command list's bind group, push-constant and index buffer state, and the CommandList rules about it, for every command
-    // list to share as validate(Barrier, ...) is. The bound pipeline lasts the frame (as it does in a GPU command
-    // buffer); a pipeline bound in the pass, its groups, its push constants and the index buffer last until the end of the
-    // pass, and bindPipeline clears the groups and push constants.
+    // A command list's bind group, push-constant, index buffer and vertex buffer state, and the CommandList rules
+    // about it, for every command list to share as validate(Barrier, ...) is. The bound pipeline and the vertex
+    // buffers last the frame (as they do in a GPU command buffer); a pipeline bound in the pass, its groups, its push
+    // constants and the index buffer last until the end of the pass, and bindPipeline clears the groups and push
+    // constants.
     //
     // Each check returns InvalidArgument whose message the command list sends to its sink; a check that fails
     // changes nothing, and the command list skips the command. Whether the command list is recording, and inside a
@@ -41,7 +43,7 @@ namespace ngen::rhi
     class BindingState
     {
     public:
-        // A new frame: no pipeline is bound.
+        // A new frame: no pipeline is bound, and no vertex buffer.
         void beginFrame();
 
         // A new pass, with or without a depth target: no pipeline is bound in it, and no group or push constants
@@ -52,7 +54,7 @@ namespace ngen::rhi
         // is copied, as the pipeline may be destroyed while it is bound. A pipeline that uses depth in a pass
         // without depth, or one that does not in a pass with depth, is InvalidArgument: it is bound for the frame
         // but not in this pass, so every draw is refused, in this pass and any later one, until a matching pipeline is
-        // bound.
+        // bound. The description must have passed validate (its vertex binding numbers are below kMaxVertexBindings).
         [[nodiscard]] std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription &pipeline);
 
         // Whether a pipeline has been bound in this frame.
@@ -68,10 +70,16 @@ namespace ngen::rhi
         // push constants are set until the pass ends or a pipeline is bound.
         [[nodiscard]] std::expected<void, ngen::Error> pushConstants(size_t size);
 
-        // draw's rules: the bound pipeline's depth use matches the pass's, every slot whose layout in the bound
-        // pipeline is non-empty has a group, then the push constants are set if the pipeline has any. With no
-        // pipeline bound there is nothing to check here.
+        // draw's rules, in this order: a pipeline is bound in the frame, its depth use matches the pass's, its last
+        // bindPipeline was not refused, every vertex binding it reads has a buffer bound in the frame, every slot
+        // whose layout is non-empty has a group, then the push constants are set if the pipeline has any.
         [[nodiscard]] std::expected<void, ngen::Error> draw() const;
+
+        // bindVertexBuffer's rules, given the buffer's usage and size (the caller has checked the handle), checked in
+        // this order: the usage has Vertex, the offset is inside the buffer, the binding is below kMaxVertexBindings.
+        // On success the binding has a buffer for the rest of the frame, across passes and pipeline binds.
+        [[nodiscard]] std::expected<void, ngen::Error> bindVertexBuffer(uint32_t binding, BufferUsage usage,
+                                                                        uint64_t size, uint64_t offset);
 
         // bindIndexBuffer's rules, given the buffer's usage and size (the caller has checked the handle): the
         // usage has Index, and the offset is inside the buffer and a multiple of the index size. On success an
@@ -91,6 +99,7 @@ namespace ngen::rhi
         bool pipelineBound_ = false;
         std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_;
         uint32_t pushConstantSize_ = 0;
+        std::vector<uint32_t> pipelineVertexBindings_; // the vertex bindings the pipeline reads
         bool pipelineUsesDepth_ = false;
         // The last bindPipeline was refused for its depth use: draws are refused, in any pass, until a pipeline is
         // bound that the pass can use.
@@ -101,5 +110,7 @@ namespace ngen::rhi
         std::array<bool, kBindingSlotCount> groupBound_{};
         bool pushConstantsSet_ = false;
         bool indexBufferBound_ = false;
+        // Vertex buffers last the frame, as the pipeline does; the pipeline's binding numbers are below kMaxVertexBindings.
+        std::array<bool, kMaxVertexBindings> vertexBound_{};
     };
 } // namespace ngen::rhi

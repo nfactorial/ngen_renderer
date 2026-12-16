@@ -29,6 +29,7 @@ namespace ngen::rhi
         pipelineBoundInPass_ = false;
         clearPassBindings();
         indexBufferBound_ = false;
+        vertexBound_.fill(false);
     }
 
     void BindingState::beginPass(const bool hasDepth)
@@ -45,6 +46,11 @@ namespace ngen::rhi
         pipelineGroups_ = pipeline.groups;
         pushConstantSize_ = pipeline.pushConstantSize;
         pipelineUsesDepth_ = pipeline.depth.test;
+        pipelineVertexBindings_.clear();
+        for (const VertexBinding &binding : pipeline.bindings)
+        {
+            pipelineVertexBindings_.push_back(binding.binding);
+        }
         clearPassBindings();
         // A pipeline the pass cannot use is no pipeline bound in the pass: bindGroup and pushConstants refuse too.
         pipelineBoundInPass_ = pipelineUsesDepth_ == passHasDepth_;
@@ -131,6 +137,26 @@ namespace ngen::rhi
         return {};
     }
 
+    std::expected<void, ngen::Error> BindingState::bindVertexBuffer(const uint32_t binding, const BufferUsage usage,
+                                                                    const uint64_t size, const uint64_t offset)
+    {
+        if ((usage & BufferUsage::Vertex) == static_cast<BufferUsage>(0))
+        {
+            return invalid("bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
+        }
+        if (offset >= size)
+        {
+            return invalid("bindVertexBuffer: the offset is not inside the buffer");
+        }
+        if (binding >= kMaxVertexBindings)
+        {
+            return invalid("bindVertexBuffer: binding " + std::to_string(binding) +
+                           " is not below kMaxVertexBindings (" + std::to_string(kMaxVertexBindings) + ")");
+        }
+        vertexBound_[binding] = true;
+        return {};
+    }
+
     std::expected<void, ngen::Error> BindingState::drawIndexed() const
     {
         if (!indexBufferBound_)
@@ -145,7 +171,7 @@ namespace ngen::rhi
         const std::string name = command;
         if (!pipelineBound_)
         {
-            return {};
+            return invalid(name + ": no pipeline is bound");
         }
         if (auto matching = checkDepthUse(command); !matching)
         {
@@ -154,6 +180,14 @@ namespace ngen::rhi
         if (pipelineRefused_)
         {
             return invalid(name + ": the last pipeline bound was refused for its depth use, so no pipeline is bound");
+        }
+        for (const uint32_t binding : pipelineVertexBindings_)
+        {
+            if (!vertexBound_[binding])
+            {
+                return invalid(name + ": the bound pipeline reads vertex binding " + std::to_string(binding) +
+                               ", which has no buffer bound");
+            }
         }
         for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
         {

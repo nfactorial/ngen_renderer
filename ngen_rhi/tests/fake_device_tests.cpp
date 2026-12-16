@@ -407,11 +407,15 @@ TEST_F(FakeDeviceTest, ViewportAndScissorAreRecordedWithTheirArguments)
 TEST_F(FakeDeviceTest, FramesAreKeptInOrder)
 {
     attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
     for (const uint32_t count : {3u, 6u})
     {
         CommandList *const commands = begin();
         ASSERT_NE(commands, nullptr);
         commands->beginRendering(ColorTarget{});
+        commands->bindPipeline(pipeline);
+        commands->bindVertexBuffer(0, buffer);
         commands->draw(count);
         commands->endRendering();
         ASSERT_TRUE(device.endFrame().has_value());
@@ -419,8 +423,8 @@ TEST_F(FakeDeviceTest, FramesAreKeptInOrder)
     }
 
     ASSERT_EQ(device.frames().size(), 2u);
-    EXPECT_EQ(std::get<DrawCommand>(device.frames()[0][2]).vertexCount, 3u);
-    EXPECT_EQ(std::get<DrawCommand>(device.frames()[1][2]).vertexCount, 6u);
+    EXPECT_EQ(std::get<DrawCommand>(device.frames()[0][4]).vertexCount, 3u);
+    EXPECT_EQ(std::get<DrawCommand>(device.frames()[1][4]).vertexCount, 6u);
 }
 
 TEST_F(FakeDeviceTest, DrawBeforeBeginRenderingRecordsNothingAndSendsOneError)
@@ -516,6 +520,124 @@ TEST_F(FakeDeviceTest, BindVertexBufferWithOffsetAtOrPastTheEndIsSkippedWithAnEr
 
     EXPECT_EQ(device.frames()[0].size(), 4u); // begin (with its barrier), the offset 63 bind, end
     EXPECT_EQ(errorCount(), 2u);
+}
+
+TEST_F(FakeDeviceTest, BindVertexBufferAtOrPastKMaxVertexBindingsIsSkippedWithAnError)
+{
+    attach();
+    const BufferHandle buffer = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindVertexBuffer(kMaxVertexBindings, buffer);
+    commands->bindVertexBuffer(kMaxVertexBindings - 1, buffer);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 4u); // begin (with its barrier), the binding 15 bind, end
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("kMaxVertexBindings"), std::string::npos);
+}
+
+TEST_F(FakeDeviceTest, CreatePipelineWithAVertexBindingAtKMaxVertexBindingsIsInvalidNamingBindings)
+{
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    description.bindings = {{kMaxVertexBindings, 12}};
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_FALSE(pipeline.has_value());
+    EXPECT_EQ(pipeline.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(pipeline.error().message.find("bindings"), std::string::npos) << pipeline.error().message;
+}
+
+TEST_F(FakeDeviceTest, DrawIndexedWithAnIndexBufferButNoPipelineIsSkippedWithAnError)
+{
+    attach();
+    const BufferHandle indices = makeBuffer(64, BufferUsage::Index);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindIndexBuffer(indices, IndexType::Uint16);
+    commands->drawIndexed(6);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawIndexedCommand>(command));
+    }
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].text, "drawIndexed: no pipeline is bound");
+}
+
+TEST_F(FakeDeviceTest, DrawWithNoPipelineBoundInTheFrameIsSkippedWithAnError)
+{
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    EXPECT_EQ(device.frames()[0].size(), 3u); // begin (with its barrier) and end
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_EQ(messages[0].text, "draw: no pipeline is bound");
+}
+
+TEST_F(FakeDeviceTest, DrawWithAVertexBindingThePipelineReadsUnboundIsSkippedWithAnErrorNamingIt)
+{
+    attach();
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    description.bindings = {{0, 12}, {1, 8}};
+    description.attributes = {{0, 0, Format::R32G32B32Float, 0}, {1, 1, Format::R32G32Float, 0}};
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_TRUE(pipeline.has_value());
+    const BufferHandle buffer = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(*pipeline);
+    commands->bindVertexBuffer(0, buffer);
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    for (const RecordedCommand &command : device.frames()[0])
+    {
+        EXPECT_FALSE(std::holds_alternative<DrawCommand>(command));
+    }
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_NE(messages[0].text.find("vertex binding 1"), std::string::npos) << messages[0].text;
+}
+
+TEST_F(FakeDeviceTest, AVertexBufferBoundInOnePassStillSatisfiesADrawInTheNextPassOfTheFrame)
+{
+    attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pipeline);
+    commands->bindVertexBuffer(0, buffer);
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+    commands->bindPipeline(pipeline);
+    commands->draw(3);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> &frame = device.frames()[0];
+    EXPECT_EQ(std::ranges::count_if(frame, [](const RecordedCommand &c) { return std::holds_alternative<DrawCommand>(c); }),
+              1);
+    EXPECT_TRUE(messages.empty());
 }
 
 // Index buffers
@@ -690,6 +812,7 @@ TEST_F(FakeDeviceTest, DrawIndexedIsCheckedAsDrawIsForBindGroupsAndPushConstants
     ASSERT_NE(commands, nullptr);
     commands->beginRendering(ColorTarget{});
     commands->bindPipeline(*pipeline);
+    commands->bindVertexBuffer(0, makeBuffer());
     commands->bindIndexBuffer(indices, IndexType::Uint16);
     commands->drawIndexed(6);
     commands->endRendering();
@@ -707,6 +830,8 @@ TEST_F(FakeDeviceTest, DrawIndexedIsCheckedAsDrawIsForBindGroupsAndPushConstants
 TEST_F(FakeDeviceTest, CommandsAfterEndFrameAreSkippedWithAnError)
 {
     attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
     CommandList *const commands = begin();
     ASSERT_NE(commands, nullptr);
     ASSERT_TRUE(device.endFrame().has_value());
@@ -725,11 +850,13 @@ TEST_F(FakeDeviceTest, CommandsAfterEndFrameAreSkippedWithAnError)
     CommandList *const next = begin();
     ASSERT_NE(next, nullptr);
     next->beginRendering(ColorTarget{});
+    next->bindPipeline(pipeline);
+    next->bindVertexBuffer(0, buffer);
     next->draw(1);
     next->endRendering();
     ASSERT_TRUE(device.endFrame().has_value());
     EXPECT_EQ(errorCount(), 5u);
-    EXPECT_EQ(device.frames()[1].size(), 4u); // begin (with its barrier), draw, end
+    EXPECT_EQ(device.frames()[1].size(), 6u); // begin (with its barrier), pipeline, buffer, draw, end
 }
 
 // Barriers
@@ -1458,9 +1585,13 @@ TEST_F(FakeDeviceTest, FailedBeginFrameBeginsNoFrame)
 TEST_F(FakeDeviceTest, FailNextEndFrameEndsTheFrameWithoutKeepingItOrReporting)
 {
     attach();
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
     CommandList *const commands = begin();
     ASSERT_NE(commands, nullptr);
     commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(pipeline);
+    commands->bindVertexBuffer(0, buffer);
     commands->draw(3);
     commands->draw(3);
     commands->endRendering();
@@ -2129,17 +2260,19 @@ TEST_F(FakeDeviceBindGroupTest, APipelineWithEmptyLayoutsAndNoPushConstantsDraws
 {
     attach();
     const PipelineHandle plain = FakeDeviceTest::makePipeline();
+    const BufferHandle vertices = makeBuffer();
     CommandList *const commands = begin();
     ASSERT_NE(commands, nullptr);
     commands->beginRendering(ColorTarget{});
     commands->bindPipeline(plain);
+    commands->bindVertexBuffer(0, vertices);
     commands->pushConstants({});
     commands->draw(3);
     commands->endRendering();
     ASSERT_TRUE(device.endFrame().has_value());
 
-    EXPECT_EQ(afterBindPipeline(),
-              (std::vector<RecordedCommand>{PushConstantsCommand{}, DrawCommand{3, 1, 0, 0}}));
+    EXPECT_EQ(afterBindPipeline(), (std::vector<RecordedCommand>{BindVertexBufferCommand{0, vertices, 0},
+                                                                 PushConstantsCommand{}, DrawCommand{3, 1, 0, 0}}));
     EXPECT_TRUE(messages.empty());
 }
 
