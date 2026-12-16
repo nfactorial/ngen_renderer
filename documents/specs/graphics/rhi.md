@@ -614,9 +614,10 @@ so every misuse case is rejected with the same message by both, and a `gpu` test
   >   - `std::expected<void, ngen::Error> require(const char *command, bool inPass) const`:
   >     fails with `<command> called after endFrame` when not recording, then, with `inPass`,
   >     with `<command>: called outside beginRendering and endRendering` when no pass is open.
-  >   - `std::expected<ResourceState*, ngen::Error> trackedState(const BarrierTarget&)`: the
+  >   - `std::expected<ResourceState, ngen::Error> state(const BarrierTarget&) const`: the
   >     state tracked for the target; for a `TestImage`, `barrier: a TestImage is a test-only
-  >     target with no image behind it`.
+  >     target with no image behind it`. Tracked states change only through `CommandState`'s
+  >     own methods.
   >   - `std::expected<void, ngen::Error> barrier(const Barrier&)`: recording, no pass open, a
   >     tracked target, then `validate(Barrier, trackedState)`; on success the target's state is
   >     `after`.
@@ -631,15 +632,19 @@ so every misuse case is rejected with the same message by both, and a `gpu` test
   >     (`endRendering: not rendering`).
   >   - `std::expected<void, ngen::Error> setScissor(int32_t x, int32_t y) const`: recording,
   >     then x and y not negative.
-  >   - `struct FrameEnd { bool passWasOpen; std::optional<Barrier> present; }` and
-  >     `FrameEnd endFrame()`: closes an open pass and moves the swap chain image to `Present`
-  >     unless it is there, reporting both; recording ends.
+  >   - `struct FrameEnd { std::optional<ngen::Error> openPass; std::optional<Barrier> present; }` and
+  >     `FrameEnd endFrame()`: closes an open pass, giving `openPass` with the message
+  >     `endFrame: beginRendering has no matching endRendering` (the command list sends it), and
+  >     moves the swap chain image to `Present` unless it is there, giving that transition;
+  >     recording ends.
+  >   - `void abandonFrame()`: ends recording and closes any open pass, with no error and no
+  >     transition, for a frame whose end fails.
   >   - `BindingState &bindings()`, and its `const` overload.
   >
   > **Requirements:**
   > - Every misuse message of *CommandList* that is not a backend's own failure comes from
   >   `CommandState` or its `BindingState`, so every command list sends the same text.
-  > - `trackedState` visits the target with one case per alternative, as *Descriptions*
+  > - `state` visits the target with one case per alternative, as *Descriptions*
   >   requires of every visit.
   > - A failed `checkBeginRendering` changes nothing; a command list that then cannot begin
   >   the pass for a reason of its own does not call `beginRendering`, so no transition is made.
@@ -678,7 +683,8 @@ it.`; `BindingState` stays its own public class, held by `CommandState`.
 **Free:** private helpers, whether the parity test is one test over a table of cases or several.
 **Guardrails:** the Vulkan command list looks up its render pass between `checkBeginRendering`
 and `beginRendering`, from the `before` states of the returned transitions (or the tracked
-state when there is none), so a pass it cannot begin leaves every state as it was. The parity
+state when there is none), so a pass it cannot begin leaves every state as it was. An `endFrame` failed
+through `failNextEndFrame` ends the fake's frame with `abandonFrame`, so it still sends no message. The parity
 test labels itself `gpu` and uses the window test fixture, since `beginFrame` needs a window.
 
 **Done when:**
