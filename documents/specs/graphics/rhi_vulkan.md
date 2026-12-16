@@ -232,8 +232,11 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - **Surface loss:** `VK_ERROR_SURFACE_LOST_KHR` from acquire or present destroys the swap chain
   and surface (after the GPU finishes its frames in flight) and is returned as `SurfaceLost`;
   `beginFrame` then returns `nullptr` until `onResumed` succeeds.
-- The destructor waits for the GPU and destroys everything it created, including retired
-  resources, in reverse order of creation, with no validation messages.
+- The destructor waits for the GPU, then destroys the command list, the swap chain and
+  surface, and the frame slots; the members that own the rest (the resource pools with their
+  retired resources, the uploader, the descriptor pools, the set-layout and render-pass caches,
+  and the context) are declared in the order they are created, so they release them in reverse
+  order of creation. No validation message is sent.
 
 **Acceptance (smoke test, real Vulkan, validation on, `WindowSupport::None`):**
 - Creating the device, a 1 KB vertex buffer, writing 36 bytes into it, a shader from the
@@ -279,52 +282,3 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   4 vertices) in 3 presented frames, and sends no `Warning` or `Error` message. The shader's
   vertex stage reads the uniform buffer and the push constants, its fragment stage samples the
   texture with the sampler, and the test binds and fills all of them before the draw.
-
-## Pending changes
-
-### Declared-order device teardown  [ready]
-
-**Blocked by:** none
-**Milestone:** [One RHI contract](../README.md)
-
-**Brief:** `DeviceImpl` declares the members that own its resources in the order they are created, so their
-destructors release them in reverse order of creation by themselves. Its destructor keeps only the steps no
-member does: waiting for the GPU, and destroying the command list, the swap chain with its surface, and the
-frame slots, which are raw Vulkan handles.
-
-**Changes:**
-- **Replace** (Constraints and key decisions, the destructor): "The destructor waits for the GPU and destroys
-  everything it created, including retired resources, in reverse order of creation, with no validation
-  messages." with "The destructor waits for the GPU, then destroys the command list, the swap chain and
-  surface, and the frame slots; the members that own the rest (the resource pools with their retired
-  resources, the uploader, the descriptor pools, the set-layout and render-pass caches, and the context) are
-  declared in the order they are created, so they release them in reverse order of creation. No validation
-  message is sent."
-
-**Read first:** ngen_rhi_vulkan/source/device_impl.h (the member list), ngen_rhi_vulkan/source/device_impl.cpp
-(`DeviceImpl::~DeviceImpl`, `create`, `destroyFrameSlots`, `destroySwapChainAndSurface`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_rhi_vulkan/source/device_impl.h `DeviceImpl` members | modify | code |
-| ngen_rhi_vulkan/source/device_impl.cpp `DeviceImpl::~DeviceImpl` | modify | code |
-
-**Fixed:** the destructor body is `waitForGpu`, then `commandList_.reset()`, `destroySwapChainAndSurface()`
-and `destroyFrameSlots()`; it clears and resets no other member.
-**Free:** the exact member order, as long as each owner is declared after everything it needs at its
-destruction (the bind groups after the descriptor pools, every resource pool and the uploader after the
-context), and the comments.
-**Guardrails:** a member's destructor runs after the destructor body, so anything the body destroys is gone
-before the members' own teardown; the members' order alone decides the rest.
-
-**Done when:**
-- *Agent-checkable:* tests and build pass, existing ones each checking what they checked, among them the
-  `gpu` tests that destroy a device holding live and retired resources and expect no `Warning` or `Error`
-  message · `~DeviceImpl` calls no member's `clear()` or `reset()` other than `commandList_.reset()`.
-- *Human check:* none; the `gpu` destructor tests and the milestone check prove it.
-
-**Delegation:** Sonnet implementer, full review. Device lifetime ordering, where a wrong order shows only as a
-validation message.
-
