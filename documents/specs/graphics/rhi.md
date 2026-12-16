@@ -508,3 +508,325 @@ code built on the RHI.
 
 
 ## Pending changes
+
+### Shared vertex-binding checks  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [One RHI contract](../README.md)
+
+**Brief:** `BindingState` checks `bindVertexBuffer` and the vertex bindings a draw reads, so both
+command lists apply the same rules with the same messages. Rules that only the Vulkan backend
+applied (a binding limit, no draw without a pipeline, no draw with a binding the pipeline reads
+left unbound) become part of the RHI contract.
+
+**Changes:**
+- **Add** (Descriptions › Interface): `constexpr uint32_t kMaxVertexBindings = 16`, the vertex
+  binding numbers a pipeline and `bindVertexBuffer` may use, because 16 is the
+  `maxVertexInputBindings` every Vulkan device supports.
+- **Add** (Descriptions › Requirements): every `VertexBinding`'s `binding` is below
+  `kMaxVertexBindings`.
+- **Add** (Binding state › Interface): `std::expected<void, ngen::Error> bindVertexBuffer(uint32_t binding, BufferUsage, uint64_t size, uint64_t offset)`,
+  given the buffer's usage and size (the command list checks the handle).
+- **Replace** (Binding state › Goal sentence under the heading): "The bind groups, push constants and index buffer a command list has set" → "The bind groups, push constants, index buffer and vertex buffers a command list has set".
+- **Add** (Binding state › Requirements): `bindVertexBuffer` fails for a buffer lacking
+  `BufferUsage::Vertex`, an offset at or past the buffer's size, or a binding at or past
+  `kMaxVertexBindings`, checked in that order. A bound vertex buffer stays bound for the rest of
+  the frame, across passes and pipeline binds. `bindPipeline` keeps the binding numbers of the
+  pipeline's `bindings`.
+- **Replace** (Binding state › Requirements, the `draw` rule): "With no pipeline bound it checks
+  nothing." → "`draw` fails with no pipeline bound in the frame (`draw: no pipeline is bound`).
+  Its checks run in this order: no pipeline, depth use, a refused `bindPipeline`, then a binding
+  of the pipeline's `bindings` with no vertex buffer bound in the frame (the message names the
+  binding), then the groups, then the push constants."
+- **Replace** (CommandList › Requirements): "`bindVertexBuffer` with a buffer lacking
+  `BufferUsage::Vertex`, or an offset at or past the buffer's size;" → "the vertex-buffer misuse
+  of *Binding state*: `bindVertexBuffer`'s usage, offset and binding, and `draw` or `drawIndexed`
+  with no pipeline bound or with a binding the pipeline reads unbound;".
+- **Replace** (FakeDevice › Requirements): "Its command list checks bind groups and push
+  constants with a `BindingState`." → "Its command list checks bind groups, push constants,
+  index buffers and vertex buffers with a `BindingState`."
+- **Add** (FakeDevice › Acceptance): `draw(3)` in a pass with no pipeline bound in the frame
+  records nothing and sends one `Error` message; with a pipeline reading bindings 0 and 1 and
+  only binding 0 bound, `draw(3)` records nothing and sends one `Error` message naming binding
+  1; `bindVertexBuffer(16, v)` records nothing and sends one `Error` message; a vertex buffer
+  bound in one pass still satisfies a draw in the next pass of that frame.
+- **Add** (Descriptions › Acceptance, under Requirements): `createPipeline` with a
+  `VertexBinding` of binding 16 returns `InvalidArgument` naming `bindings`.
+- **Replace** (RHI Vulkan backend › VulkanDevice › Requirements): "Beyond the RHI's misuse rules,
+  the command list skips with an `Error` message: `setScissor` with a negative x or y,
+  `bindVertexBuffer` at or past `maxVertexInputBindings`, `draw` with no pipeline bound, and
+  `draw` while a binding the pipeline reads is unbound." → "Beyond the RHI's misuse rules, the
+  command list skips with an `Error` message `setScissor` with a negative x or y."
+- **Remove** (RHI Vulkan backend › Constraints): "`drawIndexed` with no pipeline bound, or a
+  binding the pipeline reads unbound, is skipped with an `Error` message as `draw` is."
+
+**Read first:** `ngen_rhi/source/binding_state.cpp`, `ngen_rhi/source/fake_device.cpp`
+(`FakeCommandList`), `ngen_rhi_vulkan/source/command_list.cpp` (`requireVertexBuffers`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi/include/ngen/rhi/binding_state.h`, `ngen_rhi/source/binding_state.cpp` | modify | code |
+| `ngen_rhi/source/fake_device.cpp` `FakeCommandList` | modify | code |
+| `ngen_rhi_vulkan/source/command_list.h/.cpp`: `pipelineBindings_`, `boundBindings_`, `requireVertexBuffers` removed | modify | code |
+| `ngen_rhi/tests`, `ngen_rhi_vulkan/tests/window_tests.cpp` | modify | code |
+
+**Fixed:** the messages come from `BindingState`, so both command lists send the same text.
+**Free:** how `BindingState` stores the bound and read bindings; the tests.
+**Guardrails:** the Vulkan command list calls `vkCmdBindVertexBuffers` only after
+`BindingState::bindVertexBuffer` succeeds, and draws only after `BindingState::draw` does.
+
+**Done when:**
+- *Agent-checkable:* every requirement and criterion above is covered by a test · build and
+  tests pass on this machine, `gpu` included, existing tests each checking what they checked ·
+  `grep maxVertexInputBindings ngen_rhi_vulkan/source/command_list.cpp` finds nothing.
+- *Human check:* none beyond the milestone check, which proves the shared rules on both backends.
+
+**Delegation:** Sonnet implementer, full review. Moves checks into shared code that both backends rely on.
+
+### Shared command checker  [ready]
+
+**Blocked by:** [RHI](rhi.md) › `Shared vertex-binding checks`, [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [One RHI contract](../README.md)
+
+**Brief:** One class in `ngen_rhi`, `CommandState`, holds what both command lists track and
+check apart from recording: whether a frame is recording and a pass is open, each barrier
+target's tracked state, the transitions `beginRendering` and `endFrame` make, the scissor rule
+and the `BindingState`. `FakeCommandList` and the Vulkan command list keep only their recording,
+so every misuse case is rejected with the same message by both, and a `gpu` test proves it.
+
+**Changes:**
+- **Add** (Modules and interfaces, a new module after *Binding state*):
+
+  > ### Command state  (ngen_rhi/include/ngen/rhi/command_state.h)
+  >
+  > What a command list tracks across one frame, and every `CommandList` rule about it, for
+  > every command list to share: each method checks a command's rules and, on success, updates
+  > the state; the command list then records the command, or skips it and sends the error's
+  > message to its sink.
+  >
+  > **Interface:**
+  > - `class CommandState`:
+  >   - `void beginFrame()`: recording, no pass open, every tracked target `Undefined`, and
+  >     `bindings().beginFrame()`.
+  >   - `std::expected<void, ngen::Error> require(const char *command, bool inPass) const`:
+  >     fails with `<command> called after endFrame` when not recording, then, with `inPass`,
+  >     with `<command>: called outside beginRendering and endRendering` when no pass is open.
+  >   - `std::expected<ResourceState*, ngen::Error> trackedState(const BarrierTarget&)`: the
+  >     state tracked for the target; for a `TestImage`, `barrier: a TestImage is a test-only
+  >     target with no image behind it`.
+  >   - `std::expected<void, ngen::Error> barrier(const Barrier&)`: recording, no pass open, a
+  >     tracked target, then `validate(Barrier, trackedState)`; on success the target's state is
+  >     `after`.
+  >   - `struct PassBegin { std::optional<Barrier> color; std::optional<Barrier> depth; }`: the
+  >     transitions a pass makes for itself, colour first.
+  >   - `std::expected<PassBegin, ngen::Error> checkBeginRendering(const DepthTarget*) const`:
+  >     recording, no pass open, a valid depth target (`beginRendering: ` and `validate`'s
+  >     message); returns the transitions without making them.
+  >   - `void beginRendering(const PassBegin&, bool hasDepth)`: makes them, opens the pass and
+  >     calls `bindings().beginPass(hasDepth)`.
+  >   - `std::expected<void, ngen::Error> endRendering()`: recording, then a pass open
+  >     (`endRendering: not rendering`).
+  >   - `std::expected<void, ngen::Error> setScissor(int32_t x, int32_t y) const`: recording,
+  >     then x and y not negative.
+  >   - `struct FrameEnd { bool passWasOpen; std::optional<Barrier> present; }` and
+  >     `FrameEnd endFrame()`: closes an open pass and moves the swap chain image to `Present`
+  >     unless it is there, reporting both; recording ends.
+  >   - `BindingState &bindings()`, and its `const` overload.
+  >
+  > **Requirements:**
+  > - Every misuse message of *CommandList* that is not a backend's own failure comes from
+  >   `CommandState` or its `BindingState`, so every command list sends the same text.
+  > - `trackedState` visits the target with one case per alternative, as *Descriptions*
+  >   requires of every visit.
+  > - A failed `checkBeginRendering` changes nothing; a command list that then cannot begin
+  >   the pass for a reason of its own does not call `beginRendering`, so no transition is made.
+- **Add** (CommandList › Requirements): `setScissor` with a negative x or y.
+- **Replace** (FakeDevice › Requirements): "Its command list checks bind groups, push
+  constants, index buffers and vertex buffers with a `BindingState`." → "Its command list
+  checks every command with a `CommandState`."
+- **Add** (FakeDevice › Acceptance): `setScissor(-1, 0, 4, 4)` records nothing and sends one
+  `Error` message.
+- **Remove** (RHI Vulkan backend › VulkanDevice › Requirements): the sentence beginning "Beyond
+  the RHI's misuse rules", which after *Shared vertex-binding checks* names only `setScissor`.
+- **Add** (RHI Vulkan backend › Constraints): "The command list checks every command with the
+  RHI's `CommandState`; the `LoadOp` of a pass is chosen from the states `checkBeginRendering`'s
+  transitions start from."
+- **Add** (RHI Vulkan backend › VulkanDevice › Acceptance (window test)): "Each `CommandList` and
+  *Binding state* misuse case, run once on a `FakeDevice` and once on this device in a frame of
+  the same recording, sends exactly one `Error` message to each sink, and the two messages are
+  equal."
+
+**Read first:** `ngen_rhi/source/fake_device.cpp` (`FakeCommandList`),
+`ngen_rhi_vulkan/source/command_list.cpp`, `ngen_rhi/source/binding_state.cpp`,
+`ngen_rhi_vulkan/tests/window_tests.cpp` (the misuse tests).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/command_state.h`, `ngen_rhi/source/command_state.cpp` | create | code |
+| `ngen_rhi/CMakeLists.txt` | modify | config |
+| `ngen_rhi/source/fake_device.cpp` `FakeCommandList` | modify | code |
+| `ngen_rhi_vulkan/source/command_list.h/.cpp`: `recording_`, `rendering_`, `imageState_`, `depthState_`, `tracked`, `requireRecording`, `requireRendering` replaced by a `CommandState` | modify | code |
+| `ngen_rhi/tests`, `ngen_rhi_vulkan/tests` (the parity test) | create / modify | code |
+
+**Fixed:** the interface above and its code pointer `// Spec: rhi. Behaviour changes go through
+it.`; `BindingState` stays its own public class, held by `CommandState`.
+**Free:** private helpers, whether the parity test is one test over a table of cases or several.
+**Guardrails:** the Vulkan command list looks up its render pass between `checkBeginRendering`
+and `beginRendering`, from the `before` states of the returned transitions (or the tracked
+state when there is none), so a pass it cannot begin leaves every state as it was. The parity
+test labels itself `gpu` and uses the window test fixture, since `beginFrame` needs a window.
+
+**Done when:**
+- *Agent-checkable:* every requirement and criterion above is covered by a test · build and
+  tests pass, `gpu` included, existing tests each checking what they checked · `grep -n
+  "called after endFrame" ngen_rhi_vulkan/source ngen_rhi/source/fake_device.cpp` finds nothing.
+- *Human check:* none beyond the milestone check.
+
+**Delegation:** deep implementer, full review. It moves both backends' recording onto shared state, so it has a high blast radius and an ordering between validation and transitions.
+
+### Draw range checks  [ready]
+
+**Blocked by:** [RHI](rhi.md) › `Shared command checker`, [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [One RHI contract](../README.md)
+
+**Brief:** `draw` and `drawIndexed` are skipped with an `Error` message when they would read past
+the end of a bound vertex buffer or the index buffer. The checks are arithmetic on the draw's
+arguments, a few comparisons per bound binding per draw, and run whatever the validation setting.
+
+**Changes:**
+- **Add** (Descriptions › Interface): `uint32_t formatSize(Format)`: 8, 12 and 16 bytes for
+  `R32G32Float`, `R32G32B32Float` and `R32G32B32A32Float`.
+- **Replace** (Binding state › Interface): "`std::expected<void, ngen::Error> draw() const` and
+  `std::expected<void, ngen::Error> drawIndexed() const`" → "`std::expected<void, ngen::Error> draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex, uint32_t firstInstance) const` and
+  `std::expected<void, ngen::Error> drawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, uint32_t firstInstance) const`".
+- **Add** (Binding state › Requirements): a binding's *extent* is the largest `offset +
+  formatSize(format)` of the pipeline's attributes on it, 0 with none. A draw reads, from each of
+  the pipeline's bindings with an extent above 0, `n` elements from element `f`: for a per-vertex
+  binding `vertexCount` from `firstVertex`, for a per-instance one `instanceCount` from
+  `firstInstance`. With `n` above 0 it fails, naming the binding, unless `bufferOffset + (f + n −
+  1) × stride + extent` is at most the buffer's size, computed so an overflow counts as past
+  the end. `drawIndexed` makes this check for per-instance bindings only, because which
+  vertices it reads depends on the indices, and with `indexCount` above 0 fails unless
+  `indexOffset + (firstIndex + indexCount) × indexSize` is at most the index buffer's size.
+  These checks come after every other check of the draw.
+- **Add** (CommandList › Requirements): `draw` or `drawIndexed` reading past the end of a bound
+  vertex buffer or the index buffer, as *Binding state* states.
+- **Add** (FakeDevice › Acceptance): with a pipeline of one per-vertex binding of stride 12 and
+  one `R32G32B32Float` attribute at offset 0, and a 36-byte vertex buffer bound at offset 0,
+  `draw(3)` is recorded, `draw(4)` and `draw(3, 1, 1)` each record nothing and send one `Error`
+  message naming binding 0, and `draw(0)` is recorded; bound at offset 12, `draw(2)` is
+  recorded and `draw(3)` is not. With a 12-byte `Uint16` index buffer, `drawIndexed(6)` is
+  recorded and `drawIndexed(6, 1, 1)` and `drawIndexed(7)` each record nothing and send one
+  `Error` message. A per-instance binding of stride 16 over a 32-byte buffer accepts
+  `draw(3, 2)` and refuses `draw(3, 3)`.
+
+**Read first:** `ngen_rhi/source/binding_state.cpp`, `ngen_rhi/include/ngen/rhi/command_state.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` `formatSize` | modify | code |
+| `ngen_rhi/include/ngen/rhi/binding_state.h`, `ngen_rhi/source/binding_state.cpp` | modify | code |
+| `ngen_rhi/source/fake_device.cpp`, `ngen_rhi_vulkan/source/command_list.cpp`: pass the draw arguments | modify | code |
+| `ngen_rhi/tests` | modify | code |
+
+**Fixed:** the checks always run; `BindingState` keeps each bound vertex buffer's size and
+offset, and the index buffer's size, offset and type.
+**Free:** how the overflow-safe arithmetic is written; the tests.
+
+**Done when:**
+- *Agent-checkable:* every requirement and criterion above is covered by a test · build and
+  tests pass, `gpu` included, existing tests each checking what they checked.
+- *Human check:* none beyond the milestone check, which runs the examples with no validation
+  message.
+
+**Delegation:** Sonnet implementer, full review. Shared checks on every draw of both backends.
+
+### Retiring pool  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [One RHI contract](../README.md)
+
+**Brief:** One `RetiringPool<Tag, T>` holds a handle pool and the values retired from it until
+their frames finish, used for every retired resource kind in `FakeDevice` and `DeviceImpl` in
+place of their pools, retired lists and freeing code.
+
+**Changes:**
+- **Add** (Handles › Interface): `template <typename Tag, typename T> class RetiringPool`
+  (`ngen_rhi/include/ngen/rhi/retiring_pool.h`):
+  - `Handle<Tag> insert(T)`, `T *get(Handle<Tag>)` and `const T *get(Handle<Tag>) const`, as
+    `HandlePool`'s.
+  - `void retire(Handle<Tag>, uint64_t framesBegun)`: removes the value from the pool and
+    keeps it, marked with `framesBegun`; a handle `get` would reject is ignored.
+  - `void freeFinished(uint64_t finishedThrough)`: destroys every kept value marked at or
+    below `finishedThrough`.
+  - `size_t live() const`: values in the pool; `size_t retired() const`: values kept.
+  - `void clear()`: destroys the kept values, then the pool's.
+- **Add** (Handles › Requirements): a retired value is destroyed only by `freeFinished`,
+  `clear` or the pool's destructor; its handle is stale from `retire` on.
+- **Add** (Handles › Acceptance): insert A and B, retire A at 1 and B at 2: `live()` is 0,
+  `retired()` 2; `freeFinished(1)` leaves `retired()` 1; `freeFinished(2)` leaves 0.
+- **Replace** (RHI Vulkan backend › Constraints): "Destroyed textures, samplers and bind groups
+  are retired like buffers and freed by the same rule." → "Buffers, pipelines, textures,
+  samplers and bind groups are each held in a `RetiringPool`, so a destroyed one is freed by the
+  same rule."
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/retiring_pool.h` | create | code |
+| `ngen_rhi/include/ngen/rhi/fake_device.h`, `ngen_rhi/source/fake_device.cpp` (`Retired`, `retire`, `freeFinishedResources`) | modify | code |
+| `ngen_rhi_vulkan/source/device_impl.h/.cpp` (`Retired<T>`, `freeFinished`, the `destroy` overloads) | modify | code |
+| `ngen_rhi/tests` | modify | code |
+
+**Fixed:** its code pointer `// Spec: rhi. Behaviour changes go through it.`; Vulkan shaders
+stay in a plain `HandlePool` and are freed at once; `DeviceImpl`'s destructor keeps its order,
+calling `clear()` on each pool where it reset the pool and its retired list.
+**Free:** storage of the kept values.
+
+**Done when:**
+- *Agent-checkable:* the criterion above is covered by a test · build and tests pass, `gpu`
+  included, existing tests each checking what they checked (the fake's `live…()` counts and
+  the destructor's no-validation-message tests among them) · `grep -n "Retired" ngen_rhi_vulkan/source ngen_rhi/include/ngen/rhi/fake_device.h` finds nothing.
+- *Human check:* none beyond the milestone check.
+
+**Delegation:** Sonnet implementer, full review. Resource lifetime on the GPU device.
+
+### Quarter-turn size helper  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md)
+**Milestone:** [One RHI contract](../README.md)
+
+**Brief:** One function exchanges a size's width and height for `Rotate90` and `Rotate270`, used
+by `FakeDevice` and the Vulkan swap chain in place of their own copies.
+
+**Changes:**
+- **Add** (Descriptions › Interface): `ngen::platform::PixelSize rotateSize(ngen::platform::PixelSize, SurfaceTransform)`:
+  width and height exchanged for `Rotate90` and `Rotate270`, else unchanged; it is its own
+  inverse.
+- **Add** (Descriptions › Acceptance): `rotateSize({640, 480}, Rotate270)` is 480 × 640;
+  with `Rotate180` it is 640 × 480.
+- **Add** (RHI Vulkan backend › Constraints, the swap chain item): "Extents are rotated with the
+  RHI's `rotateSize`."
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi/source/fake_device.cpp` `FakeDevice::swapChainSize` | modify | code |
+| `ngen_rhi_vulkan/source/swap_chain.h/.cpp` `rotateExtent` (removed), `device_impl.cpp` | modify | code |
+
+**Done when:**
+- *Agent-checkable:* the criterion is covered by a test · build and tests pass, `gpu` included,
+  existing tests each checking what they checked · `grep rotateExtent ngen_rhi_vulkan` finds nothing.
+- *Human check:* none beyond the milestone check.
+
+**Delegation:** Sonnet implementer, light review. A pure function with two callers.

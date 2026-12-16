@@ -280,3 +280,13 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   texture with the sampler, and the test binds and fills all of them before the draw.
 
 ## Pending changes
+
+### Shared vertex-binding checks  (in [RHI](rhi.md))
+
+### Shared command checker  (in [RHI](rhi.md))
+
+### Draw range checks  (in [RHI](rhi.md))
+
+### Retiring pool  (in [RHI](rhi.md))
+
+### Quarter-turn size helper  (in [RHI](rhi.md))

@@ -21,16 +21,6 @@ backend) and renderer.
 
 Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
 
-- Shared misuse checks (change to `rhi` and `rhi-vulkan`): one call-order and handle checker in `ngen_rhi` used by both `FakeCommandList` and the Vulkan command list, adopting the Vulkan backend's extra misuse rules (negative scissor offset, vertex binding past the device limit, draw with no pipeline, draw with a binding the pipeline reads unbound) in the RHI contract and `FakeDevice`.
-- Shared vertex-buffer checks (change to `rhi`): `BindingState` checks `bindVertexBuffer`'s usage and offset, as it does `bindIndexBuffer`'s, in place of the copies in `FakeDevice` and the Vulkan command list.
-- Fake draw checks (change to `rhi`): `FakeDevice` rejects `draw` and `drawIndexed` with no pipeline bound or a vertex binding the pipeline reads unbound, as the Vulkan backend does, by moving those checks into `BindingState`.
-- Vulkan binding state (change to `rhi-vulkan`): the Vulkan command list tracks its vertex bindings through `BindingState` rather than its own `pipelineBindings_` and `boundBindings_`.
-- Draw range checks (change to `rhi`): `draw` and `drawIndexed` are rejected with an `Error` when they would read past the bound vertex or index buffer.
-- Shared target state lookup (change to `rhi` and `rhi-vulkan`): one lookup giving a barrier target's tracked state, used by `beginRendering`, `barrier` and `endFrame` in both `FakeCommandList` and the Vulkan command list, in place of their repeated swap-chain-only tracking.
-- Shared pass-begin transitions (change to `rhi` and `rhi-vulkan`): one helper in `ngen_rhi`, beside `BindingState`, that validates `beginRendering`'s targets and makes its colour and depth transitions, in place of the copies in `FakeCommandList` and the Vulkan command list (Depth targets item F1; it overlaps *Shared target state lookup*).
-- Shared resource retirement (change to `rhi` and `rhi-vulkan`): one `RetiringPool<Tag, T>` holding a handle pool and its retired list, in place of the per-resource pool, retired list, `destroy` overload and free-on-completion code repeated in `DeviceImpl` and `FakeDevice` (Sprites item 1.F2).
-- Shared quarter-turn swap (change to `rhi` and `rhi-vulkan`): one helper exchanging width and height for `Rotate90` and `Rotate270`, in place of the copies in `FakeDevice` and the Vulkan swap chain.
-
 ### Milestone: Spec splits
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
