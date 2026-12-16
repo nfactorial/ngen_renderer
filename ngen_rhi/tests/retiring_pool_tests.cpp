@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <utility>
+
 using namespace ngen::rhi;
 
 namespace
@@ -16,15 +18,16 @@ namespace
         {
             ++*alive_;
         }
-        Counted(Counted &&other) noexcept : alive_(other.alive_)
+        Counted(Counted &&other) noexcept : alive_(std::exchange(other.alive_, nullptr))
         {
-            other.alive_ = nullptr;
         }
         Counted &operator=(Counted &&other) noexcept
         {
-            release();
-            alive_ = other.alive_;
-            other.alive_ = nullptr;
+            if (this != &other)
+            {
+                release();
+                alive_ = std::exchange(other.alive_, nullptr);
+            }
             return *this;
         }
         Counted(const Counted &) = delete;
