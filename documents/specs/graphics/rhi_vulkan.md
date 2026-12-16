@@ -77,8 +77,10 @@ also be created with no window, for tests.
   being recorded is not submitted yet, so the upload's submit comes first on the queue.
 - A sampler uses the description's filters and address modes for U and V (W is clamp to edge),
   nearest mipmap mode, and no anisotropy or compare.
-- Destroyed textures, samplers and bind groups are retired like buffers and freed by the same
-  rule.
+- Buffers, pipelines, textures, samplers and bind groups are each held in a `RetiringPool`, so a
+  destroyed one is freed by the same rule.
+- The command list checks every command with the RHI's `CommandState`; the `LoadOp` of a pass is
+  chosen from the states `checkBeginRendering`'s transitions start from.
 - `Opaque` disables blending on the colour attachment; `Alpha` enables it with colour factors
   `SRC_ALPHA`, `ONE_MINUS_SRC_ALPHA` and alpha factors `ONE`, `ONE_MINUS_SRC_ALPHA`, both with
   `ADD`. All four channels are written.
@@ -127,8 +129,7 @@ also be created with no window, for tests.
   Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
 - A buffer with `BufferUsage::Index` is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`.
   `bindIndexBuffer` is `vkCmdBindIndexBuffer` with `VK_INDEX_TYPE_UINT16` or
-  `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`; `drawIndexed` with no pipeline
-  bound, or a binding the pipeline reads unbound, is skipped with an `Error` message as `draw` is.
+  `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`.
 - Viewport and scissor are dynamic pipeline state. Every `beginRendering` sets both to the full
   target image, so a `setViewport` or `setScissor` lasts until the end of its pass; one made
   outside a pass is recorded and overridden by the next `beginRendering`.
@@ -163,11 +164,11 @@ also be created with no window, for tests.
   display). It applies the surface's current transform (`currentTransform`), and reports it
   through `swapChainTransform()`. The image extent is in native orientation: the
   window-orientation extent (the surface's `currentExtent`, or the window size when that is
-  undefined) with width and height exchanged when the transform is a 90° or 270° rotation; when
-  `currentExtent` is undefined, that native-orientation extent is then clamped to the surface's
-  limits, because Vulkan checks the image extent against them. A defined `currentExtent` is
-  taken as window orientation. Composite alpha is opaque when the
-  surface supports it, else the first mode it offers.
+  undefined) with width and height exchanged when the transform is a 90° or 270° rotation, by the
+  RHI's `rotateSize`; when `currentExtent` is undefined, that native-orientation extent is then
+  clamped to the surface's limits, because Vulkan checks the image extent against them. A defined
+  `currentExtent` is taken as window orientation. Composite alpha is opaque when the surface
+  supports it, else the first mode it offers.
 - `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR` maps to `Identity`, `ROTATE_90` to `Rotate90`,
   `ROTATE_180` to `Rotate180` and `ROTATE_270` to `Rotate270`; any other (mirrored) transform is
   applied as reported and maps to `Identity`.
@@ -201,9 +202,6 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   magic number) returns `InvalidArgument`. Destroying a shader frees it at once.
 - A pipeline with `PolygonMode::Line` enables `fillModeNonSolid` where the device has it, and
   returns `Unsupported` where it does not.
-- Beyond the RHI's misuse rules, the command list skips with an `Error` message: `setScissor`
-  with a negative x or y, `bindVertexBuffer` at or past `maxVertexInputBindings`, `draw` with
-  no pipeline bound, and `draw` while a binding the pipeline reads is unbound.
 - `attachWindow` with a `NativeWindow` of a kind the build's platform does not use, or whose
   surface the device's queue family cannot present to, returns `Unsupported`.
 - **Swap chain recreation:** the swap chain is recreated, after the GPU finishes its frames in
@@ -256,6 +254,9 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   with the window's handles, it presents 3 more frames. No `Warning` or `Error` message reaches
   the sink. On the desktop test machine, `swapChainTransform()` is `Identity` and
   `swapChainWindowSize()` equals `swapChainSize()` at every size the test presents.
+- Each `CommandList` and *Binding state* misuse case, run once on a `FakeDevice` and once on this
+  device in a frame of the same recording, sends exactly one `Error` message to each sink, and
+  the two messages are equal.
 - A frame that records `barrier({SwapChainImage, Undefined, ColorAttachment})`, a `Clear` pass,
   `barrier({SwapChainImage, ColorAttachment, ColorAttachment})` and a `Load` pass that draws the
   test pipeline presents with no `Warning` or `Error` message; so does a frame that records
@@ -278,15 +279,3 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   4 vertices) in 3 presented frames, and sends no `Warning` or `Error` message. The shader's
   vertex stage reads the uniform buffer and the push constants, its fragment stage samples the
   texture with the sampler, and the test binds and fills all of them before the draw.
-
-## Pending changes
-
-### Shared vertex-binding checks  (in [RHI](rhi.md))
-
-### Shared command checker  (in [RHI](rhi.md))
-
-### Draw range checks  (in [RHI](rhi.md))
-
-### Retiring pool  (in [RHI](rhi.md))
-
-### Quarter-turn size helper  (in [RHI](rhi.md))
