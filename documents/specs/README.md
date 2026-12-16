@@ -21,11 +21,14 @@ backend) and renderer.
 
 Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
 
+- Declared-order device teardown (change to `rhi-vulkan`): `DeviceImpl` declares its pools and subsystems in creation order so defaulted member destruction tears them down, leaving only `waitForGpu` and `commandList_` explicit in its destructor, in place of the hand-written order. Decided: plan into this milestone (item 4.F1).
+- Swap chain extent as PixelSize (change to `rhi-vulkan`): `SwapChain::extent()` returns `PixelSize`, so `chooseExtent` no longer converts `VkExtent2D` to `PixelSize` and back around `rotateSize`. Decided: plan into this milestone (item 5.F2).
+
 ### Milestone: Spec splits
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
 
-- Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.
+- Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, `CommandState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.
 - Split `rhi-vulkan` (new specs, split from `rhi-vulkan`): once its pending changes are folded, bring its body back toward the size guide by moving the parts of *Constraints and key decisions* that stand alone into specs of their own: the swap chain and presentation (creation, recreation, suspend, surface and device loss), and rendering (render passes, framebuffers, pipeline variants, barriers); resources and descriptors stay with the device.
 
 ### Milestone: Tests that stand alone
