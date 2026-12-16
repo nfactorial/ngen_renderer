@@ -67,6 +67,9 @@ namespace ngen::rhi
         R32G32B32A32Float,
     };
 
+    // The bytes an attribute of the format takes in a vertex.
+    [[nodiscard]] uint32_t formatSize(Format format);
+
     struct VertexAttribute
     {
         uint32_t location;

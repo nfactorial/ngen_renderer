@@ -336,7 +336,8 @@ namespace ngen::rhi::vulkan
     void VulkanCommandList::draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                                  const uint32_t firstInstance)
     {
-        if (!passes(state_.require("draw", true)) || !passes(state_.bindings().draw()))
+        if (!passes(state_.require("draw", true)) ||
+            !passes(state_.bindings().draw(vertexCount, instanceCount, firstVertex, firstInstance)))
         {
             return;
         }
@@ -367,7 +368,8 @@ namespace ngen::rhi::vulkan
                                         const uint32_t firstIndex, const int32_t vertexOffset,
                                         const uint32_t firstInstance)
     {
-        if (!passes(state_.require("drawIndexed", true)) || !passes(state_.bindings().drawIndexed()))
+        if (!passes(state_.require("drawIndexed", true)) ||
+            !passes(state_.bindings().drawIndexed(indexCount, instanceCount, firstIndex, firstInstance)))
         {
             return;
         }

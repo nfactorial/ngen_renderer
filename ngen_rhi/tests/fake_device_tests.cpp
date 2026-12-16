@@ -426,7 +426,7 @@ TEST_F(FakeDeviceTest, FramesAreKeptInOrder)
 {
     attach();
     const PipelineHandle pipeline = makePipeline();
-    const BufferHandle buffer = makeBuffer();
+    const BufferHandle buffer = makeBuffer(72);
     for (const uint32_t count : {3u, 6u})
     {
         CommandList *const commands = begin();
@@ -2308,4 +2308,141 @@ TEST_F(FakeDeviceBindGroupTest, DestroyingTheBoundPipelineLeavesItsBindingRulesI
 
     EXPECT_EQ(afterBindPipeline().size(), 3u);
     EXPECT_TRUE(messages.empty());
+}
+
+// Draw range checks
+
+namespace
+{
+    class FakeDeviceDrawRangeTest : public FakeDeviceTest
+    {
+    protected:
+        // One binding of the given stride and rate with a single attribute at offset 0.
+        PipelineHandle makeBindingPipeline(const uint32_t stride, const Format format, const bool perInstance)
+        {
+            GraphicsPipelineDescription description;
+            description.vertex = {makeShader(), "main"};
+            description.fragment = {makeShader(), "main"};
+            description.bindings = {{0, stride, perInstance}};
+            description.attributes = {{0, 0, format, 0}};
+            auto pipeline = device.createPipeline(description);
+            EXPECT_TRUE(pipeline.has_value());
+            return pipeline.value_or(PipelineHandle{});
+        }
+
+        // Records one draw in a fresh frame with the pipeline bound to a buffer at the offset; returns how many draws
+        // were recorded.
+        template <typename Draw>
+        size_t drawCount(const PipelineHandle pipeline, const BufferHandle buffer, const uint64_t offset,
+                         const Draw &draw)
+        {
+            CommandList *const commands = begin();
+            EXPECT_NE(commands, nullptr);
+            commands->beginRendering(ColorTarget{});
+            commands->bindPipeline(pipeline);
+            commands->bindVertexBuffer(0, buffer, offset);
+            draw(*commands);
+            commands->endRendering();
+            EXPECT_TRUE(device.endFrame().has_value());
+            return static_cast<size_t>(std::ranges::count_if(device.frames().back(), [](const RecordedCommand &c) {
+                return std::holds_alternative<DrawCommand>(c);
+            }));
+        }
+
+        // The messages sent since the last call.
+        std::vector<Message> takeMessages()
+        {
+            std::vector<Message> taken = std::move(messages);
+            messages.clear();
+            return taken;
+        }
+    };
+} // namespace
+
+TEST_F(FakeDeviceDrawRangeTest, DrawIsRecordedInsideTheVertexBufferAndSkippedWithAnErrorNamingTheBindingPastIt)
+{
+    attach();
+    const PipelineHandle pipeline = makeBindingPipeline(12, Format::R32G32B32Float, false);
+    const BufferHandle buffer = makeBuffer(36);
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(3); }), 1u);
+    EXPECT_TRUE(takeMessages().empty());
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(4); }), 0u);
+    std::vector<Message> sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
+    EXPECT_NE(sent[0].text.find("vertex binding 0"), std::string::npos) << sent[0].text;
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(3, 1, 1); }), 0u);
+    sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
+    EXPECT_NE(sent[0].text.find("vertex binding 0"), std::string::npos) << sent[0].text;
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(0); }), 1u);
+    EXPECT_TRUE(takeMessages().empty());
+}
+
+TEST_F(FakeDeviceDrawRangeTest, DrawCountsTheBufferOffsetBoundAt)
+{
+    attach();
+    const PipelineHandle pipeline = makeBindingPipeline(12, Format::R32G32B32Float, false);
+    const BufferHandle buffer = makeBuffer(36);
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 12, [](CommandList &c) { c.draw(2); }), 1u);
+    EXPECT_TRUE(takeMessages().empty());
+    EXPECT_EQ(drawCount(pipeline, buffer, 12, [](CommandList &c) { c.draw(3); }), 0u);
+    const std::vector<Message> sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
+}
+
+TEST_F(FakeDeviceDrawRangeTest, DrawIndexedIsRecordedInsideTheIndexBufferAndSkippedWithAnErrorPastIt)
+{
+    attach();
+    const PipelineHandle pipeline = makeBindingPipeline(12, Format::R32G32B32Float, false);
+    const BufferHandle vertices = makeBuffer(36);
+    const BufferHandle indices = makeBuffer(12, BufferUsage::Index);
+    const auto run = [&](const auto &draw) {
+        CommandList *const commands = begin();
+        EXPECT_NE(commands, nullptr);
+        commands->beginRendering(ColorTarget{});
+        commands->bindPipeline(pipeline);
+        commands->bindVertexBuffer(0, vertices);
+        commands->bindIndexBuffer(indices, IndexType::Uint16);
+        draw(*commands);
+        commands->endRendering();
+        EXPECT_TRUE(device.endFrame().has_value());
+        return std::ranges::count_if(device.frames().back(),
+                                     [](const RecordedCommand &c) { return std::holds_alternative<DrawIndexedCommand>(c); });
+    };
+
+    EXPECT_EQ(run([](CommandList &c) { c.drawIndexed(6); }), 1);
+    EXPECT_TRUE(takeMessages().empty());
+
+    EXPECT_EQ(run([](CommandList &c) { c.drawIndexed(6, 1, 1); }), 0);
+    std::vector<Message> sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
+    EXPECT_NE(sent[0].text.find("index buffer"), std::string::npos) << sent[0].text;
+
+    EXPECT_EQ(run([](CommandList &c) { c.drawIndexed(7); }), 0);
+    sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
+}
+
+TEST_F(FakeDeviceDrawRangeTest, APerInstanceBindingIsCheckedAgainstTheInstanceCount)
+{
+    attach();
+    const PipelineHandle pipeline = makeBindingPipeline(16, Format::R32G32B32A32Float, true);
+    const BufferHandle buffer = makeBuffer(32);
+
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(3, 2); }), 1u);
+    EXPECT_TRUE(takeMessages().empty());
+    EXPECT_EQ(drawCount(pipeline, buffer, 0, [](CommandList &c) { c.draw(3, 3); }), 0u);
+    const std::vector<Message> sent = takeMessages();
+    ASSERT_EQ(sent.size(), 1u);
+    EXPECT_EQ(sent[0].severity, Severity::Error);
 }

@@ -194,7 +194,7 @@ TEST(CommandState, BeginRenderingClearsThePassBindings)
     ASSERT_TRUE(state.bindings().bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
     ASSERT_TRUE(state.endRendering().has_value());
     openPass(state);
-    EXPECT_EQ(failure(state.bindings().drawIndexed()), "drawIndexed: no index buffer is bound in this pass");
+    EXPECT_EQ(failure(state.bindings().drawIndexed(0, 0, 0, 0)), "drawIndexed: no index buffer is bound in this pass");
 }
 
 TEST(CommandState, CheckBeginRenderingFailsWhenNotRecordingWhileRenderingOrWithAnInvalidDepthTargetChangingNothing)

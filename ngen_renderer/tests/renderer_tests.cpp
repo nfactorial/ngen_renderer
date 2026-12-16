@@ -129,7 +129,7 @@ namespace
 
         BufferHandle makeBuffer()
         {
-            return device.createBuffer(BufferDescription{64, BufferUsage::Vertex}).value();
+            return device.createBuffer(BufferDescription{256, BufferUsage::Vertex}).value();
         }
 
         DrawItem item(const char *const stageName, const PipelineHandle pipeline, const BufferHandle buffer,

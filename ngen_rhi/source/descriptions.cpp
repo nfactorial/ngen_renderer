@@ -178,6 +178,20 @@ namespace ngen::rhi
         }
     } // namespace
 
+    uint32_t formatSize(const Format format)
+    {
+        switch (format)
+        {
+        case Format::R32G32Float:
+            return 8;
+        case Format::R32G32B32Float:
+            return 12;
+        case Format::R32G32B32A32Float:
+            return 16;
+        }
+        return 0;
+    }
+
     std::expected<void, ngen::Error> validate(const BufferDescription &description)
     {
         if (description.size == 0)
