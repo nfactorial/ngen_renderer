@@ -21,9 +21,6 @@ backend) and renderer.
 
 Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
 
-- Declared-order device teardown (change to `rhi-vulkan`): `DeviceImpl` declares its pools and subsystems in creation order so defaulted member destruction tears them down, leaving only `waitForGpu` and `commandList_` explicit in its destructor, in place of the hand-written order. Decided: plan into this milestone (item 4.F1).
-- Swap chain extent as PixelSize (change to `rhi-vulkan`): `SwapChain::extent()` returns `PixelSize`, so `chooseExtent` no longer converts `VkExtent2D` to `PixelSize` and back around `rotateSize`. Decided: plan into this milestone (item 5.F2).
-
 ### Milestone: Spec splits
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
