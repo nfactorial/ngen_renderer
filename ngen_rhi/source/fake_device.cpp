@@ -249,16 +249,6 @@ namespace ngen::rhi
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
         }
-
-        template <typename Tag, typename T>
-        void retire(HandlePool<Tag, T> &pool, const Handle<Tag> handle, const uint64_t framesBegun,
-                    std::vector<uint64_t> &retired)
-        {
-            if (pool.remove(handle).has_value())
-            {
-                retired.push_back(framesBegun);
-            }
-        }
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
@@ -385,32 +375,32 @@ namespace ngen::rhi
 
     void FakeDevice::destroy(const BufferHandle buffer)
     {
-        retire(buffers_, buffer, framesBegun_, retiredBuffers_);
+        buffers_.retire(buffer, framesBegun_);
     }
 
     void FakeDevice::destroy(const ShaderHandle shader)
     {
-        retire(shaders_, shader, framesBegun_, retiredShaders_);
+        shaders_.retire(shader, framesBegun_);
     }
 
     void FakeDevice::destroy(const PipelineHandle pipeline)
     {
-        retire(pipelines_, pipeline, framesBegun_, retiredPipelines_);
+        pipelines_.retire(pipeline, framesBegun_);
     }
 
     void FakeDevice::destroy(const TextureHandle texture)
     {
-        retire(textures_, texture, framesBegun_, retiredTextures_);
+        textures_.retire(texture, framesBegun_);
     }
 
     void FakeDevice::destroy(const SamplerHandle sampler)
     {
-        retire(samplers_, sampler, framesBegun_, retiredSamplers_);
+        samplers_.retire(sampler, framesBegun_);
     }
 
     void FakeDevice::destroy(const BindGroupHandle group)
     {
-        retire(bindGroups_, group, framesBegun_, retiredBindGroups_);
+        bindGroups_.retire(group, framesBegun_);
     }
 
     std::expected<void, ngen::Error> FakeDevice::attachWindow(const ngen::platform::NativeWindow &,
@@ -573,32 +563,32 @@ namespace ngen::rhi
 
     size_t FakeDevice::liveBuffers() const
     {
-        return buffers_.size() + retiredBuffers_.size();
+        return buffers_.live() + buffers_.retired();
     }
 
     size_t FakeDevice::liveShaders() const
     {
-        return shaders_.size() + retiredShaders_.size();
+        return shaders_.live() + shaders_.retired();
     }
 
     size_t FakeDevice::livePipelines() const
     {
-        return pipelines_.size() + retiredPipelines_.size();
+        return pipelines_.live() + pipelines_.retired();
     }
 
     size_t FakeDevice::liveTextures() const
     {
-        return textures_.size() + retiredTextures_.size();
+        return textures_.live() + textures_.retired();
     }
 
     size_t FakeDevice::liveSamplers() const
     {
-        return samplers_.size() + retiredSamplers_.size();
+        return samplers_.live() + samplers_.retired();
     }
 
     size_t FakeDevice::liveBindGroups() const
     {
-        return bindGroups_.size() + retiredBindGroups_.size();
+        return bindGroups_.live() + bindGroups_.retired();
     }
 
     void FakeDevice::completeFrames()
@@ -618,12 +608,11 @@ namespace ngen::rhi
 
     void FakeDevice::freeFinishedResources()
     {
-        const auto isFinished = [this](const uint64_t retiredAt) { return retiredAt <= framesFinished_; };
-        std::erase_if(retiredBuffers_, isFinished);
-        std::erase_if(retiredShaders_, isFinished);
-        std::erase_if(retiredPipelines_, isFinished);
-        std::erase_if(retiredTextures_, isFinished);
-        std::erase_if(retiredSamplers_, isFinished);
-        std::erase_if(retiredBindGroups_, isFinished);
+        buffers_.freeFinished(framesFinished_);
+        shaders_.freeFinished(framesFinished_);
+        pipelines_.freeFinished(framesFinished_);
+        textures_.freeFinished(framesFinished_);
+        samplers_.freeFinished(framesFinished_);
+        bindGroups_.freeFinished(framesFinished_);
     }
 } // namespace ngen::rhi
