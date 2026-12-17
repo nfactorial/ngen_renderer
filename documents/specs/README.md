@@ -17,10 +17,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: One RHI contract
-
-Check: ctest, `gpu` tests included, shows each misuse case rejected with the same error by the fake and the Vulkan backend, and the examples run with no validation message.
-
 ### Milestone: Spec splits
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
