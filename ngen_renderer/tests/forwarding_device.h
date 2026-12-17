@@ -14,7 +14,8 @@
 namespace ngen::renderer::tests
 {
     // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
-    // A failing call returns DeviceLost and does not reach the FakeDevice.
+    // A failing call returns DeviceLost and does not reach the FakeDevice. Buffers, bind groups and pipelines are
+    // counted and recorded only once the FakeDevice has created them, so a call it refuses counts for nothing.
     class ForwardingDevice final : public rhi::Device
     {
     public:
@@ -63,8 +64,12 @@ namespace ngen::renderer::tests
             {
                 return std::unexpected(lost("createBuffer failed for the test"));
             }
-            bufferDescriptions.push_back(d);
-            return inner_.createBuffer(d);
+            auto created = inner_.createBuffer(d);
+            if (created)
+            {
+                bufferDescriptions.push_back(d);
+            }
+            return created;
         }
         std::expected<void, ngen::Error> writeBuffer(const rhi::BufferHandle b, const uint64_t offset,
                                                      const std::span<const std::byte> data) override
@@ -115,13 +120,14 @@ namespace ngen::renderer::tests
         }
         std::expected<rhi::BindGroupHandle, ngen::Error> createBindGroup(const rhi::BindGroupDescription &d) override
         {
-            if (bindGroupsCreated++ >= bindGroupsAllowed)
+            if (bindGroupsCreated >= bindGroupsAllowed)
             {
                 return std::unexpected(lost("createBindGroup failed for the test"));
             }
             auto created = inner_.createBindGroup(d);
             if (created)
             {
+                ++bindGroupsCreated;
                 bindGroupDescriptions.push_back(d);
                 createdBindGroups.push_back(*created);
             }

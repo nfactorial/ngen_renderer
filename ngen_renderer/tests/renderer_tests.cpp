@@ -2354,3 +2354,35 @@ TEST_F(RendererTest, RenderFreesTheFrameGroupsFirstBufferWhenItsLightPoolBufferF
         EXPECT_EQ(device.liveBindGroups(), groups);
     }
 }
+
+TEST_F(RendererTest, ForwardingDeviceRecordsAndCountsOnlyWhatTheInnerDeviceCreated)
+{
+    ForwardingDevice forwarding(device);
+
+    // The inner device refuses a zero-size buffer: it is not recorded, and does not use up the limit.
+    forwarding.buffersAllowed = 1;
+    EXPECT_FALSE(forwarding.createBuffer(BufferDescription{.size = 0, .usage = BufferUsage::Uniform}).has_value());
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    const auto buffer = forwarding.createBuffer(BufferDescription{.size = 16, .usage = BufferUsage::Uniform});
+    ASSERT_TRUE(buffer.has_value());
+    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 16u);
+    EXPECT_FALSE(forwarding.createBuffer(BufferDescription{.size = 16, .usage = BufferUsage::Uniform}).has_value());
+    EXPECT_EQ(forwarding.bufferDescriptions.size(), 1u);
+
+    // A bind group the inner device refuses (binding 0 is not in the empty layout) is not counted; one the limit
+    // refuses is not counted either.
+    forwarding.bindGroupsAllowed = 1;
+    const BindGroupDescription refused{.layout = {}, .entries = {BindGroupEntry{.binding = 0, .resource = *buffer}}};
+    EXPECT_FALSE(forwarding.createBindGroup(refused).has_value());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
+    EXPECT_TRUE(forwarding.bindGroupDescriptions.empty());
+    const auto group = forwarding.createBindGroup(BindGroupDescription{});
+    ASSERT_TRUE(group.has_value());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 1u);
+    EXPECT_FALSE(forwarding.createBindGroup(BindGroupDescription{}).has_value());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 1u);
+
+    forwarding.destroy(*group);
+    forwarding.destroy(*buffer);
+}
