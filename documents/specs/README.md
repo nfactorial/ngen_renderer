@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Tests that stand alone
-
-Check: ctest passes, and a gpu test failed on purpose partway leaves no validation leak report.
-
 ### Milestone: A renderer with testable steps
 
 Check: ctest passes, with tests that check `render`'s list check and graph building on their own.
