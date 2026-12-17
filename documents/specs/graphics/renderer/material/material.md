@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** material
 > - **Status:** built
-> - **Blocked by:** [RHI](../../rhi.md), [Forward lighting](../lighting/lighting.md)
+> - **Blocked by:** [RHI](../../rhi/rhi.md), [Forward lighting](../lighting/lighting.md)
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
 ## Goal

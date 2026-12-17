@@ -9,8 +9,10 @@ The graphics layer, above the platform layer. Its milestones and later work are 
 
 ## Specs
 
-- [RHI](rhi.md): the backend-neutral device, handles, resource descriptions, command lists and the fake backend for tests.
-- [RHI Vulkan backend](rhi_vulkan.md): the Vulkan implementation of the RHI.
+- [RHI](rhi/README.md): the backend-neutral device and command list, with its handles, descriptions, barrier model and binding rules.
+- [RHI command state](rhi_command_state.md): the frame state and command rules every command list shares.
+- [RHI fake device](rhi_fake.md): the recording `Device` for tests without a GPU.
+- [RHI Vulkan backend](rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
 
 ## Not yet planned

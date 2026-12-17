@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan-swap-chain. Behaviour changes go through it.
 #include "swap_chain.h"
 
 #include "vulkan_result.h"

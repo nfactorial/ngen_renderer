@@ -10,8 +10,10 @@ backend) and renderer.
 ## Specs
 
 - [Platform](platform/platform.md): the window interface (native handles, pixel size, resize and suspend events), its SDL3 implementation, and `ngen::Error`.
-- [RHI](graphics/rhi.md): the backend-neutral device, handles, resource descriptions, command lists and the fake backend for tests.
-- [RHI Vulkan backend](graphics/rhi_vulkan.md): the Vulkan implementation of the RHI.
+- [RHI](graphics/rhi/README.md): the backend-neutral device and command list, with its handles, descriptions, barrier model and binding rules.
+- [RHI command state](graphics/rhi_command_state.md): the frame state and command rules every command list shares.
+- [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
+- [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
 - [Example application](examples/example.md): the triangle, textured sprites and a lit, turning cube drawn through ngen, the visual checks.
 
@@ -20,9 +22,6 @@ backend) and renderer.
 ### Milestone: Spec splits
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
-
-- Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, `CommandState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.
-- Split `rhi-vulkan` (new specs, split from `rhi-vulkan`): once its pending changes are folded, bring its body back toward the size guide by moving the parts of *Constraints and key decisions* that stand alone into specs of their own: the swap chain and presentation (creation, recreation, suspend, surface and device loss), and rendering (render passes, framebuffers, pipeline variants, barriers); resources and descriptors stay with the device.
 
 ### Milestone: Tests that stand alone
 
@@ -76,9 +75,10 @@ Check: the example's lit cube, lit in physical units through a camera exposure a
 - Parallel recording (change to `rhi` and `ngen_renderer`): record command lists on several threads.
 - `ngen_scene` (new spec): scene management built on the renderer.
 - `ngen_assets` (new spec): asset management.
-- `HandlePool` clear or iteration (change to `rhi`): let a pool be cleared or iterated, so a backend can free its live resources without resetting the pool.
-- Barrier target traits (change to `rhi`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
+- `HandlePool` clear or iteration (change to `rhi-handles`): let a pool be cleared or iterated, so a backend can free its live resources without resetting the pool.
+- Barrier code in its own files (change to `rhi-barriers`): move the barrier model out of `descriptions.h` and `descriptions.cpp` into `barrier.h` and `barrier.cpp`, so each file belongs to one spec.
+- Barrier target traits (change to `rhi-barriers`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
 - Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
 - Clustered forward (change to `lighting`): lights binned into screen clusters on the CPU and uploaded in uniform buffers, reading the same light pool, for scenes past 8 lights per mesh.
-- Vertex attribute offset bound (change to `rhi`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
+- Vertex attribute offset bound (change to `rhi-descriptions`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
 - Light assignment (new spec, or part of `ngen_scene`): chooses each mesh's light set from the scene's lights.

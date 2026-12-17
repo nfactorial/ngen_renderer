@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-descriptions, rhi-barriers. Behaviour changes go through them.
 #include <ngen/rhi/descriptions.h>
 
 #include <algorithm>

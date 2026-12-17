@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan-context, rhi-vulkan-swap-chain. Behaviour changes go through them.
 // The backend's selection rules and barrier mapping, checked without a device.
 #include "command_list.h"
 #include "device_selection.h"

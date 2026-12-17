@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan-rendering. Behaviour changes go through it.
 #pragma once
 
 #include "render_pass_cache.h"

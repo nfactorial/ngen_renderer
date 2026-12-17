@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-binding-state. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/error.h>

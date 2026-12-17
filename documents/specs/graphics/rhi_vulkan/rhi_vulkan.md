@@ -2,26 +2,24 @@
 
 > - **Template:** v1 · **ID:** rhi-vulkan
 > - **Status:** built
-> - **Blocked by:** [RHI](rhi.md), [Platform](../platform/platform.md)
-> - **Background (not needed to build):** Feature: [ngen](../README.md) · Design: [renderer](../../design/renderer.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
+> - **Blocked by:** [RHI](../rhi/rhi.md), [RHI command state](../rhi_command_state.md), [RHI handles](../rhi/handles/handles.md), [RHI barriers](../rhi/barriers/barriers.md), [RHI descriptions](../rhi/descriptions/descriptions.md), [RHI Vulkan context](context/context.md), [RHI Vulkan swap chain](swap_chain/swap_chain.md), [RHI Vulkan rendering](rendering/rendering.md), [Platform](../../platform/platform.md)
+> - **Background (not needed to build):** Feature: [RHI Vulkan backend](README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
 
-`ngen_rhi_vulkan` implements the RHI's `Device` and `CommandList` on Vulkan. It creates the
-instance, device and swap chain from the platform's native window handles, allocates memory
-through VMA, keeps the swap chain matching the window across resizes, minimising and
-suspension, and reports validation messages through the device's message sink. A device can
-also be created with no window, for tests.
+`ngen_rhi_vulkan` implements the RHI's `Device` and `CommandList` on Vulkan. Built on its Vulkan
+context, swap chain and rendering parts, it owns the device's resources and descriptors, runs
+frames, keeps the swap chain matching the window across resizes, minimising and suspension, and
+records the command list's barriers. A device can also be created with no window, for tests.
 
 ## Scope
 
 **In:**
 - `VulkanDevice` and its command list, implementing every `Device` and `CommandList` contract.
-- Instance, physical device and logical device setup on Vulkan 1.1, with portability (MoltenVK)
-  and validation.
-- Surface creation from `Win32Handles`, `AndroidHandles` and `AppleHandles`.
-- Swap chain creation and recreation.
-- VMA for buffer and texture memory. Textures, samplers and immediate texture uploads.
+- Frames in flight, and when the swap chain and surface are made, recreated and destroyed,
+  including suspension, device loss and surface loss.
+- Buffers, textures, samplers and immediate texture uploads.
+- Barriers and the choice of render pass for each pass.
 - Bind groups (descriptor sets) and push constants.
 - A smoke test on a real device with validation on.
 
@@ -29,7 +27,6 @@ also be created with no window, for tests.
 - Dynamic rendering and synchronization2: this milestone uses the Vulkan 1.1 path only.
 - Compute.
 - Descriptor indexing.
-- Choosing among several GPUs by any rule beyond the one in *Constraints*.
 
 ## Constraints and key decisions
 
@@ -38,28 +35,11 @@ also be created with no window, for tests.
   header.
 - The CMake target is `ngen_rhi_vulkan`, alias `ngen::rhi_vulkan`, depending on `ngen::rhi`,
   `ngen::platform` and Vulkan. It does not depend on SDL.
-- The instance requests API version 1.1. Shaders are SPIR-V 1.3.
-- Instance extensions: `VK_KHR_surface` and the one surface extension for the window kind the
-  build's platform uses (`VK_KHR_win32_surface`, `VK_KHR_android_surface` or
-  `VK_EXT_metal_surface`), only when a window may be attached (see `create`);
-  `VK_KHR_portability_enumeration`, with the enumerate-portability flag, whenever the loader
-  offers it; `VK_EXT_debug_utils` when validation is on.
-- Device extensions: `VK_KHR_swapchain` when a window may be attached, and
-  `VK_KHR_portability_subset` whenever the device offers it.
-- With validation on, `VK_LAYER_KHRONOS_validation` is enabled and a debug messenger for
-  warnings and errors (general, validation and performance types) is created, and also chained
-  into instance creation; each message goes to the sink as `Warning` or `Error`.
-- A physical device is suitable when it has a graphics queue family, supports Vulkan 1.1, and,
-  when a window may be attached, has the swap chain extension and a graphics family that can
-  present. A discrete GPU is preferred over
-  any other suitable device; otherwise the first suitable device is used.
-- The device has one queue, from one family used for both graphics and presentation, chosen at
-  `create` because the surface arrives later. With `WindowSupport::Expected` it is the first
-  graphics family the platform reports can present: on Windows,
-  `vkGetPhysicalDeviceWin32PresentationSupportKHR`; on Android and Apple, any graphics family.
-  `attachWindow` and `onResumed` confirm with `vkGetPhysicalDeviceSurfaceSupportKHR`.
-- Memory for buffers comes from VMA (VulkanMemoryAllocator, fetched with `FetchContent`, pinned
-  to tag `v3.3.0`), host-visible and coherent.
+- Shaders are SPIR-V 1.3.
+- `attachWindow` and `onResumed` confirm that the context's queue family can present to the
+  surface with `vkGetPhysicalDeviceSurfaceSupportKHR`. The swap chain's transform is reported
+  through `swapChainTransform()`, and its extent through `swapChainSize()`.
+- Memory for buffers comes from the context's VMA allocator, host-visible and coherent.
 - A texture is a `VK_IMAGE_TYPE_2D` image with one mip level and one layer, optimal tiling,
   usage `SAMPLED | TRANSFER_DST`, in device-local memory from VMA, with one image view.
   `R8G8B8A8Unorm` is `VK_FORMAT_R8G8B8A8_UNORM` and `R8G8B8A8Srgb` is
@@ -81,17 +61,11 @@ also be created with no window, for tests.
   destroyed one is freed by the same rule.
 - The command list checks every command with the RHI's `CommandState`; the `LoadOp` of a pass is
   chosen from the states `checkBeginRendering`'s transitions start from.
-- `Opaque` disables blending on the colour attachment; `Alpha` enables it with colour factors
-  `SRC_ALPHA`, `ONE_MINUS_SRC_ALPHA` and alpha factors `ONE`, `ONE_MINUS_SRC_ALPHA`, both with
-  `ADD`. All four channels are written.
 - Each `BindingSlot` is that descriptor set number. `UniformBuffer` is
   `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER`, `SampledTexture` is `SAMPLED_IMAGE` (layout
   `SHADER_READ_ONLY_OPTIMAL`), `Sampler` is `SAMPLER`; stages are vertex and fragment.
 - A `VkDescriptorSetLayout` is made once per distinct `BindGroupLayout` and cached for the
-  device's life; an empty layout is a set layout with no bindings. A pipeline's
-  `VkPipelineLayout` has all three set layouts, empty ones included, so set numbers match
-  `BindingSlot` whichever slots a pipeline uses, and one push-constant range of
-  `pushConstantSize` bytes when that is above 0.
+  device's life; an empty layout is a set layout with no bindings.
 - A bind group's set is allocated from descriptor pools created with
   `FREE_DESCRIPTOR_SET_BIT`, each holding 256 sets and 256 descriptors of each kind. When
   allocation returns `VK_ERROR_OUT_OF_POOL_MEMORY` or `VK_ERROR_FRAGMENTED_POOL`, a new pool is
@@ -102,47 +76,23 @@ also be created with no window, for tests.
   `InvalidArgument` naming the binding for a buffer larger than the device's
   `maxUniformBufferRange`.
 - Each frame slot has a command pool and buffer, an image-available semaphore and an in-flight
-  fence; each swap chain image has its own render-finished semaphore.
-- Rendering uses a `VkRenderPass` per distinct (colour format, colour `LoadOp`, `StoreOp`, and
-  none or the depth `LoadOp` and `StoreOp`), created on first use and cached. A pass with depth
-  uses the depth format as its second attachment, starting and ending in
-  `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (the depth-only layouts are Vulkan 1.2). Each swap chain
-  image has a colour-only framebuffer and a colour-and-depth framebuffer, both rebuilt at
-  recreation.
-- The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
-  physical device supports as an optimal-tiling depth attachment; a device supporting none fails
-  creation with `Unsupported`.
-- The depth image is a device-local VMA image with `DEPTH_STENCIL_ATTACHMENT` usage and a
-  depth-aspect view, made at `swapChainSize()` with the swap chain and destroyed with it
-  (recreation, a 0-sized window, `onSuspended`).
-- **Pipeline variants:** a pipeline handle holds one `VkPipeline` per colour format it has been
-  used with, each created against a render pass of that format with load `Clear` and store
-  `Store` (compatible with every cached pass of that format). The pipeline keeps its own copy of
-  its shaders' bytecode and entry points, so destroying a shader handle never affects a pipeline
-  made from it. `createPipeline` creates the variant for the swap chain's current format, or for
+  fence.
+- `createPipeline` creates the variant for the swap chain's current format, or for
   `B8G8R8A8_UNORM` when there is no swap chain; after a recreation changes the format, binding a
-  pipeline creates the new format's variant if it has none, and its handle stays valid. A
-  variant for a pipeline that uses depth is created against a pass with depth; one that does
-  not, against a pass without. `DepthState` maps to the pipeline's depth test, write and compare
-  op.
-- Primitive restart is enabled for `TriangleStrip` pipelines and disabled for list topologies:
-  Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
+  pipeline creates the new format's variant if it has none, and its handle stays valid.
 - A buffer with `BufferUsage::Index` is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`.
   `bindIndexBuffer` is `vkCmdBindIndexBuffer` with `VK_INDEX_TYPE_UINT16` or
   `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`.
-- Viewport and scissor are dynamic pipeline state. Every `beginRendering` sets both to the full
+- Every `beginRendering` sets the viewport and scissor to the full
   target image, so a `setViewport` or `setScissor` lasts until the end of its pass; one made
   outside a pass is recorded and overridden by the next `beginRendering`.
 - A `Load` pass while the swap chain image's tracked state is `Undefined` uses the `DontCare`
   pass, because its contents are undefined; the image keeps no record of being rendered across
   frames. A `Load` depth target while the depth image's tracked state is `Undefined` likewise
   uses the `DontCare` pass.
-- Every render pass starts and ends with its image in `COLOR_ATTACHMENT_OPTIMAL`. A pass whose
-  load is `Load` keeps the image's contents, and any other load discards them. The image's
+- A pass uses the cached render pass for the swap chain's format and its ops. The image's
   layout changes only through barriers: those `barrier` records, the one `beginRendering` makes
-  for itself, and `endFrame`'s transition. Each render pass keeps a subpass dependency from
-  `VK_SUBPASS_EXTERNAL`, so a pass that follows another with no barrier between them is still
-  ordered after it.
+  for itself, and `endFrame`'s transition.
 - Each barrier is one `vkCmdPipelineBarrier` with one image barrier, mapping each state to a
   layout, a stage and an access mask: `Undefined` → `UNDEFINED`, `COLOR_ATTACHMENT_OUTPUT`,
   none; `ColorAttachment` → `COLOR_ATTACHMENT_OPTIMAL`, `COLOR_ATTACHMENT_OUTPUT`, colour
@@ -159,23 +109,6 @@ also be created with no window, for tests.
   test-only target.
 - `VulkanDevice` and its command list are `final` and derive directly from `ngen::rhi::Device`
   and `ngen::rhi::CommandList`.
-- The swap chain prefers `B8G8R8A8_UNORM` with sRGB non-linear colour space, else the first
-  offered format; it prefers `FIFO` presentation (always available, so frame pacing follows the
-  display). It applies the surface's current transform (`currentTransform`), and reports it
-  through `swapChainTransform()`. The image extent is in native orientation: the
-  window-orientation extent (the surface's `currentExtent`, or the window size when that is
-  undefined) with width and height exchanged when the transform is a 90° or 270° rotation, by the
-  RHI's `rotateSize`; when `currentExtent` is undefined, that native-orientation extent is then
-  clamped to the surface's limits, because Vulkan checks the image extent against them. A defined
-  `currentExtent` is taken as window orientation. Composite alpha is opaque when the surface
-  supports it, else the first mode it offers.
-- `VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR` maps to `Identity`, `ROTATE_90` to `Rotate90`,
-  `ROTATE_180` to `Rotate180` and `ROTATE_270` to `Rotate270`; any other (mirrored) transform is
-  applied as reported and maps to `Identity`.
-- Vulkan results map to `ngen::ErrorCode`: incompatible driver, a missing layer, extension or
-  feature, and an unsupported format are `Unsupported`; out-of-memory results are
-  `OutOfMemory`; device and surface loss are `DeviceLost` and `SurfaceLost`; any other failure is
-  `Internal`.
 - ngen prints nothing itself; everything is reported through the message sink or returned.
 
 ## Modules and interfaces
@@ -193,15 +126,13 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - Every `Device` and `CommandList` member, as the RHI specifies.
 
 **Requirements:**
-- `create` with validation requested when `VK_LAYER_KHRONOS_validation` is not installed returns
-  `Unsupported`, saying the layer is missing.
-- `create` with no suitable physical device returns `Unsupported`, saying why devices were
-  rejected. `create` with `WindowSupport::Expected` on a platform with no surface extension
-  returns `Unsupported`.
+- `create` returns the context's creation errors: a missing validation layer, no suitable
+  physical device, no surface extension when a window is expected, and no supported depth
+  format.
 - `createShader` with bytecode that is not SPIR-V (a size not a multiple of 4, or no SPIR-V
   magic number) returns `InvalidArgument`. Destroying a shader frees it at once.
-- A pipeline with `PolygonMode::Line` enables `fillModeNonSolid` where the device has it, and
-  returns `Unsupported` where it does not.
+- A pipeline with `PolygonMode::Line` returns `Unsupported` on a device without
+  `fillModeNonSolid`.
 - `attachWindow` with a `NativeWindow` of a kind the build's platform does not use, or whose
   surface the device's queue family cannot present to, returns `Unsupported`.
 - **Swap chain recreation:** the swap chain is recreated, after the GPU finishes its frames in

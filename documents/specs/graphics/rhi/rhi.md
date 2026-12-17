@@ -1,0 +1,202 @@
+# RHI — Spec
+
+> - **Template:** v1 · **ID:** rhi
+> - **Status:** built
+> - **Blocked by:** [RHI handles](handles/handles.md), [RHI descriptions](descriptions/descriptions.md), [RHI barriers](barriers/barriers.md), [RHI binding state](binding_state/binding_state.md), [Platform](../../platform/platform.md)
+> - **Background (not needed to build):** Feature: [RHI](README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
+
+## Goal
+
+`ngen_rhi` is ngen's rendering hardware interface: a backend-neutral API for creating GPU
+resources, recording draw commands and presenting frames. Code above it sees only its own
+types, never a graphics API's. This spec is its contract: the abstract `Device` a graphics
+backend implements, and the abstract `CommandList` it records a frame with. The handles,
+descriptions, barrier model and binding rules the contract is written in are its parts.
+
+## Scope
+
+**In:**
+- The abstract `Device`: resources, frames in flight, a swap chain for one window, and its
+  surface events.
+- The abstract `CommandList`: rendering to the swap chain image, binding, drawing and barriers.
+- The device's message sink, through which every backend reports diagnostics.
+- The library's own rules: target, namespace, errors, threading, deferred destruction.
+
+**Out (non-goals):**
+- Compute. Uploads recorded inside a frame.
+- Recording on more than one thread.
+- Choosing which backend to create: the application constructs the backend it wants.
+
+## Constraints and key decisions
+
+- No graphics API type or header appears in `ngen_rhi`'s public headers.
+- Every public type is in namespace `ngen::rhi`. Public headers live under
+  `ngen_rhi/include/ngen/rhi/` and are included as `<ngen/rhi/…>`.
+- The CMake target is `ngen_rhi`, with the alias `ngen::rhi`; it depends on `ngen::platform` for
+  `ngen::Error`, `NativeWindow` and `PixelSize`.
+- Functions that can fail return `std::expected<T, ngen::Error>` (or `std::expected<void, ngen::Error>`),
+  marked `[[nodiscard]]`. No exceptions.
+- All rendering happens on the thread that created the device. The API holds no global or
+  static mutable state, so devices are independent of each other.
+- The test target is `ngen_rhi_tests`.
+- Up to `kMaxFramesInFlight = 2` frames are recorded or executing at once.
+- A resource is destroyed only once no frame in flight uses it: `destroy` retires the handle at
+  once and frees the resource after every frame begun before the call has finished. Destruction
+  counts frames, not calls: a resource destroyed while no frame is in flight is freed by the next
+  `beginFrame`.
+- ngen prints nothing when all is well. Diagnostics (validation warnings and errors, misuse such
+  as a stale handle) go to the device's message sink, which by default writes errors and
+  warnings to `stderr`.
+
+## Modules and interfaces
+
+### Device  (ngen_rhi/include/ngen/rhi/device.h)
+
+The abstract interface a backend implements: creating and destroying resources, and running
+frames that end by presenting to the swap chain.
+
+**Interface:**
+- `enum class Severity { Info, Warning, Error }`
+- `using MessageSink = std::function<void(Severity, std::string_view)>`
+- `struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; }`:
+  an empty `messageSink` means the default (warnings and errors to `stderr`, info dropped).
+- `MessageSink makeDefaultMessageSink()`: that default sink.
+- `class Device` (abstract):
+  - `std::expected<BufferHandle, ngen::Error> createBuffer(const BufferDescription&)`
+  - `std::expected<void, ngen::Error> writeBuffer(BufferHandle, uint64_t offset, std::span<const std::byte>)`:
+    copies into the buffer at once; the caller must not write a range a frame in flight is reading.
+  - `std::expected<ShaderHandle, ngen::Error> createShader(const ShaderDescription&)`
+  - `std::expected<PipelineHandle, ngen::Error> createPipeline(const GraphicsPipelineDescription&)`
+  - `std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription&)`: the
+    texture starts as transparent black (every byte 0), ready to be sampled.
+  - `std::expected<void, ngen::Error> writeTexture(TextureHandle, std::span<const std::byte> pixels)`:
+    replaces the whole texture's pixels. It waits until the GPU has finished every submitted
+    frame, then copies, and returns once the texture holds the new pixels. It may be called
+    whether or not a frame is being recorded; a frame being recorded that samples the texture
+    sees the new pixels.
+  - `std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription&)`
+  - `std::expected<BindGroupHandle, ngen::Error> createBindGroup(const BindGroupDescription&)`
+  - `void destroy(BufferHandle)`, `void destroy(ShaderHandle)`, `void destroy(PipelineHandle)`,
+    `void destroy(TextureHandle)`, `void destroy(SamplerHandle)`, `void destroy(BindGroupHandle)`:
+    retire the handle (see *Constraints*); a null or stale handle is ignored.
+  - `std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow&, ngen::platform::PixelSize)`:
+    creates the swap chain; a device holds at most one, and a second call returns
+    `InvalidArgument`.
+  - `void onResized(ngen::platform::PixelSize)`, `void onSuspended()`,
+    `std::expected<void, ngen::Error> onResumed(const ngen::platform::NativeWindow&, ngen::platform::PixelSize)`:
+    the application forwards the window's events. With no window attached, `onResized` and
+    `onSuspended` are ignored and `onResumed` returns `InvalidArgument`.
+  - `std::expected<CommandList*, ngen::Error> beginFrame()`: waits until a frame slot is free and
+    returns its command list, recording; `nullptr` (no error) when there is nothing to present to:
+    no window attached, suspended, or a 0-sized window. The command list is valid until `endFrame`.
+  - `std::expected<void, ngen::Error> endFrame()`: ends recording, submits, and presents. Called
+    only after a `beginFrame` that returned a command list.
+  - `ngen::platform::PixelSize swapChainSize() const`: the size of the images being presented,
+    in the display's native orientation; viewports and scissors are in these image pixels;
+    `{0, 0}` with no swap chain, which is the case while suspended or while the window is 0 in
+    either dimension.
+  - `SurfaceTransform swapChainTransform() const`: the swap chain's transform; `Identity` with
+    no swap chain.
+  - `ngen::platform::PixelSize swapChainWindowSize() const`: the swap chain's size in window
+    orientation: `swapChainSize()` with width and height exchanged when the transform is
+    `Rotate90` or `Rotate270`, else equal to it; `{0, 0}` with no swap chain.
+  - `DepthFormat depthFormat() const`: the format of the depth image, chosen when the device is
+    created and fixed for its life.
+  - `void waitIdle()`: blocks until the GPU has finished all submitted work.
+  - `virtual ~Device()`: waits for the GPU, then frees every resource still alive. A `Device` is
+    not copyable.
+
+**Requirements:**
+- Creating from a description that breaks a requirement of the RHI descriptions returns `InvalidArgument`
+  naming the field.
+- `createPipeline` naming a null or stale shader returns `InvalidArgument`.
+- `writeBuffer` past the end of the buffer, or to a stale handle, returns `InvalidArgument`.
+- `writeTexture` whose `pixels` size is not `width × height × 4`, or to a null or stale handle,
+  returns `InvalidArgument` and changes nothing.
+- `createBindGroup` returns `InvalidArgument` naming the binding when an entry names a null or
+  stale handle, or a `UniformBuffer` buffer lacks `BufferUsage::Uniform`.
+- `createBindGroup` may be called while a frame is being recorded, and the group may be bound
+  later in that frame.
+- A bind group keeps the handles it was made from. Destroying one of those resources leaves the
+  group alive; binding the group afterwards is misuse (see *CommandList*).
+- `beginFrame` while a frame is being recorded, or `endFrame` without one, reports an `Error`
+  message to the sink and returns `InvalidArgument`.
+- After `onResized`, the next `beginFrame` presents at the new size (the resize applies there); after `onSuspended`,
+  `beginFrame` returns `nullptr` until `onResumed` succeeds.
+- A destroyed resource stays alive while a frame begun before `destroy` has not finished; it is
+  freed by the first `beginFrame` (or the destructor) after that frame finishes, whether or not
+  that `beginFrame` returns a command list.
+- `swapChainTransform()` and `swapChainWindowSize()` change only when the swap chain is created
+  or recreated, and a `CommandList` from `beginFrame` records for the values they return during
+  that frame.
+- While a swap chain exists, the device owns one depth image of `swapChainSize()`, created,
+  recreated and destroyed with the swap chain. It is the only depth image, used by every frame.
+
+### CommandList  (ngen_rhi/include/ngen/rhi/command_list.h)
+
+The abstract recorder for one frame's commands.
+
+**Interface:**
+- `void beginRendering(const ColorTarget&, const DepthTarget* depth = nullptr)`: starts
+  rendering to this frame's swap chain image, and with `depth` to the depth image too, with the
+  full image as render area. The pass *has depth* when `depth` is given.
+- `void endRendering()`
+- `void setViewport(float x, float y, float width, float height, float minDepth = 0, float maxDepth = 1)`
+- `void setScissor(int32_t x, int32_t y, uint32_t width, uint32_t height)`
+- `void bindPipeline(PipelineHandle)`
+- `void bindVertexBuffer(uint32_t binding, BufferHandle, uint64_t offset = 0)`
+- `void bindGroup(BindingSlot, BindGroupHandle)`: binds the group at that slot for the draws that
+  follow in the pass.
+- `void pushConstants(std::span<const std::byte> data)`: sets the push constants from offset 0
+  for the draws that follow in the pass.
+- `void draw(uint32_t vertexCount, uint32_t instanceCount = 1, uint32_t firstVertex = 0, uint32_t firstInstance = 0)`
+- `void bindIndexBuffer(BufferHandle, IndexType, uint64_t offset = 0)`: the index buffer for the
+  indexed draws that follow in the pass.
+- `void drawIndexed(uint32_t indexCount, uint32_t instanceCount = 1, uint32_t firstIndex = 0, int32_t vertexOffset = 0, uint32_t firstInstance = 0)`:
+  draws `indexCount` vertices whose numbers are the bound indices from `firstIndex`, each plus
+  `vertexOffset`.
+- `void barrier(const Barrier&)`: makes every earlier use of the target in `before` finish
+  before any later use in `after`, and changes its state to `after`. A barrier whose `before`
+  and `after` are both `ColorAttachment` orders one pass's colour writes before the next's.
+
+**Requirements:**
+- Misuse skips the command and sends an `Error` message to the sink:
+  - any command called after `endFrame` (reported as called after `endFrame`, nothing else);
+  - `draw`, `bindPipeline`, `bindVertexBuffer`, `bindGroup` or `pushConstants` outside
+    `beginRendering`…`endRendering`;
+  - `beginRendering` while rendering, or `endRendering` while not rendering;
+  - `setScissor` with a negative x or y;
+  - the vertex-buffer misuse of the RHI binding state: `bindVertexBuffer`'s usage, offset and binding,
+    and `draw` or `drawIndexed` with no pipeline bound or with a binding the pipeline reads
+    unbound; `draw` or `drawIndexed` reading past the end of a bound vertex buffer or the index
+    buffer, as the binding state states;
+  - `bindIndexBuffer` or `drawIndexed` outside `beginRendering`…`endRendering`; `bindIndexBuffer`
+    with a buffer lacking `BufferUsage::Index`, or an offset at or past the buffer's size or not a
+    multiple of the index size; `drawIndexed` with no index buffer bound in the pass;
+  - the binding misuse of the RHI binding state, including a `bindPipeline` whose depth use
+    does not match the pass's, and the draws refused after it;
+  - `beginRendering` with a `clearDepth` that is not finite or is outside 0 to 1;
+  - `barrier` inside `beginRendering`…`endRendering`; `barrier` whose `before` is not the
+    target's tracked state (the message names both states); `barrier` with `after` of
+    `Undefined`; `barrier` on the swap chain image with `before` or `after` of `ShaderRead`,
+    because the swap chain image is never read by shaders;
+  - `barrier` on a `TestImage` (reported as a test-only target, nothing else), because a
+    device has no image behind it. It is rejected before any state tracking, so the swap chain
+    image's tracked state is unchanged by it.
+- The command list tracks the state of the swap chain image and of the depth image. Each is
+  `Undefined` at `beginFrame`, and each `barrier` on it leaves it in `after`.
+- `beginRendering` on an image that is not in `ColorAttachment` first moves it there from its
+  tracked state, as a barrier would. `beginRendering` with a depth target likewise moves the
+  depth image to `DepthAttachment`, after the colour image's transition. A `beginRendering` that
+  fails makes neither transition, and `endFrame` leaves the depth image as it is.
+- `endFrame` moves the image from its tracked state to `Present`, unless it is already there.
+- `setViewport` and `setScissor` may be called anywhere in a frame.
+- `endFrame` with rendering still open sends an `Error` message and still submits.
+- A null or stale handle passed to a command skips that command and sends an `Error` message
+  naming it.
+- In a GPU backend, each `beginRendering` sets the viewport and scissor to the full target
+  image; a `setViewport` or `setScissor` lasts until the end of its pass.
+- `bindGroup` and `pushConstants` are recorded only with a pipeline bound in that pass. A
+  pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
+  groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
+  push constants.

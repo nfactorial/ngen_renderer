@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-fake. Behaviour changes go through it.
 #include <ngen/rhi/fake_device.h>
 
 #include <ngen/rhi/binding_state.h>

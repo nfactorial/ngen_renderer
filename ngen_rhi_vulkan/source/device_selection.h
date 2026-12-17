@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan-context. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/rhi/descriptions.h>

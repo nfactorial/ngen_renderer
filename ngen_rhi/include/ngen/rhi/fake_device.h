@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-fake. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/rhi/command_list.h>

@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-command-state. Behaviour changes go through it.
 #include <ngen/rhi/command_state.h>
 
 #include <gtest/gtest.h>

@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-handles. Behaviour changes go through it.
 #include <ngen/rhi/retiring_pool.h>
 
 #include <gtest/gtest.h>

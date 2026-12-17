@@ -1,4 +1,4 @@
-// Spec: rhi. Behaviour changes go through it.
+// Spec: rhi-handles. Behaviour changes go through it.
 #include <ngen/rhi/handle.h>
 
 #include <gtest/gtest.h>

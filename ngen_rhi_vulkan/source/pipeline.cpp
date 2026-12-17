@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan-rendering. Behaviour changes go through it.
 #include "pipeline.h"
 
 #include "bind_group.h"
