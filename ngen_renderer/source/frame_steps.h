@@ -42,9 +42,6 @@ namespace ngen::renderer
     // The camera the stage has in the list, or null when it has none.
     [[nodiscard]] const Camera *cameraOf(const RenderList &list, StageId stage);
 
-    // The camera's world position, -Rᵀ·t with w = 1, for a rigid `view`.
-    [[nodiscard]] std::array<float, 4> cameraPosition(const Matrix4 &view);
-
     // The frame's graph: the swap chain import, one pass for each stage with draw items, mesh items or sprites (the
     // first clearing, with depth for a stage with `depth`), or the lone "Clear" pass. Each pass records its stage's
     // draws. Calls nothing on a device. `stages`, `sprites` and `materials` must outlive the graph's execution.

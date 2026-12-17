@@ -37,8 +37,7 @@ namespace
         const RenderGraph graph = buildFrameGraph(config, stages, sprites, BindGroupHandle{}, renderer.materials(),
                                                   list.lights().size());
         auto result = graph.compile();
-        EXPECT_TRUE(result.has_value());
-        return std::move(*result);
+        return std::move(result).value();
     }
 }
 

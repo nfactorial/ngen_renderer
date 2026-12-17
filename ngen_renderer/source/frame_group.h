@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <expected>
 #include <span>
-#include <vector>
 
 namespace ngen::renderer
 {

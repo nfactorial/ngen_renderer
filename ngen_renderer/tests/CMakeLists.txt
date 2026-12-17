@@ -24,7 +24,7 @@ target_link_libraries(ngen_renderer_tests PRIVATE
 )
 
 # The tests of internal types include them from the library's source folder.
-target_include_directories(ngen_renderer_tests PRIVATE ${PROJECT_SOURCE_DIR}/ngen_renderer/source)
+target_include_directories(ngen_renderer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
 
 # The gpu tests' own Slang module: a vertex shader that reads the renderer's Frame group.
 set(TEST_FRAME_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_frame.spv)
