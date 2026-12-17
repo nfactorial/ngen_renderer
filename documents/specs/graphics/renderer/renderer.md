@@ -357,3 +357,116 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Shader and pipeline owner  [ready]
+
+**Blocked by:** none
+**Milestone:** [A renderer with testable steps](../../README.md)
+
+**Brief:** The internal owner of a frame's buffers and bind groups becomes the owner of any device handles the
+renderer creates, shaders and pipelines included, under the name `DeviceResources`. `SpritePath` holds its shader and
+pipelines through one, and so declares no destructor, `release` or move operations of its own.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "A frame's buffers and bind groups are owned by one internal
+  `FrameResources` (`ngen_renderer/source/frame_resources.h`), created on a device after `beginFrame`: it records
+  each buffer and bind group as it is created and destroys them all, groups first, when it is destroyed. It is
+  move-only, and a moved-from one owns nothing. The frame group, each camera group and the sprites' frame own their
+  handles through one, so each is released once the renderer drops it after `endFrame`, and a creation that fails
+  part-way frees what was created before it." with: "The device handles the renderer creates are owned through an
+  internal `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
+  bind group, pipeline and shader as it is created, and destroys them all when it is destroyed, bind groups first,
+  then pipelines, then buffers, then shaders. It is move-only, and a moved-from or default-constructed one owns
+  nothing. The frame group, each camera group and the sprites' frame own their handles through one made after
+  `beginFrame`, so each is released once the renderer drops it after `endFrame`; the sprite path owns its shader and
+  pipelines through one made at creation, released with the renderer. A creation that fails part-way frees what was
+  created before it."
+- **Replace** (Constraints and key decisions, the test areas): "the frame resources" with "the device resources".
+- **Replace** (Acceptance, against `FakeDevice`): "A `FrameResources` that has recorded two buffers and a bind group
+  leaves `liveBuffers()` and `liveBindGroups()` as they were before they were created once it is destroyed,
+  `completeFrames()` and the next `beginFrame` have run; one moved from destroys nothing, and the one moved to
+  destroys all three." with: "A `DeviceResources` that has recorded two buffers, a bind group, a shader and a pipeline
+  leaves `liveBuffers()`, `liveBindGroups()`, `liveShaders()` and `livePipelines()` as they were before they were
+  created once it is destroyed, `completeFrames()` and the next `beginFrame` have run; one moved from destroys
+  nothing, and the one moved to destroys all five."
+
+**Read first:** `ngen_renderer/source/frame_resources.h` and `.cpp`, `ngen_renderer/source/sprite_path.h` and `.cpp`
+(`SpritePath::create`, its destructor, `release` and moves), `ngen_renderer/source/frame_group.h`,
+`ngen_renderer/tests/renderer_frame_resources_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/source/frame_resources.h, .cpp → device_resources.h, .cpp (`FrameResources` → `DeviceResources`) | rename, modify | code |
+| ngen_renderer/source/sprite_path.h, .cpp (`SpritePath`, `SpriteFrame`) | modify | code |
+| ngen_renderer/source/frame_group.h, .cpp (`UniformGroup`) | modify | code |
+| ngen_renderer/CMakeLists.txt | modify | config |
+| ngen_renderer/tests/renderer_frame_resources_tests.cpp → renderer_device_resources_tests.cpp, tests/CMakeLists.txt | rename, modify | code |
+
+**Fixed:**
+- `DeviceResources` in namespace `ngen::renderer`, in `ngen_renderer/source/device_resources.h`, which opens with
+  `// Spec: renderer. Behaviour changes go through it.`. `explicit DeviceResources(rhi::Device&)`, a default
+  constructor that owns nothing, and `void add(rhi::BufferHandle)`, `add(rhi::BindGroupHandle)`,
+  `add(rhi::PipelineHandle)`, `add(rhi::ShaderHandle)`. Copies deleted; `noexcept` moves leave the source empty.
+- `SpritePath` holds one `DeviceResources` with its device pointer and handles as plain values, and declares no
+  destructor, no `release` and no copy or move operations (rule of zero); it stays move-only through its member.
+- Device calls are made in the order they are now, and `SpritePath::create` still leaves nothing live when any
+  creation fails.
+
+**Free:** private helpers; how `DeviceResources` stores its handles; the tests.
+
+**Guardrails:** `SpritePath::prepare` reads the device from `SpritePath`'s own pointer (kept beside its
+`DeviceResources`), and a frame's `DeviceResources` is still made on that device after `beginFrame`.
+
+**Done when:**
+- Agent-checkable: every criterion in Changes is covered by a test · the build and tests pass, existing ones each
+  checking what they checked · `grep -rn "FrameResources\|frame_resources" ngen_renderer` finds nothing · `grep -n
+  "release\|~SpritePath\|SpritePath(SpritePath" ngen_renderer/source/sprite_path.*` finds nothing.
+- Human check: none; the milestone check covers it.
+
+**Delegation:** Sonnet implementer, full review. Ownership and lifetime code under every frame and the renderer.
+
+### Camera block step  [ready]
+
+**Blocked by:** none
+**Milestone:** [A renderer with testable steps](../../README.md)
+
+**Brief:** The camera group's uniform block, which `render` builds inline, is built by a step of its own,
+`cameraBlock`, so its layout is tested without a frame.
+
+**Changes:**
+- **Add** (Modules and interfaces › Renderer, the steps `render` runs, after `cameraOf`):
+  "`std::array<float, 36> cameraBlock(const Camera&)`: the camera group's uniform block: `view`, then `projection`,
+  each as its 16 floats in `Matrix4` order, then the camera's world position as 4 floats. It calls nothing on a
+  device."
+- **Replace** (Requirements, the run order): "`stageDraws` and each stage's camera group" with "`stageDraws` and each
+  stage's camera group, its block from `cameraBlock`".
+- **Add** (Acceptance, the steps run alone): "`cameraBlock` of a camera with view elements 1 to 16 and projection
+  elements 17 to 32 gives 1 to 32 in order, then (−86, −254, −422, 1)."
+
+**Read first:** `render` in `ngen_renderer/source/renderer.cpp` (the camera-group loop and `cameraPosition`),
+`ngen_renderer/source/frame_steps.h` and `.cpp`, `ngen_renderer/tests/renderer_frame_steps_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/source/frame_steps.h, .cpp (`cameraBlock`) | modify | code |
+| ngen_renderer/source/renderer.cpp (`render`, `cameraPosition`) | modify | code |
+| ngen_renderer/tests/renderer_frame_steps_tests.cpp | modify | code |
+
+**Fixed:** `cameraBlock` is declared in `frame_steps.h` in namespace `ngen::renderer`; `cameraPosition` moves with it
+into an anonymous namespace in `frame_steps.cpp`, and `render` builds each camera group from `cameraBlock`'s result.
+The block's bytes and the device calls are unchanged.
+
+**Free:** the tests, within the fixture rule in Constraints.
+
+**Done when:**
+- Agent-checkable: the criterion in Changes is covered by a test · the build and tests pass, existing ones each
+  checking what they checked · `grep -n "cameraPosition" ngen_renderer/source/renderer.cpp` finds nothing.
+- Human check: none; the milestone check covers it.
+
+**Delegation:** Sonnet implementer, light review. An internal pure function moved out of `render`, nothing shared.
