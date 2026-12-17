@@ -56,6 +56,10 @@ namespace ngen::platform
         void pollEvents(std::vector<WindowEvent> &events) override;
 
     private:
+        // The internal overload of create that takes the event-watch registration (sdl_window_internal.h).
+        friend std::expected<std::unique_ptr<SdlWindow>, ngen::Error>
+        createWith(const WindowDescription &description, bool(SDLCALL *addEventWatch)(SDL_EventFilter, void *));
+
         SdlWindow(SDL_Window *window, SDL_MetalView metalView);
 
         static bool SDLCALL lifecycleWatch(void *userdata, SDL_Event *event);
