@@ -7,6 +7,7 @@ add_executable(ngen_renderer_tests
     renderer_failure_tests.cpp
     renderer_frame_group_tests.cpp
     renderer_frame_resources_tests.cpp
+    renderer_frame_steps_tests.cpp
     renderer_light_tests.cpp
     renderer_material_tests.cpp
     renderer_mesh_item_tests.cpp

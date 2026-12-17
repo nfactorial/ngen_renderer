@@ -19,6 +19,7 @@ add_library(ngen_renderer STATIC
     source/configuration.cpp
     source/frame_group.cpp
     source/frame_resources.cpp
+    source/frame_steps.cpp
     source/lighting.cpp
     source/material.cpp
     source/render_graph.cpp
