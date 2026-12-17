@@ -1,7 +1,12 @@
+# example_frame_step: what the frame loop does after each render, a pure function with no SDL so a test can link it alone.
+add_library(example_frame_step STATIC support/frame_step.cpp)
+target_include_directories(example_frame_step PUBLIC support)
+target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
+
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading and
 # shutdown, shared by every example. Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp)
-target_link_libraries(example_support PUBLIC ngen::platform ngen::renderer ngen::rhi_vulkan ${NGEN_SDL3_TARGET})
+target_link_libraries(example_support PUBLIC example_frame_step ngen::platform ngen::renderer ngen::rhi_vulkan ${NGEN_SDL3_TARGET})
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
 # example loads it from (shaders/<name>.spv, relative to the working directory).
@@ -88,6 +93,11 @@ endif()
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
+    add_executable(example_support_tests tests/frame_step_tests.cpp)
+    target_link_libraries(example_support_tests PRIVATE example_frame_step GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(example_support_tests)
+
     add_test(NAME example_missing_shader
         COMMAND ${CMAKE_COMMAND}
             -DEXAMPLE=$<TARGET_FILE:example_triangle>
