@@ -145,7 +145,6 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);
     }
-
 }
 
 TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
@@ -191,7 +190,6 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);
     }
-
 }
 
 TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
@@ -283,7 +281,6 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);
     }
-
 }
 
 TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDepthWithoutAWarningOrError)
