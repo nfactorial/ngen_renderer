@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace ngen::renderer;
@@ -32,7 +33,9 @@ using ngen::platform::SdlWindow;
 namespace
 {
     // A real SDL window and a Vulkan device with validation on, attached to it. Every message above Info the device
-    // sends is kept in `problems`.
+    // sends is kept in `problems`. A test hands each handle it creates to `own`; TearDown destroys them, newest first,
+    // before the device, so a failed assertion leaks nothing. A renderer or store a test makes is a local of the test
+    // body, so it is gone before TearDown too.
     class VulkanRendererTest : public ::testing::Test
     {
     protected:
@@ -59,15 +62,33 @@ namespace
             ASSERT_TRUE(device->attachWindow(*handles, window->pixelSize()).has_value());
         }
 
-        // The device goes before the window it presents to, and both before SDL_Quit.
+        // The handles go first, then the device before the window it presents to, and all before SDL_Quit. The check
+        // for messages comes last, so a leak or an error while releasing fails the test that caused it.
         void TearDown() override
         {
+            if (device)
+            {
+                device->waitIdle();
+                for (auto owned = owned_.rbegin(); owned != owned_.rend(); ++owned)
+                {
+                    std::visit([this](const auto handle) { device->destroy(handle); }, *owned);
+                }
+                owned_.clear();
+            }
             device.reset();
             window.reset();
             if (sdlStarted_)
             {
                 SDL_Quit();
             }
+            EXPECT_TRUE(problems.empty()) << problems.front();
+        }
+
+        // Makes TearDown destroy the handle, and returns it.
+        template <typename HandleType> HandleType own(const HandleType handle)
+        {
+            owned_.emplace_back(handle);
+            return handle;
         }
 
         // The bytes of a compiled test shader, empty when the file is missing.
@@ -82,7 +103,11 @@ namespace
         std::unique_ptr<Device> device;
 
     private:
+        using OwnedHandle =
+            std::variant<BufferHandle, ShaderHandle, PipelineHandle, TextureHandle, SamplerHandle>;
+
         bool sdlStarted_ = false;
+        std::vector<OwnedHandle> owned_;
     };
 } // namespace
 
@@ -91,6 +116,7 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
     // A 2 x 2 texture of opaque red, green, blue and white pixels.
     const auto texture = device->createTexture(TextureDescription{2, 2});
     ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    own(*texture);
     const std::array<std::byte, 16> pixels{
         std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{0},   std::byte{255},
         std::byte{0},   std::byte{255}, std::byte{0},   std::byte{0},   std::byte{255}, std::byte{255},
@@ -98,6 +124,7 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
     ASSERT_TRUE(device->writeTexture(*texture, pixels).has_value());
     const auto sampler = device->createSampler(SamplerDescription{});
     ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+    own(*sampler);
 
     auto renderer = Renderer::create(*device, RendererConfiguration{});
     ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
@@ -119,9 +146,6 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
         EXPECT_EQ(*result, FrameResult::Presented);
     }
 
-    EXPECT_TRUE(problems.empty()) << problems.front();
-    // The renderer is destroyed before the device it uses.
-    renderer->reset();
 }
 
 TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
@@ -131,6 +155,7 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
     const std::span<const std::byte> code = std::as_bytes(std::span(raw));
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    own(*shader);
 
     GraphicsPipelineDescription pipelineDescription;
     pipelineDescription.vertex = {*shader, "vertexMain"};
@@ -141,10 +166,12 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
     pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
     const auto pipeline = device->createPipeline(pipelineDescription);
     ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+    own(*pipeline);
 
     const std::array<float, 6> vertices{0.0f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f};
     const auto buffer = device->createBuffer({sizeof(vertices), BufferUsage::Vertex});
     ASSERT_TRUE(buffer.has_value()) << buffer.error().message;
+    own(*buffer);
     ASSERT_TRUE(device->writeBuffer(*buffer, 0, std::as_bytes(std::span(vertices))).has_value());
 
     auto renderer = Renderer::create(*device, RendererConfiguration{});
@@ -165,13 +192,6 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
         EXPECT_EQ(*result, FrameResult::Presented);
     }
 
-    // Everything is destroyed before the device: the renderer first, as it uses the pipeline's device.
-    renderer->reset();
-    device->waitIdle();
-    device->destroy(*pipeline);
-    device->destroy(*shader);
-    device->destroy(*buffer);
-    EXPECT_TRUE(problems.empty()) << problems.front();
 }
 
 TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
@@ -191,17 +211,21 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
                                            1, 5, 3, 3, 5, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7};
     const auto vertexBuffer = device->createBuffer({sizeof(vertices), BufferUsage::Vertex});
     ASSERT_TRUE(vertexBuffer.has_value()) << vertexBuffer.error().message;
+    own(*vertexBuffer);
     ASSERT_TRUE(device->writeBuffer(*vertexBuffer, 0, std::as_bytes(std::span(vertices))).has_value());
     const auto indexBuffer = device->createBuffer({sizeof(indices), BufferUsage::Index});
     ASSERT_TRUE(indexBuffer.has_value()) << indexBuffer.error().message;
+    own(*indexBuffer);
     ASSERT_TRUE(device->writeBuffer(*indexBuffer, 0, std::as_bytes(std::span(indices))).has_value());
 
     const auto texture = device->createTexture(TextureDescription{1, 1});
     ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    own(*texture);
     const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
     ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
     const auto sampler = device->createSampler(SamplerDescription{});
     ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+    own(*sampler);
 
     RendererConfiguration configuration;
     const auto opaqueStage = std::ranges::find_if(
@@ -260,14 +284,6 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
         EXPECT_EQ(*result, FrameResult::Presented);
     }
 
-    // Everything is destroyed before the device: the renderer first, as it uses the device.
-    renderer->reset();
-    device->waitIdle();
-    device->destroy(*vertexBuffer);
-    device->destroy(*indexBuffer);
-    device->destroy(*sampler);
-    device->destroy(*texture);
-    EXPECT_TRUE(problems.empty()) << problems.front();
 }
 
 TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDepthWithoutAWarningOrError)
@@ -278,9 +294,11 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
     {
         const auto texture = device->createTexture(TextureDescription{1, 1});
         ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        own(*texture);
         ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
         const auto sampler = device->createSampler(SamplerDescription{});
         ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+        own(*sampler);
         textures.push_back({*texture, *sampler});
     }
 
@@ -318,12 +336,4 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
         }
         EXPECT_EQ(store.size(), 2 * materials.size());
     }
-
-    device->waitIdle();
-    for (const MaterialTexture &texture : textures)
-    {
-        device->destroy(texture.sampler);
-        device->destroy(texture.texture);
-    }
-    EXPECT_TRUE(problems.empty()) << problems.front();
 }
