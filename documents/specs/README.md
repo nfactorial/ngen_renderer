@@ -23,6 +23,9 @@ backend) and renderer.
 
 Check: ctest passes, with tests that check `render`'s list check and graph building on their own.
 
+- Shader and pipeline owner (change to `renderer`): a renderer-lifetime owner for a device's shader and pipelines, like `FrameResources`, so `SpritePath` drops its hand-written destructor, `release()` and move operations and follows the rule of zero; planned into this milestone by the user (A renderer with testable steps item 1.F1).
+- Camera block step (change to `renderer`): a pure `cameraBlock(const Camera&)` step builds the camera group's view, projection and position block that `render` now builds inline, so its 144-byte layout is tested without a frame; planned into this milestone by the user (A renderer with testable steps item 2.F1).
+
 ### Milestone: A smoother example
 
 Check: on Windows the example opens with no console, keeps drawing while its window is drag-resized, and shows an edit to `triangle.slang` after a rebuild; the APK still builds.
