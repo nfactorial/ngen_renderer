@@ -1,5 +1,5 @@
 // Spec: platform. Behaviour changes go through it.
-#include <ngen/platform/sdl_window.h>
+#include "sdl_window_internal.h"
 
 #include <string>
 #include <utility>
@@ -15,6 +15,12 @@ namespace ngen::platform
     } // namespace
 
     std::expected<std::unique_ptr<SdlWindow>, ngen::Error> SdlWindow::create(const WindowDescription &description)
+    {
+        return createWith(description, &SDL_AddEventWatch);
+    }
+
+    std::expected<std::unique_ptr<SdlWindow>, ngen::Error> createWith(const WindowDescription &description,
+                                                                      const AddEventWatch addEventWatch)
     {
         if (description.title.empty())
         {
@@ -53,7 +59,7 @@ namespace ngen::platform
 #endif
         // Owned from here, so a failing SDL_AddEventWatch destroys the Metal view and the window.
         std::unique_ptr<SdlWindow> result(new SdlWindow(window, metalView));
-        if (!SDL_AddEventWatch(&SdlWindow::lifecycleWatch, result.get()))
+        if (!addEventWatch(&SdlWindow::lifecycleWatch, result.get()))
         {
             return std::unexpected(makeError(ErrorCode::Internal, sdlFailure("SDL_AddEventWatch failed")));
         }

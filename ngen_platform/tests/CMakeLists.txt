@@ -4,6 +4,8 @@ add_executable(ngen_platform_tests
     sdl_window_tests.cpp
 )
 
+target_include_directories(ngen_platform_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
+
 target_link_libraries(ngen_platform_tests PRIVATE
     ngen::platform
     ${NGEN_SDL3_TARGET}

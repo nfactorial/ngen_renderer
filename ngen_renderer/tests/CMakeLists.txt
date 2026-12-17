@@ -2,7 +2,14 @@ add_executable(ngen_renderer_tests
     lighting_tests.cpp
     material_tests.cpp
     render_graph_tests.cpp
-    renderer_tests.cpp
+    renderer_configuration_tests.cpp
+    renderer_draw_item_tests.cpp
+    renderer_failure_tests.cpp
+    renderer_frame_group_tests.cpp
+    renderer_light_tests.cpp
+    renderer_material_tests.cpp
+    renderer_mesh_item_tests.cpp
+    renderer_sprite_tests.cpp
     vulkan_renderer_tests.cpp
 )
 

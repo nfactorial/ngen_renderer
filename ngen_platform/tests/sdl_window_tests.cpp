@@ -1,6 +1,8 @@
 // Spec: platform. Behaviour changes go through it.
 #include <ngen/platform/sdl_window.h>
 
+#include "sdl_window_internal.h"
+
 #include <gtest/gtest.h>
 
 using namespace ngen::platform;
@@ -395,3 +397,31 @@ TEST_F(SdlWindowWin32, PixelSizeIsZeroWhileMinimised)
     }
 }
 #endif
+
+namespace
+{
+    bool SDLCALL failingAddEventWatch(SDL_EventFilter, void *)
+    {
+        SDL_SetError("event watch refused");
+        return false;
+    }
+
+    int windowCount()
+    {
+        int count = 0;
+        SDL_free(SDL_GetWindows(&count));
+        return count;
+    }
+} // namespace
+
+TEST_F(SdlWindowTest, FailedEventWatchRegistrationIsInternalAndLeavesNoWindow)
+{
+    const int before = windowCount();
+
+    const auto window = createWith({"test", 320, 240}, &failingAddEventWatch);
+
+    ASSERT_FALSE(window.has_value());
+    EXPECT_EQ(window.error().code, ngen::ErrorCode::Internal);
+    EXPECT_NE(window.error().message.find("event watch refused"), std::string::npos);
+    EXPECT_EQ(windowCount(), before);
+}

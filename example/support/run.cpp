@@ -2,6 +2,7 @@
 #include "scene.h"
 
 #include "failure.h"
+#include "frame_step.h"
 
 #include <ngen/error.h>
 #include <ngen/platform/sdl_window.h>
@@ -156,7 +157,7 @@ namespace
 
         std::vector<ngen::platform::WindowEvent> events;
         ngen::renderer::RenderList list;
-        bool idle = false; // the last frame was skipped or its surface lost, so wait for events instead of spinning
+        bool idle = false; // the last frame's step was Wait, so wait for events instead of spinning
         for (;;)
         {
             SDL_Event event;
@@ -182,12 +183,12 @@ namespace
             list.clear();
             scene.draw(list);
             const auto frame = (*renderer)->render(list);
-            if (!frame && frame.error().code != ngen::ErrorCode::SurfaceLost)
+            const auto step = example::frameStep(frame);
+            if (step == example::FrameStep::Fail)
             {
                 return std::unexpected(frame.error());
             }
-            // A lost surface is not a failure: the device has dropped it and draws nothing until onResumed.
-            idle = !frame || *frame == ngen::renderer::FrameResult::Skipped;
+            idle = step == example::FrameStep::Wait;
         }
 
         (*device)->waitIdle();
