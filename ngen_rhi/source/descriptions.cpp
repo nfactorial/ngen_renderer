@@ -13,6 +13,15 @@
 
 namespace ngen::rhi
 {
+    ngen::platform::PixelSize rotateSize(const ngen::platform::PixelSize size, const SurfaceTransform transform)
+    {
+        if (transform == SurfaceTransform::Rotate90 || transform == SurfaceTransform::Rotate270)
+        {
+            return ngen::platform::PixelSize{size.height, size.width};
+        }
+        return size;
+    }
+
     namespace
     {
         std::unexpected<ngen::Error> invalid(std::string message)
@@ -178,6 +187,20 @@ namespace ngen::rhi
         }
     } // namespace
 
+    uint32_t formatSize(const Format format)
+    {
+        switch (format)
+        {
+        case Format::R32G32Float:
+            return 8;
+        case Format::R32G32B32Float:
+            return 12;
+        case Format::R32G32B32A32Float:
+            return 16;
+        }
+        return 0;
+    }
+
     std::expected<void, ngen::Error> validate(const BufferDescription &description)
     {
         if (description.size == 0)
@@ -218,6 +241,12 @@ namespace ngen::rhi
         for (size_t i = 0; i < description.bindings.size(); ++i)
         {
             const uint32_t binding = description.bindings[i].binding;
+            if (binding >= kMaxVertexBindings)
+            {
+                return invalid("GraphicsPipelineDescription.bindings[" + std::to_string(i) + "].binding " +
+                               std::to_string(binding) + " is not below kMaxVertexBindings (" +
+                               std::to_string(kMaxVertexBindings) + ")");
+            }
             if (!bindings.insert(binding).second)
             {
                 return invalid("GraphicsPipelineDescription.bindings[" + std::to_string(i) + "].binding " +

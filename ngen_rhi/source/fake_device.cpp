@@ -2,6 +2,7 @@
 #include <ngen/rhi/fake_device.h>
 
 #include <ngen/rhi/binding_state.h>
+#include <ngen/rhi/command_state.h>
 
 #include <string>
 #include <utility>
@@ -36,7 +37,7 @@ namespace ngen::rhi
         const FakeDevice &device_;
     };
 
-    // Records its calls as RecordedCommand values, after checking call order and handles.
+    // Records its calls as RecordedCommand values, after checking them with a CommandState and their handles.
     class FakeCommandList final : public CommandList
     {
     public:
@@ -47,23 +48,17 @@ namespace ngen::rhi
         void begin()
         {
             commands_.clear();
-            rendering_ = false;
-            recording_ = true;
-            swapChainImageState_ = ResourceState::Undefined;
-            depthImageState_ = ResourceState::Undefined;
-            bindingState_.beginFrame();
+            state_.beginFrame();
         }
 
         // Hands over the recorded commands; reports a rendering pass left open. The image's move to Present is
         // not recorded.
         std::vector<RecordedCommand> finish()
         {
-            if (rendering_)
+            if (const CommandState::FrameEnd end = state_.endFrame(); end.openPass)
             {
-                device_.report(Severity::Error, "endFrame: beginRendering has no matching endRendering");
-                rendering_ = false;
+                device_.report(Severity::Error, end.openPass->message);
             }
-            recording_ = false;
             return std::move(commands_);
         }
 
@@ -71,92 +66,53 @@ namespace ngen::rhi
         void discard()
         {
             commands_.clear();
-            rendering_ = false;
-            recording_ = false;
+            state_.abandonFrame();
         }
 
         void barrier(const Barrier &barrier) override
         {
-            if (!requireRecording("barrier"))
+            if (!passes(state_.barrier(barrier)))
             {
                 return;
             }
-            if (rendering_)
-            {
-                device_.report(Severity::Error, "barrier: called inside beginRendering and endRendering");
-                return;
-            }
-            ResourceState *const state = trackedState(barrier.target);
-            if (state == nullptr)
-            {
-                device_.report(Severity::Error, "barrier: a TestImage is a test-only target with no image behind it");
-                return;
-            }
-            if (const auto valid = validate(barrier, *state); !valid)
-            {
-                device_.report(Severity::Error, valid.error().message);
-                return;
-            }
-            *state = barrier.after;
             commands_.push_back(barrier);
         }
 
         void beginRendering(const ColorTarget &target, const DepthTarget *const depth) override
         {
-            if (!requireRecording("beginRendering"))
+            const auto pass = state_.checkBeginRendering(depth);
+            if (!pass)
             {
+                device_.report(Severity::Error, pass.error().message);
                 return;
-            }
-            if (rendering_)
-            {
-                device_.report(Severity::Error, "beginRendering: already rendering");
-                return;
-            }
-            if (depth != nullptr)
-            {
-                if (const auto valid = validate(*depth); !valid)
-                {
-                    device_.report(Severity::Error, "beginRendering: " + valid.error().message);
-                    return;
-                }
             }
             // The images' own moves to their attachment states are recorded as the barriers they stand for.
-            if (swapChainImageState_ != ResourceState::ColorAttachment)
+            if (pass->color)
             {
-                commands_.push_back(
-                    Barrier{SwapChainImage{}, swapChainImageState_, ResourceState::ColorAttachment});
-                swapChainImageState_ = ResourceState::ColorAttachment;
+                commands_.push_back(*pass->color);
             }
-            if (depth != nullptr && depthImageState_ != ResourceState::DepthAttachment)
+            if (pass->depth)
             {
-                commands_.push_back(Barrier{SwapChainDepth{}, depthImageState_, ResourceState::DepthAttachment});
-                depthImageState_ = ResourceState::DepthAttachment;
+                commands_.push_back(*pass->depth);
             }
-            rendering_ = true;
-            bindingState_.beginPass(depth != nullptr);
+            state_.beginRendering(*pass, depth != nullptr);
             commands_.push_back(BeginRenderingCommand{
                 target, depth != nullptr ? std::optional<DepthTarget>(*depth) : std::nullopt});
         }
 
         void endRendering() override
         {
-            if (!requireRecording("endRendering"))
+            if (!passes(state_.endRendering()))
             {
                 return;
             }
-            if (!rendering_)
-            {
-                device_.report(Severity::Error, "endRendering: not rendering");
-                return;
-            }
-            rendering_ = false;
             commands_.push_back(EndRenderingCommand{});
         }
 
         void setViewport(const float x, const float y, const float width, const float height, const float minDepth,
                          const float maxDepth) override
         {
-            if (!requireRecording("setViewport"))
+            if (!passes(state_.require("setViewport", false)))
             {
                 return;
             }
@@ -165,7 +121,7 @@ namespace ngen::rhi
 
         void setScissor(const int32_t x, const int32_t y, const uint32_t width, const uint32_t height) override
         {
-            if (!requireRecording("setScissor"))
+            if (!passes(state_.setScissor(x, y)))
             {
                 return;
             }
@@ -174,7 +130,7 @@ namespace ngen::rhi
 
         void bindPipeline(const PipelineHandle pipeline) override
         {
-            if (!requireRecording("bindPipeline") || !requireRendering("bindPipeline"))
+            if (!passes(state_.require("bindPipeline", true)))
             {
                 return;
             }
@@ -184,9 +140,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
                 return;
             }
-            if (const auto bound = bindingState_.bindPipeline(*target); !bound)
+            if (!passes(state_.bindings().bindPipeline(*target)))
             {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindPipelineCommand{pipeline});
@@ -194,7 +149,7 @@ namespace ngen::rhi
 
         void bindVertexBuffer(const uint32_t binding, const BufferHandle buffer, const uint64_t offset) override
         {
-            if (!requireRecording("bindVertexBuffer") || !requireRendering("bindVertexBuffer"))
+            if (!passes(state_.require("bindVertexBuffer", true)))
             {
                 return;
             }
@@ -204,15 +159,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if ((target->usage & BufferUsage::Vertex) == static_cast<BufferUsage>(0))
+            if (!passes(state_.bindings().bindVertexBuffer(binding, target->usage, target->size, offset)))
             {
-                device_.report(Severity::Error,
-                               "bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
-                return;
-            }
-            if (offset >= target->size)
-            {
-                device_.report(Severity::Error, "bindVertexBuffer: the offset is not inside the buffer");
                 return;
             }
             commands_.push_back(BindVertexBufferCommand{binding, buffer, offset});
@@ -220,7 +168,7 @@ namespace ngen::rhi
 
         void bindIndexBuffer(const BufferHandle buffer, const IndexType type, const uint64_t offset) override
         {
-            if (!requireRecording("bindIndexBuffer") || !requireRendering("bindIndexBuffer"))
+            if (!passes(state_.require("bindIndexBuffer", true)))
             {
                 return;
             }
@@ -230,9 +178,8 @@ namespace ngen::rhi
                 device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");
                 return;
             }
-            if (const auto bound = bindingState_.bindIndexBuffer(target->usage, target->size, type, offset); !bound)
+            if (!passes(state_.bindings().bindIndexBuffer(target->usage, target->size, type, offset)))
             {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindIndexBufferCommand{buffer, type, offset});
@@ -240,14 +187,9 @@ namespace ngen::rhi
 
         void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
         {
-            if (!requireRecording("bindGroup") || !requireRendering("bindGroup"))
+            if (!passes(state_.require("bindGroup", true)) ||
+                !passes(state_.bindings().bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_))))
             {
-                return;
-            }
-            if (const auto bound = bindingState_.bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_));
-                !bound)
-            {
-                device_.report(Severity::Error, bound.error().message);
                 return;
             }
             commands_.push_back(BindGroupCommand{slot, group});
@@ -255,13 +197,8 @@ namespace ngen::rhi
 
         void pushConstants(const std::span<const std::byte> data) override
         {
-            if (!requireRecording("pushConstants") || !requireRendering("pushConstants"))
+            if (!passes(state_.require("pushConstants", true)) || !passes(state_.bindings().pushConstants(data.size())))
             {
-                return;
-            }
-            if (const auto set = bindingState_.pushConstants(data.size()); !set)
-            {
-                device_.report(Severity::Error, set.error().message);
                 return;
             }
             commands_.push_back(PushConstantsCommand{std::vector<std::byte>(data.begin(), data.end())});
@@ -270,13 +207,9 @@ namespace ngen::rhi
         void draw(const uint32_t vertexCount, const uint32_t instanceCount, const uint32_t firstVertex,
                   const uint32_t firstInstance) override
         {
-            if (!requireRecording("draw") || !requireRendering("draw"))
+            if (!passes(state_.require("draw", true)) ||
+                !passes(state_.bindings().draw(vertexCount, instanceCount, firstVertex, firstInstance)))
             {
-                return;
-            }
-            if (const auto ready = bindingState_.draw(); !ready)
-            {
-                device_.report(Severity::Error, ready.error().message);
                 return;
             }
             commands_.push_back(DrawCommand{vertexCount, instanceCount, firstVertex, firstInstance});
@@ -285,69 +218,29 @@ namespace ngen::rhi
         void drawIndexed(const uint32_t indexCount, const uint32_t instanceCount, const uint32_t firstIndex,
                          const int32_t vertexOffset, const uint32_t firstInstance) override
         {
-            if (!requireRecording("drawIndexed") || !requireRendering("drawIndexed"))
+            if (!passes(state_.require("drawIndexed", true)) ||
+                !passes(state_.bindings().drawIndexed(indexCount, instanceCount, firstIndex, firstInstance)))
             {
-                return;
-            }
-            if (const auto ready = bindingState_.drawIndexed(); !ready)
-            {
-                device_.report(Severity::Error, ready.error().message);
                 return;
             }
             commands_.push_back(DrawIndexedCommand{indexCount, instanceCount, firstIndex, vertexOffset, firstInstance});
         }
 
     private:
-        // The state tracked for a target, or null for one with no image behind it. One overload per BarrierTarget
-        // alternative (alternativeState, named apart from this entry point so an unhandled target has no
-        // viable overload), so a target added later fails to compile here.
-        ResourceState *trackedState(const BarrierTarget &target)
+        // Whether the check passed; when it did not, its message goes to the sink.
+        bool passes(const std::expected<void, ngen::Error> &check) const
         {
-            return std::visit([this](const auto &alternative) { return alternativeState(alternative); }, target);
-        }
-
-        ResourceState *alternativeState(const SwapChainImage &)
-        {
-            return &swapChainImageState_;
-        }
-
-        ResourceState *alternativeState(const SwapChainDepth &)
-        {
-            return &depthImageState_;
-        }
-
-        ResourceState *alternativeState(const TestImage &)
-        {
-            return nullptr;
-        }
-
-        bool requireRecording(const char *const command)
-        {
-            if (recording_)
+            if (check)
             {
                 return true;
             }
-            device_.report(Severity::Error, std::string(command) + " called after endFrame");
-            return false;
-        }
-
-        bool requireRendering(const char *const command)
-        {
-            if (rendering_)
-            {
-                return true;
-            }
-            device_.report(Severity::Error, std::string(command) + ": called outside beginRendering and endRendering");
+            device_.report(Severity::Error, check.error().message);
             return false;
         }
 
         FakeDevice &device_;
         std::vector<RecordedCommand> commands_;
-        bool rendering_ = false;
-        bool recording_ = false;
-        ResourceState swapChainImageState_ = ResourceState::Undefined;
-        ResourceState depthImageState_ = ResourceState::Undefined;
-        BindingState bindingState_;
+        CommandState state_;
     };
 
     namespace
@@ -355,16 +248,6 @@ namespace ngen::rhi
         std::unexpected<ngen::Error> invalid(std::string message)
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
-        }
-
-        template <typename Tag, typename T>
-        void retire(HandlePool<Tag, T> &pool, const Handle<Tag> handle, const uint64_t framesBegun,
-                    std::vector<uint64_t> &retired)
-        {
-            if (pool.remove(handle).has_value())
-            {
-                retired.push_back(framesBegun);
-            }
         }
     } // namespace
 
@@ -492,32 +375,32 @@ namespace ngen::rhi
 
     void FakeDevice::destroy(const BufferHandle buffer)
     {
-        retire(buffers_, buffer, framesBegun_, retiredBuffers_);
+        buffers_.retire(buffer, framesBegun_);
     }
 
     void FakeDevice::destroy(const ShaderHandle shader)
     {
-        retire(shaders_, shader, framesBegun_, retiredShaders_);
+        shaders_.retire(shader, framesBegun_);
     }
 
     void FakeDevice::destroy(const PipelineHandle pipeline)
     {
-        retire(pipelines_, pipeline, framesBegun_, retiredPipelines_);
+        pipelines_.retire(pipeline, framesBegun_);
     }
 
     void FakeDevice::destroy(const TextureHandle texture)
     {
-        retire(textures_, texture, framesBegun_, retiredTextures_);
+        textures_.retire(texture, framesBegun_);
     }
 
     void FakeDevice::destroy(const SamplerHandle sampler)
     {
-        retire(samplers_, sampler, framesBegun_, retiredSamplers_);
+        samplers_.retire(sampler, framesBegun_);
     }
 
     void FakeDevice::destroy(const BindGroupHandle group)
     {
-        retire(bindGroups_, group, framesBegun_, retiredBindGroups_);
+        bindGroups_.retire(group, framesBegun_);
     }
 
     std::expected<void, ngen::Error> FakeDevice::attachWindow(const ngen::platform::NativeWindow &,
@@ -640,12 +523,7 @@ namespace ngen::rhi
 
     ngen::platform::PixelSize FakeDevice::swapChainSize() const
     {
-        const ngen::platform::PixelSize windowSize = swapChainWindowSize();
-        if (transform_ == SurfaceTransform::Rotate90 || transform_ == SurfaceTransform::Rotate270)
-        {
-            return ngen::platform::PixelSize{windowSize.height, windowSize.width};
-        }
-        return windowSize;
+        return rotateSize(swapChainWindowSize(), transform_);
     }
 
     SurfaceTransform FakeDevice::swapChainTransform() const
@@ -680,32 +558,32 @@ namespace ngen::rhi
 
     size_t FakeDevice::liveBuffers() const
     {
-        return buffers_.size() + retiredBuffers_.size();
+        return buffers_.live() + buffers_.retired();
     }
 
     size_t FakeDevice::liveShaders() const
     {
-        return shaders_.size() + retiredShaders_.size();
+        return shaders_.live() + shaders_.retired();
     }
 
     size_t FakeDevice::livePipelines() const
     {
-        return pipelines_.size() + retiredPipelines_.size();
+        return pipelines_.live() + pipelines_.retired();
     }
 
     size_t FakeDevice::liveTextures() const
     {
-        return textures_.size() + retiredTextures_.size();
+        return textures_.live() + textures_.retired();
     }
 
     size_t FakeDevice::liveSamplers() const
     {
-        return samplers_.size() + retiredSamplers_.size();
+        return samplers_.live() + samplers_.retired();
     }
 
     size_t FakeDevice::liveBindGroups() const
     {
-        return bindGroups_.size() + retiredBindGroups_.size();
+        return bindGroups_.live() + bindGroups_.retired();
     }
 
     void FakeDevice::completeFrames()
@@ -725,12 +603,11 @@ namespace ngen::rhi
 
     void FakeDevice::freeFinishedResources()
     {
-        const auto isFinished = [this](const uint64_t retiredAt) { return retiredAt <= framesFinished_; };
-        std::erase_if(retiredBuffers_, isFinished);
-        std::erase_if(retiredShaders_, isFinished);
-        std::erase_if(retiredPipelines_, isFinished);
-        std::erase_if(retiredTextures_, isFinished);
-        std::erase_if(retiredSamplers_, isFinished);
-        std::erase_if(retiredBindGroups_, isFinished);
+        buffers_.freeFinished(framesFinished_);
+        shaders_.freeFinished(framesFinished_);
+        pipelines_.freeFinished(framesFinished_);
+        textures_.freeFinished(framesFinished_);
+        samplers_.freeFinished(framesFinished_);
+        bindGroups_.freeFinished(framesFinished_);
     }
 } // namespace ngen::rhi

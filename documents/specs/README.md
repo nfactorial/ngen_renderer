@@ -25,7 +25,7 @@ Check: ctest, `gpu` tests included, shows each misuse case rejected with the sam
 
 Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
 
-- Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.
+- Split `rhi` (new specs, split from `rhi`): once its pending changes are folded, bring `rhi`'s body back toward the size guide by moving its separable modules into specs of their own: `FakeDevice` and its recorded commands, `BindingState`, `CommandState`, and the barrier model (`ResourceState`, barrier targets and the shared `validate`); the rest stays as the device and command-list contract.
 - Split `rhi-vulkan` (new specs, split from `rhi-vulkan`): once its pending changes are folded, bring its body back toward the size guide by moving the parts of *Constraints and key decisions* that stand alone into specs of their own: the swap chain and presentation (creation, recreation, suspend, surface and device loss), and rendering (render passes, framebuffers, pipeline variants, barriers); resources and descriptors stay with the device.
 
 ### Milestone: Tests that stand alone
@@ -84,4 +84,5 @@ Check: the example's lit cube, lit in physical units through a camera exposure a
 - Barrier target traits (change to `rhi`): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph, once a third target exists.
 - Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
 - Clustered forward (change to `lighting`): lights binned into screen clusters on the CPU and uploaded in uniform buffers, reading the same light pool, for scenes past 8 lights per mesh.
+- Vertex attribute offset bound (change to `rhi`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
 - Light assignment (new spec, or part of `ngen_scene`): chooses each mesh's light set from the scene's lights.

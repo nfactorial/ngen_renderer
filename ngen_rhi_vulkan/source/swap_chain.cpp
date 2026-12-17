@@ -35,10 +35,12 @@ namespace ngen::rhi::vulkan
     {
         if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
         {
-            return rotateExtent(capabilities.currentExtent, transform);
+            const ngen::platform::PixelSize current = rotateSize(
+                ngen::platform::PixelSize{capabilities.currentExtent.width, capabilities.currentExtent.height}, transform);
+            return VkExtent2D{current.width, current.height};
         }
         // Rotated first: the surface's limits are on native-orientation images.
-        const VkExtent2D native = rotateExtent(VkExtent2D{windowSize.width, windowSize.height}, transform);
+        const ngen::platform::PixelSize native = rotateSize(windowSize, transform);
         return VkExtent2D{std::clamp(native.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
                           std::clamp(native.height, capabilities.minImageExtent.height,
                                      capabilities.maxImageExtent.height)};
@@ -57,15 +59,6 @@ namespace ngen::rhi::vulkan
         default:
             return ngen::rhi::SurfaceTransform::Identity;
         }
-    }
-
-    VkExtent2D rotateExtent(const VkExtent2D extent, const ngen::rhi::SurfaceTransform transform)
-    {
-        if (transform == ngen::rhi::SurfaceTransform::Rotate90 || transform == ngen::rhi::SurfaceTransform::Rotate270)
-        {
-            return VkExtent2D{extent.height, extent.width};
-        }
-        return extent;
     }
 
     uint32_t chooseImageCount(const VkSurfaceCapabilitiesKHR &capabilities)

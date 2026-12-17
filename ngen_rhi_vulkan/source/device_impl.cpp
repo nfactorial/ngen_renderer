@@ -29,14 +29,6 @@ namespace ngen::rhi::vulkan
         {
             return size.width == 0 || size.height == 0;
         }
-
-        template <typename T>
-        void freeFinished(std::vector<Retired<T>> &retired, const uint64_t finishedThrough)
-        {
-            std::erase_if(retired, [finishedThrough](const Retired<T> &entry) {
-                return entry.retiredAt <= finishedThrough;
-            });
-        }
     } // namespace
 
     std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> DeviceImpl::create(const DeviceDescription &description,
@@ -74,27 +66,12 @@ namespace ngen::rhi::vulkan
     {
         (void)waitForGpu();
 
-        // Reverse order of creation: resources and the swap chain were made after the frame slots, and render
-        // passes on first use after them.
+        // commandList_ is declared last though created in the constructor, so it is reset first. The swap chain goes
+        // before its surface. The surface and frame slots are raw handles, so they are released here. The members
+        // then release the rest in reverse declaration order (see the member list in the header).
         commandList_.reset();
-        retiredBindGroups_.clear();
-        bindGroups_ = {};
-        retiredSamplers_.clear();
-        samplers_ = {};
-        retiredTextures_.clear();
-        textures_ = {};
-        retiredPipelines_.clear();
-        pipelines_ = {};
-        shaders_ = {};
-        retiredBuffers_.clear();
-        buffers_ = {};
         destroySwapChainAndSurface();
-        descriptorPools_.reset();
-        setLayouts_.reset();
-        renderPasses_.reset();
-        uploader_.reset();
         destroyFrameSlots();
-        context_.reset();
     }
 
     std::expected<void, ngen::Error> DeviceImpl::createFrameSlots()
@@ -470,34 +447,22 @@ namespace ngen::rhi::vulkan
 
     void DeviceImpl::destroy(const BindGroupHandle group)
     {
-        if (auto removed = bindGroups_.remove(group); removed.has_value())
-        {
-            retiredBindGroups_.push_back(Retired<BindGroup>{std::move(*removed), framesBegun_});
-        }
+        bindGroups_.retire(group, framesBegun_);
     }
 
     void DeviceImpl::destroy(const TextureHandle texture)
     {
-        if (auto removed = textures_.remove(texture); removed.has_value())
-        {
-            retiredTextures_.push_back(Retired<Texture>{std::move(*removed), framesBegun_});
-        }
+        textures_.retire(texture, framesBegun_);
     }
 
     void DeviceImpl::destroy(const SamplerHandle sampler)
     {
-        if (auto removed = samplers_.remove(sampler); removed.has_value())
-        {
-            retiredSamplers_.push_back(Retired<Sampler>{std::move(*removed), framesBegun_});
-        }
+        samplers_.retire(sampler, framesBegun_);
     }
 
     void DeviceImpl::destroy(const BufferHandle buffer)
     {
-        if (auto removed = buffers_.remove(buffer); removed.has_value())
-        {
-            retiredBuffers_.push_back(Retired<Buffer>{std::move(*removed), framesBegun_});
-        }
+        buffers_.retire(buffer, framesBegun_);
     }
 
     void DeviceImpl::destroy(const ShaderHandle shader)
@@ -508,10 +473,7 @@ namespace ngen::rhi::vulkan
 
     void DeviceImpl::destroy(const PipelineHandle pipeline)
     {
-        if (auto removed = pipelines_.remove(pipeline); removed.has_value())
-        {
-            retiredPipelines_.push_back(Retired<Pipeline>{std::move(*removed), framesBegun_});
-        }
+        pipelines_.retire(pipeline, framesBegun_);
     }
 
     std::expected<void, ngen::Error> DeviceImpl::waitForGpu()
@@ -553,11 +515,11 @@ namespace ngen::rhi::vulkan
             }
             finishedThrough = std::min(finishedThrough, slot.frameNumber - 1);
         }
-        freeFinished(retiredBindGroups_, finishedThrough);
-        freeFinished(retiredPipelines_, finishedThrough);
-        freeFinished(retiredBuffers_, finishedThrough);
-        freeFinished(retiredTextures_, finishedThrough);
-        freeFinished(retiredSamplers_, finishedThrough);
+        bindGroups_.freeFinished(finishedThrough);
+        pipelines_.freeFinished(finishedThrough);
+        buffers_.freeFinished(finishedThrough);
+        textures_.freeFinished(finishedThrough);
+        samplers_.freeFinished(finishedThrough);
     }
 
     std::expected<VkSurfaceKHR, ngen::Error> DeviceImpl::createPresentableSurface(
@@ -979,8 +941,7 @@ namespace ngen::rhi::vulkan
         {
             return ngen::platform::PixelSize{0, 0};
         }
-        const VkExtent2D extent = rotateExtent(swapChain_->extent(), swapChain_->transform());
-        return ngen::platform::PixelSize{extent.width, extent.height};
+        return rotateSize(swapChainSize(), swapChain_->transform());
     }
 
     DepthFormat DeviceImpl::depthFormat() const

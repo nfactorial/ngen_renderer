@@ -164,17 +164,6 @@ TEST(SwapChainChoice, SurfaceTransformsMapToTheRhiTransforms)
     EXPECT_EQ(toSurfaceTransform(VK_SURFACE_TRANSFORM_INHERIT_BIT_KHR), SurfaceTransform::Identity);
 }
 
-TEST(SwapChainChoice, TheImageExtentIsInNativeOrientationForQuarterTurns)
-{
-    const VkExtent2D window{640, 480};
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Identity).width, 640u);
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate180).height, 480u);
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate90).width, 480u);
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate90).height, 640u);
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate270).width, 480u);
-    EXPECT_EQ(rotateExtent(window, SurfaceTransform::Rotate270).height, 640u);
-}
-
 TEST(SwapChainChoice, TheWindowSizeIsRotatedBeforeItIsClampedToTheSurfacesLimits)
 {
     VkSurfaceCapabilitiesKHR capabilities{};

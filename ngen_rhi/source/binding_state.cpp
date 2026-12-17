@@ -1,6 +1,9 @@
 // Spec: rhi. Behaviour changes go through it.
 #include <ngen/rhi/binding_state.h>
 
+#include <algorithm>
+#include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -12,6 +15,26 @@ namespace ngen::rhi
         std::unexpected<ngen::Error> invalid(std::string message)
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
+        }
+
+        // Whether reading `count` (above 0) elements of `stride` bytes from element `first`, each `extent` bytes long
+        // from its start, from a range beginning at `offset`, ends within `size`. An overflow counts as past the end.
+        bool endsWithin(const uint64_t offset, const uint32_t first, const uint32_t count, const uint64_t stride,
+                        const uint64_t extent, const uint64_t size)
+        {
+            constexpr uint64_t kMax = std::numeric_limits<uint64_t>::max();
+            const uint64_t last = static_cast<uint64_t>(first) + count - 1;
+            if (stride != 0 && last > kMax / stride)
+            {
+                return false;
+            }
+            const uint64_t lastStart = last * stride;
+            if (offset > kMax - lastStart)
+            {
+                return false;
+            }
+            const uint64_t start = offset + lastStart;
+            return extent <= kMax - start && start + extent <= size;
         }
     } // namespace
 
@@ -28,7 +51,8 @@ namespace ngen::rhi
         passHasDepth_ = false;
         pipelineBoundInPass_ = false;
         clearPassBindings();
-        indexBufferBound_ = false;
+        indexBuffer_.reset();
+        vertexBuffers_.fill(std::nullopt);
     }
 
     void BindingState::beginPass(const bool hasDepth)
@@ -36,7 +60,7 @@ namespace ngen::rhi
         passHasDepth_ = hasDepth;
         pipelineBoundInPass_ = false;
         clearPassBindings();
-        indexBufferBound_ = false;
+        indexBuffer_.reset();
     }
 
     std::expected<void, ngen::Error> BindingState::bindPipeline(const GraphicsPipelineDescription &pipeline)
@@ -45,6 +69,19 @@ namespace ngen::rhi
         pipelineGroups_ = pipeline.groups;
         pushConstantSize_ = pipeline.pushConstantSize;
         pipelineUsesDepth_ = pipeline.depth.test;
+        pipelineVertexBindings_.clear();
+        for (const VertexBinding &binding : pipeline.bindings)
+        {
+            uint64_t extent = 0;
+            for (const VertexAttribute &attribute : pipeline.attributes)
+            {
+                if (attribute.binding == binding.binding)
+                {
+                    extent = std::max(extent, static_cast<uint64_t>(attribute.offset) + formatSize(attribute.format));
+                }
+            }
+            pipelineVertexBindings_.push_back({binding.binding, binding.stride, binding.perInstance, extent});
+        }
         clearPassBindings();
         // A pipeline the pass cannot use is no pipeline bound in the pass: bindGroup and pushConstants refuse too.
         pipelineBoundInPass_ = pipelineUsesDepth_ == passHasDepth_;
@@ -105,9 +142,18 @@ namespace ngen::rhi
         return {};
     }
 
-    std::expected<void, ngen::Error> BindingState::draw() const
+    std::expected<void, ngen::Error> BindingState::draw(const uint32_t vertexCount, const uint32_t instanceCount,
+                                                        const uint32_t firstVertex, const uint32_t firstInstance) const
     {
-        return checkDraw("draw");
+        if (auto checked = checkDraw("draw"); !checked)
+        {
+            return checked;
+        }
+        if (auto perVertex = checkVertexRanges("draw", false, vertexCount, firstVertex); !perVertex)
+        {
+            return perVertex;
+        }
+        return checkVertexRanges("draw", true, instanceCount, firstInstance);
     }
 
     std::expected<void, ngen::Error> BindingState::bindIndexBuffer(const BufferUsage usage, const uint64_t size,
@@ -127,17 +173,74 @@ namespace ngen::rhi
             return invalid("bindIndexBuffer: the offset is not a multiple of the index size (" +
                            std::to_string(indexSize) + " bytes)");
         }
-        indexBufferBound_ = true;
+        indexBuffer_ = BoundIndexBuffer{size, offset, type};
         return {};
     }
 
-    std::expected<void, ngen::Error> BindingState::drawIndexed() const
+    std::expected<void, ngen::Error> BindingState::bindVertexBuffer(const uint32_t binding, const BufferUsage usage,
+                                                                    const uint64_t size, const uint64_t offset)
     {
-        if (!indexBufferBound_)
+        if ((usage & BufferUsage::Vertex) == static_cast<BufferUsage>(0))
+        {
+            return invalid("bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
+        }
+        if (offset >= size)
+        {
+            return invalid("bindVertexBuffer: the offset is not inside the buffer");
+        }
+        if (binding >= kMaxVertexBindings)
+        {
+            return invalid("bindVertexBuffer: binding " + std::to_string(binding) +
+                           " is not below kMaxVertexBindings (" + std::to_string(kMaxVertexBindings) + ")");
+        }
+        vertexBuffers_[binding] = BoundVertexBuffer{size, offset};
+        return {};
+    }
+
+    std::expected<void, ngen::Error> BindingState::drawIndexed(const uint32_t indexCount, const uint32_t instanceCount,
+                                                               const uint32_t firstIndex,
+                                                               const uint32_t firstInstance) const
+    {
+        if (!indexBuffer_)
         {
             return invalid("drawIndexed: no index buffer is bound in this pass");
         }
-        return checkDraw("drawIndexed");
+        if (auto checked = checkDraw("drawIndexed"); !checked)
+        {
+            return checked;
+        }
+        if (auto perInstance = checkVertexRanges("drawIndexed", true, instanceCount, firstInstance); !perInstance)
+        {
+            return perInstance;
+        }
+        const uint64_t indexSize = indexBuffer_->type == IndexType::Uint16 ? 2 : 4;
+        if (indexCount > 0 &&
+            !endsWithin(indexBuffer_->offset, firstIndex, indexCount, indexSize, indexSize, indexBuffer_->size))
+        {
+            return invalid("drawIndexed: the draw reads past the end of the index buffer");
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> BindingState::checkVertexRanges(const char *const command, const bool perInstance,
+                                                                     const uint32_t count, const uint32_t first) const
+    {
+        if (count == 0)
+        {
+            return {};
+        }
+        for (const PipelineVertexBinding &binding : pipelineVertexBindings_)
+        {
+            // checkDraw has already found every binding the pipeline reads bound.
+            const BoundVertexBuffer &buffer = *vertexBuffers_[binding.binding];
+            if (binding.perInstance == perInstance && binding.extent > 0 &&
+                !endsWithin(buffer.offset, first, count, binding.stride, binding.extent, buffer.size))
+            {
+                return invalid(std::string(command) + ": the draw reads past the end of the buffer bound at vertex binding " +
+                               std::to_string(binding.binding));
+            }
+        }
+        return {};
     }
 
     std::expected<void, ngen::Error> BindingState::checkDraw(const char *const command) const
@@ -145,7 +248,7 @@ namespace ngen::rhi
         const std::string name = command;
         if (!pipelineBound_)
         {
-            return {};
+            return invalid(name + ": no pipeline is bound");
         }
         if (auto matching = checkDepthUse(command); !matching)
         {
@@ -154,6 +257,14 @@ namespace ngen::rhi
         if (pipelineRefused_)
         {
             return invalid(name + ": the last pipeline bound was refused for its depth use, so no pipeline is bound");
+        }
+        for (const PipelineVertexBinding &binding : pipelineVertexBindings_)
+        {
+            if (!vertexBuffers_[binding.binding])
+            {
+                return invalid(name + ": the bound pipeline reads vertex binding " + std::to_string(binding.binding) +
+                               ", which has no buffer bound");
+            }
         }
         for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
         {

@@ -5,6 +5,7 @@
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
+#include <ngen/rhi/retiring_pool.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -212,27 +213,18 @@ namespace ngen::rhi
             std::vector<std::byte> bytecode;
         };
 
-        // A destroyed resource waits until the frame count it was retired at has finished.
-        using Retired = std::vector<uint64_t>;
-
         void report(Severity severity, std::string_view message) const;
         void freeFinishedResources();
 
         MessageSink sink_;
-        HandlePool<BufferTag, FakeBuffer> buffers_;
-        HandlePool<ShaderTag, FakeShader> shaders_;
-        HandlePool<PipelineTag, GraphicsPipelineDescription> pipelines_;
+        RetiringPool<BufferTag, FakeBuffer> buffers_;
+        RetiringPool<ShaderTag, FakeShader> shaders_;
+        RetiringPool<PipelineTag, GraphicsPipelineDescription> pipelines_;
         // A texture keeps its description but not its pixels; a sampler keeps its description.
-        HandlePool<TextureTag, TextureDescription> textures_;
-        HandlePool<SamplerTag, SamplerDescription> samplers_;
+        RetiringPool<TextureTag, TextureDescription> textures_;
+        RetiringPool<SamplerTag, SamplerDescription> samplers_;
         // A bind group keeps its description, and so the handles it was made from.
-        HandlePool<BindGroupTag, BindGroupDescription> bindGroups_;
-        Retired retiredBuffers_;
-        Retired retiredShaders_;
-        Retired retiredPipelines_;
-        Retired retiredTextures_;
-        Retired retiredSamplers_;
-        Retired retiredBindGroups_;
+        RetiringPool<BindGroupTag, BindGroupDescription> bindGroups_;
 
         bool attached_ = false;
         bool suspended_ = false;

@@ -16,6 +16,7 @@
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
+#include <ngen/rhi/retiring_pool.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
 
 #include <vulkan/vulkan.h>
@@ -28,7 +29,6 @@
 #include <optional>
 #include <span>
 #include <string_view>
-#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -41,14 +41,6 @@ namespace ngen::rhi::vulkan
         VkFence inFlight = VK_NULL_HANDLE; // signalled by the slot's last submit; created signalled
         uint64_t frameNumber = 0;          // the frame last begun in this slot
         bool executing = false;            // submitted, and its fence not yet seen signalled
-    };
-
-    // A destroyed resource, kept until every frame begun before its destroy call has finished.
-    template <typename T>
-    struct Retired
-    {
-        T resource;
-        uint64_t retiredAt; // the number of frames begun when it was destroyed
     };
 
     // Everything VulkanDevice does. VulkanDevice forwards to it so the public header names no Vulkan type. It answers
@@ -157,23 +149,22 @@ namespace ngen::rhi::vulkan
         // so the slot can be used again. Then records the failure as frameFailure does.
         [[nodiscard]] std::unexpected<ngen::Error> abandonAcquiredImage(FrameSlot &slot, ngen::Error error);
 
+        // Declared in order of creation: members are destroyed in reverse, so each owner is released before what it
+        // needs (the context last; the bind groups before the descriptor pools). The destructor body releases the
+        // raw surface and frame slots, the swap chain before its surface, and commandList_ first (declared last
+        // though created in the constructor).
         std::unique_ptr<VulkanContext> context_;
         std::unique_ptr<RenderPassCache> renderPasses_;
         std::unique_ptr<SetLayoutCache> setLayouts_;
         std::unique_ptr<DescriptorPools> descriptorPools_;
         std::array<FrameSlot, kMaxFramesInFlight> slots_{};
 
-        HandlePool<BufferTag, Buffer> buffers_;
+        RetiringPool<BufferTag, Buffer> buffers_;
         HandlePool<ShaderTag, VulkanShader> shaders_;
-        HandlePool<PipelineTag, Pipeline> pipelines_;
-        HandlePool<TextureTag, Texture> textures_;
-        HandlePool<SamplerTag, Sampler> samplers_;
-        HandlePool<BindGroupTag, BindGroup> bindGroups_;
-        std::vector<Retired<Buffer>> retiredBuffers_;
-        std::vector<Retired<Pipeline>> retiredPipelines_;
-        std::vector<Retired<Texture>> retiredTextures_;
-        std::vector<Retired<Sampler>> retiredSamplers_;
-        std::vector<Retired<BindGroup>> retiredBindGroups_;
+        RetiringPool<PipelineTag, Pipeline> pipelines_;
+        RetiringPool<TextureTag, Texture> textures_;
+        RetiringPool<SamplerTag, Sampler> samplers_;
+        RetiringPool<BindGroupTag, BindGroup> bindGroups_;
         std::optional<Uploader> uploader_; // set by create; the device's own upload batch, apart from the frame slots
 
         VkSurfaceKHR surface_ = VK_NULL_HANDLE;

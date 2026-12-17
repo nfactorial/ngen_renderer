@@ -71,6 +71,17 @@ TEST(GraphicsPipelineDescription, DuplicateBindingNumberIsInvalid)
     expectInvalidNaming(validate(description), "bindings[1].binding");
 }
 
+TEST(GraphicsPipelineDescription, VertexBindingAtOrPastKMaxVertexBindingsIsInvalidNamingBindings)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.bindings = {{0, 12}, {kMaxVertexBindings, 12}};
+    expectInvalidNaming(validate(description), "bindings[1].binding");
+
+    description.bindings = {{kMaxVertexBindings - 1, 12}};
+    description.attributes.clear();
+    EXPECT_TRUE(validate(description).has_value());
+}
+
 TEST(GraphicsPipelineDescription, EmptyEntryPointsAreInvalid)
 {
     GraphicsPipelineDescription description = validPipeline();
@@ -470,4 +481,28 @@ TEST(BindGroupDescription, ALayoutPastAKindsLimitIsInvalidNamingTheKind)
         description.entries.push_back({binding, BufferHandle{binding, 1}});
     }
     expectInvalidNaming(validate(description), "UniformBuffer");
+}
+
+TEST(RotateSize, AQuarterTurnExchangesWidthAndHeight)
+{
+    using ngen::platform::PixelSize;
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate90), (PixelSize{480, 640}));
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate270), (PixelSize{480, 640}));
+}
+
+TEST(RotateSize, IdentityAndRotate180LeaveTheSizeUnchanged)
+{
+    using ngen::platform::PixelSize;
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Identity), (PixelSize{640, 480}));
+    EXPECT_EQ(rotateSize({640, 480}, SurfaceTransform::Rotate180), (PixelSize{640, 480}));
+}
+
+TEST(RotateSize, RotatingTwiceByTheSameTransformRestoresTheSize)
+{
+    using ngen::platform::PixelSize;
+    for (const SurfaceTransform transform : {SurfaceTransform::Identity, SurfaceTransform::Rotate90,
+                                             SurfaceTransform::Rotate180, SurfaceTransform::Rotate270})
+    {
+        EXPECT_EQ(rotateSize(rotateSize({640, 480}, transform), transform), (PixelSize{640, 480}));
+    }
 }

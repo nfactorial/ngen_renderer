@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
+#include <vector>
 
 namespace ngen::rhi
 {
@@ -30,10 +32,11 @@ namespace ngen::rhi
     // Whether the entry's handle names a live resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
-    // A command list's bind group, push-constant and index buffer state, and the CommandList rules about it, for every command
-    // list to share as validate(Barrier, ...) is. The bound pipeline lasts the frame (as it does in a GPU command
-    // buffer); a pipeline bound in the pass, its groups, its push constants and the index buffer last until the end of the
-    // pass, and bindPipeline clears the groups and push constants.
+    // A command list's bind group, push-constant, index buffer and vertex buffer state, and the CommandList rules
+    // about it, for every command list to share as validate(Barrier, ...) is. The bound pipeline and the vertex
+    // buffers last the frame (as they do in a GPU command buffer); a pipeline bound in the pass, its groups, its push
+    // constants and the index buffer last until the end of the pass, and bindPipeline clears the groups and push
+    // constants.
     //
     // Each check returns InvalidArgument whose message the command list sends to its sink; a check that fails
     // changes nothing, and the command list skips the command. Whether the command list is recording, and inside a
@@ -41,7 +44,7 @@ namespace ngen::rhi
     class BindingState
     {
     public:
-        // A new frame: no pipeline is bound.
+        // A new frame: no pipeline is bound, and no vertex buffer.
         void beginFrame();
 
         // A new pass, with or without a depth target: no pipeline is bound in it, and no group or push constants
@@ -52,7 +55,7 @@ namespace ngen::rhi
         // is copied, as the pipeline may be destroyed while it is bound. A pipeline that uses depth in a pass
         // without depth, or one that does not in a pass with depth, is InvalidArgument: it is bound for the frame
         // but not in this pass, so every draw is refused, in this pass and any later one, until a matching pipeline is
-        // bound.
+        // bound. The description must have passed validate (its vertex binding numbers are below kMaxVertexBindings).
         [[nodiscard]] std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription &pipeline);
 
         // Whether a pipeline has been bound in this frame.
@@ -68,10 +71,21 @@ namespace ngen::rhi
         // push constants are set until the pass ends or a pipeline is bound.
         [[nodiscard]] std::expected<void, ngen::Error> pushConstants(size_t size);
 
-        // draw's rules: the bound pipeline's depth use matches the pass's, every slot whose layout in the bound
-        // pipeline is non-empty has a group, then the push constants are set if the pipeline has any. With no
-        // pipeline bound there is nothing to check here.
-        [[nodiscard]] std::expected<void, ngen::Error> draw() const;
+        // draw's rules, in this order: a pipeline is bound in the frame, its depth use matches the pass's, its last
+        // bindPipeline was not refused, every vertex binding it reads has a buffer bound in the frame, every slot
+        // whose layout is non-empty has a group, the push constants are set if the pipeline has any, then the draw
+        // stays inside every bound vertex buffer it reads: a binding's extent is the largest offset + formatSize of
+        // the pipeline's attributes on it; with vertexCount (per-vertex) or instanceCount (per-instance) above 0, the
+        // binding's buffer offset + (first + count - 1) * stride + extent must be at most the buffer's size, where
+        // overflow counts as past the end. A binding with no attributes is not read.
+        [[nodiscard]] std::expected<void, ngen::Error> draw(uint32_t vertexCount, uint32_t instanceCount,
+                                                            uint32_t firstVertex, uint32_t firstInstance) const;
+
+        // bindVertexBuffer's rules, given the buffer's usage and size (the caller has checked the handle), checked in
+        // this order: the usage has Vertex, the offset is inside the buffer, the binding is below kMaxVertexBindings.
+        // On success the binding has a buffer for the rest of the frame, across passes and pipeline binds.
+        [[nodiscard]] std::expected<void, ngen::Error> bindVertexBuffer(uint32_t binding, BufferUsage usage,
+                                                                        uint64_t size, uint64_t offset);
 
         // bindIndexBuffer's rules, given the buffer's usage and size (the caller has checked the handle): the
         // usage has Index, and the offset is inside the buffer and a multiple of the index size. On success an
@@ -79,11 +93,40 @@ namespace ngen::rhi
         [[nodiscard]] std::expected<void, ngen::Error> bindIndexBuffer(BufferUsage usage, uint64_t size, IndexType type,
                                                                        uint64_t offset);
 
-        // drawIndexed's rules: an index buffer bound in this pass, then draw's.
-        [[nodiscard]] std::expected<void, ngen::Error> drawIndexed() const;
+        // drawIndexed's rules: an index buffer bound in this pass, then draw's, with the range check made on
+        // per-instance bindings only (which vertices it reads depends on the indices), then, with indexCount above 0,
+        // index buffer offset + (firstIndex + indexCount) * index size at most the index buffer's size.
+        [[nodiscard]] std::expected<void, ngen::Error> drawIndexed(uint32_t indexCount, uint32_t instanceCount,
+                                                                   uint32_t firstIndex, uint32_t firstInstance) const;
 
     private:
+        struct BoundVertexBuffer
+        {
+            uint64_t size = 0;
+            uint64_t offset = 0;
+        };
+
+        struct BoundIndexBuffer
+        {
+            uint64_t size = 0;
+            uint64_t offset = 0;
+            IndexType type = IndexType::Uint16;
+        };
+
+        // What a draw needs of a vertex binding the pipeline reads.
+        struct PipelineVertexBinding
+        {
+            uint32_t binding = 0;
+            uint32_t stride = 0;
+            bool perInstance = false;
+            uint64_t extent = 0; // bytes one element reads from its start; 0 when no attribute is on the binding
+        };
+
         [[nodiscard]] std::expected<void, ngen::Error> checkDraw(const char *command) const;
+        // Whether the draw's elements, from `first`, stay inside each bound vertex buffer of the kind (per-instance or
+        // per-vertex) that the pipeline reads.
+        [[nodiscard]] std::expected<void, ngen::Error> checkVertexRanges(const char *command, bool perInstance,
+                                                                         uint32_t count, uint32_t first) const;
         [[nodiscard]] std::expected<void, ngen::Error> checkDepthUse(const char *command) const;
         void clearPassBindings();
 
@@ -91,6 +134,7 @@ namespace ngen::rhi
         bool pipelineBound_ = false;
         std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_;
         uint32_t pushConstantSize_ = 0;
+        std::vector<PipelineVertexBinding> pipelineVertexBindings_; // the vertex bindings the pipeline reads
         bool pipelineUsesDepth_ = false;
         // The last bindPipeline was refused for its depth use: draws are refused, in any pass, until a pipeline is
         // bound that the pass can use.
@@ -100,6 +144,8 @@ namespace ngen::rhi
         bool pipelineBoundInPass_ = false;
         std::array<bool, kBindingSlotCount> groupBound_{};
         bool pushConstantsSet_ = false;
-        bool indexBufferBound_ = false;
+        std::optional<BoundIndexBuffer> indexBuffer_;
+        // Vertex buffers last the frame, as the pipeline does; the pipeline's binding numbers are below kMaxVertexBindings.
+        std::array<std::optional<BoundVertexBuffer>, kMaxVertexBindings> vertexBuffers_;
     };
 } // namespace ngen::rhi
