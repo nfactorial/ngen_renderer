@@ -170,3 +170,50 @@ A `Window` whose state and events a test sets directly.
 - After `suspend()`, `nativeWindow()` returns `SurfaceLost`; after `resume(h)`, it returns `h`, and
   `pollEvents` delivers `Suspended` then `Resumed` carrying the current size.
 - A second `pollEvents` call with nothing new appends nothing.
+
+## Pending changes
+
+### Testable event-watch failure  [ready]
+
+**Blocked by:** none
+**Milestone:** [Tests that stand alone](../README.md)
+
+**Brief:** `SdlWindow::create` registers its event watch through a function an internal overload
+takes, so a test can make the registration fail and check that `create` returns `Internal` and
+leaves no SDL window behind.
+
+**Changes:**
+- **Add** (SdlWindow › Interface): "`createWith(const WindowDescription&, AddEventWatch)`, in the
+  internal header `ngen_platform/source/sdl_window_internal.h`: `create` with the given function
+  in place of `SDL_AddEventWatch`; `AddEventWatch` is a function pointer of `SDL_AddEventWatch`'s
+  type. `create` is `createWith` given `SDL_AddEventWatch`."
+- **Add** (SdlWindow › Acceptance): "With a registration function that fails, `createWith`
+  returns `Internal` with SDL's error text, and no SDL window is left: `SDL_GetWindows` lists as
+  many windows as before the call."
+
+**Read first:** `ngen_platform/source/sdl_window.cpp`, `ngen_platform/include/ngen/platform/sdl_window.h`,
+`ngen_platform/tests/sdl_window_tests.cpp`, `ngen_platform/tests/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_platform/source/sdl_window_internal.h | create | code |
+| ngen_platform/source/sdl_window.cpp `SdlWindow::create` | modify | code |
+| ngen_platform/tests/sdl_window_tests.cpp | modify | code |
+| ngen_platform/tests/CMakeLists.txt | modify | config |
+
+**Fixed:** the public header `sdl_window.h` is unchanged; `sdl_window_internal.h` opens with
+`// Spec: platform. Behaviour changes go through it.`; a failing registration function sets SDL's
+error (`SDL_SetError`) and returns false, as SDL's does.
+**Free:** how `createWith` reaches the private constructor (a friend or a private static member
+it forwards to), and how the test target finds the internal header.
+**Guardrails:** a failed registration still destroys the Metal view (if any) and the SDL window
+before `createWith` returns, as `create` does today.
+
+**Done when:**
+- *Agent-checkable:* the acceptance criterion above is covered by a test · tests and build pass on
+  Windows, existing ones each checking what it checked.
+- *Human check:* none; ctest passing proves it.
+
+**Delegation:** Sonnet implementer, light review. One internal seam and its test.

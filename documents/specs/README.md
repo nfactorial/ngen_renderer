@@ -23,13 +23,12 @@ backend) and renderer.
 
 Check: ctest passes, and a gpu test failed on purpose partway leaves no validation leak report.
 
-- Renderer test fixtures (change to `renderer`): `renderer_tests.cpp` shares its device, renderer and frame-completion setup through fixtures or helpers, or splits by area (sprites, meshes, frame group, failures).
-- GPU test cleanup (change to `renderer`): the renderer's gpu tests destroy what they created even when an assertion fails partway (RAII guards or `TearDown`), and the sprite test destroys its texture and sampler, so validation reports a leak while the test is still judged.
-- Forwarding device counts (change to `renderer`): the tests' `ForwardingDevice` records a buffer only once it is created, and counts bind groups created rather than attempted (Materials item F4).
-- Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
+### Milestone: A renderer with testable steps
+
+Check: ctest passes, with tests that check `render`'s list check and graph building on their own.
+
 - Frame resource owner (change to `renderer`): one owner type for a frame's device handles, shared by the sprite frame and the frame group, in place of their two copies of release and move code.
-- Testable frame step (change to `example`): `runScene` decides from each `render` result whether to draw on, wait for events or fail through a pure function, so a unit test covers it without SDL or a window.
-- Testable event-watch failure (change to `platform`): `SdlWindow`'s event-watch registration goes through a seam a test can make fail, so `create`'s `Internal` path on an `SDL_AddEventWatch` failure has a test.
+- Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
 
 ### Milestone: A smoother example
 

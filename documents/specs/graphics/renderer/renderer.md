@@ -300,3 +300,132 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Forwarding device counts  [ready]
+
+**Blocked by:** none
+**Milestone:** [Tests that stand alone](../../README.md)
+
+**Brief:** The renderer tests' `ForwardingDevice` counts what the device actually created: a
+buffer is recorded only once `createBuffer` has succeeded, and `bindGroupsCreated` counts bind
+groups created, not attempted. A test that limits creation (`buffersAllowed`,
+`bindGroupsAllowed`) then reaches the call it means to fail, whatever failed before it.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "The renderer's tests reach the device through a
+  forwarding device over a `FakeDevice` that records each buffer and bind group the device
+  created, and counts only those; a creation limit fails the call after that many have been
+  created."
+
+**Read first:** `ngen_renderer/tests/forwarding_device.h`; the tests in
+`ngen_renderer/tests/renderer_tests.cpp` that set `buffersAllowed` or `bindGroupsAllowed`, or read
+`bufferDescriptions`, `bindGroupsCreated` or `bindGroupDescriptions`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/tests/forwarding_device.h `ForwardingDevice::createBuffer`, `createBindGroup` | modify | code |
+| ngen_renderer/tests/renderer_tests.cpp, tests whose counts change | modify | code |
+
+**Fixed:** `ForwardingDevice`'s public members keep their names. `bufferDescriptions` holds the
+description of each buffer created, in order; `bindGroupsCreated` is the number of bind groups
+created; a failure switched on by the test (`failCreateBuffer`, a limit) records and counts
+nothing. The limits compare against those counts.
+**Free:** how a test that relied on counting attempts is reworded, as long as it checks what it
+checked.
+**Guardrails:** a call the inner `FakeDevice` refuses (an invalid description) is not recorded
+either: record after the inner call returns a handle.
+
+**Done when:**
+- *Agent-checkable:* a test shows a buffer the inner device refuses is not in
+  `bufferDescriptions` and a refused bind group is not counted · tests and build pass, existing
+  ones each checking what it checked.
+- *Human check:* none; ctest passing proves it.
+
+**Delegation:** Sonnet implementer, light review. Test support only.
+
+### GPU test cleanup  [ready]
+
+**Blocked by:** none
+**Milestone:** [Tests that stand alone](../../README.md)
+
+**Brief:** The renderer's `gpu` tests destroy every device resource and renderer they create
+before the device is destroyed, including when an assertion fails partway, so a failing test
+leaves no validation leak report and the leak check is judged while the test still runs. The
+sprite test destroys its texture and sampler, which it leaks today.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "The renderer's `gpu` tests destroy every handle and
+  renderer they create before the device, whether or not an assertion fails, through owners that
+  release them at scope end."
+
+**Read first:** `ngen_renderer/tests/vulkan_renderer_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/tests/vulkan_renderer_tests.cpp | modify | code |
+
+**Fixed:** each test still checks the same frames and expects no `Warning` or `Error` message;
+the fixture keeps destroying the device before the window and both before `SDL_Quit`. A test's
+resources and renderer are released before `TearDown` destroys the device.
+**Free:** the owner's shape (a small RAII guard per handle, or one guard over a list of handles in
+the fixture), local to the test file.
+**Guardrails:** the "no message" expectation is checked after the test's resources are released,
+so a leak or an error during release fails the test that caused it.
+
+**Done when:**
+- *Agent-checkable:* every handle each `gpu` test creates is destroyed by an owner rather than
+  by a call at the test's end · the sprite test destroys its texture and sampler · tests and build
+  pass on Windows, existing ones each checking what it checked.
+- *Human check:* temporarily add `ASSERT_TRUE(false)` after the sprite test creates its renderer,
+  run `ctest --test-dir build/windows -C Debug -L gpu --output-on-failure`: the test fails and the
+  output holds no validation message about objects not destroyed. Remove the line.
+
+**Delegation:** Sonnet implementer, light review. One test file.
+
+### Renderer test fixtures  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Forwarding device counts`
+**Milestone:** [Tests that stand alone](../../README.md)
+
+**Brief:** `renderer_tests.cpp` (about 2,350 lines) splits by area. The `RendererTest` fixture
+and the helpers several areas use move into a test header, and the tests move unchanged into one
+file per area, so each file can be read and run on its own.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "The renderer's `FakeDevice` tests share one fixture
+  (a device, a renderer and a check that no unexpected message reached the sink) from a test
+  header, and are grouped in one source file per area: configuration and stages, draw items,
+  sprites, the frame group, mesh items and materials, lights, and failures."
+
+**Read first:** `ngen_renderer/tests/renderer_tests.cpp`, `ngen_renderer/tests/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/tests/renderer_tests.cpp | remove (split) | code |
+| ngen_renderer/tests/renderer_test_fixture.h | create | code |
+| ngen_renderer/tests/renderer_*_tests.cpp, one per area | create | code |
+| ngen_renderer/tests/CMakeLists.txt | modify | config |
+
+**Fixed:** each new file opens with `// Spec: renderer. Behaviour changes go through it.`; every
+test keeps its suite and name, so `ctest` lists the same tests; tests that need no fixture (the
+`RendererConfigurationTest` ones) stay plain `TEST`s; the test target keeps its name.
+**Free:** the file names, which helper goes in the header and which stays in one area's file,
+and the area of a test that could sit in two.
+**Guardrails:** the tests move as they are: no assertion is changed, merged or dropped; a helper
+used by one area stays in that area's file, in an unnamed namespace.
+
+**Done when:**
+- *Agent-checkable:* `ctest -N` lists the same test names before and after · no test source in
+  `ngen_renderer/tests/` is over about 700 lines · tests and build pass, existing ones each
+  checking what it checked.
+- *Human check:* none; ctest passing proves it.
+
+**Delegation:** Sonnet implementer, light review. A mechanical move of test code.

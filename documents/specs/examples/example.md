@@ -203,3 +203,54 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Testable frame step  [ready]
+
+**Blocked by:** none
+**Milestone:** [Tests that stand alone](../README.md)
+
+**Brief:** What the frame loop does after each `render` (draw on, wait for events, or fail) is
+decided by a pure function of `render`'s result, so a unit test covers every case without SDL,
+a window or a device.
+
+**Changes:**
+- **Add** (Example support): "`enum class FrameStep { Continue, Wait, Fail }` and
+  `FrameStep frameStep(const std::expected<FrameResult, ngen::Error>&)`, in
+  `example/support/frame_step.h`: `Presented` is `Continue`; `Skipped` and a `SurfaceLost` error
+  are `Wait`; any other error is `Fail`. The frame loop acts on it: on `Wait` it waits for events
+  before the next frame, on `Fail` it stops and reports the error."
+- **Add** (Constraints and key decisions): "`example_support_tests`, built when
+  `NGEN_BUILD_TESTS` is on, tests the frame step with GoogleTest, without SDL or a device."
+- **Add** (Example support › Acceptance): "`frameStep` of `Presented` is `Continue`; of
+  `Skipped` is `Wait`; of a `SurfaceLost` error is `Wait`; of a `DeviceLost` or `Internal` error
+  is `Fail`."
+
+**Read first:** `example/support/run.cpp`, `example/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/frame_step.h, frame_step.cpp | create | code |
+| example/support/run.cpp `runScene` | modify | code |
+| example/tests/frame_step_tests.cpp | create | code |
+| example/CMakeLists.txt | modify | config |
+
+**Fixed:** `frame_step.h` and its source open with `// Spec: example. Behaviour changes go
+through it.`, include no SDL header, and are in namespace `example`; the frame loop's behaviour
+is unchanged; the test target links GoogleTest and the renderer's public headers, and no SDL.
+**Free:** whether `frame_step.cpp` is part of `example_support` or a small library both link,
+and the test file's place.
+**Guardrails:** `Wait` after a `SurfaceLost` error is not a failure: the loop keeps running, as
+it does today.
+
+**Done when:**
+- *Agent-checkable:* the acceptance criterion is covered by a test in `example_support_tests` ·
+  `example_support_tests` builds and runs under `ctest` · tests and build pass, existing ones each
+  checking what it checked.
+- *Human check:* run `example_triangle`, minimise the window for a few seconds and restore it:
+  it keeps drawing, and closing it exits with status 0 and prints nothing.
+
+**Delegation:** Sonnet implementer, light review. A pure function lifted out of the loop.
