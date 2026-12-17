@@ -73,55 +73,6 @@ namespace ngen::renderer
         };
     } // namespace
 
-    SpriteFrame::~SpriteFrame()
-    {
-        release();
-    }
-
-    void SpriteFrame::release()
-    {
-        if (device_ == nullptr)
-        {
-            return;
-        }
-        device_->destroy(instances_);
-        for (const rhi::BindGroupHandle group : groups_)
-        {
-            device_->destroy(group);
-        }
-        device_ = nullptr;
-        instances_ = {};
-        groups_.clear();
-        stages_.clear();
-    }
-
-    SpriteFrame &SpriteFrame::operator=(SpriteFrame &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, nullptr);
-            pipeline_ = other.pipeline_;
-            depthPipeline_ = other.depthPipeline_;
-            instances_ = std::exchange(other.instances_, {});
-            groups_ = std::exchange(other.groups_, {});
-            targetSize_ = other.targetSize_;
-            stages_ = std::exchange(other.stages_, {});
-        }
-        return *this;
-    }
-
-    SpriteFrame::SpriteFrame(SpriteFrame &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          pipeline_(other.pipeline_),
-          depthPipeline_(other.depthPipeline_),
-          instances_(std::exchange(other.instances_, {})),
-          groups_(std::exchange(other.groups_, {})),
-          targetSize_(other.targetSize_),
-          stages_(std::exchange(other.stages_, {}))
-    {
-    }
-
     bool SpriteFrame::hasSprites(const size_t stage) const
     {
         return stage < stages_.size() && !stages_[stage].empty();
@@ -244,7 +195,7 @@ namespace ngen::renderer
         }
 
         // From here the frame owns what it creates, so an early return frees it.
-        frame.device_ = device_;
+        frame.resources_ = FrameResources(*device_);
         frame.pipeline_ = pipeline_;
         frame.depthPipeline_ = depthPipeline_;
         frame.stages_.resize(stageCount);
@@ -283,7 +234,7 @@ namespace ngen::renderer
                             return std::unexpected(std::move(created.error()));
                         }
                         group = *created;
-                        frame.groups_.push_back(group);
+                        frame.resources_.add(group);
                         pairGroups.push_back({sprite->texture, sprite->sampler, group});
                     }
                     frame.stages_[stage].push_back({group, 1, instanceCount});
@@ -300,6 +251,7 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(buffer.error()));
         }
+        frame.resources_.add(*buffer);
         frame.instances_ = *buffer;
         if (auto written = device_->writeBuffer(frame.instances_, 0, std::as_bytes(std::span(instanceData)));
             !written)

@@ -48,7 +48,7 @@ namespace ngen::renderer
             {
                 return std::unexpected(std::move(buffer.error()));
             }
-            uniformGroup.buffers_.push_back(*buffer);
+            uniformGroup.resources_.add(*buffer);
             if (auto written = device.writeBuffer(*buffer, 0, blocks[i]); !written)
             {
                 return std::unexpected(std::move(written.error()));
@@ -61,55 +61,17 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(group.error()));
         }
+        uniformGroup.resources_.add(*group);
         uniformGroup.group_ = *group;
         return uniformGroup;
     }
 
-    UniformGroup::UniformGroup(rhi::Device &device) : device_(&device)
+    UniformGroup::UniformGroup(rhi::Device &device) : resources_(device)
     {
-    }
-
-    UniformGroup::~UniformGroup()
-    {
-        release();
-    }
-
-    UniformGroup::UniformGroup(UniformGroup &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          buffers_(std::move(other.buffers_)),
-          group_(std::exchange(other.group_, {}))
-    {
-    }
-
-    UniformGroup &UniformGroup::operator=(UniformGroup &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, nullptr);
-            buffers_ = std::move(other.buffers_);
-            group_ = std::exchange(other.group_, {});
-        }
-        return *this;
     }
 
     rhi::BindGroupHandle UniformGroup::handle() const
     {
         return group_;
-    }
-
-    void UniformGroup::release()
-    {
-        if (device_ == nullptr)
-        {
-            return;
-        }
-        device_->destroy(group_);
-        for (const rhi::BufferHandle buffer : buffers_)
-        {
-            device_->destroy(buffer);
-        }
-        buffers_.clear();
-        device_ = nullptr;
     }
 } // namespace ngen::renderer
