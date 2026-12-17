@@ -10,103 +10,97 @@ using namespace ngen::rhi;
 namespace
 {
     // The steps run with no frame begun, so the device must see nothing of them.
-    class FrameStepsTest : public RendererTest
+    struct DeviceCounts
     {
-    protected:
-        // Takes the device's counts after the test has made what it needs, before the step runs.
-        void snapshot()
-        {
-            buffersBefore = device.liveBuffers();
-            groupsBefore = device.liveBindGroups();
-        }
-
-        void expectDeviceUntouched() const
-        {
-            EXPECT_TRUE(device.frames().empty());
-            EXPECT_EQ(device.liveBuffers(), buffersBefore);
-            EXPECT_EQ(device.liveBindGroups(), groupsBefore);
-        }
-
-        const RendererConfiguration &configuration() const
-        {
-            return renderer->configuration();
-        }
-
-        // Builds the graph of a list's draws as `render` does, with no device frame, and compiles it.
-        CompiledGraph compiled(const RenderList &list, const RendererConfiguration &config, const SpriteFrame &sprites)
-        {
-            const std::vector<StageDraws> stages = stageDraws(list, config.stages.size());
-            const RenderGraph graph = buildFrameGraph(config, stages, sprites, BindGroupHandle{},
-                                                      renderer->materials(), list.lights().size());
-            auto result = graph.compile();
-            EXPECT_TRUE(result.has_value());
-            return std::move(*result);
-        }
-
-        size_t buffersBefore = 0;
-        size_t groupsBefore = 0;
+        size_t buffers = 0;
+        size_t groups = 0;
     };
+
+    // Takes the device's counts after the test has made what it needs, before the step runs.
+    DeviceCounts snapshot(const FakeDevice &device)
+    {
+        return {device.liveBuffers(), device.liveBindGroups()};
+    }
+
+    void expectDeviceUntouched(const FakeDevice &device, const DeviceCounts &before)
+    {
+        EXPECT_TRUE(device.frames().empty());
+        EXPECT_EQ(device.liveBuffers(), before.buffers);
+        EXPECT_EQ(device.liveBindGroups(), before.groups);
+    }
+
+    // Builds the graph of a list's draws as `render` does, with no device frame, and compiles it.
+    CompiledGraph compiled(const Renderer &renderer, const RenderList &list, const RendererConfiguration &config,
+                           const SpriteFrame &sprites)
+    {
+        const std::vector<StageDraws> stages = stageDraws(list, config.stages.size());
+        const RenderGraph graph = buildFrameGraph(config, stages, sprites, BindGroupHandle{}, renderer.materials(),
+                                                  list.lights().size());
+        auto result = graph.compile();
+        EXPECT_TRUE(result.has_value());
+        return std::move(*result);
+    }
 }
 
-TEST_F(FrameStepsTest, CheckListNamesDrawItemZeroForAnItemOfAStageThatIsNotConfigured)
+TEST_F(RendererTest, CheckListNamesDrawItemZeroForAnItemOfAStageThatIsNotConfigured)
 {
     RenderList list;
     DrawItem draw = item("Opaque", makePipeline(), makeBuffer(), 3);
     draw.stage = StageId{9};
     list.add(draw);
-    snapshot();
+    const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_TRUE(mentions(result.error(), "draw item 0"));
-    expectDeviceUntouched();
+    expectDeviceUntouched(device, before);
 }
 
-TEST_F(FrameStepsTest, CheckListNamesMeshItemZeroForAMeshItemWhoseStageHasNoCamera)
+TEST_F(RendererTest, CheckListNamesMeshItemZeroForAMeshItemWhoseStageHasNoCamera)
 {
     RenderList list;
     list.add(mesh("Opaque", makeMaterial(*renderer), makeBuffer(), makeIndexBuffer()));
-    snapshot();
+    const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_TRUE(mentions(result.error(), "mesh item 0"));
     EXPECT_TRUE(mentions(result.error(), "no camera"));
-    expectDeviceUntouched();
+    expectDeviceUntouched(device, before);
 }
 
-TEST_F(FrameStepsTest, CheckListNamesSpriteZeroForASpriteOfWidthZero)
+TEST_F(RendererTest, CheckListNamesSpriteZeroForASpriteOfWidthZero)
 {
     RenderList list;
     Sprite flat = sprite("UI", makeTexture(), makeSampler());
     flat.size = {0, 40};
     list.add(flat);
-    snapshot();
+    const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_TRUE(mentions(result.error(), "sprite 0"));
-    expectDeviceUntouched();
+    expectDeviceUntouched(device, before);
 }
 
-TEST_F(FrameStepsTest, CheckListSucceedsOnAListWithOneValidDrawItem)
+TEST_F(RendererTest, CheckListSucceedsOnAListWithOneValidDrawItem)
 {
     RenderList list;
     list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
-    snapshot();
+    const DeviceCounts before = snapshot(device);
 
-    EXPECT_TRUE(checkList(list, configuration(), renderer->materials()).has_value());
+    EXPECT_TRUE(checkList(list, renderer->configuration(), renderer->materials()).has_value());
 
-    expectDeviceUntouched();
+    expectDeviceUntouched(device, before);
 }
 
-TEST_F(FrameStepsTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingOneForUi)
+TEST_F(RendererTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingOneForUi)
 {
     RenderList list;
     const PipelineHandle pipeline = makePipeline();
@@ -114,7 +108,7 @@ TEST_F(FrameStepsTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingO
     list.add(item("UI", pipeline, buffer, 3));
     list.add(item("Opaque", pipeline, buffer, 6));
 
-    const CompiledGraph graph = compiled(list, configuration(), SpriteFrame{});
+    const CompiledGraph graph = compiled(*renderer, list, renderer->configuration(), SpriteFrame{});
 
     ASSERT_EQ(graph.passes.size(), 2u);
     EXPECT_EQ(graph.passes[0].name, "Opaque");
@@ -123,12 +117,12 @@ TEST_F(FrameStepsTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingO
     EXPECT_EQ(graph.passes[1].colorTarget.load, LoadOp::Load);
 }
 
-TEST_F(FrameStepsTest, BuildFrameGraphWithNothingToDrawGivesOneClearPassOfTheConfiguredColourAndNoDepth)
+TEST_F(RendererTest, BuildFrameGraphWithNothingToDrawGivesOneClearPassOfTheConfiguredColourAndNoDepth)
 {
     RendererConfiguration config = opaqueDepth();
     config.clearColor = {0.25f, 0.5f, 0.75f, 1};
 
-    const CompiledGraph graph = compiled(RenderList{}, config, SpriteFrame{});
+    const CompiledGraph graph = compiled(*renderer, RenderList{}, config, SpriteFrame{});
 
     ASSERT_EQ(graph.passes.size(), 1u);
     EXPECT_EQ(graph.passes[0].name, "Clear");
@@ -137,13 +131,13 @@ TEST_F(FrameStepsTest, BuildFrameGraphWithNothingToDrawGivesOneClearPassOfTheCon
     EXPECT_FALSE(graph.passes[0].depthTarget.has_value());
 }
 
-TEST_F(FrameStepsTest, BuildFrameGraphClearsTheDepthOfAnOpaqueMeshPassFromUndefined)
+TEST_F(RendererTest, BuildFrameGraphClearsTheDepthOfAnOpaqueMeshPassFromUndefined)
 {
     RenderList list;
     list.setCamera(StageId{1}, camera());
     list.add(mesh("Opaque", makeMaterial(*renderer), makeBuffer(), makeIndexBuffer()));
 
-    const CompiledGraph graph = compiled(list, opaqueDepth(), SpriteFrame{});
+    const CompiledGraph graph = compiled(*renderer, list, opaqueDepth(), SpriteFrame{});
 
     ASSERT_EQ(graph.passes.size(), 1u);
     EXPECT_EQ(graph.passes[0].name, "Opaque");
@@ -154,7 +148,7 @@ TEST_F(FrameStepsTest, BuildFrameGraphClearsTheDepthOfAnOpaqueMeshPassFromUndefi
     EXPECT_NE(std::ranges::find(graph.passes[0].barriers, depthBarrier), graph.passes[0].barriers.end());
 }
 
-TEST_F(FrameStepsTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthersEmpty)
+TEST_F(RendererTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthersEmpty)
 {
     RenderList list;
     const PipelineHandle pipeline = makePipeline();
@@ -163,7 +157,7 @@ TEST_F(FrameStepsTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthe
     list.add(item("Opaque", pipeline, buffer, 6));
     list.add(item("UI", pipeline, buffer, 9));
 
-    const std::vector<StageDraws> stages = stageDraws(list, configuration().stages.size());
+    const std::vector<StageDraws> stages = stageDraws(list, renderer->configuration().stages.size());
 
     ASSERT_EQ(stages.size(), 5u);
     ASSERT_EQ(stages[1].items.size(), 2u);
