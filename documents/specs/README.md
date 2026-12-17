@@ -23,9 +23,6 @@ backend) and renderer.
 
 Check: ctest passes, with tests that check `render`'s list check and graph building on their own.
 
-- Frame resource owner (change to `renderer`): one owner type for a frame's device handles, shared by the sprite frame and the frame group, in place of their two copies of release and move code.
-- Split `render` (change to `renderer`): move checking the list and building the graph out of `Renderer::render` into steps that can be tested on their own.
-
 ### Milestone: A smoother example
 
 Check: on Windows the example opens with no console, keeps drawing while its window is drag-resized, and shows an edit to `triangle.slang` after a rebuild; the APK still builds.

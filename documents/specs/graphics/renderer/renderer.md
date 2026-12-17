@@ -311,3 +311,135 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Frame resource owner  [ready]
+
+**Blocked by:** none
+**Milestone:** [A renderer with testable steps](../../README.md)
+
+**Brief:** A frame's device handles (the uniform buffers and bind group of a `UniformGroup`; the instance buffer
+and bind groups of a `SpriteFrame`) are owned by one internal type, `FrameResources`, which holds the device and
+the handles and destroys them when it is destroyed. `UniformGroup` and `SpriteFrame` each hold one in place of
+their own device pointer, handle members, `release()` and move operations, so the release and move code exists
+once. Behaviour seen through `Renderer` is unchanged.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "A frame's buffers and bind groups are owned by one internal
+  `FrameResources` (`ngen_renderer/source/frame_resources.h`), created on a device after `beginFrame`: it records
+  each buffer and bind group as it is created and destroys them all, groups first, when it is destroyed. It is
+  move-only, and a moved-from one owns nothing. The frame group, each camera group and the sprites' frame own
+  their handles through one, so each is released once the renderer drops it after `endFrame`, and a creation that
+  fails part-way frees what was created before it."
+- **Add** (Renderer › Acceptance (against `FakeDevice`)): "A `FrameResources` that has recorded two buffers and a
+  bind group leaves `liveBuffers()` and `liveBindGroups()` as they were before they were created once it is
+  destroyed, `completeFrames()` and the next `beginFrame` have run; one moved from destroys nothing, and the one
+  moved to destroys all three."
+
+**Read first:** `ngen_renderer/source/frame_group.h`, `frame_group.cpp`, `sprite_path.h`, `sprite_path.cpp`;
+`ngen_renderer/tests/renderer_frame_group_tests.cpp` and `renderer_failure_tests.cpp` for the release behaviour
+already checked.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/source/frame_resources.h, frame_resources.cpp `FrameResources` | create | code |
+| ngen_renderer/source/frame_group.h, frame_group.cpp `UniformGroup` | modify | code |
+| ngen_renderer/source/sprite_path.h, sprite_path.cpp `SpriteFrame`, `SpritePath::prepare` | modify | code |
+| ngen_renderer/CMakeLists.txt (new source) | modify | config |
+| ngen_renderer/tests (a `FrameResources` test; the test target may add `source/` to its include path) | modify | code |
+
+**Fixed:** `FrameResources` lives in `ngen_renderer/source/frame_resources.h`, which opens with
+`// Spec: renderer. Behaviour changes go through it.` It follows the project's resource-owner rule: deleted
+copies, `noexcept` moves that leave the source empty. `UniformGroup` and `SpriteFrame` declare no destructor
+and no copy or move operations (rule of zero), and `SpriteFrame` stays default-constructible as an empty frame.
+`SpritePath` (which owns the shader and pipelines for the renderer's lifetime) is not a frame resource and keeps
+its own release.
+**Free:** `FrameResources`'s exact member names (for example `add(BufferHandle)`, `add(BindGroupHandle)`), whether
+it is default-constructible, and the test's file.
+**Guardrails:** The order of creation calls on the device is unchanged, so every existing recorded-command and
+creation-limit test still checks what it checked. `SpriteFrame`'s non-owning data (its pipeline handles, target
+size and batches) move with it as plain values.
+
+**Done when:**
+- *Agent-checkable:* the added criterion is covered by a test · build and tests pass on this machine, existing
+  ones each checking what it checked · `grep -n "release()" ngen_renderer/source/frame_group.* ngen_renderer/source/sprite_path.h`
+  finds no `release` in `UniformGroup` or `SpriteFrame`
+- *Human check:* none beyond reading the diff: the behaviour is proven by the existing renderer tests.
+
+**Delegation:** Sonnet implementer, full review. Ownership and lifetime code under every frame.
+
+### Split `render`  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Frame resource owner`
+**Milestone:** [A renderer with testable steps](../../README.md)
+
+**Brief:** `Renderer::render` is split into steps that tests can call on their own: checking the list
+(`checkList`), grouping each stage's draws (`stageDraws`) and building the frame's render graph
+(`buildFrameGraph`). They are declared in an internal header, which the test target reaches by adding
+`ngen_renderer/source` to its include path. `render` runs them in the order it does today, and its behaviour is
+unchanged.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "`render`'s steps are internal functions declared in
+  `ngen_renderer/source/frame_steps.h`, in namespace `ngen::renderer`; the renderer's test target has
+  `ngen_renderer/source` on its include path to test them on their own. The public headers declare none of them."
+- **Add** (Renderer › Interface, as internal steps in `frame_steps.h`):
+  - `std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&)`:
+    the list checks `render` makes before beginning a frame, in the order and with the errors the requirements give
+    (items, cameras, mesh items, sprites). It calls nothing on a device.
+  - `struct StageDraws { std::vector<const DrawItem*> items; std::vector<const MeshItem*> meshes; rhi::BindGroupHandle cameraGroup; }`
+    and `std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage, holding that
+    stage's draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`.
+  - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const StageDraws>, const SpriteFrame&, rhi::BindGroupHandle frameGroup, const MaterialStore&, size_t lightCount)`:
+    the frame's graph as the requirements' pass rules give it (the swap chain import, one pass per stage with
+    draw items, mesh items or sprites, the first clearing, depth for stages with `depth`, or the lone "Clear"
+    pass). Each pass records its stage's draws as the requirements give them. It calls nothing on a device; the
+    stages, the sprite frame and the material store must outlive the graph's execution.
+- **Replace** (Renderer › Requirements): "`render` first checks every item: …" (the start of that requirement, up to
+  its list of checks) with "`render` first checks the list with `checkList`: every item: …", keeping the checks and
+  their errors as they are.
+- **Add** (Renderer › Requirements): "`render` runs, in order: `checkList`, `packLightPool`, `beginFrame`, the frame
+  group, `stageDraws` and each stage's camera group, the sprites' frame, `buildFrameGraph`, the graph's
+  `execute`, then `endFrame`."
+- **Add** (Renderer › Acceptance (against `FakeDevice`)), each through the steps alone, with no frame begun:
+  - "`checkList` on the default configuration returns `InvalidArgument` naming draw item 0 for a draw item of stage
+    9, naming mesh item 0 for an Opaque mesh item with no Opaque camera, and naming sprite 0 for a sprite of width 0;
+    on a list with one valid draw item it succeeds. The device records no command and creates nothing."
+  - "`buildFrameGraph`, on the default configuration with a UI draw item then an Opaque draw item, compiles to two
+    passes, `Opaque` then `UI`; Opaque's colour target clears to (0, 0, 0, 1) and UI's loads."
+  - "`buildFrameGraph` with no draws and no sprites compiles to one pass named `Clear`, clearing to the
+    configuration's `clearColor`, with no depth target."
+  - "With Opaque given `depth` and an Opaque mesh item, `buildFrameGraph` compiles to one `Opaque` pass whose depth
+    target clears to 0, and its barriers take `SwapChainDepth` from `Undefined` to `DepthAttachment`."
+  - "`stageDraws` of a list with Opaque items A, B and a UI item C, on the default configuration, gives five entries:
+    Opaque's holds A then B, UI's holds C, the others are empty."
+
+**Read first:** `ngen_renderer/source/renderer.cpp` (`validateList`, `render`), `ngen_renderer/include/ngen/renderer/render_graph.h`
+(`compile` and `CompiledPass`), `ngen_renderer/tests/renderer_test_fixture.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/source/frame_steps.h, frame_steps.cpp `checkList`, `StageDraws`, `stageDraws`, `buildFrameGraph` | create | code |
+| ngen_renderer/source/renderer.cpp `Renderer::render`, `validateList`, `recordItems`, `recordMeshes` | modify | code |
+| ngen_renderer/CMakeLists.txt (new source) | modify | config |
+| ngen_renderer/tests/CMakeLists.txt (include path), a test file for the steps | modify / create | code |
+
+**Fixed:** The names and signatures above; `frame_steps.h` opens with
+`// Spec: renderer. Behaviour changes go through it.` Error messages are exactly those `render` returns now.
+**Free:** Where `recordItems`, `recordMeshes` and `cameraPosition` live (an anonymous namespace in `frame_steps.cpp`
+or `renderer.cpp`); the test file's name and grouping, within the fixture rule in Constraints.
+**Guardrails:** `render`'s recorded commands, creation order and failure handling are unchanged, so existing tests
+each check what they checked. `buildFrameGraph` adds passes for a stage with sprites through
+`SpriteFrame::hasSprites`, so a default-constructed (empty) `SpriteFrame` gives a graph with no sprite passes.
+
+**Done when:**
+- *Agent-checkable:* every added criterion is covered by a test · build and tests pass on this machine, existing
+  ones each checking what they checked · `include/ngen/renderer` declares none of the steps
+- *Human check:* none beyond the milestone check: ctest passes, with the step tests among them.
+
+**Delegation:** Sonnet implementer, full review. A refactor of the frame path every draw goes through.
