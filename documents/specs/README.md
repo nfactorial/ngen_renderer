@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Spec splits
-
-Check: the ngen index lists the specs split from `rhi` and `rhi-vulkan`, and every spec lints clean.
-
 ### Milestone: Tests that stand alone
 
 Check: ctest passes, and a gpu test failed on purpose partway leaves no validation leak report.
