@@ -98,7 +98,7 @@ abstract class FetchValidationLayer extends DefaultTask {
         if (!archive.exists() || digest(archive) != expected) {
             archive.parentFile.mkdirs()
             def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${release.get()}/${archiveName.get()}"
-            new URL(url).withInputStream { input -> archive.withOutputStream { it << input } }
+            URI.create(url).toURL().withInputStream { input -> archive.withOutputStream { it << input } }
         }
         if (digest(archive) != expected) {
             throw new GradleException("${archiveName.get()} does not match its pinned SHA-256")
