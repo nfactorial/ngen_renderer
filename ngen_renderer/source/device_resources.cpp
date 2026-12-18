@@ -37,6 +37,14 @@ namespace ngen::renderer
         return *this;
     }
 
+    void DeviceResources::reserve(const Room &room)
+    {
+        buffers_.reserve(buffers_.size() + room.buffers);
+        groups_.reserve(groups_.size() + room.groups);
+        pipelines_.reserve(pipelines_.size() + room.pipelines);
+        shaders_.reserve(shaders_.size() + room.shaders);
+    }
+
     void DeviceResources::add(const rhi::BufferHandle buffer)
     {
         buffers_.push_back(buffer);

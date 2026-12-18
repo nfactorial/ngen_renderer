@@ -73,7 +73,6 @@ namespace ngen::renderer
 
         rhi::Device *device_; // what prepare creates the frame's resources on
         DeviceResources resources_; // owns the shader and pipelines
-        rhi::ShaderHandle shader_;
         rhi::PipelineHandle pipeline_;
         rhi::PipelineHandle depthPipeline_; // null when no stage has depth
     };

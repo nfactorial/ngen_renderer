@@ -4,6 +4,7 @@
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
+#include <cstddef>
 #include <vector>
 
 namespace ngen::renderer
@@ -22,6 +23,19 @@ namespace ngen::renderer
         DeviceResources &operator=(const DeviceResources &) = delete;
         DeviceResources(DeviceResources &&other) noexcept;
         DeviceResources &operator=(DeviceResources &&other) noexcept;
+
+        // How many more handles of each kind a caller is about to add.
+        struct Room
+        {
+            size_t buffers = 0;
+            size_t groups = 0;
+            size_t pipelines = 0;
+            size_t shaders = 0;
+        };
+
+        // Makes room for `room` more handles, so the adds that follow cannot allocate. A caller reserves before it
+        // creates a handle, so an allocation failure never leaves a created handle unowned.
+        void reserve(const Room &room);
 
         // Takes ownership of a handle created on this one's device. Only valid on one made with a device.
         void add(rhi::BufferHandle buffer);

@@ -104,16 +104,18 @@ namespace ngen::renderer
 
     std::expected<SpritePath, ngen::Error> SpritePath::create(rhi::Device &device, const bool withDepth)
     {
+        // The path owns what it creates, so an early return destroys it; room is reserved before each handle is
+        // created so recording it cannot fail and leak it.
+        SpritePath path(device);
+        path.resources_.reserve({.pipelines = withDepth ? size_t{2} : size_t{1}, .shaders = 1});
+
         const std::span<const unsigned char> spirv(kSpriteShaderSpirv, kSpriteShaderSpirvSize);
         auto shader = device.createShader(rhi::ShaderDescription{std::as_bytes(spirv)});
         if (!shader)
         {
             return std::unexpected(std::move(shader.error()));
         }
-        // From here the path owns what it creates, so an early return destroys it.
-        SpritePath path(device);
         path.resources_.add(*shader);
-        path.shader_ = *shader;
 
         auto pipeline = device.createPipeline(spritePipelineDescription(*shader));
         if (!pipeline)
@@ -162,7 +164,10 @@ namespace ngen::renderer
         }
 
         // From here the frame owns what it creates, so an early return frees it.
+        // Room for a bind group per sprite at most, and the instance buffer, so no add below can allocate after a
+        // handle is created.
         frame.resources_ = DeviceResources(*device_);
+        frame.resources_.reserve({.buffers = 1, .groups = sprites.size()});
         frame.pipeline_ = pipeline_;
         frame.depthPipeline_ = depthPipeline_;
         frame.stages_.resize(stageCount);

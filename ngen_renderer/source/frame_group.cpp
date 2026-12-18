@@ -38,6 +38,7 @@ namespace ngen::renderer
     {
         // From here the uniform group owns what it has made, so an early return frees it.
         UniformGroup uniformGroup(device);
+        uniformGroup.resources_.reserve({.buffers = blocks.size(), .groups = 1});
 
         rhi::BindGroupDescription description;
         description.layout = layout;
