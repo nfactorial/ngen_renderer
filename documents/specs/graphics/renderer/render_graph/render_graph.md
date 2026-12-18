@@ -175,3 +175,45 @@ with every barrier and load op decided.
   or error.
 
 ## Pending changes
+
+### One import per image  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material builds](../../../README.md)
+
+**Brief:** `compile` rejects a graph that imports the same `BarrierTarget` twice, so one image
+never has two state tracks that clear, barrier and store it independently.
+
+**Changes:**
+- **Add** (RenderGraph › Requirements): "`compile` returns `InvalidArgument` when two imports
+  name the same `BarrierTarget`; the message names the target (`SwapChainImage`,
+  `SwapChainDepth` or `TestImage{<id>}`) and says it is imported twice. This is checked before
+  any pass. `execute` then records nothing, as for any compile error."
+- **Add** (RenderGraph › Acceptance): "With the swap chain image imported twice (as `Undefined`
+  and as `ColorAttachment`) and one pass writing the first import, `compile` returns
+  `InvalidArgument` naming `SwapChainImage`; `TestImage{1}` and `TestImage{2}` imported once each
+  compile, and `TestImage{1}` imported twice returns `InvalidArgument` naming `TestImage{1}`.
+  `execute` onto a `FakeDevice` frame of the first graph records no command."
+
+**Read first:** `ngen_renderer/source/render_graph.cpp`, `ngen_renderer/tests/render_graph_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_renderer/source/render_graph.cpp `RenderGraph::compile` | modify | code |
+| ngen_renderer/tests/render_graph_tests.cpp | modify | code |
+
+**Fixed:** `importTarget`'s signature is unchanged: it still returns a `ResourceId` and the
+check is in `compile`.
+**Free:** how the check is written; the tests.
+**Guardrails:** two imports are the same target when their `BarrierTarget` values compare
+equal, so different `TestImage` ids are different targets.
+
+**Done when:**
+- *Agent-checkable:* the new acceptance criteria are covered by tests · tests and build pass,
+  existing ones each checking what it checked (`T-kept-tests`).
+- *Human check:* none: the example draws as before, which the milestone check covers.
+
+**Delegation:** Sonnet implementer, light review: a validation that no caller trips.
+

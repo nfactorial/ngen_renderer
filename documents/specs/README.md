@@ -23,12 +23,6 @@ backend) and renderer.
 
 Check: a material importing a helper module of its own, which imports another, is rebuilt when the inner helper changes, and a misspelt `MODEL` stops configure with a message naming it.
 
-- Shared Slang module build (change to `material`): one CMake helper compiles Slang modules and links them, used by `ngen_compile_material` and the lighting build test, and ngen's own modules are compiled once and shared by every material.
-- Material build test sources (change to `material`): `material_build.cmake` copies ngen's whole `shaders/` folder, not a hand-kept list of module folders.
-- Material model path check (change to `material`): `ngen_compile_material` stops configure with a clear message when a `MODEL` given by path does not exist, so a misspelt built-in name such as `Unlit` is not reported as a missing file at build time (Materials item F2).
-- Material helper modules (change to `material`): a material or game model may import helper modules of its own, found through `slangc -depfile` and CMake `DEPFILE` with `-I` ahead of the module arguments and linked in argument order, and the material is rebuilt when any module it imports, directly or indirectly, changes (Materials item F3).
-- One import per image (change to `render-graph`): `compile` rejects a second import of the same `BarrierTarget`, so one image never has two independent state tracks that clear, barrier and store it apart (Depth attachments item F2).
-
 ### Milestone: Material shape
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.

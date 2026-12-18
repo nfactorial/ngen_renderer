@@ -248,3 +248,190 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 is a material with a parameter block and two textures, which declares and uses binding 0 and
 bindings 1 to 4 of set 2.
+
+## Pending changes
+
+### Shared Slang module build  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material builds](../../../README.md)
+
+**Brief:** One CMake helper compiles a Slang source to a `.slang-module` and records the files it
+reads, so the module is rebuilt when any of them changes. ngen's own modules (`lighting`,
+`shading`, `unlit`, `standard`) are compiled once per build tree and every material links those,
+in place of each material compiling its own copies. The lighting build test compiles its modules
+through the same helper, and the material build test copies ngen's whole shader folder.
+
+**Changes:**
+- **Add** (Modules and interfaces): a module block, before *ngen_compile_material*:
+
+  ### ngen_compile_slang_module  (cmake/materials.cmake)
+
+  Compiles one Slang source to a `.slang-module`, rebuilt whenever the source or any file it
+  reaches through imports or includes changes.
+
+  **Interface:**
+  - `ngen_compile_slang_module(<source.slang> OUTPUT <file.slang-module> [IMPORT_PATH <dir>...])`
+
+  **Requirements:**
+  - It adds one rule that creates the output's folder, then runs
+    `slangc <source> -I <dir>... -o <output> -depfile <output>.d`, with the import path in the
+    order given, and gives CMake that depfile (`DEPFILE`) as well as `DEPENDS` on the source, so
+    the output is rebuilt when the source or any file slangc read for it changes, directly or
+    through other imports, and is not rebuilt when none has.
+  - Relative `source` paths resolve from the calling folder's source directory, a relative
+    `OUTPUT` from its binary directory. A missing `OUTPUT`, or an extra argument, stops configure
+    with the function's usage.
+  - It is available to every project that adds ngen with `add_subdirectory`.
+
+  **Acceptance (build):**
+  - A module built with it is rebuilt after its source is touched and after a module it imports
+    indirectly is touched, and not when nothing has changed.
+
+- **Replace** (ngen_compile_material › Requirements): "It compiles `lighting.slang` (with its
+  folder on the import path), `shading.slang`, the shading model (a built-in named by its name,
+  or a game's module by path) and the material, each to a `.slang-module` with ngen's material
+  shader folder on the import path, then links them" with: "ngen's `lighting`, `shading`,
+  `unlit` and `standard` modules are each compiled once per build tree, through
+  `ngen_compile_slang_module`, into one folder shared by every material. A game's shading model
+  given by path, and the material, are each compiled through `ngen_compile_slang_module` beside
+  the material's output, with ngen's material and lighting shader folders and the model's folder
+  on the import path. The material's modules are then linked".
+- **Replace** (ngen_compile_material › Requirements): "The output is rebuilt when
+  `forward.slang`, `lighting.slang`, `shading.slang`, the model's source or the material's
+  source changes." with: "The output is rebuilt when `forward.slang`, or the source of any
+  module it links, changes, and not when none has."
+
+**Read first:** `cmake/materials.cmake`, `cmake/shaders.cmake`, `ngen_renderer/tests/CMakeLists.txt`
+(the material and lighting build tests), `ngen_renderer/tests/material_build.cmake`,
+`ngen_renderer/tests/material_build/CMakeLists.txt`, `ngen_renderer/tests/material_parent/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| cmake/materials.cmake `ngen_compile_slang_module`, `ngen_compile_material` | modify | config |
+| ngen_renderer/tests/CMakeLists.txt (lighting build test, material build tests) | modify | config |
+| ngen_renderer/tests/material_build.cmake | modify | config |
+| ngen_renderer/tests/material_build/CMakeLists.txt | modify | config |
+
+**Fixed:** the function name and signature above; `ngen_compile_material`'s signature is
+unchanged; `slangc`'s depfile target is the `-o` path as given, so the rule passes the same
+absolute path to `-o`, `OUTPUT` and `DEPFILE`.
+**Free:** the shared modules' folder and how the one rule per shared module is defined once
+(for instance by a custom target that owns them, which each material's link depends on); the
+helper's internal structure; the tests.
+**Guardrails:**
+- Each shared module has exactly one rule in the build tree, defined in one directory; a
+  material in any directory, including a project that adds ngen with `add_subdirectory`,
+  depends on it at the target level as well as on the module file, so its link runs after the
+  module is built.
+- Each rule creates its output folder first, because slangc reports success without writing
+  when the folder is missing.
+- The link rule keeps its explicit `DEPENDS` on `forward.slang` and every module it names.
+- `material_build.cmake` copies `ngen_renderer/shaders` whole and the test `shaders` folder
+  whole, so a new shader folder needs no edit to the test.
+
+**Done when:**
+- *Agent-checkable:* the helper's acceptance and `ngen_compile_material`'s rebuild acceptance are
+  covered by build tests, on the repo's generator (Visual Studio on Windows, the macOS preset's
+  on macOS) · two materials in one project link the same shared `lighting.slang-module` file ·
+  the lighting build test's modules are compiled through `ngen_compile_slang_module` · tests and
+  build pass, existing ones each checking what it checked (`T-kept-tests`).
+- *Human check:* run `ctest --test-dir build/windows -C Debug -R "MaterialBuild|LightingBuild"`
+  and see them pass; build the example and see it draw as before.
+
+**Delegation:** Sonnet implementer, full review: it changes the build function games call.
+
+### Material helper modules  [ready]
+
+**Blocked by:** [Materials](material.md) › `Shared Slang module build`
+**Milestone:** [Material builds](../../../README.md)
+
+**Brief:** A material, or a game's shading model, may import helper modules of its own, kept in
+its folder or below it, and those may import further helpers. The link finds them on the import
+path and compiles them from source, and the material is rebuilt when any module it imports,
+directly or indirectly, changes.
+
+**Changes:**
+- **Replace** (ngen_compile_material › Requirements): "A material imports only `shading`,
+  `lighting` and its model: a module that a precompiled module imports must itself be among the
+  linked modules, and the function links only these." with: "A material or game model may import
+  helper modules found on the import path: the material's folder and the model's folder, besides
+  ngen's shader folders. A helper in a subfolder is imported by its dotted path
+  (`import helpers.noise;` for `helpers/noise.slang`). The link compiles each helper from source,
+  because the import path comes ahead of every module argument in the link's `slangc` call. The
+  link rule also writes a depfile and gives it to CMake (`DEPFILE`), keeping its explicit
+  `DEPENDS`, so the output is rebuilt when a helper, or a helper's own import, changes."
+- **Add** (ngen_compile_material › Acceptance (build)): "A material importing a helper module in
+  a subfolder of its own folder, which imports a second helper, builds to valid SPIR-V 1.3 for
+  Vulkan 1.1; touching the second helper rebuilds the output, and building again with nothing
+  changed does not."
+
+**Read first:** `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`,
+`ngen_renderer/tests/material_build/CMakeLists.txt`, `ngen_renderer/tests/shaders/materials/unlit_textured.slang`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| cmake/materials.cmake `ngen_compile_material` | modify | config |
+| ngen_renderer/tests/shaders/materials/ (a material with two nested helpers) | create | code |
+| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt | modify | config |
+| ngen_renderer/tests/CMakeLists.txt (SPIR-V validation of the new material) | modify | config |
+
+**Fixed:** in the link's `slangc` call, every `-I` comes before `forward.slang` and the module
+arguments; the material's folder is on the import path of both the material's module rule and
+the link.
+**Free:** the test material's and helpers' names and contents; the tests.
+**Guardrails:** helpers are compiled from source at the link, found through the import path;
+the function does not list them, parse depfiles or compile them to modules of their own, because
+slangc uses a `.slang-module` it finds without checking it is current.
+
+**Done when:**
+- *Agent-checkable:* the new acceptance criterion is covered by the material build tests · tests
+  and build pass, existing ones each checking what it checked (`T-kept-tests`).
+- *Human check:* none beyond the milestone check, which this change's tests prove: the material
+  build tests pass in `ctest`.
+
+**Delegation:** Sonnet implementer, full review: it changes the build function games call.
+
+### Material model path check  [ready]
+
+**Blocked by:** [Materials](material.md) › `Material helper modules`
+**Milestone:** [Material builds](../../../README.md)
+
+**Brief:** A `MODEL` that names neither built-in model and no existing file stops configure,
+naming the value given, so a misspelt built-in name such as `Unlit` is not reported as a missing
+file at build time.
+
+**Changes:**
+- **Add** (ngen_compile_material › Requirements): "A `MODEL` other than `unlit` or `standard`
+  whose resolved path is not an existing file stops configure with a message naming the
+  `MODEL` value as given, its resolved path, and the built-in names `unlit` and `standard`."
+- **Add** (ngen_compile_material › Acceptance (build)): "Configuring a project that calls
+  `ngen_compile_material` with `MODEL Unlit` fails, and the output names `Unlit`, `unlit` and
+  `standard`."
+
+**Read first:** `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| cmake/materials.cmake `ngen_compile_material` | modify | config |
+| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt, tests/CMakeLists.txt | modify | config |
+
+**Free:** the message's wording beyond what it names; how the test configures the failing call
+apart from the passing ones (so the other build tests still configure); the tests.
+**Guardrails:** names are matched exactly: `unlit` and `standard` are the built-in names, and any
+other value is a path.
+
+**Done when:**
+- *Agent-checkable:* the new acceptance criterion is covered by a build test · tests and build
+  pass, existing ones each checking what it checked (`T-kept-tests`).
+- *Human check:* none beyond the milestone check: change a material's `MODEL` in the example to
+  `Unlit`, configure, and read the message.
+
+**Delegation:** Sonnet implementer, light review: a configure-time check that nothing relies on.
+

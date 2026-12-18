@@ -120,6 +120,31 @@ bytecode.
   `E45001 unresolved external symbol` naming `Material`, so a missing pin source fails at build
   time, not when the game runs.
 
+## Material helper modules: found on the import path, tracked by depfiles
+
+**Selected:** a material's helper modules are found by `slangc` on the import path and compiled
+from source during the link, which works only when every `-I` precedes the module arguments.
+Rebuilds are tracked by `slangc -depfile` given to CMake as `DEPFILE`, on each module rule and on
+the link rule, which keeps its explicit `DEPENDS`.
+
+- **Combining a material's sources into one file before `slangc`:** deemed unacceptable because
+  it loses per-module compilation, which the link-time specialisation needs, and the error
+  locations in the material's own files.
+- **Compiling each helper to a `.slang-module` and linking those:** deemed unacceptable because
+  slangc uses a `.slang-module` it finds without checking that it is current, and the depfile
+  gives no order to link them in.
+
+**Spike evidence (2026-12-18, slangc 2026.17; notes in
+`exploration/materials/research_notes/Material system deep research/slang_build.md`):**
+- A depfile lists every source reached transitively (imports, `#include`, `__include`), as
+  absolute paths, targeting the `-o` path as given.
+- With `-I` after the module arguments the link fails to find a helper; with it before, the link
+  compiles helpers, and their own imports, from source.
+- Ninja and Visual Studio 17 2022 (build tree outside Temp) both re-run a rule after a transitive
+  import or an included file is touched, and not when nothing changed. Under Temp, MSBuild re-runs
+  every rule (`MSB8029`).
+- slangc exits 0 without writing when the output folder is missing, so each rule creates it.
+
 ## Lighting: a frame light pool, with light sets the meshes name
 
 **Selected:** the render list holds the frame's light pool (ambient is a frame colour; directional
