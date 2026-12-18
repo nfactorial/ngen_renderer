@@ -7,11 +7,10 @@ add_executable(ngen_rhi_vulkan_tests
 # choice_tests.cpp checks the backend's internal selection rules, so it sees the sources' headers.
 target_include_directories(ngen_rhi_vulkan_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
 
-# Only the tests use ngen_platform's SDL implementation (SdlWindow); the library does not.
+# Only the tests use SdlWindow (ngen_platform_sdl); the library does not.
 target_link_libraries(ngen_rhi_vulkan_tests PRIVATE
     ngen::rhi_vulkan
-    ngen::platform
-    ${NGEN_SDL3_TARGET}
+    ngen::platform_sdl
     Vulkan::Vulkan
     GPUOpen::VulkanMemoryAllocator
     GTest::gtest_main

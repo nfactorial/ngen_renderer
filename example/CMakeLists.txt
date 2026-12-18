@@ -6,7 +6,7 @@ target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading and
 # shutdown, shared by every example. Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp)
-target_link_libraries(example_support PUBLIC example_frame_step ngen::platform ngen::renderer ngen::rhi_vulkan ${NGEN_SDL3_TARGET})
+target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
 # example loads it from (shaders/<name>.spv, relative to the working directory).

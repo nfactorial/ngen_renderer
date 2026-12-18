@@ -18,8 +18,7 @@ add_executable(ngen_renderer_tests
 target_link_libraries(ngen_renderer_tests PRIVATE
     ngen::renderer
     ngen::rhi_vulkan
-    ngen::platform
-    ${NGEN_SDL3_TARGET}
+    ngen::platform_sdl
     GTest::gtest_main
 )
 
