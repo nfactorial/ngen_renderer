@@ -10,6 +10,7 @@
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/handle.h>
 
+#include <array>
 #include <cstddef>
 #include <expected>
 #include <span>
@@ -41,6 +42,10 @@ namespace ngen::renderer
 
     // The camera the stage has in the list, or null when it has none.
     [[nodiscard]] const Camera *cameraOf(const RenderList &list, StageId stage);
+
+    // The camera group's uniform block: `view`, then `projection`, each as its 16 floats in `Matrix4` order, then the
+    // camera's world position as 4 floats. Calls nothing on a device.
+    [[nodiscard]] std::array<float, 36> cameraBlock(const Camera &camera);
 
     // The frame's graph: the swap chain import, one pass for each stage with draw items, mesh items or sprites (the
     // first clearing, with depth for a stage with `depth`), or the lone "Clear" pass. Each pass records its stage's

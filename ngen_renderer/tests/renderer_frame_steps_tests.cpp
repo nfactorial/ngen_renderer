@@ -3,6 +3,9 @@
 
 #include "frame_steps.h"
 
+#include <array>
+#include <numeric>
+
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
 using namespace ngen::rhi;
@@ -173,4 +176,21 @@ TEST_F(RendererTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthers
     {
         EXPECT_TRUE(stage.cameraGroup.isNull());
     }
+}
+
+TEST_F(RendererTest, CameraBlockHoldsTheViewThenTheProjectionThenTheWorldPosition)
+{
+    Camera camera;
+    std::iota(camera.view.begin(), camera.view.end(), 1.0f);
+    std::iota(camera.projection.begin(), camera.projection.end(), 17.0f);
+
+    const std::array<float, 36> block = cameraBlock(camera);
+
+    std::array<float, 36> expected{};
+    std::iota(expected.begin(), expected.begin() + 32, 1.0f);
+    expected[32] = -86.0f;
+    expected[33] = -254.0f;
+    expected[34] = -422.0f;
+    expected[35] = 1.0f;
+    EXPECT_EQ(block, expected);
 }

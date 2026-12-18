@@ -9,6 +9,33 @@
 
 namespace ngen::renderer
 {
+    namespace
+    {
+        // `view` is column-major, so element (row r, column c) is at c * 4 + r and the translation is 12 to 14. A view
+        // is rigid, so the inverse of its rotation R is its transpose.
+        std::array<float, 4> cameraPosition(const Matrix4 &view)
+        {
+            std::array<float, 4> position{0, 0, 0, 1};
+            for (size_t column = 0; column < 3; ++column)
+            {
+                for (size_t row = 0; row < 3; ++row)
+                {
+                    position[column] -= view[column * 4 + row] * view[12 + row];
+                }
+            }
+            return position;
+        }
+    } // namespace
+
+    std::array<float, 36> cameraBlock(const Camera &camera)
+    {
+        std::array<float, 36> block{};
+        std::ranges::copy(camera.view, block.begin());
+        std::ranges::copy(camera.projection, block.begin() + camera.view.size());
+        std::ranges::copy(cameraPosition(camera.view), block.begin() + camera.view.size() * 2);
+        return block;
+    }
+
     const Camera *cameraOf(const RenderList &list, const StageId stage)
     {
         for (const StageCamera &entry : list.cameras())

@@ -18,24 +18,6 @@
 
 namespace ngen::renderer
 {
-    namespace
-    {
-        // `view` is column-major, so element (row r, column c) is at c * 4 + r and the translation is 12 to 14. A view
-        // is rigid, so the inverse of its rotation R is its transpose.
-        std::array<float, 4> cameraPosition(const Matrix4 &view)
-        {
-            std::array<float, 4> position{0, 0, 0, 1};
-            for (size_t column = 0; column < 3; ++column)
-            {
-                for (size_t row = 0; row < 3; ++row)
-                {
-                    position[column] -= view[column * 4 + row] * view[12 + row];
-                }
-            }
-            return position;
-        }
-    } // namespace
-
     void RenderList::add(DrawItem item)
     {
         items_.push_back(std::move(item));
@@ -236,13 +218,9 @@ namespace ngen::renderer
             {
                 continue;
             }
-            // checkList guarantees a stage with mesh items has a camera. The block is view then projection, copied
-            // as they are, then the camera's world position.
+            // checkList guarantees a stage with mesh items has a camera.
             const Camera &camera = *cameraOf(list, StageId{static_cast<uint32_t>(i)});
-            std::array<float, 36> block{};
-            std::ranges::copy(camera.view, block.begin());
-            std::ranges::copy(camera.projection, block.begin() + camera.view.size());
-            std::ranges::copy(cameraPosition(camera.view), block.begin() + camera.view.size() * 2);
+            const std::array<float, 36> block = cameraBlock(camera);
             const std::array<std::span<const std::byte>, 1> blocks{std::as_bytes(std::span(block))};
             auto created = UniformGroup::create(*device_, passGroupLayout(), blocks);
             if (!created)
