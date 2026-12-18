@@ -49,8 +49,11 @@ endfunction()
 function(example_configure target)
     target_link_libraries(${target} PRIVATE example_support)
 
-    # Off Android, each main() is the program's own rather than going through SDL's main redirection.
-    if (NOT ANDROID)
+    # On macOS and Linux each main() is the program's own rather than going through SDL's main redirection. Android
+    # enters through SDL_main, and so does Windows, where the executable is a GUI program that opens no console.
+    if (WIN32)
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
+    elseif (NOT ANDROID)
         target_compile_definitions(${target} PRIVATE SDL_MAIN_HANDLED)
     endif()
 
@@ -98,6 +101,14 @@ if (NGEN_BUILD_TESTS)
     target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)
+
+    if (WIN32)
+        add_test(NAME example_triangle_gui_subsystem
+            COMMAND ${CMAKE_COMMAND}
+                -DEXECUTABLE=$<TARGET_FILE:example_triangle>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_subsystem.cmake
+        )
+    endif()
 
     add_test(NAME example_missing_shader
         COMMAND ${CMAKE_COMMAND}
