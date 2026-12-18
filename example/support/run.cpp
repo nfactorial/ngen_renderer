@@ -123,7 +123,7 @@ namespace
             [&]() -> std::expected<ngen::platform::FramePace, ngen::Error>
             {
                 list.clear();
-                scene.draw(list);
+                scene.draw(list, window.pixelSize());
                 const auto frame = renderer.render(list);
                 switch (example::frameStep(frame))
                 {

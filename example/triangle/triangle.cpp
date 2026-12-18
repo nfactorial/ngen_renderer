@@ -90,7 +90,7 @@ namespace example
         return {};
     }
 
-    void Triangle::draw(ngen::renderer::RenderList &list) const
+    void Triangle::draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize) const
     {
         ngen::renderer::DrawItem item;
         item.stage = opaque_;

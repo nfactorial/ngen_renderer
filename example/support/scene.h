@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/platform/window.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
@@ -24,8 +25,9 @@ namespace example
         [[nodiscard]] virtual std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                                       ngen::renderer::Renderer &renderer) = 0;
 
-        // Adds the scene's draw items and sprites to a cleared list.
-        virtual void draw(ngen::renderer::RenderList &list) const = 0;
+        // Adds the scene's draw items and sprites to a cleared list. `size` is the window's pixel size when the frame
+        // is drawn.
+        virtual void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const = 0;
 
         // Destroys what create made; safe after a failed or missing create, and when called twice. run calls it
         // before it destroys the renderer and device, which the scene's destructor (running in the caller) is too

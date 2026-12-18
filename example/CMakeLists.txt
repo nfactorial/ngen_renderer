@@ -83,7 +83,7 @@ if (NOT ANDROID)
     example_configure(example_sprites)
 
     # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
-    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
+    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp mesh/projection.cpp sprites/sprites.cpp)
     example_configure(example_mesh)
     example_add_material(example_mesh mesh mesh/mesh_material.slang)
 endif()
@@ -93,8 +93,9 @@ endif()
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
-    add_executable(example_support_tests tests/frame_step_tests.cpp)
-    target_link_libraries(example_support_tests PRIVATE example_frame_step GTest::gtest_main)
+    add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp mesh/projection.cpp)
+    target_include_directories(example_support_tests PRIVATE mesh)
+    target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)
 
