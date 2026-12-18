@@ -7,7 +7,9 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.TaskAction
@@ -62,33 +64,50 @@ android {
         main {
             assets.srcDir(shaderAssetsDir.get().asFile)
         }
-        debug {
-            jniLibs.srcDir(validationLayerDir.get().asFile)
-        }
     }
 }
 
-tasks.register('fetchValidationLayer') {
-    def archive = layout.buildDirectory.file("downloads/${validationLayerArchive}").get().asFile
-    def outputDir = validationLayerDir.get().asFile
-    outputs.dir(outputDir)
-    doLast {
-        def sha256 = { File file ->
+// Downloads the pinned validation layer archive and extracts the layer into outputDir, laid out as a jniLibs folder.
+// The debug variant adds outputDir to its native libraries, so packaging waits for this task through that output.
+abstract class FetchValidationLayer extends DefaultTask {
+    @Input
+    abstract Property<String> getRelease()
+
+    @Input
+    abstract Property<String> getArchiveName()
+
+    @Input
+    abstract Property<String> getSha256()
+
+    @Input
+    abstract Property<String> getEntry()
+
+    @Internal
+    abstract RegularFileProperty getArchiveFile()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void fetch() {
+        def archive = archiveFile.get().asFile
+        def expected = sha256.get()
+        def digest = { File file ->
             MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
         }
-        if (!archive.exists() || sha256(archive) != validationLayerSha256) {
+        if (!archive.exists() || digest(archive) != expected) {
             archive.parentFile.mkdirs()
-            def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${validationLayerRelease}/${validationLayerArchive}"
+            def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${release.get()}/${archiveName.get()}"
             new URL(url).withInputStream { input -> archive.withOutputStream { it << input } }
         }
-        if (sha256(archive) != validationLayerSha256) {
-            throw new GradleException("${validationLayerArchive} does not match its pinned SHA-256")
+        if (digest(archive) != expected) {
+            throw new GradleException("${archiveName.get()} does not match its pinned SHA-256")
         }
         def zip = new ZipFile(archive)
         try {
-            def target = new File(outputDir, 'arm64-v8a/libVkLayer_khronos_validation.so')
+            def target = new File(outputDir.get().asFile, 'arm64-v8a/libVkLayer_khronos_validation.so')
             target.parentFile.mkdirs()
-            zip.getInputStream(zip.getEntry(validationLayerEntry)).withCloseable { input ->
+            zip.getInputStream(zip.getEntry(entry.get())).withCloseable { input ->
                 target.withOutputStream { it << input }
             }
         } finally {
@@ -97,17 +116,13 @@ tasks.register('fetchValidationLayer') {
     }
 }
 
-// The assets and native libraries are packaged after the native build has produced the shaders and libmain.so, and
-// the debug libraries after the layer is fetched.
-tasks.configureEach { task ->
-    // Each variant waits only for its own native build (the release variant builds as RelWithDebInfo).
-    def nativeBuildType = [mergeDebugAssets: 'Debug', mergeReleaseAssets: 'RelWithDebInfo'][task.name]
-    if (nativeBuildType != null) {
-        task.dependsOn(tasks.matching { it.name.startsWith("buildCMake${nativeBuildType}") })
-    }
-    if (task.name == 'mergeDebugJniLibFolders') {
-        task.dependsOn('fetchValidationLayer')
-    }
+def fetchValidationLayer = tasks.register('fetchValidationLayer', FetchValidationLayer) {
+    release.set(validationLayerRelease)
+    archiveName.set(validationLayerArchive)
+    sha256.set(validationLayerSha256)
+    entry.set(validationLayerEntry)
+    archiveFile.set(layout.buildDirectory.file("downloads/${validationLayerArchive}"))
+    outputDir.set(validationLayerDir)
 }
 
 // Checks what the debug APK must hold: the example, the validation layer and the shader, and a manifest that targets
@@ -163,7 +178,17 @@ abstract class VerifyDebugApk extends DefaultTask {
 
 // assembleDebug is created after onVariants runs, so it is finalized once the project is evaluated.
 androidComponents {
+    onVariants(selector().all()) { variant ->
+        // The native build writes the shaders into the assets folder and the Variant API exposes no native-build
+        // output, so each variant's asset merge waits for its own native build (release builds as RelWithDebInfo).
+        def nativeBuildType = variant.buildType == 'debug' ? 'Debug' : 'RelWithDebInfo'
+        def variantName = variant.name.capitalize()
+        tasks.matching { it.name == "merge${variantName}Assets" }.configureEach { task ->
+            task.dependsOn(tasks.matching { it.name.startsWith("buildCMake${nativeBuildType}") })
+        }
+    }
     onVariants(selector().withBuildType('debug')) { variant ->
+        variant.sources.jniLibs.addGeneratedSourceDirectory(fetchValidationLayer, FetchValidationLayer::getOutputDir)
         def verifyDebugApk = tasks.register('verifyDebugApk', VerifyDebugApk) {
             apkFolder.set(variant.artifacts.get(SingleArtifact.APK.INSTANCE))
             builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
