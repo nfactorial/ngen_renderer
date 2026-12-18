@@ -23,15 +23,6 @@ backend) and renderer.
 
 Check: on Windows the example opens with no console, keeps drawing while its window is drag-resized, and shows an edit to `triangle.slang` after a rebuild; the APK still builds.
 
-- No console window on Windows (change to `example`): the examples open no console before their window on Windows (a `WIN32_EXECUTABLE` build with SDL's `SDL_main`), with failures still reported where a user and ctest can read them.
-- Live resize redraw (change to `example`): keep drawing the triangle while the window is being dragged to a new size, not only once the drag ends.
-- Shorter example run loop (change to `example`): `runScene` in `example/support/run.cpp` moves its frame loop into a function of its own, apart from creating the window, device and renderer.
-- Viewport size for scenes (change to `example`): `Scene::draw` is given the window's size, so `Mesh` no longer keeps the device only to read `swapChainWindowSize()`.
-- Event pump helper (change to `platform`): a shared helper that runs the SDL wait/poll loop and feeds `SdlWindow::handleEvent`, so each application need not own that loop.
-- Shader copy follows the shader (change to `example`): copy the compiled `.spv` files as an output that depends on them, in place of the example's POST_BUILD step, so editing only `triangle.slang` leaves no stale copy beside the executable or in the APK's assets.
-- SDL platform target (change to `platform`): move `SdlWindow` into its own target that links SDL3 publicly, so `ngen::platform` and the modules on it (`ngen_rhi_vulkan`) carry no SDL3 dependency, and code including `sdl_window.h` need not link SDL3 itself.
-- APK check through the Variant API (change to `example`): `verifyDebugApk` takes the merged manifest and the task wiring from the Android Gradle plugin's Variant API, in place of the intermediates path and task-name matching.
-
 ### Milestone: Material builds
 
 Check: a material importing a helper module of its own is rebuilt when the helper changes, and a misspelt `MODEL` stops configure with a message naming it.

@@ -217,3 +217,246 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Frame loop through the event loop  [ready]
+
+**Blocked by:** [Platform](../platform/platform.md) › `Event pump helper`
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** `example::run`'s frame loop moves into a function of its own and runs through the
+platform's `runEventLoop`, apart from creating the window, device and renderer. Through that loop
+the examples keep drawing while their window's edge is dragged, not only once the drag ends.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "The frame loop passes every SDL event, polled or
+  returned by `SDL_WaitEventTimeout`, to `SdlWindow::handleEvent`, then drains the window's
+  `pollEvents` and forwards its `Resized` and `Resumed` events to the device;" with "The frame
+  loop is `ngen::platform::runEventLoop` on the example's window: its events callback forwards
+  `Resized` and `Resumed` events to the device, and its frame callback clears the list, has the
+  scene draw into it, renders it and returns `Wait` for `frameStep`'s `Wait`, `Continue` for
+  `Continue`, and the render error for `Fail`;", and "While `render` returns `Skipped` or fails
+  with `SurfaceLost`, it waits for events (`SDL_WaitEventTimeout`, 100 ms) instead of spinning."
+  with "While `render` returns `Skipped` or fails with `SurfaceLost`, the loop waits for events
+  instead of spinning. While the window's edge is dragged, frames keep being drawn at the
+  window's changing size."
+- **Replace** (Constraints and key decisions): "The loop stops on `CloseRequested`, drawing no
+  further frame." with "The events callback stops the loop on `CloseRequested`, so no further
+  frame is drawn."
+- **Add** (Constraints and key decisions): "`run.cpp` creates SDL's window, the device and the
+  renderer, and the scene, in one function, and runs the frame loop in another, which is given
+  them and returns `std::expected<void, ngen::Error>`; the device waits idle after the loop
+  ends, whether it ended by closing or by an error."
+- **Replace** (Constraints and key decisions): "Beyond the ngen modules, the examples and
+  `example_support` link SDL3 only." with "Beyond the ngen modules (`ngen::platform_sdl` among
+  them), the examples and `example_support` link SDL3 only, through `ngen::platform_sdl`."
+
+**Read first:** `example/support/run.cpp`; the [Platform](../platform/platform.md) spec's
+SdlWindow and Event loop modules.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/run.cpp `runScene`, `forwardWindowEvents` | modify | code |
+
+**Fixed:** `example::run`'s and `Scene`'s interfaces; `frameStep` and its tests; the suspend
+handler and its guard as they are; the order of creation and shutdown.
+**Free:** the new function's name and parameters; whether `forwardWindowEvents` keeps its name.
+**Guardrails:** a render error returned from the frame callback is the error `run` reports, once;
+`waitIdle` runs before the scene and device are destroyed on every path out of the loop.
+
+**Done when:**
+- Agent-checkable: the Windows build and ctest pass, existing tests each checking what they
+  checked · `run.cpp` calls no `SDL_PollEvent` or `SDL_WaitEventTimeout` (grep).
+- Human check: run `example_triangle` and drag its window's corner slowly: the triangle stays
+  centred and keeps its proportions during the drag, not only after it. Minimise and restore it,
+  then close it: it exits with no output.
+
+**Delegation:** Sonnet implementer, light review: example code only, on a loop the platform spec
+fixes.
+
+### Viewport size for scenes  [ready]
+
+**Blocked by:** [Example application](example.md) › `Frame loop through the event loop`
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** `Scene::draw` is given the window's pixel size, so the mesh example computes its
+projection from it and no longer reads `swapChainWindowSize()` from the device.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "`void draw(renderer::RenderList&) const` adds its
+  draw items and sprites to a cleared list;" with "`void draw(renderer::RenderList&,
+  platform::PixelSize size) const` adds its draw items and sprites to a cleared list, `size`
+  being the window's `pixelSize()` when the frame is drawn;"
+- **Replace** (Constraints and key decisions): "with aspect = width / height of
+  `swapChainWindowSize()` (1 when either is 0)" with "with aspect = width / height of the size
+  `draw` is given (1 when either is 0)"
+- **Add** (Modules and interfaces › Mesh example › Acceptance): "The projection for a size of
+  1280 × 720 has element 0 equal to f / (16 / 9) and element 5 equal to −f, f = 1 / tan(30°); for
+  a size of 0 × 480 element 0 is f."
+
+**Read first:** `example/support/scene.h`, `example/mesh/mesh.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/scene.h `Scene::draw` | modify | code |
+| example/support/run.cpp (the frame callback) | modify | code |
+| example/triangle/, example/sprites/, example/mesh/ `draw` | modify | code |
+| example/tests/ | create / modify | code |
+
+**Fixed:** the projection's elements as the body gives them; `Mesh` keeps its device pointer for
+`destroy`.
+**Free:** whether the projection becomes a pure function of the size, which the acceptance
+criterion's test needs, and where it lives; the test's place in `example_support_tests` or a
+target of its own.
+**Guardrails:** the triangle and the sprites ignore the size; the mesh's sprites draw as they do.
+
+**Done when:**
+- Agent-checkable: the acceptance criterion is covered by a test that needs no SDL or device ·
+  the Windows build and ctest pass, existing tests each checking what they checked ·
+  `example/mesh/` calls no `swapChainWindowSize` (grep).
+- Human check: run `example_mesh` and drag its window from wide to tall: the cube stays a cube,
+  never stretched.
+
+**Delegation:** Sonnet implementer, light review: example code only.
+
+### No console window on Windows  [ready]
+
+**Blocked by:** none
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** on Windows the examples are GUI programs, which open no console before their window.
+A failure is still written to `stderr`, where ctest reads it, and is also shown in a message box
+when `stderr` goes nowhere, as when the example is started by double-clicking it.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "On Windows every example is a `WIN32_EXECUTABLE`,
+  entered through SDL's `SDL_main`, so it opens no console."
+- **Replace** (Constraints and key decisions): "(`SDL_MAIN_HANDLED` is defined on the other
+  platforms only)" with "(`SDL_MAIN_HANDLED` is defined on macOS and the other non-Windows
+  platforms only)"
+- **Replace** (Constraints and key decisions): "On Android a failure message is written with
+  `SDL_LogError` (to logcat) in place of `stderr`." with "On Android a failure message is written
+  with `SDL_LogError` (to logcat) in place of `stderr`. On Windows it is written to `stderr` and,
+  when the process has no standard error handle (`GetStdHandle(STD_ERROR_HANDLE)` is null or
+  `INVALID_HANDLE_VALUE`), also shown with `SDL_ShowSimpleMessageBox` (an error box titled
+  "nGen - Vulkan Test", no parent window), which returns once the user dismisses it."
+- **Add** (Modules and interfaces › Triangle example › Acceptance): "On Windows,
+  `example_triangle`'s executable has the Windows GUI subsystem (`dumpbin /headers` reports
+  `2 subsystem (Windows GUI)`)."
+
+**Read first:** `example/CMakeLists.txt` `example_configure`, `example/support/failure.cpp`,
+`example/*/main.cpp`, `example/tests/missing_shader.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/CMakeLists.txt `example_configure` | modify | config |
+| example/support/failure.cpp `reportFailure` | modify | code |
+| example/*/main.cpp (the `SDL_main.h` comment) | modify | code |
+
+**Fixed:** the existing missing-shader and missing-material tests pass as they are: with
+`stderr` redirected by ctest, no message box opens.
+**Free:** how the GUI subsystem is checked (a ctest test, or a CMake property grep); the
+`windows.h` include's defines.
+**Guardrails:** the message box is shown in addition to `stderr`, never in place of it; it is
+shown only when there is no standard error handle, so a run under ctest or with `2>file` never
+blocks on a dialog.
+
+**Done when:**
+- Agent-checkable: the acceptance criterion is covered (a test or a build-time check) · the
+  Windows build and ctest pass, existing tests each checking what they checked.
+- Human check: double-click `build/windows/example/Debug/example_triangle.exe`: no console
+  opens, only the window. Rename `shaders/triangle.spv` beside it, double-click it again: a
+  message box names `shaders/triangle.spv`; restore the file.
+
+**Delegation:** Sonnet implementer, light review: example build and failure reporting only.
+
+### Shader copy follows the shader  [ready]
+
+**Blocked by:** none
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** each example's compiled shaders are copied beside the executable (or into the APK's
+assets folder) by a build rule whose output depends on the compiled `.spv`, so editing only a
+`.slang` file and rebuilding updates the copy, and a build with nothing changed copies nothing.
+
+**Changes:**
+- **Add** (Constraints and key decisions): "The copy of each compiled shader beside the executable
+  (or into `NGEN_ANDROID_ASSETS_DIR/shaders/`) is a build output that depends on the compiled
+  `.spv` and is part of the example's build, so it is remade exactly when the `.spv` changes."
+
+**Read first:** `example/CMakeLists.txt` `example_install_shader`, `cmake/shaders.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/CMakeLists.txt `example_install_shader` | modify | config |
+
+**Fixed:** the copies' paths (`shaders/<name>.spv` beside the executable, and
+`NGEN_ANDROID_ASSETS_DIR/shaders/<name>.spv` on Android); `example_add_shader` and
+`example_add_material` keep their signatures.
+**Free:** whether the copy's output path uses a generator expression or a per-configuration
+path.
+**Guardrails:** the copy uses `add_custom_command(OUTPUT …)` with the compiled `.spv` in its
+`DEPENDS`, and the example target depends on the copy, so the Visual Studio generator's
+multi-config build and Ninja both see the dependency.
+
+**Done when:**
+- Agent-checkable: no `POST_BUILD` command in `example/CMakeLists.txt` copies a shader (grep) ·
+  after a build, touching `example/shaders/triangle.slang` and building again leaves
+  `shaders/triangle.spv` beside `example_triangle` newer than before, and a third build with
+  nothing changed leaves it untouched · the Windows build, ctest and `gradlew assembleDebug`
+  pass.
+- Human check: change `triangle.slang`'s fragment colour to one fixed colour, rebuild, and run
+  `example_triangle`: the triangle shows the new colour; revert it.
+
+**Delegation:** Sonnet implementer, light review: example build rule only.
+
+### APK check through the Variant API  [ready]
+
+**Blocked by:** none
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** `verifyDebugApk` reads the debug APK and its merged manifest from the Android Gradle
+plugin's Variant API artifacts, in place of a fixed intermediates path, and is hooked to
+`assembleDebug` by name rather than by matching every task.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "`assembleDebug` is finalized by a check of the
+  debug APK against the acceptance below, which fails the build on a mismatch." with
+  "`assembleDebug` is finalized by a check of the debug APK against the acceptance below, which
+  fails the build on a mismatch; the check takes the APK and the merged manifest from the debug
+  variant's artifacts (`SingleArtifact.APK`, `SingleArtifact.MERGED_MANIFEST`), registered in
+  `androidComponents.onVariants` for the debug build type."
+
+**Read first:** `example/android/app/build.gradle`, `example/android/build.gradle` (the Android
+Gradle plugin version, 9.5.3).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/android/app/build.gradle `verifyDebugApk` | modify | config |
+
+**Fixed:** what the check checks and its failure messages; `fetchValidationLayer` and the
+asset and JNI task wiring stay as they are.
+**Free:** whether the check is a typed task class in the build script or a registered task with
+artifact inputs; how the APK file is found from the artifact folder (`BuiltArtifactsLoader`).
+**Guardrails:** the task's inputs are the artifact providers, so Gradle orders it after the APK
+and manifest are produced without a `dependsOn` by name.
+
+**Done when:**
+- Agent-checkable: `gradlew assembleDebug` passes and runs `verifyDebugApk` · `build.gradle`
+  names no `intermediates/` path and no `tasks.configureEach` matching `assembleDebug` (grep) ·
+  with `minSdk` set to 30 temporarily, `assembleDebug` fails naming `minSdkVersion`; restored, it
+  passes.
+- Human check: none beyond the build.
+
+**Delegation:** Sonnet implementer, light review: one Gradle task, checked by the build itself.

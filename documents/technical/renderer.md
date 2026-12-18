@@ -228,3 +228,32 @@ calling thread and the `ANativeWindow` pointer, and every non-success acquire an
 - **A direct 180° turn** (landscape to the other landscape) was not run. The size does not
   change, so SDL may send no resize; the device recreates the swap chain on `VK_SUBOPTIMAL_KHR`
   from present, which every observed rotation returned.
+
+## Live resize: the event loop draws from an event watch on `EXPOSED`
+
+On Windows, dragging a window's edge runs the system's modal size loop inside SDL's event pump
+(`SDL_PollEvent`), which does not return until the drag ends, so a frame loop that draws between
+pumps draws nothing during the drag. SDL sends `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` and
+`SDL_EVENT_WINDOW_EXPOSED` to event watches from inside that loop, and documents `EXPOSED` as
+redrawable directly from a watch. Chosen: the event loop helper in ngen's SDL target adds a watch
+that, on `EXPOSED` while the loop is inside the pump, takes the window's events and draws a frame;
+`SdlWindow` turns `PIXEL_SIZE_CHANGED` into `Resized` from its own watch, so the size is known
+before that frame.
+
+- **SDL's main callbacks (`SDL_AppIterate`):** deemed unacceptable because they take over `main`
+  and the application's lifetime from the game, for a behaviour one watch gives.
+- **Drawing from a timer or a second thread during the drag:** deemed unacceptable because the
+  device, its command lists and the swap chain are used from one thread.
+
+**Spike evidence (2026-12-18, SDL `release-3.2.30`, Windows 11, the triangle drawn by
+`VulkanDevice` with validation on, from a watch on `EXPOSED` and `PIXEL_SIZE_CHANGED`):**
+
+- During one drag the watch received 380 `PIXEL_SIZE_CHANGED` and 431 `EXPOSED`, each
+  `PIXEL_SIZE_CHANGED` just before its `EXPOSED`, all inside the frame loop's `SDL_PollEvent`.
+  `EXPOSED`'s `data1` (live resize) was 0 every time, so a redraw cannot rely on it.
+- Forwarding each size to `onResized` and rendering on each `EXPOSED` presented all 431 frames,
+  none skipped or failed, with no validation message; the triangle followed the window's size
+  throughout the drag.
+- A first run whose watch drew nothing while the loop was inside `SDL_PollEvent` showed the
+  triangle at its old size until the drag ended: the drag's events arrive only inside the pump.
+- macOS (Cocoa's live resize) was not run.

@@ -177,3 +177,179 @@ A `Window` whose state and events a test sets directly.
 - After `suspend()`, `nativeWindow()` returns `SurfaceLost`; after `resume(h)`, it returns `h`, and
   `pollEvents` delivers `Suspended` then `Resumed` carrying the current size.
 - A second `pollEvents` call with nothing new appends nothing.
+
+## Pending changes
+
+### SDL platform target  [ready]
+
+**Blocked by:** none
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** `SdlWindow` moves out of `ngen_platform` into a target of its own, `ngen_platform_sdl`,
+which links SDL3 publicly. `ngen_platform` then holds the error, the window interface and the fake
+window, with no SDL3 dependency, and code that includes `sdl_window.h` gets SDL3 by linking
+`ngen::platform_sdl`.
+
+**Changes:**
+- **Replace** (Goal): "It ships one implementation, built on SDL3, and a fake window for tests."
+  with "It ships one implementation, built on SDL3 in a target of its own, and a fake window for
+  tests."
+- **Replace** (Constraints and key decisions): "Public headers live under
+  `ngen_platform/include/ngen/platform/` (and `ngen_platform/include/ngen/error.h`), and are
+  included as `<ngen/platform/…>`." with "Public headers live under
+  `ngen_platform/include/ngen/platform/` (and `ngen_platform/include/ngen/error.h`), and the SDL
+  target's under `ngen_platform/sdl/include/ngen/platform/`; all are included as
+  `<ngen/platform/…>`."
+- **Replace** (Constraints and key decisions): "The CMake target is `ngen_platform`, with the
+  alias `ngen::platform`." with "The CMake target `ngen_platform` (alias `ngen::platform`) holds
+  `Error`, `Window` and `FakeWindow` and links no SDL3. `SdlWindow` is in `ngen_platform_sdl`
+  (alias `ngen::platform_sdl`), in `ngen_platform/sdl/`, which links `ngen::platform` and SDL3
+  publicly, because its public header includes SDL's."
+- **Replace** (Modules and interfaces › SdlWindow): the heading's path
+  `ngen_platform/include/ngen/platform/sdl_window.h` with
+  `ngen_platform/sdl/include/ngen/platform/sdl_window.h`, and the internal header
+  `ngen_platform/source/sdl_window_internal.h` with `ngen_platform/sdl/source/sdl_window_internal.h`.
+- **Add** (Constraints and key decisions): "Building `ngen_platform` alone compiles no SDL source
+  and needs no SDL3 include path."
+- **Add** (Constraints and key decisions): "Every target that creates an `SdlWindow` (the platform, RHI Vulkan and renderer tests, the
+  examples) links `ngen::platform_sdl`."
+
+**Read first:** `ngen_platform/CMakeLists.txt`, `ngen_platform/tests/CMakeLists.txt`,
+`ngen_rhi_vulkan/tests/CMakeLists.txt`, `ngen_renderer/tests/CMakeLists.txt`,
+`example/CMakeLists.txt`, `cmake/dependencies.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_platform/CMakeLists.txt | modify | config |
+| ngen_platform/sdl/CMakeLists.txt | create | config |
+| ngen_platform/include/ngen/platform/sdl_window.h → ngen_platform/sdl/include/ngen/platform/sdl_window.h | move | code |
+| ngen_platform/source/sdl_window.cpp, sdl_window_internal.h → ngen_platform/sdl/source/ | move | code |
+| ngen_platform/tests/CMakeLists.txt | modify | config |
+| ngen_rhi_vulkan/tests/CMakeLists.txt, ngen_renderer/tests/CMakeLists.txt | modify | config |
+| example/CMakeLists.txt `example_support` | modify | config |
+
+**Fixed:** the target names and aliases above; `<ngen/platform/sdl_window.h>` stays the include
+path; the moved files keep their `// Spec: platform.` pointer; `ngen_platform` links nothing
+beyond the standard library; the Android build is unchanged in what it packages.
+**Free:** whether `NGEN_SDL3_TARGET` stays a variable the tests use; the order of
+`add_subdirectory` calls.
+**Guardrails:** a target that includes `sdl_window.h` links `ngen::platform_sdl` and gets SDL3
+through it; `example_support` links `ngen::platform_sdl` in place of both `ngen::platform` and
+`${NGEN_SDL3_TARGET}` where it needs `SdlWindow`, and SDL3 still reaches it (it calls SDL
+directly).
+
+**Done when:**
+- Agent-checkable: the Windows build and ctest pass, existing tests each checking what they
+  checked · `ngen_platform`'s link libraries name no SDL target, and no file under
+  `ngen_platform/source/` or `ngen_platform/include/` includes an SDL header (grep) ·
+  `ngen_rhi_vulkan`'s link libraries name no SDL target · `gradlew assembleDebug` passes.
+- Human check: none beyond the build; the examples still open and draw.
+
+**Delegation:** Sonnet implementer, full review: build wiring shared by every module and the APK.
+
+### Event pump helper  [ready]
+
+**Blocked by:** [Platform](platform.md) › `SDL platform target`
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** a function in `ngen_platform_sdl` that runs an application's event loop for one
+`SdlWindow`: it pumps SDL's events into the window, hands the window's events and then a frame to
+the application, waits for events when told to, and, during a live resize, draws from an event
+watch so the window keeps drawing while its edge is dragged. `SdlWindow` takes pixel size changes
+from its own watch, so the size is known when that frame is drawn.
+
+**Changes:**
+- **Add** (Scope › In): "`runEventLoop`, the SDL event loop for one `SdlWindow`, in the SDL
+  target."
+- **Replace** (Modules and interfaces › SdlWindow › Requirements): "SDL's
+  `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` becomes `Resized`;" with "SDL's
+  `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` for this window becomes `Resized` from the window's event
+  watch, before the event is queued, because during a live resize SDL raises it only inside the
+  pump, which does not return until the drag ends; `handleEvent` ignores it;"
+- **Replace** (Modules and interfaces › SdlWindow › Requirements): "The watch takes
+  `SDL_EVENT_WILL_ENTER_BACKGROUND` and `SDL_EVENT_DID_ENTER_FOREGROUND`" with "The watch takes
+  `SDL_EVENT_WILL_ENTER_BACKGROUND`, `SDL_EVENT_DID_ENTER_FOREGROUND` and
+  `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED`", and "`handleEvent` ignores both" with "`handleEvent`
+  ignores all three".
+- **Add** (Modules and interfaces › SdlWindow › Acceptance): "Pushing
+  `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` for the window with 800 × 600 makes the next `pollEvents`
+  deliver one `Resized` of 800 × 600, with no `handleEvent` call; passing that event to
+  `handleEvent` queues nothing. Pushed for another window ID, it queues nothing."
+- **Add** (Modules and interfaces), a module after SdlWindow:
+
+  > ### Event loop  (ngen_platform/sdl/include/ngen/platform/event_loop.h)
+  >
+  > Runs one window's event loop: pumps SDL's events into the `SdlWindow`, hands its window events
+  > and then a frame to the application, and keeps frames coming during a live resize. It owns
+  > the loop's pumping and pacing; what a frame draws and what an event does belong to the
+  > callbacks.
+  >
+  > **Interface:**
+  > - `enum class FramePace { Continue, Wait }`
+  > - `std::expected<void, ngen::Error> runEventLoop(SdlWindow&,
+  >   const std::function<std::expected<bool, ngen::Error>(std::span<const WindowEvent>)>& onEvents,
+  >   const std::function<std::expected<FramePace, ngen::Error>()>& onFrame)`, in namespace
+  >   `ngen::platform`. `onEvents` returns false to stop the loop.
+  >
+  > **Requirements:**
+  > - Each round of the loop: when the last frame's pace was `Wait`, it waits for one event with
+  >   `SDL_WaitEventTimeout`, 100 ms, and passes it to `handleEvent`; it passes every event
+  >   `SDL_PollEvent` returns to `handleEvent`; it calls `onEvents` with the events the window's
+  >   `pollEvents` gives (an empty span when there are none); then, unless `onEvents` returned
+  >   false or an error, it calls `onFrame` and keeps its pace.
+  > - `onEvents` returning false ends the loop with success, calling `onFrame` no more. An error
+  >   from either callback ends the loop and is returned, calling neither again.
+  > - While it runs, `runEventLoop` has an SDL event watch of its own, added on entry and removed
+  >   before it returns on every path. On `SDL_EVENT_WINDOW_EXPOSED` for its window, while the
+  >   loop is inside `SDL_WaitEventTimeout` or `SDL_PollEvent` (not inside a callback), and while
+  >   `nativeWindow()` returns handles, the watch runs one round's `onEvents` and `onFrame`, in
+  >   that order and with the same rules; a stop or error it meets ends the loop once the pump
+  >   returns, with no further callback. Its frame's pace becomes the loop's. It acts on every
+  >   `EXPOSED`, whatever the event's `data1`.
+  > - Callbacks are called only on the thread that called `runEventLoop`, never inside one
+  >   another.
+  >
+  > **Acceptance:**
+  > - With `onEvents` returning false on its first call, `onFrame` is never called and the loop
+  >   returns success.
+  > - With `onFrame` returning an error on its third call, the loop returns that error, having
+  >   called `onEvents` three times and `onFrame` three times.
+  > - An `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` for the window pushed from inside `onFrame` reaches
+  >   the next `onEvents` as one `Resized` with its size.
+  > - An `SDL_EVENT_WINDOW_EXPOSED` for the window pushed from inside a callback runs no extra
+  >   callback.
+  > - Once `runEventLoop` has returned, pushing `SDL_EVENT_WINDOW_EXPOSED` for the window calls
+  >   neither callback.
+
+**Read first:** `ngen_platform/sdl/source/sdl_window.cpp` (after the SDL platform target change),
+`example/support/run.cpp` (the frame loop this generalises).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| ngen_platform/sdl/include/ngen/platform/event_loop.h | create | code |
+| ngen_platform/sdl/source/event_loop.cpp | create | code |
+| ngen_platform/sdl/source/sdl_window.cpp `handleEvent`, `handleLifecycleEvent` | modify | code |
+| ngen_platform/sdl/CMakeLists.txt | modify | config |
+| ngen_platform/tests/ (event loop and window tests) | create / modify | code |
+
+**Fixed:** the interface above; `event_loop.h` and `event_loop.cpp` open with
+`// Spec: platform. Behaviour changes go through it.`; the 100 ms wait; the watch acts on
+`EXPOSED` only.
+**Free:** private helpers; how the watch knows the loop is inside the pump; the tests.
+**Guardrails:** the watch's round and the loop's round are the same code, so a frame drawn during
+a drag sees exactly the events a normal round would. `MINIMIZED` and `RESTORED` stay in
+`handleEvent`, because on Android SDL raises `MINIMIZED` to watches just before
+`WILL_ENTER_BACKGROUND` and queuing it there would order a `Resized` to 0 ahead of `Suspended`.
+
+**Done when:**
+- Agent-checkable: every acceptance criterion above is covered by a test · the Windows build and
+  ctest pass, existing tests each checking what they checked.
+- Human check: covered by the example's `Frame loop through the event loop` change, which is
+  the first user of this loop; the milestone check drags the example's window.
+
+**Delegation:** Sonnet implementer, full review: event ordering inside SDL's pump, shared by every
+application.
