@@ -1,6 +1,16 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
 import groovy.xml.XmlSlurper
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id 'com.android.application'
@@ -101,39 +111,49 @@ tasks.configureEach { task ->
 }
 
 // Checks what the debug APK must hold: the example, the validation layer and the shader, and a manifest that targets
-// Vulkan 1.1 devices on Android 10 or later. It runs after assembleDebug and fails the build otherwise.
-tasks.register('verifyDebugApk') {
-    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
-    def manifestDir = layout.buildDirectory.dir('intermediates/merged_manifests/debug').get().asFile
-    doLast {
+// Vulkan 1.1 devices on Android 10 or later. Its inputs are the debug variant's APK and merged manifest, so Gradle runs
+// it after both exist; it finalizes assembleDebug and fails the build on a mismatch.
+abstract class VerifyDebugApk extends DefaultTask {
+    @InputDirectory
+    abstract DirectoryProperty getApkFolder()
+
+    @Internal
+    abstract Property<BuiltArtifactsLoader> getBuiltArtifactsLoader()
+
+    @InputFile
+    abstract RegularFileProperty getMergedManifest()
+
+    @TaskAction
+    void verify() {
         def problems = []
-        def zip = new ZipFile(apk)
-        try {
-            ['lib/arm64-v8a/libmain.so',
-             'lib/arm64-v8a/libVkLayer_khronos_validation.so',
-             'assets/shaders/triangle.spv'].each { entry ->
-                if (zip.getEntry(entry) == null) {
-                    problems << "the APK has no ${entry}"
+        def builtArtifacts = builtArtifactsLoader.get().load(apkFolder.get())
+        def apk = builtArtifacts == null ? null : builtArtifacts.elements.find()?.outputFile
+        if (apk == null) {
+            problems << "no APK listed under ${apkFolder.get().asFile}"
+        } else {
+            def zip = new ZipFile(new File(apk))
+            try {
+                ['lib/arm64-v8a/libmain.so',
+                 'lib/arm64-v8a/libVkLayer_khronos_validation.so',
+                 'assets/shaders/triangle.spv'].each { entry ->
+                    if (zip.getEntry(entry) == null) {
+                        problems << "the APK has no ${entry}"
+                    }
                 }
+            } finally {
+                zip.close()
             }
-        } finally {
-            zip.close()
         }
 
-        def manifestFile = fileTree(manifestDir).matching { include '**/AndroidManifest.xml' }.files.find()
-        if (manifestFile == null) {
-            problems << "no merged manifest under ${manifestDir}"
-        } else {
-            def manifest = new XmlSlurper().parse(manifestFile)
-            def minSdk = manifest.'uses-sdk'.@'android:minSdkVersion'.text()
-            if (minSdk != '29') {
-                problems << "minSdkVersion is '${minSdk}', not 29"
-            }
-            def vulkan = manifest.'uses-feature'.find { it.@'android:name'.text() == 'android.hardware.vulkan.version' }
-            if (vulkan == null || vulkan.@'android:version'.text() != '0x401000'
-                    || vulkan.@'android:required'.text() != 'true') {
-                problems << 'the manifest does not require android.hardware.vulkan.version 0x401000'
-            }
+        def manifest = new XmlSlurper().parse(mergedManifest.get().asFile)
+        def minSdk = manifest.'uses-sdk'.@'android:minSdkVersion'.text()
+        if (minSdk != '29') {
+            problems << "minSdkVersion is '${minSdk}', not 29"
+        }
+        def vulkan = manifest.'uses-feature'.find { it.@'android:name'.text() == 'android.hardware.vulkan.version' }
+        if (vulkan == null || vulkan.@'android:version'.text() != '0x401000'
+                || vulkan.@'android:required'.text() != 'true') {
+            problems << 'the manifest does not require android.hardware.vulkan.version 0x401000'
         }
         if (!problems.isEmpty()) {
             throw new GradleException("The debug APK is not as specified: " + problems.join("; "))
@@ -141,8 +161,16 @@ tasks.register('verifyDebugApk') {
     }
 }
 
-tasks.configureEach { task ->
-    if (task.name == 'assembleDebug') {
-        task.finalizedBy('verifyDebugApk')
+// assembleDebug is created after onVariants runs, so it is finalized once the project is evaluated.
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        def verifyDebugApk = tasks.register('verifyDebugApk', VerifyDebugApk) {
+            apkFolder.set(variant.artifacts.get(SingleArtifact.APK.INSTANCE))
+            builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST.INSTANCE))
+        }
+        afterEvaluate {
+            tasks.named('assembleDebug') { finalizedBy(verifyDebugApk) }
+        }
     }
 }
