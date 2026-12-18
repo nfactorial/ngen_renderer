@@ -241,3 +241,52 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Validation layer through the Variant API  [ready]
+
+**Blocked by:** none
+**Milestone:** [A smoother example](../README.md)
+
+**Brief:** The Gradle build adds the downloaded validation layer to the debug variant's native
+libraries through the Variant API, so packaging waits for it through the task's output rather
+than a hook on a task name. The wait for the native build's shaders stays, scoped to each
+variant inside `androidComponents.onVariants`.
+
+**Changes:**
+- **Add** (Constraints and key decisions, after the paragraph on the APK check): "The validation
+  layer is fetched by a typed task whose output folder is added to the debug variant's native
+  libraries with `variant.sources.jniLibs.addGeneratedSourceDirectory`, in
+  `androidComponents.onVariants`, so packaging the debug libraries waits for it through that
+  output. Each variant's asset merge waits for its own native build (`Debug` for debug,
+  `RelWithDebInfo` for release), wired per variant in `onVariants`, because the native build
+  writes the shaders into the assets folder and the Variant API exposes no native-build output."
+- **Add** (Constraints and key decisions, acceptance beside the `gradlew assembleDebug` criterion): `gradlew assembleDebug` in `example/android/` passes, and its debug APK still holds
+  `lib/arm64-v8a/libVkLayer_khronos_validation.so` (the existing `verifyDebugApk` checks it).
+  With the build folder's `generated/validationLayer` deleted, `assembleDebug` fetches the layer
+  again and passes.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/android/app/build.gradle `fetchValidationLayer`, the `tasks.configureEach` block, `sourceSets.debug`, `androidComponents` | modify | config |
+
+**Fixed:** the layer's release, archive, pinned SHA-256 and entry; the download location
+`build/downloads/`; the task name `fetchValidationLayer`; `verifyDebugApk` and its wiring; the
+shader assets folder and its `main` assets source.
+**Free:** the typed task's class name and property names; whether the asset wiring uses
+`tasks.named` or `tasks.matching` within `onVariants`.
+**Guardrails:** the debug variant alone packages the layer. The release variant waits only for
+its own `RelWithDebInfo` native build.
+
+**Done when:**
+- *Agent-checkable:* `assembleDebug` passes and `verifyDebugApk` runs · after deleting
+  `app/build/generated/validationLayer`, `assembleDebug` passes again · `build.gradle` has no
+  `tasks.configureEach`, no `jniLibs.srcDir` and no `dependsOn('fetchValidationLayer')` · the
+  Windows build and ctest pass.
+- *Human check:* none beyond the milestone check: the APK builds, and `adb logcat` on a phone
+  shows the validation layer loading as before.
+
+**Delegation:** Sonnet implementer, light review: one Gradle script, checked by the build itself.
