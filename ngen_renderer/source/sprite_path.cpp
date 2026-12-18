@@ -111,13 +111,16 @@ namespace ngen::renderer
             return std::unexpected(std::move(shader.error()));
         }
         // From here the path owns what it creates, so an early return destroys it.
-        SpritePath path(device, *shader);
+        SpritePath path(device);
+        path.resources_.add(*shader);
+        path.shader_ = *shader;
 
         auto pipeline = device.createPipeline(spritePipelineDescription(*shader));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
+        path.resources_.add(*pipeline);
         path.pipeline_ = *pipeline;
 
         if (withDepth)
@@ -127,50 +130,14 @@ namespace ngen::renderer
             {
                 return std::unexpected(std::move(depthPipeline.error()));
             }
+            path.resources_.add(*depthPipeline);
             path.depthPipeline_ = *depthPipeline;
         }
         return path;
     }
 
-    SpritePath::SpritePath(rhi::Device &device, const rhi::ShaderHandle shader) : device_(&device), shader_(shader)
+    SpritePath::SpritePath(rhi::Device &device) : device_(&device), resources_(device)
     {
-    }
-
-    SpritePath::SpritePath(SpritePath &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          shader_(std::exchange(other.shader_, {})),
-          pipeline_(std::exchange(other.pipeline_, {})),
-          depthPipeline_(std::exchange(other.depthPipeline_, {}))
-    {
-    }
-
-    SpritePath::~SpritePath()
-    {
-        release();
-    }
-
-    void SpritePath::release()
-    {
-        if (device_ != nullptr)
-        {
-            device_->destroy(depthPipeline_);
-            device_->destroy(pipeline_);
-            device_->destroy(shader_);
-            device_ = nullptr;
-        }
-    }
-
-    SpritePath &SpritePath::operator=(SpritePath &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, nullptr);
-            shader_ = std::exchange(other.shader_, {});
-            pipeline_ = std::exchange(other.pipeline_, {});
-            depthPipeline_ = std::exchange(other.depthPipeline_, {});
-        }
-        return *this;
     }
 
     std::expected<SpriteFrame, ngen::Error> SpritePath::prepare(const std::span<const Sprite> sprites,
@@ -195,7 +162,7 @@ namespace ngen::renderer
         }
 
         // From here the frame owns what it creates, so an early return frees it.
-        frame.resources_ = FrameResources(*device_);
+        frame.resources_ = DeviceResources(*device_);
         frame.pipeline_ = pipeline_;
         frame.depthPipeline_ = depthPipeline_;
         frame.stages_.resize(stageCount);

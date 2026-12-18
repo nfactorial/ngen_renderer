@@ -1,7 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
-#include "frame_resources.h"
+#include "device_resources.h"
 
 #include <ngen/error.h>
 #include <ngen/rhi/descriptions.h>
@@ -28,7 +28,7 @@ namespace ngen::renderer
     [[nodiscard]] std::array<float, 4> frameRotation(rhi::SurfaceTransform transform);
 
     // One frame's uniform buffers and a bind group over them, buffer i at binding i: the frame group, or a stage's
-    // camera group. Owns them all, through `FrameResources`, and destroys
+    // camera group. Owns them all, through `DeviceResources`, and destroys
     // them with itself, so the renderer keeps it alive until after endFrame.
     class UniformGroup
     {
@@ -44,7 +44,7 @@ namespace ngen::renderer
     private:
         explicit UniformGroup(rhi::Device &device);
 
-        FrameResources resources_; // owns the buffers and the group
+        DeviceResources resources_; // owns the buffers and the group
         rhi::BindGroupHandle group_;
     };
 } // namespace ngen::renderer

@@ -1,7 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
-#include "frame_resources.h"
+#include "device_resources.h"
 
 #include <ngen/error.h>
 #include <ngen/renderer/render_list.h>
@@ -19,7 +19,7 @@
 namespace ngen::renderer
 {
     // One frame's sprite resources: the instance buffer and the bind groups, and the batches that draw them. Owns
-    // the buffer and groups, through `FrameResources`, and destroys them with itself, so the renderer keeps it alive
+    // the buffer and groups, through `DeviceResources`, and destroys them with itself, so the renderer keeps it alive
     // until after endFrame.
     class SpriteFrame
     {
@@ -46,7 +46,7 @@ namespace ngen::renderer
             uint32_t firstInstance;
         };
 
-        FrameResources resources_; // owns the instance buffer and the bind groups
+        DeviceResources resources_; // owns the instance buffer and the bind groups
         rhi::PipelineHandle pipeline_;
         rhi::PipelineHandle depthPipeline_;
         rhi::BufferHandle instances_;
@@ -62,12 +62,6 @@ namespace ngen::renderer
         // A failure leaves nothing it created live.
         [[nodiscard]] static std::expected<SpritePath, ngen::Error> create(rhi::Device &device, bool withDepth);
 
-        ~SpritePath();
-        SpritePath(const SpritePath &) = delete;
-        SpritePath &operator=(const SpritePath &) = delete;
-        SpritePath(SpritePath &&other) noexcept;
-        SpritePath &operator=(SpritePath &&other) noexcept;
-
         // Sorts each stage's sprites by layer, batches them, and creates the frame's instance buffer and bind
         // groups. Called after beginFrame; the sprites' stages must be below stageCount. An empty span creates
         // nothing.
@@ -75,12 +69,10 @@ namespace ngen::renderer
                                                                       size_t stageCount) const;
 
     private:
-        SpritePath(rhi::Device &device, rhi::ShaderHandle shader);
+        explicit SpritePath(rhi::Device &device);
 
-        // Destroys the pipelines and shader, leaving the object empty.
-        void release();
-
-        rhi::Device *device_;
+        rhi::Device *device_; // what prepare creates the frame's resources on
+        DeviceResources resources_; // owns the shader and pipelines
         rhi::ShaderHandle shader_;
         rhi::PipelineHandle pipeline_;
         rhi::PipelineHandle depthPipeline_; // null when no stage has depth
