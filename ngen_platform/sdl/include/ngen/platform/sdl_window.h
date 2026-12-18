@@ -40,8 +40,8 @@ namespace ngen::platform
 
         // The application passes every SDL event it polls; those about this window become
         // WindowEvents for pollEvents.
-        // SDL_EVENT_WILL_ENTER_BACKGROUND and SDL_EVENT_DID_ENTER_FOREGROUND are ignored here: SDL delivers
-        // them only to event watches, which the window adds itself.
+        // SDL_EVENT_WILL_ENTER_BACKGROUND, SDL_EVENT_DID_ENTER_FOREGROUND and SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
+        // are ignored here: the window takes them from the event watch it adds itself.
         void handleEvent(const SDL_Event &event);
 
         // Called when the application is about to lose its native window, from inside the event watch on the
@@ -62,8 +62,8 @@ namespace ngen::platform
 
         SdlWindow(SDL_Window *window, SDL_MetalView metalView);
 
-        static bool SDLCALL lifecycleWatch(void *userdata, SDL_Event *event);
-        void handleLifecycleEvent(const SDL_Event &event);
+        static bool SDLCALL eventWatch(void *userdata, SDL_Event *event);
+        void handleWatchedEvent(const SDL_Event &event);
 
         SDL_Window *window_;
         SDL_MetalView metalView_; // null except on Apple

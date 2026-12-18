@@ -1,4 +1,5 @@
 add_library(ngen_platform_sdl STATIC
+    source/event_loop.cpp
     source/sdl_window.cpp
 )
 add_library(ngen::platform_sdl ALIAS ngen_platform_sdl)

@@ -59,7 +59,7 @@ namespace ngen::platform
 #endif
         // Owned from here, so a failing SDL_AddEventWatch destroys the Metal view and the window.
         std::unique_ptr<SdlWindow> result(new SdlWindow(window, metalView));
-        if (!addEventWatch(&SdlWindow::lifecycleWatch, result.get()))
+        if (!addEventWatch(&SdlWindow::eventWatch, result.get()))
         {
             return std::unexpected(makeError(ErrorCode::Internal, sdlFailure("SDL_AddEventWatch failed")));
         }
@@ -72,7 +72,7 @@ namespace ngen::platform
 
     SdlWindow::~SdlWindow()
     {
-        SDL_RemoveEventWatch(&SdlWindow::lifecycleWatch, this);
+        SDL_RemoveEventWatch(&SdlWindow::eventWatch, this);
 #if defined(__APPLE__)
         if (metalView_ != nullptr)
         {
@@ -89,15 +89,10 @@ namespace ngen::platform
 
     void SdlWindow::handleEvent(const SDL_Event &event)
     {
+        // MINIMIZED and RESTORED stay here and not in the watch: on Android SDL raises MINIMIZED to watches just
+        // before WILL_ENTER_BACKGROUND, which would order a Resized to 0 ahead of Suspended.
         switch (event.type)
         {
-        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-            if (event.window.windowID == SDL_GetWindowID(window_))
-            {
-                pending_.push_back({WindowEvent::Kind::Resized,
-                                    {static_cast<uint32_t>(event.window.data1), static_cast<uint32_t>(event.window.data2)}});
-            }
-            break;
         case SDL_EVENT_WINDOW_MINIMIZED:
             // Some backends (Windows) send no size change on minimise, so Resized to 0 is made here.
             if (event.window.windowID == SDL_GetWindowID(window_))
@@ -130,13 +125,13 @@ namespace ngen::platform
         suspendHandler_ = std::move(handler);
     }
 
-    bool SDLCALL SdlWindow::lifecycleWatch(void *const userdata, SDL_Event *const event)
+    bool SDLCALL SdlWindow::eventWatch(void *const userdata, SDL_Event *const event)
     {
-        static_cast<SdlWindow *>(userdata)->handleLifecycleEvent(*event);
+        static_cast<SdlWindow *>(userdata)->handleWatchedEvent(*event);
         return true;
     }
 
-    void SdlWindow::handleLifecycleEvent(const SDL_Event &event)
+    void SdlWindow::handleWatchedEvent(const SDL_Event &event)
     {
         switch (event.type)
         {
@@ -156,6 +151,15 @@ namespace ngen::platform
             {
                 suspended_ = false;
                 pending_.push_back({WindowEvent::Kind::Resumed, pixelSize()});
+            }
+            break;
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            // During a live resize SDL raises this only inside its pump, which does not return until the drag
+            // ends, so the watch takes it to have the size known when the loop draws from the watch.
+            if (event.window.windowID == SDL_GetWindowID(window_))
+            {
+                pending_.push_back({WindowEvent::Kind::Resized,
+                                    {static_cast<uint32_t>(event.window.data1), static_cast<uint32_t>(event.window.data2)}});
             }
             break;
         default:
