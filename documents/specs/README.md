@@ -19,7 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-
 ### Milestone: Material builds
 
 Check: a material importing a helper module of its own is rebuilt when the helper changes, and a misspelt `MODEL` stops configure with a message naming it.
