@@ -73,55 +73,6 @@ namespace ngen::renderer
         };
     } // namespace
 
-    SpriteFrame::~SpriteFrame()
-    {
-        release();
-    }
-
-    void SpriteFrame::release()
-    {
-        if (device_ == nullptr)
-        {
-            return;
-        }
-        device_->destroy(instances_);
-        for (const rhi::BindGroupHandle group : groups_)
-        {
-            device_->destroy(group);
-        }
-        device_ = nullptr;
-        instances_ = {};
-        groups_.clear();
-        stages_.clear();
-    }
-
-    SpriteFrame &SpriteFrame::operator=(SpriteFrame &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, nullptr);
-            pipeline_ = other.pipeline_;
-            depthPipeline_ = other.depthPipeline_;
-            instances_ = std::exchange(other.instances_, {});
-            groups_ = std::exchange(other.groups_, {});
-            targetSize_ = other.targetSize_;
-            stages_ = std::exchange(other.stages_, {});
-        }
-        return *this;
-    }
-
-    SpriteFrame::SpriteFrame(SpriteFrame &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          pipeline_(other.pipeline_),
-          depthPipeline_(other.depthPipeline_),
-          instances_(std::exchange(other.instances_, {})),
-          groups_(std::exchange(other.groups_, {})),
-          targetSize_(other.targetSize_),
-          stages_(std::exchange(other.stages_, {}))
-    {
-    }
-
     bool SpriteFrame::hasSprites(const size_t stage) const
     {
         return stage < stages_.size() && !stages_[stage].empty();
@@ -153,20 +104,25 @@ namespace ngen::renderer
 
     std::expected<SpritePath, ngen::Error> SpritePath::create(rhi::Device &device, const bool withDepth)
     {
+        // The path owns what it creates, so an early return destroys it; room is reserved before each handle is
+        // created so recording it cannot fail and leak it.
+        SpritePath path(device);
+        path.resources_.reserve({.pipelines = withDepth ? size_t{2} : size_t{1}, .shaders = 1});
+
         const std::span<const unsigned char> spirv(kSpriteShaderSpirv, kSpriteShaderSpirvSize);
         auto shader = device.createShader(rhi::ShaderDescription{std::as_bytes(spirv)});
         if (!shader)
         {
             return std::unexpected(std::move(shader.error()));
         }
-        // From here the path owns what it creates, so an early return destroys it.
-        SpritePath path(device, *shader);
+        path.resources_.add(*shader);
 
         auto pipeline = device.createPipeline(spritePipelineDescription(*shader));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
+        path.resources_.add(*pipeline);
         path.pipeline_ = *pipeline;
 
         if (withDepth)
@@ -176,50 +132,14 @@ namespace ngen::renderer
             {
                 return std::unexpected(std::move(depthPipeline.error()));
             }
+            path.resources_.add(*depthPipeline);
             path.depthPipeline_ = *depthPipeline;
         }
         return path;
     }
 
-    SpritePath::SpritePath(rhi::Device &device, const rhi::ShaderHandle shader) : device_(&device), shader_(shader)
+    SpritePath::SpritePath(rhi::Device &device) : device_(&device), resources_(device)
     {
-    }
-
-    SpritePath::SpritePath(SpritePath &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          shader_(std::exchange(other.shader_, {})),
-          pipeline_(std::exchange(other.pipeline_, {})),
-          depthPipeline_(std::exchange(other.depthPipeline_, {}))
-    {
-    }
-
-    SpritePath::~SpritePath()
-    {
-        release();
-    }
-
-    void SpritePath::release()
-    {
-        if (device_ != nullptr)
-        {
-            device_->destroy(depthPipeline_);
-            device_->destroy(pipeline_);
-            device_->destroy(shader_);
-            device_ = nullptr;
-        }
-    }
-
-    SpritePath &SpritePath::operator=(SpritePath &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, nullptr);
-            shader_ = std::exchange(other.shader_, {});
-            pipeline_ = std::exchange(other.pipeline_, {});
-            depthPipeline_ = std::exchange(other.depthPipeline_, {});
-        }
-        return *this;
     }
 
     std::expected<SpriteFrame, ngen::Error> SpritePath::prepare(const std::span<const Sprite> sprites,
@@ -244,7 +164,10 @@ namespace ngen::renderer
         }
 
         // From here the frame owns what it creates, so an early return frees it.
-        frame.device_ = device_;
+        // Room for a bind group per sprite at most, and the instance buffer, so no add below can allocate after a
+        // handle is created.
+        frame.resources_ = DeviceResources(*device_);
+        frame.resources_.reserve({.buffers = 1, .groups = sprites.size()});
         frame.pipeline_ = pipeline_;
         frame.depthPipeline_ = depthPipeline_;
         frame.stages_.resize(stageCount);
@@ -283,7 +206,7 @@ namespace ngen::renderer
                             return std::unexpected(std::move(created.error()));
                         }
                         group = *created;
-                        frame.groups_.push_back(group);
+                        frame.resources_.add(group);
                         pairGroups.push_back({sprite->texture, sprite->sampler, group});
                     }
                     frame.stages_[stage].push_back({group, 1, instanceCount});
@@ -300,6 +223,7 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(buffer.error()));
         }
+        frame.resources_.add(*buffer);
         frame.instances_ = *buffer;
         if (auto written = device_->writeBuffer(frame.instances_, 0, std::as_bytes(std::span(instanceData)));
             !written)

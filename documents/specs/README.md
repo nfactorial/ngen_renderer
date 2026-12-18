@@ -54,6 +54,7 @@ Check: the example's lit cube, lit in physical units through a camera exposure a
 
 ### Later
 
+- Material resources owner (change to `material`): `MaterialStore`'s per-material resources hold their shader, parameter buffer, pipeline and group through the renderer's `DeviceResources`, in place of their hand-written `release` and moves.
 - Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.

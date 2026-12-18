@@ -1,6 +1,8 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include "device_resources.h"
+
 #include <ngen/error.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
@@ -10,7 +12,6 @@
 #include <cstddef>
 #include <expected>
 #include <span>
-#include <vector>
 
 namespace ngen::renderer
 {
@@ -27,7 +28,8 @@ namespace ngen::renderer
     [[nodiscard]] std::array<float, 4> frameRotation(rhi::SurfaceTransform transform);
 
     // One frame's uniform buffers and a bind group over them, buffer i at binding i: the frame group, or a stage's
-    // camera group. Owns them all and destroys them with itself, so the renderer keeps it alive until after endFrame.
+    // camera group. Owns them all, through `DeviceResources`, and destroys
+    // them with itself, so the renderer keeps it alive until after endFrame.
     class UniformGroup
     {
     public:
@@ -37,22 +39,12 @@ namespace ngen::renderer
         [[nodiscard]] static std::expected<UniformGroup, ngen::Error> create(
             rhi::Device &device, const rhi::BindGroupLayout &layout, std::span<const std::span<const std::byte>> blocks);
 
-        ~UniformGroup();
-        UniformGroup(const UniformGroup &) = delete;
-        UniformGroup &operator=(const UniformGroup &) = delete;
-        UniformGroup(UniformGroup &&other) noexcept;
-        UniformGroup &operator=(UniformGroup &&other) noexcept;
-
         [[nodiscard]] rhi::BindGroupHandle handle() const;
 
     private:
         explicit UniformGroup(rhi::Device &device);
 
-        // Destroys the group and buffers, leaving the object empty.
-        void release();
-
-        rhi::Device *device_;
-        std::vector<rhi::BufferHandle> buffers_;
+        DeviceResources resources_; // owns the buffers and the group
         rhi::BindGroupHandle group_;
     };
 } // namespace ngen::renderer

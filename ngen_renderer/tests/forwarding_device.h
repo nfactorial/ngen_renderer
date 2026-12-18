@@ -13,6 +13,17 @@
 
 namespace ngen::renderer::tests
 {
+    // The kind of resource a destroy call named.
+    enum class Destroyed
+    {
+        Buffer,
+        Shader,
+        Pipeline,
+        Texture,
+        Sampler,
+        BindGroup,
+    };
+
     // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
     // A failing call returns DeviceLost and does not reach the FakeDevice. Buffers, bind groups and pipelines are
     // counted and recorded only once the FakeDevice has created them, so a call it refuses counts for nothing.
@@ -41,6 +52,7 @@ namespace ngen::renderer::tests
         size_t bindGroupsCreated = 0;
         std::vector<rhi::BindGroupDescription> bindGroupDescriptions;
         std::vector<rhi::BindGroupHandle> createdBindGroups;
+        std::vector<Destroyed> destroyed; // each destroy call, in order
 
         // Forgets the buffers, writes and bind groups seen so far (not the pipelines), so a test that made its
         // materials first counts only what a frame does.
@@ -133,12 +145,36 @@ namespace ngen::renderer::tests
             }
             return created;
         }
-        void destroy(const rhi::BufferHandle h) override { inner_.destroy(h); }
-        void destroy(const rhi::ShaderHandle h) override { inner_.destroy(h); }
-        void destroy(const rhi::PipelineHandle h) override { inner_.destroy(h); }
-        void destroy(const rhi::TextureHandle h) override { inner_.destroy(h); }
-        void destroy(const rhi::SamplerHandle h) override { inner_.destroy(h); }
-        void destroy(const rhi::BindGroupHandle h) override { inner_.destroy(h); }
+        void destroy(const rhi::BufferHandle h) override
+        {
+            destroyed.push_back(Destroyed::Buffer);
+            inner_.destroy(h);
+        }
+        void destroy(const rhi::ShaderHandle h) override
+        {
+            destroyed.push_back(Destroyed::Shader);
+            inner_.destroy(h);
+        }
+        void destroy(const rhi::PipelineHandle h) override
+        {
+            destroyed.push_back(Destroyed::Pipeline);
+            inner_.destroy(h);
+        }
+        void destroy(const rhi::TextureHandle h) override
+        {
+            destroyed.push_back(Destroyed::Texture);
+            inner_.destroy(h);
+        }
+        void destroy(const rhi::SamplerHandle h) override
+        {
+            destroyed.push_back(Destroyed::Sampler);
+            inner_.destroy(h);
+        }
+        void destroy(const rhi::BindGroupHandle h) override
+        {
+            destroyed.push_back(Destroyed::BindGroup);
+            inner_.destroy(h);
+        }
         std::expected<void, ngen::Error> attachWindow(const platform::NativeWindow &window,
                                                       const platform::PixelSize size) override
         {

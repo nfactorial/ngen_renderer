@@ -6,6 +6,8 @@ add_executable(ngen_renderer_tests
     renderer_draw_item_tests.cpp
     renderer_failure_tests.cpp
     renderer_frame_group_tests.cpp
+    renderer_device_resources_tests.cpp
+    renderer_frame_steps_tests.cpp
     renderer_light_tests.cpp
     renderer_material_tests.cpp
     renderer_mesh_item_tests.cpp
@@ -20,6 +22,9 @@ target_link_libraries(ngen_renderer_tests PRIVATE
     ${NGEN_SDL3_TARGET}
     GTest::gtest_main
 )
+
+# The tests of internal types include them from the library's source folder.
+target_include_directories(ngen_renderer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
 
 # The gpu tests' own Slang module: a vertex shader that reads the renderer's Frame group.
 set(TEST_FRAME_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_frame.spv)
