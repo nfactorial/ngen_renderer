@@ -365,8 +365,8 @@ with `depth` true, lit by a directional and a point light of the list's pool thr
 **Blocked by:** none
 **Milestone:** [A renderer with testable steps](../../README.md)
 
-**Brief:** The internal owner of a frame's buffers and bind groups becomes the owner of any device handles the
-renderer creates, shaders and pipelines included, under the name `DeviceResources`. `SpritePath` holds its shader and
+**Brief:** The internal owner of a frame's buffers and bind groups also owns shaders and pipelines, under the name
+`DeviceResources`. `SpritePath` holds its shader and
 pipelines through one, and so declares no destructor, `release` or move operations of its own.
 
 **Changes:**
@@ -375,8 +375,8 @@ pipelines through one, and so declares no destructor, `release` or move operatio
   each buffer and bind group as it is created and destroys them all, groups first, when it is destroyed. It is
   move-only, and a moved-from one owns nothing. The frame group, each camera group and the sprites' frame own their
   handles through one, so each is released once the renderer drops it after `endFrame`, and a creation that fails
-  part-way frees what was created before it." with: "The device handles the renderer creates are owned through an
-  internal `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
+  part-way frees what was created before it." with: "The frame's resources and the sprite path's shader and
+  pipelines are owned through an internal `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
   bind group, pipeline and shader as it is created, and destroys them all when it is destroyed, bind groups first,
   then pipelines, then buffers, then shaders. It is move-only, and a moved-from or default-constructed one owns
   nothing. The frame group, each camera group and the sprites' frame own their handles through one made after
@@ -389,8 +389,9 @@ pipelines through one, and so declares no destructor, `release` or move operatio
   `completeFrames()` and the next `beginFrame` have run; one moved from destroys nothing, and the one moved to
   destroys all three." with: "A `DeviceResources` that has recorded two buffers, a bind group, a shader and a pipeline
   leaves `liveBuffers()`, `liveBindGroups()`, `liveShaders()` and `livePipelines()` as they were before they were
-  created once it is destroyed, `completeFrames()` and the next `beginFrame` have run; one moved from destroys
-  nothing, and the one moved to destroys all five."
+  created once it is destroyed, `completeFrames()` and the next `beginFrame` have run, and destroys the bind group,
+  then the pipeline, then the buffers, then the shader; one moved from destroys nothing, and the one moved to
+  destroys all five."
 
 **Read first:** `ngen_renderer/source/frame_resources.h` and `.cpp`, `ngen_renderer/source/sprite_path.h` and `.cpp`
 (`SpritePath::create`, its destructor, `release` and moves), `ngen_renderer/source/frame_group.h`,
@@ -404,6 +405,7 @@ pipelines through one, and so declares no destructor, `release` or move operatio
 | ngen_renderer/source/sprite_path.h, .cpp (`SpritePath`, `SpriteFrame`) | modify | code |
 | ngen_renderer/source/frame_group.h, .cpp (`UniformGroup`) | modify | code |
 | ngen_renderer/CMakeLists.txt | modify | config |
+| ngen_renderer/tests/forwarding_device.h (records each destroy call, in order) | modify | code |
 | ngen_renderer/tests/renderer_frame_resources_tests.cpp → renderer_device_resources_tests.cpp, tests/CMakeLists.txt | rename, modify | code |
 
 **Fixed:**
@@ -413,8 +415,9 @@ pipelines through one, and so declares no destructor, `release` or move operatio
   `add(rhi::PipelineHandle)`, `add(rhi::ShaderHandle)`. Copies deleted; `noexcept` moves leave the source empty.
 - `SpritePath` holds one `DeviceResources` with its device pointer and handles as plain values, and declares no
   destructor, no `release` and no copy or move operations (rule of zero); it stays move-only through its member.
-- Device calls are made in the order they are now, and `SpritePath::create` still leaves nothing live when any
-  creation fails.
+- Creation calls are made in the order they are now, and `SpritePath::create` still leaves nothing live when any
+  creation fails. Destruction follows `DeviceResources`' order by kind; the order within a kind is free.
+- `MaterialStore`'s ownership of its resources is unchanged.
 
 **Free:** private helpers; how `DeviceResources` stores its handles; the tests.
 
