@@ -121,13 +121,14 @@ someone can assemble their own.
   inserts every synchronisation barrier; nothing above the render graph writes barriers.
 - **Lighting path:** forward or deferred, chosen in the renderer configuration (a project flag,
   or a setting when the renderer is created). It is never switched while running.
-- **Material:** a Slang function that computes a surface (albedo, normal, roughness and the
-  like) for a point on an object. Both lighting paths light the same surface, so one material
-  works on either. A material that does its own lighting works on the forward path only.
-- **Built-in shading models and materials** live in `ngen_renderer`, in a folder of their own,
-  and are registered and selected through the same public interface a game uses. Lighting is
-  replaceable at that interface, not by packaging; the built-ins move to a module of their own
-  only once something needs the renderer without them.
+- **Material:** a Slang function that fills in a shading model's surface (albedo, normal,
+  roughness and the like) for a point on an object; the shading model does the lighting. Both
+  lighting paths light the same surface, so one material works on either, unless its shading
+  model is forward-only. Designed in [materials](materials.md).
+- **Built-in shading models** (Unlit and Standard) live in `ngen_renderer`, in a folder of their
+  own, and are a starting set: a game adds shading models of its own through the same interface.
+  The built-ins move to a module of their own only once something needs the renderer without
+  them.
 
 ## Cross-cutting
 
