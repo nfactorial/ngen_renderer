@@ -1,6 +1,18 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.BuiltArtifactsLoader
 import groovy.xml.XmlSlurper
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id 'com.android.application'
@@ -52,33 +64,50 @@ android {
         main {
             assets.srcDir(shaderAssetsDir.get().asFile)
         }
-        debug {
-            jniLibs.srcDir(validationLayerDir.get().asFile)
-        }
     }
 }
 
-tasks.register('fetchValidationLayer') {
-    def archive = layout.buildDirectory.file("downloads/${validationLayerArchive}").get().asFile
-    def outputDir = validationLayerDir.get().asFile
-    outputs.dir(outputDir)
-    doLast {
-        def sha256 = { File file ->
+// Downloads the pinned validation layer archive and extracts the layer into outputDir, laid out as a jniLibs folder.
+// The debug variant adds outputDir to its native libraries, so packaging waits for this task through that output.
+abstract class FetchValidationLayer extends DefaultTask {
+    @Input
+    abstract Property<String> getRelease()
+
+    @Input
+    abstract Property<String> getArchiveName()
+
+    @Input
+    abstract Property<String> getSha256()
+
+    @Input
+    abstract Property<String> getEntry()
+
+    @Internal
+    abstract RegularFileProperty getArchiveFile()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void fetch() {
+        def archive = archiveFile.get().asFile
+        def expected = sha256.get()
+        def digest = { File file ->
             MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
         }
-        if (!archive.exists() || sha256(archive) != validationLayerSha256) {
+        if (!archive.exists() || digest(archive) != expected) {
             archive.parentFile.mkdirs()
-            def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${validationLayerRelease}/${validationLayerArchive}"
-            new URL(url).withInputStream { input -> archive.withOutputStream { it << input } }
+            def url = "https://github.com/KhronosGroup/Vulkan-ValidationLayers/releases/download/${release.get()}/${archiveName.get()}"
+            URI.create(url).toURL().withInputStream { input -> archive.withOutputStream { it << input } }
         }
-        if (sha256(archive) != validationLayerSha256) {
-            throw new GradleException("${validationLayerArchive} does not match its pinned SHA-256")
+        if (digest(archive) != expected) {
+            throw new GradleException("${archiveName.get()} does not match its pinned SHA-256")
         }
         def zip = new ZipFile(archive)
         try {
-            def target = new File(outputDir, 'arm64-v8a/libVkLayer_khronos_validation.so')
+            def target = new File(outputDir.get().asFile, 'arm64-v8a/libVkLayer_khronos_validation.so')
             target.parentFile.mkdirs()
-            zip.getInputStream(zip.getEntry(validationLayerEntry)).withCloseable { input ->
+            zip.getInputStream(zip.getEntry(entry.get())).withCloseable { input ->
                 target.withOutputStream { it << input }
             }
         } finally {
@@ -87,53 +116,59 @@ tasks.register('fetchValidationLayer') {
     }
 }
 
-// The assets and native libraries are packaged after the native build has produced the shaders and libmain.so, and
-// the debug libraries after the layer is fetched.
-tasks.configureEach { task ->
-    // Each variant waits only for its own native build (the release variant builds as RelWithDebInfo).
-    def nativeBuildType = [mergeDebugAssets: 'Debug', mergeReleaseAssets: 'RelWithDebInfo'][task.name]
-    if (nativeBuildType != null) {
-        task.dependsOn(tasks.matching { it.name.startsWith("buildCMake${nativeBuildType}") })
-    }
-    if (task.name == 'mergeDebugJniLibFolders') {
-        task.dependsOn('fetchValidationLayer')
-    }
+def fetchValidationLayer = tasks.register('fetchValidationLayer', FetchValidationLayer) {
+    release.set(validationLayerRelease)
+    archiveName.set(validationLayerArchive)
+    sha256.set(validationLayerSha256)
+    entry.set(validationLayerEntry)
+    archiveFile.set(layout.buildDirectory.file("downloads/${validationLayerArchive}"))
+    outputDir.set(validationLayerDir)
 }
 
 // Checks what the debug APK must hold: the example, the validation layer and the shader, and a manifest that targets
-// Vulkan 1.1 devices on Android 10 or later. It runs after assembleDebug and fails the build otherwise.
-tasks.register('verifyDebugApk') {
-    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk').get().asFile
-    def manifestDir = layout.buildDirectory.dir('intermediates/merged_manifests/debug').get().asFile
-    doLast {
+// Vulkan 1.1 devices on Android 10 or later. Its inputs are the debug variant's APK and merged manifest, so Gradle runs
+// it after both exist; it finalizes assembleDebug and fails the build on a mismatch.
+abstract class VerifyDebugApk extends DefaultTask {
+    @InputDirectory
+    abstract DirectoryProperty getApkFolder()
+
+    @Internal
+    abstract Property<BuiltArtifactsLoader> getBuiltArtifactsLoader()
+
+    @InputFile
+    abstract RegularFileProperty getMergedManifest()
+
+    @TaskAction
+    void verify() {
         def problems = []
-        def zip = new ZipFile(apk)
-        try {
-            ['lib/arm64-v8a/libmain.so',
-             'lib/arm64-v8a/libVkLayer_khronos_validation.so',
-             'assets/shaders/triangle.spv'].each { entry ->
-                if (zip.getEntry(entry) == null) {
-                    problems << "the APK has no ${entry}"
+        def builtArtifacts = builtArtifactsLoader.get().load(apkFolder.get())
+        def apk = builtArtifacts == null ? null : builtArtifacts.elements.find()?.outputFile
+        if (apk == null) {
+            problems << "no APK listed under ${apkFolder.get().asFile}"
+        } else {
+            def zip = new ZipFile(new File(apk))
+            try {
+                ['lib/arm64-v8a/libmain.so',
+                 'lib/arm64-v8a/libVkLayer_khronos_validation.so',
+                 'assets/shaders/triangle.spv'].each { entry ->
+                    if (zip.getEntry(entry) == null) {
+                        problems << "the APK has no ${entry}"
+                    }
                 }
+            } finally {
+                zip.close()
             }
-        } finally {
-            zip.close()
         }
 
-        def manifestFile = fileTree(manifestDir).matching { include '**/AndroidManifest.xml' }.files.find()
-        if (manifestFile == null) {
-            problems << "no merged manifest under ${manifestDir}"
-        } else {
-            def manifest = new XmlSlurper().parse(manifestFile)
-            def minSdk = manifest.'uses-sdk'.@'android:minSdkVersion'.text()
-            if (minSdk != '29') {
-                problems << "minSdkVersion is '${minSdk}', not 29"
-            }
-            def vulkan = manifest.'uses-feature'.find { it.@'android:name'.text() == 'android.hardware.vulkan.version' }
-            if (vulkan == null || vulkan.@'android:version'.text() != '0x401000'
-                    || vulkan.@'android:required'.text() != 'true') {
-                problems << 'the manifest does not require android.hardware.vulkan.version 0x401000'
-            }
+        def manifest = new XmlSlurper().parse(mergedManifest.get().asFile)
+        def minSdk = manifest.'uses-sdk'.@'android:minSdkVersion'.text()
+        if (minSdk != '29') {
+            problems << "minSdkVersion is '${minSdk}', not 29"
+        }
+        def vulkan = manifest.'uses-feature'.find { it.@'android:name'.text() == 'android.hardware.vulkan.version' }
+        if (vulkan == null || vulkan.@'android:version'.text() != '0x401000'
+                || vulkan.@'android:required'.text() != 'true') {
+            problems << 'the manifest does not require android.hardware.vulkan.version 0x401000'
         }
         if (!problems.isEmpty()) {
             throw new GradleException("The debug APK is not as specified: " + problems.join("; "))
@@ -141,8 +176,26 @@ tasks.register('verifyDebugApk') {
     }
 }
 
-tasks.configureEach { task ->
-    if (task.name == 'assembleDebug') {
-        task.finalizedBy('verifyDebugApk')
+// assembleDebug is created after onVariants runs, so it is finalized once the project is evaluated.
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        // The native build writes the shaders into the assets folder and the Variant API exposes no native-build
+        // output, so each variant's asset merge waits for its own native build (release builds as RelWithDebInfo).
+        def nativeBuildType = variant.buildType == 'debug' ? 'Debug' : 'RelWithDebInfo'
+        def variantName = variant.name.capitalize()
+        tasks.matching { it.name == "merge${variantName}Assets" }.configureEach { task ->
+            task.dependsOn(tasks.matching { it.name.startsWith("buildCMake${nativeBuildType}") })
+        }
+    }
+    onVariants(selector().withBuildType('debug')) { variant ->
+        variant.sources.jniLibs.addGeneratedSourceDirectory(fetchValidationLayer, FetchValidationLayer::getOutputDir)
+        def verifyDebugApk = tasks.register('verifyDebugApk', VerifyDebugApk) {
+            apkFolder.set(variant.artifacts.get(SingleArtifact.APK.INSTANCE))
+            builtArtifactsLoader.set(variant.artifacts.getBuiltArtifactsLoader())
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST.INSTANCE))
+        }
+        afterEvaluate {
+            tasks.named('assembleDebug') { finalizedBy(verifyDebugApk) }
+        }
     }
 }

@@ -1,6 +1,8 @@
 // Spec: example. Behaviour changes go through it.
 #include "mesh.h"
 
+#include "projection.h"
+
 #include <ngen/rhi/descriptions.h>
 
 #include <SDL3/SDL.h>
@@ -36,10 +38,6 @@ namespace
     constexpr std::array<float, 4> kAlbedoAlpha = {0.8f, 0.35f, 0.2f, 1.0f};
     constexpr std::array<float, 4> kRoughnessMetalness = {0.4f, 0.0f, 0.0f, 0.0f};
     constexpr float kLightIntensity = 3.0f;
-
-    constexpr float kFieldOfView = 60.0f * 3.14159265358979f / 180.0f;
-    constexpr float kNear = 0.1f;
-    constexpr float kFar = 100.0f;
 
     std::array<float, 3> cross(const std::array<float, 3> &a, const std::array<float, 3> &b)
     {
@@ -142,20 +140,6 @@ namespace
     // The camera sits at (0, 0, 3) looking down -Z with +Y up.
     constexpr Matrix4 kView = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -3, 1};
 
-    // Vulkan's clip space with reversed-Z: depth 1 at view depth -near, 0 at -far, and -f at element 5 so +Y is up on
-    // screen (clip y points down); the cube's winding is correct only together with it.
-    Matrix4 makeProjection(const float aspect)
-    {
-        const float f = 1.0f / std::tan(kFieldOfView / 2);
-        Matrix4 projection{};
-        projection[0] = f / aspect;
-        projection[5] = -f;
-        projection[10] = kNear / (kFar - kNear);
-        projection[11] = -1;
-        projection[14] = kNear * kFar / (kFar - kNear);
-        return projection;
-    }
-
     std::vector<std::byte> makeParameters()
     {
         std::vector<std::byte> bytes(2 * sizeof(kAlbedoAlpha));
@@ -241,13 +225,9 @@ namespace example
         return sprites_.create(device, renderer);
     }
 
-    void Mesh::draw(ngen::renderer::RenderList &list) const
+    void Mesh::draw(ngen::renderer::RenderList &list, const ngen::platform::PixelSize size) const
     {
-        const auto size = device_->swapChainWindowSize();
-        const float aspect = size.width == 0 || size.height == 0
-                                 ? 1.0f
-                                 : static_cast<float>(size.width) / static_cast<float>(size.height);
-        list.setCamera(opaque_, {kView, makeProjection(aspect)});
+        list.setCamera(opaque_, {kView, example::makeProjection(size)});
 
         list.setAmbient({0.05f, 0.05f, 0.05f});
         const uint32_t light = list.addLight(ngen::renderer::DirectionalLight{{-0.4f, -1.0f, -0.6f}, {1, 1, 1}, kLightIntensity});
@@ -264,7 +244,7 @@ namespace example
         item.lights.count = 1;
         list.add(std::move(item));
 
-        sprites_.draw(list);
+        sprites_.draw(list, size);
     }
 
     void Mesh::destroy() noexcept

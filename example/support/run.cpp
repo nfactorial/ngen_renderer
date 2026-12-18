@@ -5,6 +5,7 @@
 #include "frame_step.h"
 
 #include <ngen/error.h>
+#include <ngen/platform/event_loop.h>
 #include <ngen/platform/sdl_window.h>
 #include <ngen/platform/window.h>
 #include <ngen/renderer/render_list.h>
@@ -16,16 +17,15 @@
 
 #include <expected>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
-#include <vector>
 
 namespace
 {
     constexpr const char *kApplicationTitle = "nGen - Vulkan Test";
     constexpr uint32_t kWindowWidth = 640;
     constexpr uint32_t kWindowHeight = 480;
-    constexpr Sint32 kIdleWaitMs = 100;
 
     // Destroys the scene's resources when the scope ends, which is before the renderer and device declared ahead of it.
     class SceneGuard
@@ -71,15 +71,13 @@ namespace
         ngen::platform::SdlWindow &window_;
     };
 
-    // Drains the window's events into the device. Returns false once the window asks to close.
+    // Forwards the window's events to the device. Returns false once the window asks to close, which stops the loop.
     std::expected<bool, ngen::Error> forwardWindowEvents(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
-                                                         std::vector<ngen::platform::WindowEvent> &events)
+                                                         const std::span<const ngen::platform::WindowEvent> events)
     {
         using Kind = ngen::platform::WindowEvent::Kind;
 
         bool running = true;
-        events.clear();
-        window.pollEvents(events);
         for (const auto &event : events)
         {
             switch (event.kind)
@@ -110,6 +108,36 @@ namespace
             }
         }
         return running;
+    }
+
+    // Runs the frame loop through the platform's event loop; the device waits idle after it ends, by closing or by
+    // an error, before the caller destroys the scene and device.
+    std::expected<void, ngen::Error> runFrameLoop(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
+                                                  ngen::renderer::Renderer &renderer, example::Scene &scene)
+    {
+        ngen::renderer::RenderList list;
+        auto result = ngen::platform::runEventLoop(
+            window,
+            [&](const std::span<const ngen::platform::WindowEvent> events)
+            { return forwardWindowEvents(window, device, events); },
+            [&]() -> std::expected<ngen::platform::FramePace, ngen::Error>
+            {
+                list.clear();
+                scene.draw(list, window.pixelSize());
+                const auto frame = renderer.render(list);
+                switch (example::frameStep(frame))
+                {
+                case example::FrameStep::Continue:
+                    return ngen::platform::FramePace::Continue;
+                case example::FrameStep::Wait:
+                    return ngen::platform::FramePace::Wait;
+                case example::FrameStep::Fail:
+                    break;
+                }
+                return std::unexpected(frame.error());
+            });
+        device.waitIdle();
+        return result;
     }
 
     // Everything lives in this scope, so the scene and renderer are destroyed before the device and the device
@@ -155,44 +183,7 @@ namespace
             return std::unexpected(std::move(created.error()));
         }
 
-        std::vector<ngen::platform::WindowEvent> events;
-        ngen::renderer::RenderList list;
-        bool idle = false; // the last frame's step was Wait, so wait for events instead of spinning
-        for (;;)
-        {
-            SDL_Event event;
-            if (idle && SDL_WaitEventTimeout(&event, kIdleWaitMs))
-            {
-                (*window)->handleEvent(event);
-            }
-            while (SDL_PollEvent(&event))
-            {
-                (*window)->handleEvent(event);
-            }
-
-            const auto running = forwardWindowEvents(**window, **device, events);
-            if (!running)
-            {
-                return std::unexpected(running.error());
-            }
-            if (!*running)
-            {
-                break;
-            }
-
-            list.clear();
-            scene.draw(list);
-            const auto frame = (*renderer)->render(list);
-            const auto step = example::frameStep(frame);
-            if (step == example::FrameStep::Fail)
-            {
-                return std::unexpected(frame.error());
-            }
-            idle = step == example::FrameStep::Wait;
-        }
-
-        (*device)->waitIdle();
-        return {};
+        return runFrameLoop(**window, **device, **renderer, scene);
     }
 } // namespace
 

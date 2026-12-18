@@ -113,18 +113,55 @@ TEST_F(SdlWindowTest, NonResizableDescriptionOmitsTheResizableFlag)
     EXPECT_FALSE(SDL_GetWindowFlags((*window)->sdlWindow()) & SDL_WINDOW_RESIZABLE);
 }
 
-TEST_F(SdlWindowTest, PixelSizeChangedBecomesResized)
+TEST_F(SdlWindowTest, PushedPixelSizeChangedBecomesResizedWithoutHandleEvent)
 {
     const auto window = makeWindow();
     ASSERT_NE(window, nullptr);
 
-    window->handleEvent(windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_GetWindowID(window->sdlWindow()), 1024, 768));
-    window->handleEvent(windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_GetWindowID(window->sdlWindow()), 0, 0));
+    SDL_Event event = windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_GetWindowID(window->sdlWindow()), 800, 600);
+    SDL_PushEvent(&event);
+
+    const std::vector<WindowEvent> events = poll(*window);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], (WindowEvent{WindowEvent::Kind::Resized, {800, 600}}));
+}
+
+TEST_F(SdlWindowTest, PushedPixelSizeChangesAreDeliveredInOrderIncludingToZero)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+    const SDL_WindowID id = SDL_GetWindowID(window->sdlWindow());
+
+    SDL_Event event = windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, id, 1024, 768);
+    SDL_PushEvent(&event);
+    event = windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, id, 0, 0);
+    SDL_PushEvent(&event);
 
     const std::vector<WindowEvent> events = poll(*window);
     ASSERT_EQ(events.size(), 2u);
     EXPECT_EQ(events[0], (WindowEvent{WindowEvent::Kind::Resized, {1024, 768}}));
     EXPECT_EQ(events[1], (WindowEvent{WindowEvent::Kind::Resized, {0, 0}}));
+}
+
+TEST_F(SdlWindowTest, HandleEventIgnoresPixelSizeChanged)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+
+    window->handleEvent(windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_GetWindowID(window->sdlWindow()), 800, 600));
+
+    EXPECT_TRUE(poll(*window).empty());
+}
+
+TEST_F(SdlWindowTest, PushedPixelSizeChangedForAnotherWindowQueuesNothing)
+{
+    const auto window = makeWindow();
+    ASSERT_NE(window, nullptr);
+
+    SDL_Event event = windowEvent(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, SDL_GetWindowID(window->sdlWindow()) + 1000, 800, 600);
+    SDL_PushEvent(&event);
+
+    EXPECT_TRUE(poll(*window).empty());
 }
 
 TEST_F(SdlWindowTest, MinimizedBecomesResizedToZero)

@@ -31,7 +31,7 @@ namespace example
         // Creates the cube's vertex and index buffers and its material, then the sprites' resources.
         [[nodiscard]] std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                               ngen::renderer::Renderer &renderer) override;
-        void draw(ngen::renderer::RenderList &list) const override;
+        void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const override;
         void destroy() noexcept override;
 
     private:

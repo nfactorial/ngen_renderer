@@ -6,7 +6,7 @@ target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading and
 # shutdown, shared by every example. Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp)
-target_link_libraries(example_support PUBLIC example_frame_step ngen::platform ngen::renderer ngen::rhi_vulkan ${NGEN_SDL3_TARGET})
+target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
 # example loads it from (shaders/<name>.spv, relative to the working directory).
@@ -23,12 +23,10 @@ function(example_add_material target name material)
     example_install_shader(${target} ${name} ${output})
 endfunction()
 
-# Makes <target> depend on the compiled <output> and copies it to shaders/<name>.spv beside the executable (or into the
-# APK's assets on Android).
+# Copies the compiled <output> to shaders/<name>.spv beside <target>'s executable (or into the APK's assets on Android)
+# and makes <target> depend on the copy. The copy is a build output of its own, so it is remade exactly when <output>
+# changes, and not at all when nothing did.
 function(example_install_shader target name output)
-    add_custom_target(${target}_shaders DEPENDS ${output})
-    add_dependencies(${target} ${target}_shaders)
-
     if (ANDROID)
         # The Gradle project packages the shaders as the APK's assets, from the folder it passes here.
         if (NOT NGEN_ANDROID_ASSETS_DIR)
@@ -36,21 +34,37 @@ function(example_install_shader target name output)
         endif()
         set(destination ${NGEN_ANDROID_ASSETS_DIR}/shaders)
     else()
-        set(destination $<TARGET_FILE_DIR:${target}>/shaders)
+        # OUTPUT cannot use $<TARGET_FILE_DIR>, so this repeats where the executable lands: <binary dir>/<config> for a
+        # multi-config generator, <binary dir> otherwise.
+        get_property(multiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+        if (multiConfig)
+            set(destination ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/shaders)
+        else()
+            set(destination ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+        endif()
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD
+
+    set(copy ${destination}/${name}.spv)
+    add_custom_command(
+        OUTPUT ${copy}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${destination}
-        COMMAND ${CMAKE_COMMAND} -E copy ${output} ${destination}/${name}.spv
+        COMMAND ${CMAKE_COMMAND} -E copy ${output} ${copy}
+        DEPENDS ${output}
         VERBATIM
     )
+    add_custom_target(${target}_shaders DEPENDS ${copy})
+    add_dependencies(${target} ${target}_shaders)
 endfunction()
 
 # Settings every example executable shares.
 function(example_configure target)
     target_link_libraries(${target} PRIVATE example_support)
 
-    # Off Android, each main() is the program's own rather than going through SDL's main redirection.
-    if (NOT ANDROID)
+    # On macOS and Linux each main() is the program's own rather than going through SDL's main redirection. Android
+    # enters through SDL_main, and so does Windows, where the executable is a GUI program that opens no console.
+    if (WIN32)
+        set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
+    elseif (NOT ANDROID)
         target_compile_definitions(${target} PRIVATE SDL_MAIN_HANDLED)
     endif()
 
@@ -83,7 +97,7 @@ if (NOT ANDROID)
     example_configure(example_sprites)
 
     # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
-    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
+    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp mesh/projection.cpp sprites/sprites.cpp)
     example_configure(example_mesh)
     example_add_material(example_mesh mesh mesh/mesh_material.slang)
 endif()
@@ -93,10 +107,19 @@ endif()
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
-    add_executable(example_support_tests tests/frame_step_tests.cpp)
-    target_link_libraries(example_support_tests PRIVATE example_frame_step GTest::gtest_main)
+    add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp mesh/projection.cpp)
+    target_include_directories(example_support_tests PRIVATE mesh)
+    target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)
+
+    if (WIN32)
+        add_test(NAME example_triangle_gui_subsystem
+            COMMAND ${CMAKE_COMMAND}
+                -DEXECUTABLE=$<TARGET_FILE:example_triangle>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/windows_subsystem.cmake
+        )
+    endif()
 
     add_test(NAME example_missing_shader
         COMMAND ${CMAKE_COMMAND}

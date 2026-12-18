@@ -23,6 +23,7 @@ backend) and renderer.
 
 Check: on Windows the example opens with no console, keeps drawing while its window is drag-resized, and shows an edit to `triangle.slang` after a rebuild; the APK still builds.
 
+
 ### Milestone: Material builds
 
 Check: a material importing a helper module of its own is rebuilt when the helper changes, and a misspelt `MODEL` stops configure with a message naming it.

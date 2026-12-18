@@ -109,7 +109,7 @@ namespace example
         return {};
     }
 
-    void Sprites::draw(ngen::renderer::RenderList &list) const
+    void Sprites::draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize) const
     {
         ngen::renderer::Sprite sprite;
         sprite.stage = ui_;

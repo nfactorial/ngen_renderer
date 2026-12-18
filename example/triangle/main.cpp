@@ -5,7 +5,7 @@
 #include "../support/scene.h"
 #include "../support/shader.h"
 
-#include <SDL3/SDL_main.h> // on Android, renames main to SDL_main; elsewhere SDL_MAIN_HANDLED keeps it as is
+#include <SDL3/SDL_main.h> // on Windows and Android, renames main to SDL_main; elsewhere SDL_MAIN_HANDLED keeps it as is
 
 int main(int /*argc*/, char * /*argv*/[])
 {
