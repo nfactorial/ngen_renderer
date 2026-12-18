@@ -23,12 +23,10 @@ function(example_add_material target name material)
     example_install_shader(${target} ${name} ${output})
 endfunction()
 
-# Makes <target> depend on the compiled <output> and copies it to shaders/<name>.spv beside the executable (or into the
-# APK's assets on Android).
+# Copies the compiled <output> to shaders/<name>.spv beside <target>'s executable (or into the APK's assets on Android)
+# and makes <target> depend on the copy. The copy is a build output of its own, so it is remade exactly when <output>
+# changes, and not at all when nothing did.
 function(example_install_shader target name output)
-    add_custom_target(${target}_shaders DEPENDS ${output})
-    add_dependencies(${target} ${target}_shaders)
-
     if (ANDROID)
         # The Gradle project packages the shaders as the APK's assets, from the folder it passes here.
         if (NOT NGEN_ANDROID_ASSETS_DIR)
@@ -36,13 +34,26 @@ function(example_install_shader target name output)
         endif()
         set(destination ${NGEN_ANDROID_ASSETS_DIR}/shaders)
     else()
-        set(destination $<TARGET_FILE_DIR:${target}>/shaders)
+        # OUTPUT cannot use $<TARGET_FILE_DIR>, so this repeats where the executable lands: <binary dir>/<config> for a
+        # multi-config generator, <binary dir> otherwise.
+        get_property(multiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+        if (multiConfig)
+            set(destination ${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/shaders)
+        else()
+            set(destination ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+        endif()
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD
+
+    set(copy ${destination}/${name}.spv)
+    add_custom_command(
+        OUTPUT ${copy}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${destination}
-        COMMAND ${CMAKE_COMMAND} -E copy ${output} ${destination}/${name}.spv
+        COMMAND ${CMAKE_COMMAND} -E copy ${output} ${copy}
+        DEPENDS ${output}
         VERBATIM
     )
+    add_custom_target(${target}_shaders DEPENDS ${copy})
+    add_dependencies(${target} ${target}_shaders)
 endfunction()
 
 # Settings every example executable shares.
