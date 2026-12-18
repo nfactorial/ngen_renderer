@@ -71,25 +71,28 @@ records it and presents. It keeps no game state between frames.
 - A camera's world position is `−Rᵀ·t`, where R is the view's upper-left 3 × 3 and t its
   translation (elements 12, 13 and 14), because a view is a rigid transform; it is written with
   w = 1.
-- A frame's buffers and bind groups are owned by one internal `FrameResources`
-  (`ngen_renderer/source/frame_resources.h`), created on a device after `beginFrame`: it records
-  each buffer and bind group as it is created and destroys them all, groups first, when it is
-  destroyed. It is move-only, and a moved-from one owns nothing. The frame group, each camera
-  group and the sprites' frame own their handles through one, so each is released once the
-  renderer drops it after `endFrame`, and a creation that fails part-way frees what was created
-  before it.
+- The frame's resources and the sprite path's shader and pipelines are owned through an internal
+  `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
+  bind group, pipeline and shader as it is created, and destroys them all when it is destroyed, bind groups first,
+  then pipelines, then buffers, then shaders. It is move-only, and a moved-from or default-constructed one owns
+  nothing. Its `add` records a handle as given, neither de-duplicating it nor checking it for null, and a caller
+  reserves room for the handles it is about to create before creating them, so recording one never fails once it
+  exists. The frame group, each camera group and the sprites' frame own their handles through one made after
+  `beginFrame`, so each is released once the renderer drops it after `endFrame`; the sprite path owns its shader and
+  pipelines through one made at creation, released with the renderer, and keeps its device pointer and pipeline
+  handles as plain values beside it. A creation that fails part-way frees what was created before it.
 - `render`'s steps are internal functions declared in `ngen_renderer/source/frame_steps.h`, in
   namespace `ngen::renderer`; the renderer's test target has `ngen_renderer/source` on its include
   path to test them on their own. The public headers declare none of them.
 - The renderer's `FakeDevice` tests share one fixture (a device, a renderer and a check that no
   unexpected message reached the sink) from a test header, with the helpers more than one area
   uses in namespace `ngen::renderer::tests`, and are grouped in one source file per area:
-  configuration and stages, draw items, sprites, the frame group, the frame resources, the frame
+  configuration and stages, draw items, sprites, the frame group, the device resources, the frame
   steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
   file.
 - The renderer's tests reach the device through a forwarding device over a `FakeDevice` that
-  records each buffer, bind group and pipeline the `FakeDevice` created, and counts only those; a
-  creation limit fails the call after that many have been created.
+  records each buffer, bind group and pipeline the `FakeDevice` created, and counts only those, and
+  each destroy call, in order; a creation limit fails the call after that many have been created.
 - The renderer's `gpu` tests destroy every device handle and renderer they create before the
   device, whether or not an assertion fails: the fixture destroys the handles a test creates when
   the test ends, and a renderer is a local of the test body.
@@ -180,6 +183,9 @@ items or sprites, in stage order.
     stage's draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`.
   - `const Camera *cameraOf(const RenderList&, StageId)`: the camera the stage has in the list, or null when it has
     none.
+  - `std::array<float, 36> cameraBlock(const Camera&)`: the camera group's uniform block: `view`, then `projection`,
+    each as its 16 floats in `Matrix4` order, then the camera's world position as 4 floats. It calls nothing on a
+    device.
   - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const StageDraws>, const SpriteFrame&, rhi::BindGroupHandle frameGroup, const MaterialStore&, size_t lightCount)`:
     the frame's graph as the requirements' pass rules give it (the swap chain import, one pass per stage with
     draw items, mesh items or sprites, the first clearing, depth for stages with `depth`, or the lone "Clear"
@@ -217,7 +223,7 @@ items or sprites, in stage order.
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
 - `render` runs, in order: `checkList`, `packLightPool`, `beginFrame`, the frame group, `stageDraws` and each
-  stage's camera group, the sprites' frame, `buildFrameGraph`, the graph's `execute`, then `endFrame`.
+  stage's camera group, its block from `cameraBlock`, the sprites' frame, `buildFrameGraph`, the graph's `execute`, then `endFrame`.
 - The frame's graph imports the swap chain image as `Undefined`. Each stage with draw items, mesh items or sprites adds one
   pass named after the stage, with `order` equal to the stage's index, writing the swap chain
   image. The first such pass in stage order clears to `clearColor`; the others take what the
@@ -330,10 +336,10 @@ items or sprites, in stage order.
 - Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
   was created, after `completeFrames()` and a `beginFrame`; with two live materials,
   `liveBuffers()` and `liveBindGroups()` return to theirs too.
-- A `FrameResources` that has recorded two buffers and a bind group leaves `liveBuffers()` and
-  `liveBindGroups()` as they were before they were created once it is destroyed, `completeFrames()`
-  and the next `beginFrame` have run; one moved from destroys nothing, and the one moved to
-  destroys all three.
+- A `DeviceResources` that has recorded two buffers, a bind group, a shader and a pipeline leaves `liveBuffers()`,
+  `liveBindGroups()`, `liveShaders()` and `livePipelines()` as they were before they were created once it is
+  destroyed, `completeFrames()` and the next `beginFrame` have run, and destroys the bind group, then the pipeline,
+  then the buffers, then the shader; one moved from destroys nothing, and the one moved to destroys all five.
 - Each of the following runs through the steps alone, with no frame begun:
   - `checkList` on the default configuration returns `InvalidArgument` naming draw item 0 for a draw
     item of stage 9, naming mesh item 0 for an Opaque mesh item with no Opaque camera, and naming
@@ -349,6 +355,8 @@ items or sprites, in stage order.
     to `DepthAttachment`.
   - `stageDraws` of a list with Opaque items A, B and a UI item C, on the default configuration,
     gives five entries: Opaque's holds A then B, UI's holds C, the others are empty.
+  - `cameraBlock` of a camera with view elements 1 to 16 and projection elements 17 to 32 gives 1 to 32 in order,
+    then (−86, −254, −422, 1).
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on, a window attached):** creating a `Renderer` and
 rendering a list holding one sprite for 3 frames returns `Presented` each time and sends no
@@ -357,119 +365,3 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Shader and pipeline owner  [ready]
-
-**Blocked by:** none
-**Milestone:** [A renderer with testable steps](../../README.md)
-
-**Brief:** The internal owner of a frame's buffers and bind groups also owns shaders and pipelines, under the name
-`DeviceResources`. `SpritePath` holds its shader and
-pipelines through one, and so declares no destructor, `release` or move operations of its own.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "A frame's buffers and bind groups are owned by one internal
-  `FrameResources` (`ngen_renderer/source/frame_resources.h`), created on a device after `beginFrame`: it records
-  each buffer and bind group as it is created and destroys them all, groups first, when it is destroyed. It is
-  move-only, and a moved-from one owns nothing. The frame group, each camera group and the sprites' frame own their
-  handles through one, so each is released once the renderer drops it after `endFrame`, and a creation that fails
-  part-way frees what was created before it." with: "The frame's resources and the sprite path's shader and
-  pipelines are owned through an internal `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
-  bind group, pipeline and shader as it is created, and destroys them all when it is destroyed, bind groups first,
-  then pipelines, then buffers, then shaders. It is move-only, and a moved-from or default-constructed one owns
-  nothing. The frame group, each camera group and the sprites' frame own their handles through one made after
-  `beginFrame`, so each is released once the renderer drops it after `endFrame`; the sprite path owns its shader and
-  pipelines through one made at creation, released with the renderer. A creation that fails part-way frees what was
-  created before it."
-- **Replace** (Constraints and key decisions, the test areas): "the frame resources" with "the device resources".
-- **Replace** (Acceptance, against `FakeDevice`): "A `FrameResources` that has recorded two buffers and a bind group
-  leaves `liveBuffers()` and `liveBindGroups()` as they were before they were created once it is destroyed,
-  `completeFrames()` and the next `beginFrame` have run; one moved from destroys nothing, and the one moved to
-  destroys all three." with: "A `DeviceResources` that has recorded two buffers, a bind group, a shader and a pipeline
-  leaves `liveBuffers()`, `liveBindGroups()`, `liveShaders()` and `livePipelines()` as they were before they were
-  created once it is destroyed, `completeFrames()` and the next `beginFrame` have run, and destroys the bind group,
-  then the pipeline, then the buffers, then the shader; one moved from destroys nothing, and the one moved to
-  destroys all five."
-
-**Read first:** `ngen_renderer/source/frame_resources.h` and `.cpp`, `ngen_renderer/source/sprite_path.h` and `.cpp`
-(`SpritePath::create`, its destructor, `release` and moves), `ngen_renderer/source/frame_group.h`,
-`ngen_renderer/tests/renderer_frame_resources_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/source/frame_resources.h, .cpp → device_resources.h, .cpp (`FrameResources` → `DeviceResources`) | rename, modify | code |
-| ngen_renderer/source/sprite_path.h, .cpp (`SpritePath`, `SpriteFrame`) | modify | code |
-| ngen_renderer/source/frame_group.h, .cpp (`UniformGroup`) | modify | code |
-| ngen_renderer/CMakeLists.txt | modify | config |
-| ngen_renderer/tests/forwarding_device.h (records each destroy call, in order) | modify | code |
-| ngen_renderer/tests/renderer_frame_resources_tests.cpp → renderer_device_resources_tests.cpp, tests/CMakeLists.txt | rename, modify | code |
-
-**Fixed:**
-- `DeviceResources` in namespace `ngen::renderer`, in `ngen_renderer/source/device_resources.h`, which opens with
-  `// Spec: renderer. Behaviour changes go through it.`. `explicit DeviceResources(rhi::Device&)`, a default
-  constructor that owns nothing, and `void add(rhi::BufferHandle)`, `add(rhi::BindGroupHandle)`,
-  `add(rhi::PipelineHandle)`, `add(rhi::ShaderHandle)`. Copies deleted; `noexcept` moves leave the source empty.
-- `SpritePath` holds one `DeviceResources` with its device pointer and handles as plain values, and declares no
-  destructor, no `release` and no copy or move operations (rule of zero); it stays move-only through its member.
-- Creation calls are made in the order they are now, and `SpritePath::create` still leaves nothing live when any
-  creation fails. Destruction follows `DeviceResources`' order by kind; the order within a kind is free.
-- `MaterialStore`'s ownership of its resources is unchanged.
-
-**Free:** private helpers; how `DeviceResources` stores its handles; the tests.
-
-**Guardrails:** `SpritePath::prepare` reads the device from `SpritePath`'s own pointer (kept beside its
-`DeviceResources`), and a frame's `DeviceResources` is still made on that device after `beginFrame`.
-
-**Done when:**
-- Agent-checkable: every criterion in Changes is covered by a test · the build and tests pass, existing ones each
-  checking what they checked · `grep -rn "FrameResources\|frame_resources" ngen_renderer` finds nothing · `grep -n
-  "release\|~SpritePath\|SpritePath(SpritePath" ngen_renderer/source/sprite_path.*` finds nothing.
-- Human check: none; the milestone check covers it.
-
-**Delegation:** Sonnet implementer, full review. Ownership and lifetime code under every frame and the renderer.
-
-### Camera block step  [ready]
-
-**Blocked by:** none
-**Milestone:** [A renderer with testable steps](../../README.md)
-
-**Brief:** The camera group's uniform block, which `render` builds inline, is built by a step of its own,
-`cameraBlock`, so its layout is tested without a frame.
-
-**Changes:**
-- **Add** (Modules and interfaces › Renderer, the steps `render` runs, after `cameraOf`):
-  "`std::array<float, 36> cameraBlock(const Camera&)`: the camera group's uniform block: `view`, then `projection`,
-  each as its 16 floats in `Matrix4` order, then the camera's world position as 4 floats. It calls nothing on a
-  device."
-- **Replace** (Requirements, the run order): "`stageDraws` and each stage's camera group" with "`stageDraws` and each
-  stage's camera group, its block from `cameraBlock`".
-- **Add** (Acceptance, the steps run alone): "`cameraBlock` of a camera with view elements 1 to 16 and projection
-  elements 17 to 32 gives 1 to 32 in order, then (−86, −254, −422, 1)."
-
-**Read first:** `render` in `ngen_renderer/source/renderer.cpp` (the camera-group loop and `cameraPosition`),
-`ngen_renderer/source/frame_steps.h` and `.cpp`, `ngen_renderer/tests/renderer_frame_steps_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/source/frame_steps.h, .cpp (`cameraBlock`) | modify | code |
-| ngen_renderer/source/renderer.cpp (`render`, `cameraPosition`) | modify | code |
-| ngen_renderer/tests/renderer_frame_steps_tests.cpp | modify | code |
-
-**Fixed:** `cameraBlock` is declared in `frame_steps.h` in namespace `ngen::renderer`; `cameraPosition` moves with it
-into an anonymous namespace in `frame_steps.cpp`, and `render` builds each camera group from `cameraBlock`'s result.
-The block's bytes and the device calls are unchanged.
-
-**Free:** the tests, within the fixture rule in Constraints.
-
-**Done when:**
-- Agent-checkable: the criterion in Changes is covered by a test · the build and tests pass, existing ones each
-  checking what they checked · `grep -n "cameraPosition" ngen_renderer/source/renderer.cpp` finds nothing.
-- Human check: none; the milestone check covers it.
-
-**Delegation:** Sonnet implementer, light review. An internal pure function moved out of `render`, nothing shared.
