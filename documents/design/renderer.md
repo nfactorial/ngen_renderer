@@ -66,7 +66,7 @@ someone can assemble their own.
 
 | Module | Target | Holds |
 |---|---|---|
-| `ngen_platform` | `ngen::platform` | The surface and lifecycle interface, with an SDL implementation. |
+| `ngen_platform` | `ngen::platform` | The surface and lifecycle interface; its SDL implementation is the optional `ngen_platform_sdl` target (`ngen::platform_sdl`). |
 | `ngen_rhi` | `ngen::rhi` | The backend-neutral rendering hardware interface. |
 | `ngen_rhi_vulkan` | `ngen::rhi_vulkan` | The Vulkan backend of the RHI. |
 | `ngen_renderer` | `ngen::renderer` | Stages, render graph, render list, materials, sprite and mesh paths. |

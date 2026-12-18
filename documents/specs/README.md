@@ -23,6 +23,8 @@ backend) and renderer.
 
 Check: on Windows the example opens with no console, keeps drawing while its window is drag-resized, and shows an edit to `triangle.slang` after a rebuild; the APK still builds.
 
+- Android merge wiring through the Variant API (change to `example`): `example/android/app/build.gradle` stops hooking `mergeDebugAssets` and `mergeDebugJniLibFolders` through `tasks.configureEach` by task name and wires them through the debug variant's Variant API, as `verifyDebugApk` now does. Decision: planned into this milestone by the user (item 7.F1 of the milestone run's report).
+
 ### Milestone: Material builds
 
 Check: a material importing a helper module of its own is rebuilt when the helper changes, and a misspelt `MODEL` stops configure with a message naming it.
