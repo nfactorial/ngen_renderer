@@ -13,9 +13,6 @@
 
 namespace ngen::renderer::tests
 {
-    // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
-    // A failing call returns DeviceLost and does not reach the FakeDevice. Buffers, bind groups and pipelines are
-    // counted and recorded only once the FakeDevice has created them, so a call it refuses counts for nothing.
     // The kind of resource a destroy call named.
     enum class Destroyed
     {
@@ -27,6 +24,9 @@ namespace ngen::renderer::tests
         BindGroup,
     };
 
+    // Forwards to a FakeDevice, recording what the renderer asks of it and failing the calls a test switches on.
+    // A failing call returns DeviceLost and does not reach the FakeDevice. Buffers, bind groups and pipelines are
+    // counted and recorded only once the FakeDevice has created them, so a call it refuses counts for nothing.
     class ForwardingDevice final : public rhi::Device
     {
     public:
