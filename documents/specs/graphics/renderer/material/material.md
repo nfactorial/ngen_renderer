@@ -281,12 +281,14 @@ through the same helper, and the material build test copies ngen's whole shader 
     through other imports, and is not rebuilt when none has.
   - Relative `source` paths resolve from the calling folder's source directory, a relative
     `OUTPUT` from its binary directory. A missing `OUTPUT`, or an extra argument, stops configure
-    with the function's usage.
+    with the function's usage. Relative `IMPORT_PATH` folders resolve from the calling folder's
+    source directory, as `source` does.
   - It is available to every project that adds ngen with `add_subdirectory`.
 
   **Acceptance (build):**
-  - A module built with it is rebuilt after its source is touched and after a module it imports
-    indirectly is touched, and not when nothing has changed.
+  - A module built with it is compiled again (its own rule runs, seen apart from any link) after
+    its source is touched, after a module it imports indirectly is touched, and after a file it
+    `#include`s is touched, and its rule does not run when nothing has changed.
 
 - **Replace** (ngen_compile_material › Requirements): "It compiles `lighting.slang` (with its
   folder on the import path), `shading.slang`, the shading model (a built-in named by its name,
@@ -296,7 +298,9 @@ through the same helper, and the material build test copies ngen's whole shader 
   `ngen_compile_slang_module`, into one folder shared by every material. A game's shading model
   given by path, and the material, are each compiled through `ngen_compile_slang_module` beside
   the material's output, with ngen's material and lighting shader folders and the model's folder
-  on the import path. The material's modules are then linked".
+  on the import path. The link takes `forward.slang`, the shared `lighting` and `shading`
+  modules, the one model the material names (the shared `unlit` or `standard` module, or the
+  game's model module) and the material's module, and no other module".
 - **Replace** (ngen_compile_material › Requirements): "The output is rebuilt when
   `forward.slang`, `lighting.slang`, `shading.slang`, the model's source or the material's
   source changes." with: "The output is rebuilt when `forward.slang`, or the source of any
@@ -337,7 +341,10 @@ helper's internal structure; the tests.
   covered by build tests, on the repo's generator (Visual Studio on Windows, the macOS preset's
   on macOS) · two materials in one project link the same shared `lighting.slang-module` file ·
   the lighting build test's modules are compiled through `ngen_compile_slang_module` · tests and
-  build pass, existing ones each checking what it checked (`T-kept-tests`).
+  build pass, existing ones each checking what it checked (`T-kept-tests`) · a build test of a
+  parent project that adds ngen with `add_subdirectory` and has two sibling subdirectories, each
+  calling `ngen_compile_material`, builds both materials from a clean tree, compiles each shared
+  module exactly once, and links both after it.
 - *Human check:* run `ctest --test-dir build/windows -C Debug -R "MaterialBuild|LightingBuild"`
   and see them pass; build the example and see it draw as before.
 
