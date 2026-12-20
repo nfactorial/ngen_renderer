@@ -317,13 +317,25 @@ directly or indirectly, changes.
   because the import path comes ahead of every module argument in the link's `slangc` call. The
   link rule also writes a depfile and gives it to CMake (`DEPFILE`), keeping its explicit
   `DEPENDS`, so the output is rebuilt when a helper, or a helper's own import, changes."
+- **Replace** (ngen_compile_material › Requirements): "A material that names no export, or one
+  for another model's interface, fails the build." with: "A material that names no export fails
+  the build. A material that imports another shading model by name links without error, with the
+  model it imports in place of the one `MODEL` names, because that model is found on the import
+  path and compiled from source at the link."
 - **Add** (ngen_compile_material › Acceptance (build)): "A material importing a helper module in
   a subfolder of its own folder, which imports a second helper, builds to valid SPIR-V 1.3 for
   Vulkan 1.1; touching the second helper rebuilds the output, and building again with nothing
   changed does not."
+- **Add** (ngen_compile_material › Acceptance (build)): "A game shading model given by path that
+  imports a helper kept in a subfolder of its own folder builds, with a material for it, to valid
+  SPIR-V 1.3 for Vulkan 1.1, and touching that helper rebuilds the output."
 
 **Read first:** `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`,
 `ngen_renderer/tests/material_build/CMakeLists.txt`, `ngen_renderer/tests/shaders/materials/unlit_textured.slang`.
+An earlier build of this change is commit `2b70420` on branch
+`milestone/specs-material-builds--material-helper-modules-1`: reviewed and passing but for the
+`wrong_model` build test, which this change removes. Start from it (`git checkout 2b70420 -- <its
+paths>`), then make the edits below that it lacks.
 
 **Touchpoints:**
 
@@ -331,20 +343,25 @@ directly or indirectly, changes.
 |---|---|---|
 | cmake/materials.cmake `ngen_compile_material` | modify | config |
 | ngen_renderer/tests/shaders/materials/ (a material with two nested helpers) | create | code |
-| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt | modify | config |
-| ngen_renderer/tests/CMakeLists.txt (SPIR-V validation of the new material) | modify | config |
+| ngen_renderer/tests/shaders/models/ (a game model with a helper of its own, and its material) | create | code |
+| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt (the `wrong_model` check and target removed) | modify | config |
+| ngen_renderer/tests/CMakeLists.txt (SPIR-V validation of the new materials; the wrong-model test removed) | modify | config |
 
 **Fixed:** in the link's `slangc` call, every `-I` comes before `forward.slang` and the module
 arguments; the material's folder is on the import path of both the material's module rule and
-the link.
+the link. The build test expecting a material for another model to fail, with its `wrong_model`
+build, is removed, and every comment claiming a material for another model fails the build
+(`ngen_compile_material`'s header comment in `cmake/materials.cmake`, `material_build.cmake`'s
+list of checks) is reworded to the requirement above.
 **Free:** the test material's and helpers' names and contents; the tests.
 **Guardrails:** helpers are compiled from source at the link, found through the import path;
 the function does not list them, parse depfiles or compile them to modules of their own, because
 slangc uses a `.slang-module` it finds without checking it is current.
 
 **Done when:**
-- *Agent-checkable:* the new acceptance criterion is covered by the material build tests · tests
-  and build pass, existing ones each checking what it checked (`T-kept-tests`).
+- *Agent-checkable:* the new acceptance criteria are covered by the material build tests · tests
+  and build pass, existing ones each checking what it checked (`T-kept-tests`), bar the removed
+  wrong-model test · no comment or test claims a material for another model fails the build.
 - *Human check:* none beyond the milestone check, which this change's tests prove: the material
   build tests pass in `ctest`.
 
