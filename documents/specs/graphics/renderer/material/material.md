@@ -185,25 +185,44 @@ Builds a material and its shading model into one SPIR-V at build time.
   files.
 - A game's shading model given by path, and the material, are each compiled through
   `ngen_compile_slang_module` into a folder beside the material's output, with ngen's material
-  and lighting shader folders on the import path, and, for a game's model, the model's folder
-  too (a built-in model's folder is ngen's material folder).
+  and lighting shader folders and the material's folder on the import path, and, for a game's
+  model, the model's folder too (a built-in model's folder is ngen's material folder).
 - The link takes `forward.slang`, the shared `lighting` and `shading` modules, the one model the
   material names (the shared `unlit` or `standard` module, or the game's model module) and the
-  material's module, and no other module, with the same import path as the material's module,
-  given after the module arguments. It links them to SPIR-V 1.3, as `ngen_compile_slang`
+  material's module, with the same import path as the material's module, given ahead of
+  `forward.slang` and every module argument. It links them to SPIR-V 1.3, as `ngen_compile_slang`
   compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`, both entry points).
-- The output is rebuilt when `forward.slang`, or the source of any module it links, changes, and
-  not when none has: the link rule depends explicitly on `forward.slang` and every module it
-  names. A material that names no export, or one for another model's interface, fails the
-  build.
+- The output is rebuilt when `forward.slang`, the source of any module it links, or a helper
+  module (below) or a helper's own import changes, and not when none has: the link rule depends
+  explicitly on `forward.slang` and every module it names, and also writes a depfile and gives it
+  to CMake (`DEPFILE`). A material that names no export fails the build. A material that imports
+  another shading model by name links without error, with the model it imports in place of the
+  one `MODEL` names, because that model is found on the import path and compiled from source at
+  the link.
 - A relative material or model path is resolved from the calling folder's source directory,
   and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
   is a path to the game's model module, whose folder is added to the import path so its
-  material imports it by name. A missing `MODEL` or `OUTPUT`, or an extra argument, stops
-  configure with the function's usage.
-- A material imports only `shading`, `lighting` and its model: a module that a precompiled module imports
-  must itself be among the linked modules, and the function links only these.
+  material imports it by name; a path that does not exist stops configure with a message
+  naming the `MODEL` value as given, its resolved path, and the built-in names `unlit` and
+  `standard`. A missing `MODEL` or `OUTPUT`, or an extra argument, stops configure with the
+  function's usage.
+- A material or game model may import helper modules found on the import path: the material's
+  folder and the model's folder, besides ngen's shader folders. A helper in a subfolder is
+  imported by its dotted path (`import helpers.noise;` for `helpers/noise.slang`). The link
+  compiles each helper from source, because the import path comes ahead of every module argument
+  in the link's `slangc` call. Helpers are neither listed by the function nor compiled to modules
+  of their own, because slangc uses a `.slang-module` it finds without checking it is current.
 - The function is available to every project that adds ngen with `add_subdirectory`.
+
+**Acceptance (build):**
+- A material importing a helper module in a subfolder of its own folder, which imports a second
+  helper, builds to valid SPIR-V 1.3 for Vulkan 1.1; touching the second helper rebuilds the
+  output, and building again with nothing changed does not.
+- A game shading model given by path that imports a helper kept in a subfolder of its own folder
+  builds, with a material for it, to valid SPIR-V 1.3 for Vulkan 1.1, and touching that helper
+  rebuilds the output.
+- Configuring a project that calls `ngen_compile_material` with `MODEL Unlit` fails, and the
+  output names `Unlit`, `unlit` and `standard`.
 
 ### MaterialStore  (ngen_renderer/include/ngen/renderer/material.h)
 
@@ -294,115 +313,3 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 is a material with a parameter block and two textures, which declares and uses binding 0 and
 bindings 1 to 4 of set 2.
-
-## Pending changes
-
-### Material helper modules  [ready]
-
-**Blocked by:** [Materials](material.md)
-**Milestone:** [Material builds](../../../README.md)
-
-**Brief:** A material, or a game's shading model, may import helper modules of its own, kept in
-its folder or below it, and those may import further helpers. The link finds them on the import
-path and compiles them from source, and the material is rebuilt when any module it imports,
-directly or indirectly, changes.
-
-**Changes:**
-- **Replace** (ngen_compile_material › Requirements): "A material imports only `shading`,
-  `lighting` and its model: a module that a precompiled module imports must itself be among the
-  linked modules, and the function links only these." with: "A material or game model may import
-  helper modules found on the import path: the material's folder and the model's folder, besides
-  ngen's shader folders. A helper in a subfolder is imported by its dotted path
-  (`import helpers.noise;` for `helpers/noise.slang`). The link compiles each helper from source,
-  because the import path comes ahead of every module argument in the link's `slangc` call. The
-  link rule also writes a depfile and gives it to CMake (`DEPFILE`), keeping its explicit
-  `DEPENDS`, so the output is rebuilt when a helper, or a helper's own import, changes."
-- **Replace** (ngen_compile_material › Requirements): "A material that names no export, or one
-  for another model's interface, fails the build." with: "A material that names no export fails
-  the build. A material that imports another shading model by name links without error, with the
-  model it imports in place of the one `MODEL` names, because that model is found on the import
-  path and compiled from source at the link."
-- **Add** (ngen_compile_material › Acceptance (build)): "A material importing a helper module in
-  a subfolder of its own folder, which imports a second helper, builds to valid SPIR-V 1.3 for
-  Vulkan 1.1; touching the second helper rebuilds the output, and building again with nothing
-  changed does not."
-- **Add** (ngen_compile_material › Acceptance (build)): "A game shading model given by path that
-  imports a helper kept in a subfolder of its own folder builds, with a material for it, to valid
-  SPIR-V 1.3 for Vulkan 1.1, and touching that helper rebuilds the output."
-
-**Read first:** `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`,
-`ngen_renderer/tests/material_build/CMakeLists.txt`, `ngen_renderer/tests/shaders/materials/unlit_textured.slang`.
-An earlier build of this change is commit `2b70420` on branch
-`milestone/specs-material-builds--material-helper-modules-1`: reviewed and passing but for the
-`wrong_model` build test, which this change removes. Start from it (`git checkout 2b70420 -- <its
-paths>`), then make the edits below that it lacks.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| cmake/materials.cmake `ngen_compile_material` | modify | config |
-| ngen_renderer/tests/shaders/materials/ (a material with two nested helpers) | create | code |
-| ngen_renderer/tests/shaders/models/ (a game model with a helper of its own, and its material) | create | code |
-| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt (the `wrong_model` check and target removed) | modify | config |
-| ngen_renderer/tests/CMakeLists.txt (SPIR-V validation of the new materials; the wrong-model test removed) | modify | config |
-
-**Fixed:** in the link's `slangc` call, every `-I` comes before `forward.slang` and the module
-arguments; the material's folder is on the import path of both the material's module rule and
-the link. The build test expecting a material for another model to fail, with its `wrong_model`
-build, is removed, and every comment claiming a material for another model fails the build
-(`ngen_compile_material`'s header comment in `cmake/materials.cmake`, `material_build.cmake`'s
-list of checks) is reworded to the requirement above.
-**Free:** the test material's and helpers' names and contents; the tests.
-**Guardrails:** helpers are compiled from source at the link, found through the import path;
-the function does not list them, parse depfiles or compile them to modules of their own, because
-slangc uses a `.slang-module` it finds without checking it is current.
-
-**Done when:**
-- *Agent-checkable:* the new acceptance criteria are covered by the material build tests · tests
-  and build pass, existing ones each checking what it checked (`T-kept-tests`), bar the removed
-  wrong-model test · no comment or test claims a material for another model fails the build.
-- *Human check:* none beyond the milestone check, which this change's tests prove: the material
-  build tests pass in `ctest`.
-
-**Delegation:** Sonnet implementer, full review: it changes the build function games call.
-
-### Material model path check  [ready]
-
-**Blocked by:** [Materials](material.md) › `Material helper modules`
-**Milestone:** [Material builds](../../../README.md)
-
-**Brief:** A `MODEL` that names neither built-in model and no existing file stops configure,
-naming the value given, so a misspelt built-in name such as `Unlit` is not reported as a missing
-file at build time.
-
-**Changes:**
-- **Add** (ngen_compile_material › Requirements): "A `MODEL` other than `unlit` or `standard`
-  whose resolved path is not an existing file stops configure with a message naming the
-  `MODEL` value as given, its resolved path, and the built-in names `unlit` and `standard`."
-- **Add** (ngen_compile_material › Acceptance (build)): "Configuring a project that calls
-  `ngen_compile_material` with `MODEL Unlit` fails, and the output names `Unlit`, `unlit` and
-  `standard`."
-
-**Read first:** `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| cmake/materials.cmake `ngen_compile_material` | modify | config |
-| ngen_renderer/tests/material_build.cmake, material_build/CMakeLists.txt, tests/CMakeLists.txt | modify | config |
-
-**Free:** the message's wording beyond what it names; how the test configures the failing call
-apart from the passing ones (so the other build tests still configure); the tests.
-**Guardrails:** names are matched exactly: `unlit` and `standard` are the built-in names, and any
-other value is a path.
-
-**Done when:**
-- *Agent-checkable:* the new acceptance criterion is covered by a build test · tests and build
-  pass, existing ones each checking what it checked (`T-kept-tests`).
-- *Human check:* none beyond the milestone check: change a material's `MODEL` in the example to
-  `Unlit`, configure, and read the message.
-
-**Delegation:** Sonnet implementer, light review: a configure-time check that nothing relies on.
-
