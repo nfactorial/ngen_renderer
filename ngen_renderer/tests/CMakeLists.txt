@@ -85,6 +85,7 @@ endforeach()
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
                        "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
+                       "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)

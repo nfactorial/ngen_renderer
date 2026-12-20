@@ -8,6 +8,8 @@
 #   changes.
 # - module: ngen_compile_slang_module rebuilds a module when its source, a module it imports indirectly or a file
 #   it includes changes, and not when nothing has.
+# - model_path: a MODEL that is neither built-in nor an existing file (Unlit) stops configure, naming the value given and
+#   the built-in names.
 # - no_export: a material that exports no Material fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
@@ -19,16 +21,38 @@ file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_rende
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
-execute_process(
-    COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_ROOT}/ngen_renderer/tests/material_build" -B "${WORK_DIR}/build"
-            ${childConfigureArguments}
-            -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC}
-    RESULT_VARIABLE result
-    OUTPUT_VARIABLE output
-    ERROR_VARIABLE output
-)
-if (NOT result EQUAL 0)
-    message(FATAL_ERROR "Configuring the test project failed:\n${output}")
+# Configures the test project, setting configureResult and configureOutput. `extraArguments` are added to the command.
+function(configureProject)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_ROOT}/ngen_renderer/tests/material_build" -B "${WORK_DIR}/build"
+                ${childConfigureArguments}
+                -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC} ${ARGN}
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE output
+    )
+    set(configureResult ${result} PARENT_SCOPE)
+    set(configureOutput "${output}" PARENT_SCOPE)
+endfunction()
+
+if (CHECK STREQUAL "model_path")
+    configureProject(-DBAD_MODEL=Unlit)
+    if (configureResult EQUAL 0)
+        message(FATAL_ERROR "Configuring with MODEL Unlit succeeded; it must fail:\n${configureOutput}")
+    endif()
+    # CMake wraps the message's lines, so compare with the whitespace collapsed.
+    string(REGEX REPLACE "[ \n]+" " " flat "${configureOutput}")
+    foreach (name IN ITEMS "'Unlit'" "unlit" "standard")
+        if (NOT flat MATCHES "${name}")
+            message(FATAL_ERROR "The message for MODEL Unlit does not name ${name}:\n${configureOutput}")
+        endif()
+    endforeach()
+    return()
+endif()
+
+configureProject()
+if (NOT configureResult EQUAL 0)
+    message(FATAL_ERROR "Configuring the test project failed:\n${configureOutput}")
 endif()
 
 # Builds the target, setting buildResult and buildOutput.

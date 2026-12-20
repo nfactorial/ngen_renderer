@@ -20,6 +20,10 @@ addMaterial(unlit_helpers materials/unlit_helpers.slang unlit)
 # A game's model importing a helper kept beside it.
 addMaterial(helped_model_material materials/helped_model_material.slang ${TEST_SHADERS}/models/helped_model.slang)
 addMaterial(no_export materials/no_export.slang unlit)
+# Only the model_path check gives BAD_MODEL, and its configure must fail on it.
+if (DEFINED BAD_MODEL)
+    addMaterial(bad_model materials/unlit_textured.slang ${BAD_MODEL})
+endif()
 
 # A module with an indirect import and an include, for the helper's own rebuild check.
 ngen_compile_slang_module(${TEST_SHADERS}/modules/chain_top.slang OUTPUT chain_top.slang-module

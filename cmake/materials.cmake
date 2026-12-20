@@ -64,7 +64,8 @@ add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 
 # ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)
 # Adds the rules that build <file.spv>, SPIR-V 1.3 holding vertexMain and fragmentMain. MODEL names a built-in shading
-# model, or gives a game's shading model module by path. Relative source paths are from the current source folder, and
+# model, or gives a game's shading model module by path; any other MODEL that is not an existing file stops configure.
+# Relative source paths are from the current source folder, and
 # a relative OUTPUT from the current binary folder. The caller depends on <file.spv> (a custom target, or as a source
 # of a target).
 #
@@ -101,6 +102,12 @@ function(ngen_compile_material material)
     else()
         # A game's model is imported by name, so its folder is on the import path beside ngen's.
         cmake_path(ABSOLUTE_PATH arg_MODEL BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE OUTPUT_VARIABLE model)
+        # Stops a misspelt built-in name (Unlit) being reported as a missing file at build time.
+        if (NOT EXISTS "${model}")
+            message(FATAL_ERROR
+                "ngen_compile_material: MODEL '${arg_MODEL}' is neither a built-in model name (unlit, standard) nor "
+                "an existing file (resolved to '${model}')")
+        endif()
         cmake_path(GET model PARENT_PATH modelDirectory)
         cmake_path(GET model STEM modelName)
         list(APPEND importPath ${modelDirectory})
