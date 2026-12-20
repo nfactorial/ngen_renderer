@@ -89,6 +89,7 @@ Check: on a desktop development build, editing a material's source while the exa
 - Vertex attribute offset bound (change to `rhi-descriptions`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
 - Light assignment (new spec, or part of `ngen_scene`): chooses each mesh's light set from the scene's lights.
 - Shadow pass shader (change to `material` and `renderer`): ngen's shadow pass shader linked with each material that casts shadows, once a shadow pass exists.
+- Shader rebuild on import change (change to `renderer` and `example`): `ngen_compile_slang` (`cmake/shaders.cmake`) has no depfile, so a shader isn't rebuilt when a file it imports or includes changes; give it `-depfile`/`DEPFILE` as `ngen_compile_slang_module` has; decided keep by the answerer for Shared Slang module build item 2.F1.
 - Global feature constants (change to `material`): a small fixed set of global features (fog, say) as specialization constants over the same SPIR-V, once the first such feature exists.
 - Per-mesh data on Android (change to `material`): where per-mesh data lives, push constants or uniform blocks, decided by measurement on Mali and Adreno devices.
 - Material standards importer (part of `ngen_assets`): other material standards mapped onto Standard, accepting what doesn't fit.

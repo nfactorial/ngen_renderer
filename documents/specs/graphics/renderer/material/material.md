@@ -18,8 +18,9 @@ time into one SPIR-V, and `MaterialStore` makes a pipeline and a bind group from
 **In:**
 - The Slang interfaces for shading models and materials, the built-in Unlit and Standard
   models, and ngen's forward shader.
-- `ngen_compile_material`, the CMake function that builds a material and its shading model into
-  one SPIR-V.
+- `ngen_compile_slang_module`, the CMake function that compiles one Slang source to a
+  `.slang-module`, and `ngen_compile_material`, the CMake function that builds a material and its
+  shading model into one SPIR-V.
 - `MaterialDescription`, `MaterialHandle` and `MaterialStore`: creating and destroying materials
   on an RHI device.
 
@@ -139,6 +140,34 @@ model.
   `[[vk::binding(0, 2)]]` as a `ConstantBuffer`, texture i at `[[vk::binding(1 + 2i, 2)]]` and its
   sampler at `[[vk::binding(2 + 2i, 2)]]`.
 
+### ngen_compile_slang_module  (cmake/materials.cmake)
+
+Compiles one Slang source to a `.slang-module`, rebuilt whenever the source or any file it
+reaches through imports or includes changes.
+
+**Interface:**
+- `ngen_compile_slang_module(<source.slang> OUTPUT <file.slang-module> [IMPORT_PATH <dir>...])`
+
+**Requirements:**
+- It adds one rule that creates the output's folder, then runs
+  `slangc <source> -I <dir>... -o <output> -depfile <output>.d`, with the import path in the
+  order given, and gives CMake that depfile (`DEPFILE`) as well as `DEPENDS` on the source, so
+  the output is rebuilt when the source or any file slangc read for it changes, directly or
+  through other imports, and is not rebuilt when none has. The folder is created first, because
+  slangc reports success without writing when it is missing, and the same absolute path is given
+  to `-o`, `OUTPUT` and `DEPFILE`, because slangc names the `-o` path as the depfile's target.
+  The rule's comment is `Compiling Slang module <output file name>`.
+- Relative `source` paths resolve from the calling folder's source directory, a relative
+  `OUTPUT` from its binary directory. A missing `OUTPUT`, or an extra argument, stops configure
+  with the function's usage. Relative `IMPORT_PATH` folders resolve from the calling folder's
+  source directory, as `source` does.
+- It is available to every project that adds ngen with `add_subdirectory`.
+
+**Acceptance (build):**
+- A module built with it is compiled again (its own rule runs, seen apart from any link) after
+  its source is touched, after a module it imports indirectly is touched, and after a file it
+  `#include`s is touched, and its rule does not run when nothing has changed.
+
 ### ngen_compile_material  (cmake/materials.cmake)
 
 Builds a material and its shading model into one SPIR-V at build time.
@@ -147,15 +176,26 @@ Builds a material and its shading model into one SPIR-V at build time.
 - `ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)`
 
 **Requirements:**
-- It compiles `lighting.slang` (with its folder on the import path), `shading.slang`, the shading
-  model (a built-in named by its name, or a game's
-  module by path) and the material, each to a `.slang-module` with ngen's material shader folder
-  on the import path, then links them with `forward.slang` to SPIR-V 1.3, as
-  `ngen_compile_slang` compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`,
-  both entry points).
-- The output is rebuilt when `forward.slang`, `lighting.slang`, `shading.slang`, the model's source or the
-  material's source changes. A material that names no export, or
-  one for another model's interface, fails the build.
+- ngen's `lighting`, `shading`, `unlit` and `standard` modules are each compiled once per build
+  tree, through `ngen_compile_slang_module`, into the `ngen_shader_modules` folder of the binary
+  directory of the folder that includes `materials.cmake`, one folder shared by every material,
+  with ngen's material and lighting shader folders on the import path. Their rules are defined
+  once however many times the file is included, and every material, in whatever directory, is
+  linked after them, because it depends on the target that owns them as well as on the module
+  files.
+- A game's shading model given by path, and the material, are each compiled through
+  `ngen_compile_slang_module` into a folder beside the material's output, with ngen's material
+  and lighting shader folders on the import path, and, for a game's model, the model's folder
+  too (a built-in model's folder is ngen's material folder).
+- The link takes `forward.slang`, the shared `lighting` and `shading` modules, the one model the
+  material names (the shared `unlit` or `standard` module, or the game's model module) and the
+  material's module, and no other module, with the same import path as the material's module,
+  given after the module arguments. It links them to SPIR-V 1.3, as `ngen_compile_slang`
+  compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`, both entry points).
+- The output is rebuilt when `forward.slang`, or the source of any module it links, changes, and
+  not when none has: the link rule depends explicitly on `forward.slang` and every module it
+  names. A material that names no export, or one for another model's interface, fails the
+  build.
 - A relative material or model path is resolved from the calling folder's source directory,
   and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
   is a path to the game's model module, whose folder is added to the import path so its
@@ -243,6 +283,12 @@ group, named by a handle.
 - A test material for each built-in model, and a test-only shading model given by path with a
   material for it, each compiled through `ngen_compile_material`, are valid SPIR-V 1.3 for
   Vulkan 1.1 with entry points `vertexMain` and `fragmentMain`.
+- Two materials in one project link one shared `lighting.slang-module` file, and building the
+  second compiles none of ngen's modules again. Touching a shared module no linked model uses
+  (`standard.slang` for an Unlit material) rebuilds that module and links no material again.
+- A project that adds ngen with `add_subdirectory` and has two sibling subdirectories, each
+  calling `ngen_compile_material`, builds both materials from a clean tree, compiles each shared
+  module exactly once, and links both after it.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material from each
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
@@ -251,108 +297,9 @@ bindings 1 to 4 of set 2.
 
 ## Pending changes
 
-### Shared Slang module build  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material builds](../../../README.md)
-
-**Brief:** One CMake helper compiles a Slang source to a `.slang-module` and records the files it
-reads, so the module is rebuilt when any of them changes. ngen's own modules (`lighting`,
-`shading`, `unlit`, `standard`) are compiled once per build tree and every material links those,
-in place of each material compiling its own copies. The lighting build test compiles its modules
-through the same helper, and the material build test copies ngen's whole shader folder.
-
-**Changes:**
-- **Add** (Modules and interfaces): a module block, before *ngen_compile_material*:
-
-  ### ngen_compile_slang_module  (cmake/materials.cmake)
-
-  Compiles one Slang source to a `.slang-module`, rebuilt whenever the source or any file it
-  reaches through imports or includes changes.
-
-  **Interface:**
-  - `ngen_compile_slang_module(<source.slang> OUTPUT <file.slang-module> [IMPORT_PATH <dir>...])`
-
-  **Requirements:**
-  - It adds one rule that creates the output's folder, then runs
-    `slangc <source> -I <dir>... -o <output> -depfile <output>.d`, with the import path in the
-    order given, and gives CMake that depfile (`DEPFILE`) as well as `DEPENDS` on the source, so
-    the output is rebuilt when the source or any file slangc read for it changes, directly or
-    through other imports, and is not rebuilt when none has.
-  - Relative `source` paths resolve from the calling folder's source directory, a relative
-    `OUTPUT` from its binary directory. A missing `OUTPUT`, or an extra argument, stops configure
-    with the function's usage. Relative `IMPORT_PATH` folders resolve from the calling folder's
-    source directory, as `source` does.
-  - It is available to every project that adds ngen with `add_subdirectory`.
-
-  **Acceptance (build):**
-  - A module built with it is compiled again (its own rule runs, seen apart from any link) after
-    its source is touched, after a module it imports indirectly is touched, and after a file it
-    `#include`s is touched, and its rule does not run when nothing has changed.
-
-- **Replace** (ngen_compile_material › Requirements): "It compiles `lighting.slang` (with its
-  folder on the import path), `shading.slang`, the shading model (a built-in named by its name,
-  or a game's module by path) and the material, each to a `.slang-module` with ngen's material
-  shader folder on the import path, then links them" with: "ngen's `lighting`, `shading`,
-  `unlit` and `standard` modules are each compiled once per build tree, through
-  `ngen_compile_slang_module`, into one folder shared by every material. A game's shading model
-  given by path, and the material, are each compiled through `ngen_compile_slang_module` beside
-  the material's output, with ngen's material and lighting shader folders and the model's folder
-  on the import path. The link takes `forward.slang`, the shared `lighting` and `shading`
-  modules, the one model the material names (the shared `unlit` or `standard` module, or the
-  game's model module) and the material's module, and no other module".
-- **Replace** (ngen_compile_material › Requirements): "The output is rebuilt when
-  `forward.slang`, `lighting.slang`, `shading.slang`, the model's source or the material's
-  source changes." with: "The output is rebuilt when `forward.slang`, or the source of any
-  module it links, changes, and not when none has."
-
-**Read first:** `cmake/materials.cmake`, `cmake/shaders.cmake`, `ngen_renderer/tests/CMakeLists.txt`
-(the material and lighting build tests), `ngen_renderer/tests/material_build.cmake`,
-`ngen_renderer/tests/material_build/CMakeLists.txt`, `ngen_renderer/tests/material_parent/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| cmake/materials.cmake `ngen_compile_slang_module`, `ngen_compile_material` | modify | config |
-| ngen_renderer/tests/CMakeLists.txt (lighting build test, material build tests) | modify | config |
-| ngen_renderer/tests/material_build.cmake | modify | config |
-| ngen_renderer/tests/material_build/CMakeLists.txt | modify | config |
-
-**Fixed:** the function name and signature above; `ngen_compile_material`'s signature is
-unchanged; `slangc`'s depfile target is the `-o` path as given, so the rule passes the same
-absolute path to `-o`, `OUTPUT` and `DEPFILE`.
-**Free:** the shared modules' folder and how the one rule per shared module is defined once
-(for instance by a custom target that owns them, which each material's link depends on); the
-helper's internal structure; the tests.
-**Guardrails:**
-- Each shared module has exactly one rule in the build tree, defined in one directory; a
-  material in any directory, including a project that adds ngen with `add_subdirectory`,
-  depends on it at the target level as well as on the module file, so its link runs after the
-  module is built.
-- Each rule creates its output folder first, because slangc reports success without writing
-  when the folder is missing.
-- The link rule keeps its explicit `DEPENDS` on `forward.slang` and every module it names.
-- `material_build.cmake` copies `ngen_renderer/shaders` whole and the test `shaders` folder
-  whole, so a new shader folder needs no edit to the test.
-
-**Done when:**
-- *Agent-checkable:* the helper's acceptance and `ngen_compile_material`'s rebuild acceptance are
-  covered by build tests, on the repo's generator (Visual Studio on Windows, the macOS preset's
-  on macOS) · two materials in one project link the same shared `lighting.slang-module` file ·
-  the lighting build test's modules are compiled through `ngen_compile_slang_module` · tests and
-  build pass, existing ones each checking what it checked (`T-kept-tests`) · a build test of a
-  parent project that adds ngen with `add_subdirectory` and has two sibling subdirectories, each
-  calling `ngen_compile_material`, builds both materials from a clean tree, compiles each shared
-  module exactly once, and links both after it.
-- *Human check:* run `ctest --test-dir build/windows -C Debug -R "MaterialBuild|LightingBuild"`
-  and see them pass; build the example and see it draw as before.
-
-**Delegation:** Sonnet implementer, full review: it changes the build function games call.
-
 ### Material helper modules  [ready]
 
-**Blocked by:** [Materials](material.md) › `Shared Slang module build`
+**Blocked by:** [Materials](material.md)
 **Milestone:** [Material builds](../../../README.md)
 
 **Brief:** A material, or a game's shading model, may import helper modules of its own, kept in
