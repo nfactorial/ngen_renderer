@@ -1,7 +1,7 @@
 # Spec: material. Behaviour changes go through it.
-# The project material_build.cmake configures: ngen_compile_material from a copy of ngen's cmake and material shader
-# folders (NGEN_COPY) and of the test shaders (TEST_SHADERS), so a test can touch the sources without touching
-# ngen's own. Each target is built only when named.
+# The project material_build.cmake configures: ngen_compile_material and ngen_compile_slang_module from a copy of
+# ngen's cmake and shader folders (NGEN_COPY) and of the test shaders (TEST_SHADERS), so a test can touch the sources
+# without touching ngen's own. Each target is built only when named.
 cmake_minimum_required(VERSION 3.24)
 project(ngen_material_build_test LANGUAGES NONE)
 
@@ -18,3 +18,8 @@ addMaterial(test_model_material materials/test_model_material.slang ${TEST_SHADE
 addMaterial(no_export materials/no_export.slang unlit)
 # A material written for the Standard model, built with Unlit.
 addMaterial(wrong_model materials/standard_plain.slang unlit)
+
+# A module with an indirect import and an include, for the helper's own rebuild check.
+ngen_compile_slang_module(${TEST_SHADERS}/modules/chain_top.slang OUTPUT chain_top.slang-module
+                          IMPORT_PATH ${TEST_SHADERS}/modules)
+add_custom_target(chain_top DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/chain_top.slang-module)

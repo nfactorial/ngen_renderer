@@ -1,6 +1,7 @@
 # Spec: material. Behaviour changes go through it.
-# Configures material_parent, a project that adds ngen with add_subdirectory, and builds its material: proves
-# ngen_compile_material is available to such a project and finds ngen's shaders from there.
+# Configures material_parent, a project that adds ngen with add_subdirectory and has two sibling subdirectories that each
+# build a material: proves ngen_compile_material is available to such a project, finds ngen's shaders from there, and
+# compiles ngen's modules once for both, linking both after them.
 # Run with: cmake -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DVMA_SOURCE_DIR=<dir> -DSLANGC=<slangc> and
 #           child_project.cmake's variables -P material_parent.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -23,14 +24,25 @@ if (NOT result EQUAL 0)
 endif()
 
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}" ${childBuildArguments} --target parent_material
+    COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}" ${childBuildArguments} --target parent_materials
     RESULT_VARIABLE result
     OUTPUT_VARIABLE output
     ERROR_VARIABLE output
 )
 if (NOT result EQUAL 0)
-    message(FATAL_ERROR "Building the parent project's material failed:\n${output}")
+    message(FATAL_ERROR "Building the parent project's materials failed:\n${output}")
 endif()
-if (NOT EXISTS "${WORK_DIR}/parent_material.spv")
-    message(FATAL_ERROR "The parent project's build made no parent_material.spv:\n${output}")
-endif()
+foreach (name IN ITEMS first second)
+    if (NOT EXISTS "${WORK_DIR}/${name}/${name}_material.spv")
+        message(FATAL_ERROR "The parent project's build made no ${name}_material.spv:\n${output}")
+    endif()
+endforeach()
+
+# Each of ngen's modules is compiled once for both materials, and both link the shared files.
+foreach (module IN ITEMS lighting shading unlit standard)
+    string(REGEX MATCHALL "Compiling Slang module ${module}\\.slang-module" compiles "${output}")
+    list(LENGTH compiles count)
+    if (NOT count EQUAL 1)
+        message(FATAL_ERROR "${module}.slang-module was compiled ${count} times, not once:\n${output}")
+    endif()
+endforeach()

@@ -1,9 +1,10 @@
 # Spec: material. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
-# - rebuild: each output is rebuilt when forward.slang, lighting.slang,
-#   shading.slang, its model's source or its material's source
-#   changes, and not when nothing has.
+# - rebuild: each output is rebuilt when forward.slang, lighting.slang, shading.slang, its model's source or its
+#   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
+# - module: the check of ngen_compile_slang_module, which rebuilds a module when its source, a module it imports indirectly or a file it
+#   includes changes, and not when nothing has.
 # - no_export: a material that exports no Material fails the build, at the link.
 # - wrong_model: a material written for another model's interface fails the build.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
@@ -12,10 +13,8 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
 file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake" DESTINATION "${copy}/cmake")
-file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders/material" "${SOURCE_ROOT}/ngen_renderer/shaders/lighting"
-     DESTINATION "${copy}/ngen_renderer/shaders")
-file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/materials" "${SOURCE_ROOT}/ngen_renderer/tests/shaders/models"
-     DESTINATION "${shaders}")
+file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_renderer")
+file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
 execute_process(
@@ -77,8 +76,19 @@ function(expectFailure target pattern)
 endfunction()
 
 if (CHECK STREQUAL "rebuild")
+    # Two materials share ngen's modules: the second one's build compiles none of them, and no material has copies.
+    expectBuilt(unlit_textured)
+    expectBuilt(test_model_material)
+    if (buildOutput MATCHES "Compiling Slang module (lighting|shading|unlit|standard)")
+        message(FATAL_ERROR "Building a second material compiled ngen's shared modules again:\n${buildOutput}")
+    endif()
+    file(GLOB_RECURSE lightingModules "${WORK_DIR}/build/*lighting.slang-module")
+    list(LENGTH lightingModules lightingModuleCount)
+    if (NOT lightingModuleCount EQUAL 1)
+        message(FATAL_ERROR "Expected one shared lighting.slang-module, found: ${lightingModules}")
+    endif()
+
     foreach (target IN ITEMS unlit_textured test_model_material)
-        expectBuilt(${target})
         expectBuilt(${target})
         if (buildOutput MATCHES "Linking material")
             message(FATAL_ERROR "Building ${target} again with nothing changed linked it again:\n${buildOutput}")
@@ -86,6 +96,12 @@ if (CHECK STREQUAL "rebuild")
     endforeach()
 
     set(materialShaders "${copy}/ngen_renderer/shaders/material")
+    # A shared module no linked model uses is rebuilt when touched, but no material is linked again.
+    file(TOUCH_NOCREATE "${materialShaders}/standard.slang")
+    expectBuilt(unlit_textured)
+    if (buildOutput MATCHES "Linking material")
+        message(FATAL_ERROR "Touching the unused standard.slang linked unlit_textured again:\n${buildOutput}")
+    endif()
     expectRelinkedAfterTouching("${materialShaders}/forward.slang" unlit_textured)
     expectRelinkedAfterTouching("${copy}/ngen_renderer/shaders/lighting/lighting.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/shading.slang" unlit_textured)
@@ -93,6 +109,25 @@ if (CHECK STREQUAL "rebuild")
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/models/test_model.slang" test_model_material)
     expectRelinkedAfterTouching("${shaders}/materials/test_model_material.slang" test_model_material)
+elseif (CHECK STREQUAL "module")
+    set(module "${WORK_DIR}/build/chain_top.slang-module")
+    build(chain_top)
+    if (NOT buildResult EQUAL 0 OR NOT EXISTS "${module}")
+        message(FATAL_ERROR "Building chain_top made no module:\n${buildOutput}")
+    endif()
+    build(chain_top)
+    if (buildOutput MATCHES "Compiling Slang module chain_top")
+        message(FATAL_ERROR "Building chain_top again with nothing changed compiled it again:\n${buildOutput}")
+    endif()
+    # The module's own rule, apart from any link, runs after each of: its source, a module it imports only through
+    # chain_mid, and a file it includes.
+    foreach (file IN ITEMS chain_top.slang chain_leaf.slang chain_included.slangh)
+        file(TOUCH_NOCREATE "${shaders}/modules/${file}")
+        build(chain_top)
+        if (NOT buildResult EQUAL 0 OR NOT buildOutput MATCHES "Compiling Slang module chain_top")
+            message(FATAL_ERROR "Touching ${file} did not rebuild chain_top.slang-module:\n${buildOutput}")
+        endif()
+    endforeach()
 elseif (CHECK STREQUAL "no_export")
     expectFailure(no_export "E45001")
 elseif (CHECK STREQUAL "wrong_model")

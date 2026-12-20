@@ -73,9 +73,10 @@ foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD
         COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${spirv})
 endforeach()
 
-# ngen_compile_material's build behaviour, in projects of their own that the tests configure and build. Each works in
+# ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests configure and build. Each works in
 # its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
+                       "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
                        "wrong_model;MaterialForAnotherModelsInterfaceFailsTheBuild")
     list(GET entry 0 check)
@@ -95,6 +96,13 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_build.cmake
     )
 endforeach()
+add_test(NAME MaterialBuild.SlangModuleWithoutOutputOrWithExtraArgumentStopsConfigureWithUsage
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module_usage
+        -DSLANGC=${SLANGC_EXECUTABLE}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/module_usage.cmake
+)
 add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
@@ -111,31 +119,15 @@ add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
         -P ${CMAKE_CURRENT_SOURCE_DIR}/material_parent.cmake
 )
 
-# lighting.slang and a test surface compiled to modules, then linked into a fragment shader. The test surface's module
-# imports lighting, so it depends on it.
-set(LIGHTING_SOURCE ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting/lighting.slang)
-set(TEST_LIT_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting/test_lit.slang)
+# lighting.slang and a test surface compiled to modules, then linked into a fragment shader.
 set(TEST_LIT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/lighting)
 set(TEST_LIT_OUTPUT ${TEST_LIT_DIRECTORY}/test_lit.spv)
-set(LIGHTING_IMPORT_PATH -I ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting)
-add_custom_command(
-    OUTPUT  ${TEST_LIT_DIRECTORY}/lighting.slang-module
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
-    COMMAND ${SLANGC_EXECUTABLE} ${LIGHTING_SOURCE} ${LIGHTING_IMPORT_PATH}
-            -o ${TEST_LIT_DIRECTORY}/lighting.slang-module
-    DEPENDS ${LIGHTING_SOURCE}
-    COMMENT "Compiling lighting.slang"
-    VERBATIM
-)
-add_custom_command(
-    OUTPUT  ${TEST_LIT_DIRECTORY}/test_lit.slang-module
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
-    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_SOURCE} ${LIGHTING_IMPORT_PATH}
-            -o ${TEST_LIT_DIRECTORY}/test_lit.slang-module
-    DEPENDS ${TEST_LIT_SOURCE} ${LIGHTING_SOURCE}
-    COMMENT "Compiling test_lit.slang"
-    VERBATIM
-)
+# The sources and the import folder are given relative to this folder, as the helper resolves them.
+set(LIGHTING_IMPORT_PATH ../shaders/lighting)
+ngen_compile_slang_module(../shaders/lighting/lighting.slang OUTPUT ${TEST_LIT_DIRECTORY}/lighting.slang-module
+                          IMPORT_PATH ${LIGHTING_IMPORT_PATH})
+ngen_compile_slang_module(shaders/lighting/test_lit.slang OUTPUT ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+                          IMPORT_PATH ${LIGHTING_IMPORT_PATH})
 add_custom_command(
     OUTPUT  ${TEST_LIT_OUTPUT}
     COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_DIRECTORY}/lighting.slang-module

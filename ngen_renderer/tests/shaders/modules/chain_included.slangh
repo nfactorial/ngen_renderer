@@ -1,0 +1,3 @@
+// Spec: material. Behaviour changes go through it.
+// Included by chain_top.
+static const int kChainIncluded = 3;

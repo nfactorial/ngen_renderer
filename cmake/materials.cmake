@@ -1,8 +1,66 @@
 # Spec: material. Behaviour changes go through it.
 #
 # Builds materials: a material and its shading model linked with ngen's forward shader into one SPIR-V. Needs
-# SLANGC_EXECUTABLE (cmake/shaders.cmake). The function is global once this file is included, so a project that adds
-# ngen with add_subdirectory can call it; it finds ngen's shaders through this file's own folder, not the caller's.
+# SLANGC_EXECUTABLE (cmake/shaders.cmake). The functions are global once this file is included, so a project that adds
+# ngen with add_subdirectory can call them; they find ngen's shaders through this file's own folder, not the caller's.
+include_guard(GLOBAL)
+
+# ngen_compile_slang_module(<source.slang> OUTPUT <file.slang-module> [IMPORT_PATH <dir>...])
+# Adds the rule that compiles one Slang source to a .slang-module. slangc writes a depfile naming every file it read
+# (the source, its imports, its includes), so the output is rebuilt when any of them changes and not otherwise. The
+# output's folder is made first, because slangc reports success without writing when it is missing. Relative paths are
+# from the current source folder, and a relative OUTPUT from the current binary folder. The caller depends on <output>.
+function(ngen_compile_slang_module source)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "OUTPUT" "IMPORT_PATH")
+    if (NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR
+            "ngen_compile_slang_module(<source.slang> OUTPUT <file.slang-module> [IMPORT_PATH <dir>...])")
+    endif()
+
+    cmake_path(ABSOLUTE_PATH source BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
+    cmake_path(ABSOLUTE_PATH arg_OUTPUT BASE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} NORMALIZE OUTPUT_VARIABLE output)
+    cmake_path(GET output PARENT_PATH outputDirectory)
+    cmake_path(GET output FILENAME outputName)
+
+    set(importPath)
+    foreach (directory IN LISTS arg_IMPORT_PATH)
+        cmake_path(ABSOLUTE_PATH directory BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
+        list(APPEND importPath -I ${directory})
+    endforeach()
+
+    # slangc names the -o path as the depfile's target, so the same absolute path is given to -o, OUTPUT and DEPFILE.
+    add_custom_command(
+        OUTPUT  ${output}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
+        COMMAND ${SLANGC_EXECUTABLE} ${source} ${importPath} -o ${output} -depfile ${output}.d
+        DEPENDS ${source}
+        DEPFILE ${output}.d
+        COMMENT "Compiling Slang module ${outputName}"
+        VERBATIM
+    )
+endfunction()
+
+# ngen's own modules, compiled once per build tree into one folder that every material links. Their rules are defined
+# here, in the one directory that includes this file; a material in any directory depends on the target that owns them,
+# which a file dependency alone would not order across directories.
+cmake_path(SET NGEN_MATERIAL_SHADER_DIRECTORY NORMALIZE
+           "${CMAKE_CURRENT_LIST_DIR}/../ngen_renderer/shaders/material")
+cmake_path(SET NGEN_LIGHTING_SHADER_DIRECTORY NORMALIZE
+           "${CMAKE_CURRENT_LIST_DIR}/../ngen_renderer/shaders/lighting")
+# Cache variables, because a material may be in a directory that does not inherit this directory's variables.
+set(NGEN_MATERIAL_SHADER_DIRECTORY ${NGEN_MATERIAL_SHADER_DIRECTORY} CACHE INTERNAL "ngen's material shaders")
+set(NGEN_LIGHTING_SHADER_DIRECTORY ${NGEN_LIGHTING_SHADER_DIRECTORY} CACHE INTERNAL "ngen's lighting shader")
+set(NGEN_SHARED_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ngen_shader_modules CACHE INTERNAL
+    "Where ngen's own Slang modules are compiled")
+set(ngenSharedModules)
+foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MATERIAL_SHADER_DIRECTORY}/shading"
+                        "${NGEN_MATERIAL_SHADER_DIRECTORY}/unlit" "${NGEN_MATERIAL_SHADER_DIRECTORY}/standard")
+    cmake_path(GET entry FILENAME name)
+    ngen_compile_slang_module(${entry}.slang OUTPUT ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module
+                              IMPORT_PATH ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY})
+    list(APPEND ngenSharedModules ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module)
+endforeach()
+add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 
 # ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)
 # Adds the rules that build <file.spv>, SPIR-V 1.3 holding vertexMain and fragmentMain. MODEL names a built-in shading
@@ -10,10 +68,10 @@
 # a relative OUTPUT from the current binary folder. The caller depends on <file.spv> (a custom target, or as a source
 # of a target).
 #
-# lighting.slang, shading.slang, the model and the material are each compiled on their own to a .slang-module, then linked with
-# forward.slang: given to one slangc call as sources they form one unit, and their declarations conflict. Each
-# material keeps its own copies of the modules beside its output, so no two materials share a rule for one file. A
-# material that exports no Material, or one for another model's interface, fails at the link.
+# The modules are compiled on their own to .slang-modules, then linked with forward.slang: given to one slangc call as
+# sources they form one unit, and their declarations conflict. ngen's lighting, shading, unlit and standard modules are
+# the shared ones above; a game's model and the material are compiled beside the output. A material that exports no
+# Material, or one for another model's interface, fails at the link.
 function(ngen_compile_material material)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT" "")
     if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS)
@@ -21,75 +79,45 @@ function(ngen_compile_material material)
             "ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)")
     endif()
 
-    cmake_path(SET shaderDirectory NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../ngen_renderer/shaders/material")
-    cmake_path(SET lightingDirectory NORMALIZE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../ngen_renderer/shaders/lighting")
-    set(lighting ${lightingDirectory}/lighting.slang)
-    set(shading ${shaderDirectory}/shading.slang)
-    set(forward ${shaderDirectory}/forward.slang)
+    set(forward ${NGEN_MATERIAL_SHADER_DIRECTORY}/forward.slang)
+    set(lightingModule ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module)
+    set(shadingModule ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module)
 
     cmake_path(ABSOLUTE_PATH material BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
-    if (arg_MODEL STREQUAL "unlit" OR arg_MODEL STREQUAL "standard")
-        set(model ${shaderDirectory}/${arg_MODEL}.slang)
-    else()
-        cmake_path(ABSOLUTE_PATH arg_MODEL BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE
-                   OUTPUT_VARIABLE model)
-    endif()
     cmake_path(ABSOLUTE_PATH arg_OUTPUT BASE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} NORMALIZE OUTPUT_VARIABLE output)
-
-    cmake_path(GET model PARENT_PATH modelDirectory)
-    cmake_path(GET model STEM modelName)
     cmake_path(GET material STEM materialName)
     cmake_path(GET output PARENT_PATH outputDirectory)
     cmake_path(GET output FILENAME outputName)
 
     set(moduleDirectory ${output}.modules)
-    set(lightingModule ${moduleDirectory}/lighting.slang-module)
-    set(shadingModule ${moduleDirectory}/shading.slang-module)
-    set(modelModule ${moduleDirectory}/${modelName}.slang-module)
     set(materialModule ${moduleDirectory}/${materialName}.slang-module)
-    # A game's model is imported by name, so its folder is on the import path beside ngen's.
-    set(importPath -I ${shaderDirectory} -I ${lightingDirectory} -I ${modelDirectory})
+    set(importPath ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY})
+    if (arg_MODEL STREQUAL "unlit" OR arg_MODEL STREQUAL "standard")
+        set(modelModule ${NGEN_SHARED_MODULE_DIRECTORY}/${arg_MODEL}.slang-module)
+    else()
+        # A game's model is imported by name, so its folder is on the import path beside ngen's.
+        cmake_path(ABSOLUTE_PATH arg_MODEL BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE OUTPUT_VARIABLE model)
+        cmake_path(GET model PARENT_PATH modelDirectory)
+        cmake_path(GET model STEM modelName)
+        list(APPEND importPath ${modelDirectory})
+        set(modelModule ${moduleDirectory}/${modelName}.slang-module)
+        ngen_compile_slang_module(${model} OUTPUT ${modelModule} IMPORT_PATH ${importPath})
+    endif()
+    ngen_compile_slang_module(${material} OUTPUT ${materialModule} IMPORT_PATH ${importPath})
 
-    add_custom_command(
-        OUTPUT  ${lightingModule}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${lighting} ${importPath} -o ${lightingModule}
-        DEPENDS ${lighting}
-        COMMENT "Compiling lighting.slang for ${outputName}"
-        VERBATIM
-    )
-    add_custom_command(
-        OUTPUT  ${shadingModule}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${shading} ${importPath} -o ${shadingModule}
-        DEPENDS ${shading} ${lighting}
-        COMMENT "Compiling shading.slang for ${outputName}"
-        VERBATIM
-    )
-    # A module that imports another compiles that one's source too, so it depends on it.
-    add_custom_command(
-        OUTPUT  ${modelModule}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${model} ${importPath} -o ${modelModule}
-        DEPENDS ${model} ${shading} ${lighting}
-        COMMENT "Compiling ${modelName}.slang for ${outputName}"
-        VERBATIM
-    )
-    add_custom_command(
-        OUTPUT  ${materialModule}
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${moduleDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${material} ${importPath} -o ${materialModule}
-        DEPENDS ${material} ${model} ${shading} ${lighting}
-        COMMENT "Compiling ${materialName}.slang for ${outputName}"
-        VERBATIM
-    )
+    set(linkPath)
+    foreach (directory IN LISTS importPath)
+        list(APPEND linkPath -I ${directory})
+    endforeach()
+    # The target is named so the link is ordered after the shared modules, whichever directory this is called from.
     add_custom_command(
         OUTPUT  ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule} ${importPath}
-                -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
+        COMMAND ${SLANGC_EXECUTABLE} ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
+                ${linkPath} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
         DEPENDS ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
+                ngen_shared_slang_modules
         COMMENT "Linking material ${outputName}"
         VERBATIM
     )
