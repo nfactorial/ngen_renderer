@@ -3,8 +3,8 @@
 # ngen_compile_material, named by CHECK:
 # - rebuild: each output is rebuilt when forward.slang, lighting.slang, shading.slang, its model's source or its
 #   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
-# - module: the check of ngen_compile_slang_module, which rebuilds a module when its source, a module it imports indirectly or a file it
-#   includes changes, and not when nothing has.
+# - module: ngen_compile_slang_module rebuilds a module when its source, a module it imports indirectly or a file
+#   it includes changes, and not when nothing has.
 # - no_export: a material that exports no Material fails the build, at the link.
 # - wrong_model: a material written for another model's interface fails the build.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's

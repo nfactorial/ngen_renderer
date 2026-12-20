@@ -73,8 +73,8 @@ foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD
         COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${spirv})
 endforeach()
 
-# ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests configure and build. Each works in
-# its own folder, so they can run at once.
+# ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
+# configure and build. Each works in its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
