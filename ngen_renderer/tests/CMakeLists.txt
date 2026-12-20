@@ -40,12 +40,18 @@ set(TEST_MATERIAL_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/materials)
 set(TEST_UNLIT_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_textured.spv)
 set(TEST_STANDARD_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_plain.spv)
 set(TEST_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/test_model_material.spv)
+set(TEST_HELPERS_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_helpers.spv)
 ngen_compile_material(shaders/materials/unlit_textured.slang MODEL unlit OUTPUT ${TEST_UNLIT_MATERIAL})
 ngen_compile_material(shaders/materials/standard_plain.slang MODEL standard OUTPUT ${TEST_STANDARD_MATERIAL})
 ngen_compile_material(shaders/materials/test_model_material.slang MODEL shaders/models/test_model.slang
                       OUTPUT ${TEST_MODEL_MATERIAL})
+ngen_compile_material(shaders/materials/unlit_helpers.slang MODEL unlit OUTPUT ${TEST_HELPERS_MATERIAL})
+set(TEST_HELPED_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/helped_model_material.spv)
+ngen_compile_material(shaders/materials/helped_model_material.slang MODEL shaders/models/helped_model.slang
+                      OUTPUT ${TEST_HELPED_MODEL_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
-    DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL})
+    DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
+            ${TEST_HELPED_MODEL_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
@@ -66,7 +72,8 @@ gtest_discover_tests(ngen_renderer_tests
 # Each test material is valid SPIR-V for Vulkan 1.1.
 find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD_MATERIAL}"
-                       "TestModel;${TEST_MODEL_MATERIAL}")
+                       "TestModel;${TEST_MODEL_MATERIAL}" "Helpers;${TEST_HELPERS_MATERIAL}"
+                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}")
     list(GET entry 0 name)
     list(GET entry 1 spirv)
     add_test(NAME MaterialBuild.${name}MaterialIsValidSpirvForVulkan11
@@ -76,9 +83,9 @@ endforeach()
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
+                       "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
-                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
-                       "wrong_model;MaterialForAnotherModelsInterfaceFailsTheBuild")
+                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}

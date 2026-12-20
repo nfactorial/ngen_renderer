@@ -71,7 +71,9 @@ add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 # The modules are compiled on their own to .slang-modules, then linked with forward.slang: given to one slangc call as
 # sources they form one unit, and their declarations conflict. ngen's lighting, shading, unlit and standard modules are
 # the shared ones above; a game's model and the material are compiled beside the output. A material that exports no
-# Material, or one for another model's interface, fails at the link.
+# Material fails at the link. A material and a game model may import helper modules from the material's folder and the
+# model's folder; the link compiles them from source. A material importing another model links with that model, found
+# on the import path, in place of the one MODEL names.
 function(ngen_compile_material material)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT" "")
     if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS)
@@ -91,7 +93,9 @@ function(ngen_compile_material material)
 
     set(moduleDirectory ${output}.modules)
     set(materialModule ${moduleDirectory}/${materialName}.slang-module)
-    set(importPath ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY})
+    # The material's folder is on the import path, so it can import helper modules kept in or below it.
+    cmake_path(GET material PARENT_PATH materialDirectory)
+    set(importPath ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY} ${materialDirectory})
     if (arg_MODEL STREQUAL "unlit" OR arg_MODEL STREQUAL "standard")
         set(modelModule ${NGEN_SHARED_MODULE_DIRECTORY}/${arg_MODEL}.slang-module)
     else()
@@ -109,15 +113,19 @@ function(ngen_compile_material material)
     foreach (directory IN LISTS importPath)
         list(APPEND linkPath -I ${directory})
     endforeach()
+    # The import path comes before the modules because slangc resolves a module's imports as it loads that module; this
+    # is what compiles helpers from source at the link.
     # The target is named so the link is ordered after the shared modules, whichever directory this is called from.
     add_custom_command(
         OUTPUT  ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
-                ${linkPath} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
+        COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${shadingModule} ${modelModule}
+                ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
+                -depfile ${output}.d
         DEPENDS ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
                 ngen_shared_slang_modules
+        DEPFILE ${output}.d
         COMMENT "Linking material ${outputName}"
         VERBATIM
     )

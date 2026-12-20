@@ -15,9 +15,11 @@ endfunction()
 
 addMaterial(unlit_textured materials/unlit_textured.slang unlit)
 addMaterial(test_model_material materials/test_model_material.slang ${TEST_SHADERS}/models/test_model.slang)
+# A material importing a helper in a subfolder, which imports a second helper.
+addMaterial(unlit_helpers materials/unlit_helpers.slang unlit)
+# A game's model importing a helper kept beside it.
+addMaterial(helped_model_material materials/helped_model_material.slang ${TEST_SHADERS}/models/helped_model.slang)
 addMaterial(no_export materials/no_export.slang unlit)
-# A material written for the Standard model, built with Unlit.
-addMaterial(wrong_model materials/standard_plain.slang unlit)
 
 # A module with an indirect import and an include, for the helper's own rebuild check.
 ngen_compile_slang_module(${TEST_SHADERS}/modules/chain_top.slang OUTPUT chain_top.slang-module

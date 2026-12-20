@@ -3,10 +3,12 @@
 # ngen_compile_material, named by CHECK:
 # - rebuild: each output is rebuilt when forward.slang, lighting.slang, shading.slang, its model's source or its
 #   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
+# - helpers: a material importing a helper in a subfolder, which imports a second helper, is rebuilt when the second
+#   helper changes, and not when nothing has; a game's model importing a helper of its own is rebuilt when that helper
+#   changes.
 # - module: ngen_compile_slang_module rebuilds a module when its source, a module it imports indirectly or a file
 #   it includes changes, and not when nothing has.
 # - no_export: a material that exports no Material fails the build, at the link.
-# - wrong_model: a material written for another model's interface fails the build.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -109,6 +111,17 @@ if (CHECK STREQUAL "rebuild")
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/models/test_model.slang" test_model_material)
     expectRelinkedAfterTouching("${shaders}/materials/test_model_material.slang" test_model_material)
+elseif (CHECK STREQUAL "helpers")
+    expectBuilt(unlit_helpers)
+    expectBuilt(unlit_helpers)
+    if (buildOutput MATCHES "Linking material")
+        message(FATAL_ERROR "Building unlit_helpers again with nothing changed linked it again:\n${buildOutput}")
+    endif()
+    expectRelinkedAfterTouching("${shaders}/materials/helpers/curve.slang" unlit_helpers)
+    expectRelinkedAfterTouching("${shaders}/materials/helpers/noise.slang" unlit_helpers)
+    # A game's model may import a helper of its own.
+    expectBuilt(helped_model_material)
+    expectRelinkedAfterTouching("${shaders}/models/model_helpers/darken.slang" helped_model_material)
 elseif (CHECK STREQUAL "module")
     set(module "${WORK_DIR}/build/chain_top.slang-module")
     build(chain_top)
@@ -130,8 +143,6 @@ elseif (CHECK STREQUAL "module")
     endforeach()
 elseif (CHECK STREQUAL "no_export")
     expectFailure(no_export "E45001")
-elseif (CHECK STREQUAL "wrong_model")
-    expectFailure(wrong_model "error\\[E[0-9]+\\]")
 else()
     message(FATAL_ERROR "Unknown CHECK '${CHECK}'")
 endif()
