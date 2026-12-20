@@ -23,11 +23,6 @@ backend) and renderer.
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
 
-- Shading model surface (change to `material`): each shading model declares its surface as an associated type, a small integer ID (Unlit 0, Standard 1), and whether it can be deferred or is forward-only.
-- Material parameter block (change to `material`): a material declares its parameters, values and resources alike, as one `ParameterBlock` at set 2, and the build fails, from the material's reflection, when any material resource is outside set 2.
-- Material layout check (change to `material`): a build test checks a material's C++ parameter struct offsets and each resource's binding against its reflection; a generator of the struct from reflection is offered if easily possible.
-- Per-mesh data accessor (change to `material`): shaders reach the 112-byte per-mesh push constants through one accessor, so their storage can move.
-
 ### Milestone: Material pipelines
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
@@ -88,6 +83,7 @@ Check: on a desktop development build, editing a material's source while the exa
 - Shader rebuild on import change (change to `renderer` and `example`): `ngen_compile_slang` (`cmake/shaders.cmake`) has no depfile, so a shader isn't rebuilt when a file it imports or includes changes; give it `-depfile`/`DEPFILE` as `ngen_compile_slang_module` has; decided keep by the answerer for Shared Slang module build item 2.F1.
 - Global feature constants (change to `material`): a small fixed set of global features (fog, say) as specialization constants over the same SPIR-V, once the first such feature exists.
 - Per-mesh data on Android (change to `material`): where per-mesh data lives, push constants or uniform blocks, decided by measurement on Mali and Adreno devices.
+- Material struct generator (change to `material`): a build step that generates a material's C++ parameter struct from its reflection, beside the layout check.
 - Material standards importer (part of `ngen_assets`): other material standards mapped onto Standard, accepting what doesn't fit.
 - Fade blend mode (change to `material` and `rhi-descriptions`): alpha attenuates specular as well as diffuse.
 - Transparent depth and shadows (change to `material` and `renderer`): a depth strategy for transparent self-overlap, and transparent shadows.

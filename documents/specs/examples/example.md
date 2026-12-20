@@ -251,3 +251,9 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Material parameter block  (in [Materials](../graphics/renderer/material/material.md))
+
+### Material layout check  (in [Materials](../graphics/renderer/material/material.md))
