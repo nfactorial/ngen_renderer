@@ -130,7 +130,9 @@ ngen_compile_slang_module(shaders/lighting/test_lit.slang OUTPUT ${TEST_LIT_DIRE
                           IMPORT_PATH ${LIGHTING_IMPORT_PATH})
 add_custom_command(
     OUTPUT  ${TEST_LIT_OUTPUT}
-    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_DIRECTORY}/lighting.slang-module
+    # The import path comes ahead of the modules, as ngen_compile_material's link gives it.
+    COMMAND ${SLANGC_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/${LIGHTING_IMPORT_PATH}
+            ${TEST_LIT_DIRECTORY}/lighting.slang-module
             ${TEST_LIT_DIRECTORY}/test_lit.slang-module
             -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name -entry fragmentMain -stage fragment
             -o ${TEST_LIT_OUTPUT}
