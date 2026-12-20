@@ -162,7 +162,7 @@ TEST(RenderGraphTest, ReadingAnUndefinedImportNoPassWritesIsInvalidArgumentNamin
 {
     RenderGraph graph;
     const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
-    const ResourceId other = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId other = graph.importTarget(TestImage{1}, ResourceState::Undefined);
     PassDescription reader = pass("reader", 0, image);
     reader.reads = {other};
     graph.addPass(std::move(reader));
@@ -234,7 +234,7 @@ TEST(RenderGraphTest, ReadingOwnColorTargetIsInvalidArgumentNamingPass)
 TEST(RenderGraphTest, ReadingTheSwapChainImageIsInvalidArgumentNamingPass)
 {
     RenderGraph graph;
-    const ResourceId target = graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    const ResourceId target = graph.importTarget(TestImage{1}, ResourceState::ColorAttachment);
     const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
     graph.addPass(pass("writer", 0, image));
     PassDescription reader = pass("sampler", 1, target);
@@ -257,7 +257,7 @@ TEST(RenderGraphTest, ReadingTheSwapChainDepthImageIsInvalidArgumentNamingTheDep
 TEST(RenderGraphTest, ReadingAnUndefinedImportAfterAPassWritesItFailsOnlyForTheSwapChain)
 {
     RenderGraph graph;
-    const ResourceId target = graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    const ResourceId target = graph.importTarget(TestImage{1}, ResourceState::ColorAttachment);
     const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
     graph.addPass(pass("writer", 0, image));
     PassDescription reader = pass("sampler", 1, target);
@@ -355,6 +355,71 @@ TEST(RenderGraphTest, ExecuteRecordsBarriersRenderingAndCallbacksInOrder)
     ASSERT_EQ(device.frames().size(), 1u);
     EXPECT_EQ(device.frames()[0], expected);
     EXPECT_EQ(log, (std::vector<std::string>{"b", "a"}));
+}
+
+TEST(RenderGraphTest, ImportingTheSwapChainImageTwiceIsInvalidArgumentNamingTheTarget)
+{
+    RenderGraph graph;
+    const ResourceId first = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    graph.addPass(pass("p", 0, first));
+    expectInvalidNaming(graph, "SwapChainImage", "imported twice");
+}
+
+TEST(RenderGraphTest, ImportingTheSwapChainDepthTwiceIsInvalidArgumentNamingTheTarget)
+{
+    RenderGraph graph;
+    graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
+    expectInvalidNaming(graph, "SwapChainDepth", "imported twice");
+}
+
+TEST(RenderGraphTest, ImportingATestImageTwiceIsInvalidArgumentButDifferentIdsCompile)
+{
+    RenderGraph distinct;
+    const ResourceId one = distinct.importTarget(TestImage{1}, ResourceState::Undefined);
+    distinct.importTarget(TestImage{2}, ResourceState::Undefined);
+    distinct.addPass(pass("p", 0, one));
+    EXPECT_TRUE(distinct.compile().has_value());
+
+    RenderGraph twice;
+    const ResourceId first = twice.importTarget(TestImage{1}, ResourceState::Undefined);
+    twice.importTarget(TestImage{1}, ResourceState::Undefined);
+    twice.addPass(pass("p", 0, first));
+    expectInvalidNaming(twice, "TestImage{1}", "imported twice");
+}
+
+TEST(RenderGraphTest, DuplicateImportIsReportedBeforeAnyPass)
+{
+    RenderGraph graph;
+    graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.importTarget(TestImage{1}, ResourceState::Undefined);
+    graph.addPass(pass("", 0, ResourceId{9}));
+    expectInvalidNaming(graph, "TestImage{1}", "imported twice");
+}
+
+TEST(RenderGraphTest, ExecuteRecordsNothingWhenAnImageIsImportedTwice)
+{
+    FakeDevice device;
+    ASSERT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, {640, 480}).has_value());
+    auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+
+    bool called = false;
+    RenderGraph graph;
+    const ResourceId first = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    graph.importTarget(SwapChainImage{}, ResourceState::ColorAttachment);
+    PassDescription p = pass("p", 0, first);
+    p.record = [&called](CommandList &) { called = true; };
+    graph.addPass(std::move(p));
+
+    const auto result = graph.execute(**frame);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "SwapChainImage")) << result.error().message;
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_FALSE(called);
+    EXPECT_TRUE(device.frames()[0].empty());
 }
 
 TEST(RenderGraphTest, ExecuteRecordsNothingWhenCompileFails)

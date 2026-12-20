@@ -5,6 +5,7 @@
 #include <cmath>
 #include <numeric>
 #include <optional>
+#include <string>
 #include <unordered_set>
 #include <utility>
 #include <variant>
@@ -64,6 +65,27 @@ namespace ngen::renderer
         const char *targetName(const rhi::BarrierTarget &target)
         {
             return std::visit([](const auto &alternative) { return alternativeName(alternative); }, target);
+        }
+
+        // How a duplicate-import error spells the target: the type's name, with a test image's id.
+        std::string alternativeSpelling(const rhi::SwapChainImage &)
+        {
+            return "SwapChainImage";
+        }
+
+        std::string alternativeSpelling(const rhi::SwapChainDepth &)
+        {
+            return "SwapChainDepth";
+        }
+
+        std::string alternativeSpelling(const rhi::TestImage &image)
+        {
+            return "TestImage{" + std::to_string(image.id) + "}";
+        }
+
+        std::string targetSpelling(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeSpelling(alternative); }, target);
         }
 
         // Whether a device has an image behind the target, so a pass may record against it.
@@ -251,10 +273,18 @@ namespace ngen::renderer
 
     std::expected<CompiledGraph, ngen::Error> RenderGraph::compile() const
     {
+        // One image has one state track, so an image imported twice is refused before any pass is looked at.
         std::vector<ResourceTrack> tracks;
         tracks.reserve(resources_.size());
         for (const Resource &resource : resources_)
         {
+            const auto imported = [&resource](const ResourceTrack &track) { return track.target == resource.target; };
+            if (std::ranges::any_of(tracks, imported))
+            {
+                return std::unexpected(ngen::makeError(
+                    ngen::ErrorCode::InvalidArgument,
+                    "compile: " + targetSpelling(resource.target) + " is imported twice"));
+            }
             tracks.push_back({resource.target, resource.state});
         }
 

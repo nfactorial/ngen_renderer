@@ -108,6 +108,13 @@ with every barrier and load op decided.
   colour target, then its own depth target, then defined contents, then being a swap chain image. A pass whose colour target
   was never set fails as naming an id the graph did not issue, and so does a `DepthWrite` whose
   target was never set.
+- `compile` returns `InvalidArgument` when two imports name the same `BarrierTarget`, because
+  one image has one state track: the message is `compile: <target> is imported twice`, with
+  `<target>` spelled `SwapChainImage`, `SwapChainDepth` or `TestImage{<id>}`. The first import
+  that repeats an earlier one, in import order, is the one reported. This is checked before any
+  pass, so it is reported ahead of a pass's error, and `execute` then records nothing, as for
+  any compile error. Two `BarrierTarget` values are the same target when they compare equal, so
+  different `TestImage` ids are different targets.
 - A `TestImage` import may be read by a pass's shaders and rendered to as colour or as depth;
   the swap chain image may be rendered to as colour only, and the depth image as depth only.
 - `execute` of a graph with a pass that writes, reads or uses as depth a `TestImage` import returns
@@ -173,47 +180,8 @@ with every barrier and load op decided.
   `{Clear, Store, 0}`, `endRendering`, "b"'s two barriers, `BeginRenderingCommand` with depth
   `{Load, DontCare, 0.5}`, `endRendering`, and nothing else, and the sink receives no warning
   or error.
-
-## Pending changes
-
-### One import per image  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material builds](../../../README.md)
-
-**Brief:** `compile` rejects a graph that imports the same `BarrierTarget` twice, so one image
-never has two state tracks that clear, barrier and store it independently.
-
-**Changes:**
-- **Add** (RenderGraph › Requirements): "`compile` returns `InvalidArgument` when two imports
-  name the same `BarrierTarget`; the message names the target (`SwapChainImage`,
-  `SwapChainDepth` or `TestImage{<id>}`) and says it is imported twice. This is checked before
-  any pass. `execute` then records nothing, as for any compile error."
-- **Add** (RenderGraph › Acceptance): "With the swap chain image imported twice (as `Undefined`
-  and as `ColorAttachment`) and one pass writing the first import, `compile` returns
-  `InvalidArgument` naming `SwapChainImage`; `TestImage{1}` and `TestImage{2}` imported once each
-  compile, and `TestImage{1}` imported twice returns `InvalidArgument` naming `TestImage{1}`.
-  `execute` onto a `FakeDevice` frame of the first graph records no command."
-
-**Read first:** `ngen_renderer/source/render_graph.cpp`, `ngen_renderer/tests/render_graph_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/source/render_graph.cpp `RenderGraph::compile` | modify | code |
-| ngen_renderer/tests/render_graph_tests.cpp | modify | code |
-
-**Fixed:** `importTarget`'s signature is unchanged: it still returns a `ResourceId` and the
-check is in `compile`.
-**Free:** how the check is written; the tests.
-**Guardrails:** two imports are the same target when their `BarrierTarget` values compare
-equal, so different `TestImage` ids are different targets.
-
-**Done when:**
-- *Agent-checkable:* the new acceptance criteria are covered by tests · tests and build pass,
-  existing ones each checking what it checked (`T-kept-tests`).
-- *Human check:* none: the example draws as before, which the milestone check covers.
-
-**Delegation:** Sonnet implementer, light review: a validation that no caller trips.
-
+- With the swap chain image imported twice (as `Undefined` and as `ColorAttachment`) and one pass
+  writing the first import, `compile` returns `InvalidArgument` naming `SwapChainImage`;
+  `TestImage{1}` and `TestImage{2}` imported once each compile, and `TestImage{1}` imported twice
+  returns `InvalidArgument` naming `TestImage{1}`. `execute` onto a `FakeDevice` frame of the
+  first graph records no command.

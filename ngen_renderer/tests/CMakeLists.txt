@@ -40,12 +40,18 @@ set(TEST_MATERIAL_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/materials)
 set(TEST_UNLIT_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_textured.spv)
 set(TEST_STANDARD_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_plain.spv)
 set(TEST_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/test_model_material.spv)
+set(TEST_HELPERS_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_helpers.spv)
 ngen_compile_material(shaders/materials/unlit_textured.slang MODEL unlit OUTPUT ${TEST_UNLIT_MATERIAL})
 ngen_compile_material(shaders/materials/standard_plain.slang MODEL standard OUTPUT ${TEST_STANDARD_MATERIAL})
 ngen_compile_material(shaders/materials/test_model_material.slang MODEL shaders/models/test_model.slang
                       OUTPUT ${TEST_MODEL_MATERIAL})
+ngen_compile_material(shaders/materials/unlit_helpers.slang MODEL unlit OUTPUT ${TEST_HELPERS_MATERIAL})
+set(TEST_HELPED_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/helped_model_material.spv)
+ngen_compile_material(shaders/materials/helped_model_material.slang MODEL shaders/models/helped_model.slang
+                      OUTPUT ${TEST_HELPED_MODEL_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
-    DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL})
+    DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
+            ${TEST_HELPED_MODEL_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
@@ -66,18 +72,21 @@ gtest_discover_tests(ngen_renderer_tests
 # Each test material is valid SPIR-V for Vulkan 1.1.
 find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD_MATERIAL}"
-                       "TestModel;${TEST_MODEL_MATERIAL}")
+                       "TestModel;${TEST_MODEL_MATERIAL}" "Helpers;${TEST_HELPERS_MATERIAL}"
+                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}")
     list(GET entry 0 name)
     list(GET entry 1 spirv)
     add_test(NAME MaterialBuild.${name}MaterialIsValidSpirvForVulkan11
         COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${spirv})
 endforeach()
 
-# ngen_compile_material's build behaviour, in projects of their own that the tests configure and build. Each works in
-# its own folder, so they can run at once.
+# ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
+# configure and build. Each works in its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
-                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
-                       "wrong_model;MaterialForAnotherModelsInterfaceFailsTheBuild")
+                       "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
+                       "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
+                       "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
+                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}
@@ -95,6 +104,13 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_build.cmake
     )
 endforeach()
+add_test(NAME MaterialBuild.SlangModuleWithoutOutputOrWithExtraArgumentStopsConfigureWithUsage
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/module_usage
+        -DSLANGC=${SLANGC_EXECUTABLE}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/module_usage.cmake
+)
 add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
@@ -111,34 +127,20 @@ add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
         -P ${CMAKE_CURRENT_SOURCE_DIR}/material_parent.cmake
 )
 
-# lighting.slang and a test surface compiled to modules, then linked into a fragment shader. The test surface's module
-# imports lighting, so it depends on it.
-set(LIGHTING_SOURCE ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting/lighting.slang)
-set(TEST_LIT_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/lighting/test_lit.slang)
+# lighting.slang and a test surface compiled to modules, then linked into a fragment shader.
 set(TEST_LIT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/lighting)
 set(TEST_LIT_OUTPUT ${TEST_LIT_DIRECTORY}/test_lit.spv)
-set(LIGHTING_IMPORT_PATH -I ${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/lighting)
-add_custom_command(
-    OUTPUT  ${TEST_LIT_DIRECTORY}/lighting.slang-module
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
-    COMMAND ${SLANGC_EXECUTABLE} ${LIGHTING_SOURCE} ${LIGHTING_IMPORT_PATH}
-            -o ${TEST_LIT_DIRECTORY}/lighting.slang-module
-    DEPENDS ${LIGHTING_SOURCE}
-    COMMENT "Compiling lighting.slang"
-    VERBATIM
-)
-add_custom_command(
-    OUTPUT  ${TEST_LIT_DIRECTORY}/test_lit.slang-module
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${TEST_LIT_DIRECTORY}
-    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_SOURCE} ${LIGHTING_IMPORT_PATH}
-            -o ${TEST_LIT_DIRECTORY}/test_lit.slang-module
-    DEPENDS ${TEST_LIT_SOURCE} ${LIGHTING_SOURCE}
-    COMMENT "Compiling test_lit.slang"
-    VERBATIM
-)
+# The sources and the import folder are given relative to this folder, as the helper resolves them.
+set(LIGHTING_IMPORT_PATH ../shaders/lighting)
+ngen_compile_slang_module(../shaders/lighting/lighting.slang OUTPUT ${TEST_LIT_DIRECTORY}/lighting.slang-module
+                          IMPORT_PATH ${LIGHTING_IMPORT_PATH})
+ngen_compile_slang_module(shaders/lighting/test_lit.slang OUTPUT ${TEST_LIT_DIRECTORY}/test_lit.slang-module
+                          IMPORT_PATH ${LIGHTING_IMPORT_PATH})
 add_custom_command(
     OUTPUT  ${TEST_LIT_OUTPUT}
-    COMMAND ${SLANGC_EXECUTABLE} ${TEST_LIT_DIRECTORY}/lighting.slang-module
+    # The import path comes ahead of the modules, as ngen_compile_material's link gives it.
+    COMMAND ${SLANGC_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/${LIGHTING_IMPORT_PATH}
+            ${TEST_LIT_DIRECTORY}/lighting.slang-module
             ${TEST_LIT_DIRECTORY}/test_lit.slang-module
             -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name -entry fragmentMain -stage fragment
             -o ${TEST_LIT_OUTPUT}
