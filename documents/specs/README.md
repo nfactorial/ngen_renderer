@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Material builds
-
-Check: a material importing a helper module of its own, which imports another, is rebuilt when the inner helper changes, and a misspelt `MODEL` stops configure with a message naming it.
-
 ### Milestone: Material shape
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
