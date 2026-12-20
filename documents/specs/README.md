@@ -23,6 +23,9 @@ backend) and renderer.
 
 Check: a material importing a helper module of its own, which imports another, is rebuilt when the inner helper changes, and a misspelt `MODEL` stops configure with a message naming it.
 
+- Material helper modules back to draft (change to `material`): with every `-I` ahead of the modules at the link, a material importing another model links with that model and `MODEL` is ignored; drop the body requirement that a material for another model's interface fails the build, say instead that it links with the model it imports, and remove the `wrong_model` test and the comments claiming it (decision A, item 3.M1; change back to draft, 3.W1; its built code is on `milestone/specs-material-builds--material-helper-modules-1`).
+- Lighting test link follows the material link (change to `material`): the lighting build test's hand-written link in `ngen_renderer/tests/CMakeLists.txt` copies `ngen_compile_material`'s link flags and will drift from it; make it follow the real link, e.g. through a shared link helper (planned into this milestone, item 2.F2).
+
 ### Milestone: Material shape
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
