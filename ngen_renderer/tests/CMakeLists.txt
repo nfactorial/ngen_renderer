@@ -157,6 +157,30 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_build.cmake
     )
 endforeach()
+# LAYOUT_HEADER's output and the macros that check a game's structs against it, in a project with a C++ compiler.
+foreach (entry IN ITEMS "matches;StructsAgreeingWithTheHeaderCompile"
+                       "rewrite;HeaderIsWrittenAgainWhenTheSpirvIs"
+                       "mismatches;StructMismatchingTheHeaderFailsTheBuild"
+                       "unsupported;BlockFieldTheStoreCannotBindFailsTheBuild"
+                       "usage;LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
+    list(GET entry 0 check)
+    list(GET entry 1 name)
+    add_test(NAME MaterialLayout.${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DCHECK=${check}
+            -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/material_layout/${check}
+            -DGENERATOR=${CMAKE_GENERATOR}
+            -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+            -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
+            -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
+            -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+            -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+            -DCONFIG=$<CONFIG>
+            -DSLANGC=${SLANGC_EXECUTABLE}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/material_layout.cmake
+    )
+endforeach()
 add_test(NAME MaterialBuild.SlangModuleWithoutOutputOrWithExtraArgumentStopsConfigureWithUsage
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}

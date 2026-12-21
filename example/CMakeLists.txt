@@ -16,10 +16,17 @@ function(example_add_shader target name)
     example_install_shader(${target} ${name} ${output})
 endfunction()
 
-# Compiles a material (ngen_compile_material, for the Standard model) to shaders/<name>.spv next to <target>'s executable.
+# Compiles a material (ngen_compile_material, for the Standard model) to shaders/<name>.spv next to <target>'s executable,
+# and writes its layout header, <name>_material_layout.h in namespace <name>_material_layout, which <target> includes to
+# check its parameters against the material.
 function(example_add_material target name material)
     set(output ${CMAKE_CURRENT_BINARY_DIR}/${target}_shaders/${name}.spv)
-    ngen_compile_material(${material} MODEL standard OUTPUT ${output})
+    set(layoutDirectory ${CMAKE_CURRENT_BINARY_DIR}/${target}_layout)
+    set(layoutHeader ${layoutDirectory}/${name}_material_layout.h)
+    ngen_compile_material(${material} MODEL standard OUTPUT ${output}
+                          LAYOUT_HEADER ${layoutHeader} LAYOUT_NAMESPACE ${name}_material_layout)
+    target_sources(${target} PRIVATE ${layoutHeader})
+    target_include_directories(${target} PRIVATE ${layoutDirectory})
     example_install_shader(${target} ${name} ${output})
 endfunction()
 
