@@ -214,7 +214,9 @@ reflection, and a game checks its C++ parameter struct and texture order against
   resources`, for each resource field, an `inline constexpr ngen::renderer::MaterialResource
   <field>{binding, kind}`. A `Texture2D` is `SampledTexture` and a `SamplerState` is `Sampler`; a
   resource of any other kind fails the build, naming the field and its kind, because the store
-  binds only these."
+  binds only these. Only top-level, non-array resource fields are accepted: a texture or sampler
+  in an array or a nested struct fails the build, naming the field, because the store binds
+  texture i and its sampler as single fields."
 - **Add** (Modules and interfaces, a module after *ngen_compile_material*):
 
   > ### Material layout checks  (ngen_renderer/include/ngen/renderer/material_layout.h)
@@ -223,6 +225,9 @@ reflection, and a game checks its C++ parameter struct and texture order against
   > check its parameter struct and textures against it at compile time.
   >
   > **Interface:**
+  > - The header includes `ngen/renderer/material.h`, so a generated header that includes it
+  >   compiles on its own; the macros name everything fully qualified (`::ngen::renderer::`,
+  >   `::ngen::rhi::`).
   > - `struct MaterialField { uint32_t offset; uint32_t size; }` and `struct MaterialResource {
   >   uint32_t binding; rhi::BindingKind kind; }`, each with a defaulted `operator==`.
   > - `NGEN_CHECK_MATERIAL_SIZE(Type, layout)`: `sizeof(Type)` equals `layout::kParameterSize`.
@@ -236,7 +241,9 @@ reflection, and a game checks its C++ parameter struct and texture order against
   >
   > **Requirements:**
   > - Each macro is one `static_assert` whose message names the macro's type or field and the
-  >   layout, so a mismatch stops the build at the game's own source line. A field or resource the
+  >   layout, so a mismatch stops the build at the game's own source line. The checks promise
+  >   that the total size and every checked field agree with the layout; a member the game adds
+  >   inside padding, leaving both unchanged, is not detected. A field or resource the
   >   material does not have fails to compile, as an unknown name in the layout's namespace.
   >
   > **Acceptance (build):**
@@ -244,9 +251,11 @@ reflection, and a game checks its C++ parameter struct and texture order against
   >   `kParameterSize` 16, `fields::tint` {0, 16}, and `baseTexture` {1, SampledTexture},
   >   `baseSampler` {2, Sampler}, `maskTexture` {3, SampledTexture}, `maskSampler` {4, Sampler}. A
   >   C++ struct matching it, checked with every macro, compiles; a struct with its fields swapped,
-  >   one with an extra field, and a texture checked at the wrong index each fail the build, with
+  >   one with an extra field that changes its size, and a texture checked at the wrong index each fail the build, with
   >   the compiler output naming the field or texture. A material whose block holds a
-  >   `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it.
+  >   `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does one with a `Texture2D` array in its block.
+- **Replace** (header › Blocked by): "[Materials](../material/material.md)" → "[Materials](../material/material.md),
+  [Material store](../material_store/material_store.md)"
 - **Add** (Example application › Mesh example): "The cube's values are a C++ struct
   `MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> roughnessMetalness; }`,
   checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for both fields against
