@@ -24,6 +24,8 @@ backend) and renderer.
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
 
 - Loose-value wording (change to `material`): the reflection check's <where> adds 'is a loose value' for a value outside any block, and the check's message drops 'in the global uniform buffer' to match; decided amend-spec-short by the answerer for Material shape item 3.D1.
+- MaterialStore frame layout comment (change to `material`): the `MaterialStore` constructor comment in `ngen_renderer/include/ngen/renderer/material.h` says the per-frame layout is `{0: UniformBuffer}`; correct it to the spec's `{0, 1: UniformBuffer}`; planned into this milestone by the user for Material shape item F1.
+- Split the material spec (change to `material`): `material.md` is 26 KB, past the ~10 KB guide, and grows with each material milestone; split it into smaller specs; planned into this milestone by the user for Material shape item F2.
 
 ### Milestone: Material pipelines
 

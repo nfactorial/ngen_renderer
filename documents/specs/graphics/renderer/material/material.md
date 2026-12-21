@@ -380,7 +380,7 @@ block has one texture and no values, at bindings 0 and 1.
 
 ## Pending changes
 
-### Material layout check  [ready]
+### Material layout check  [draft]
 
 **Blocked by:** [Materials](material.md), [Example application](../../../examples/example.md)
 **Milestone:** [Material shape](../../../README.md)
