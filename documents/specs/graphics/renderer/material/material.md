@@ -440,7 +440,7 @@ sees it, so the test proves they survive link-time specialisation.
 
 ### Material parameter block  [ready]
 
-**Blocked by:** [Materials](material.md) › `Per-mesh data accessor`, [Materials](material.md) › `Shading model surface`, [Example application](../../../examples/example.md)
+**Blocked by:** [Materials](material.md) › `Per-mesh data accessor`, [Example application](../../../examples/example.md)
 **Milestone:** [Material shape](../../../README.md)
 
 **Brief:** A material declares all its parameters, values and resources alike, as one
@@ -477,9 +477,11 @@ material with no values has its textures from binding 0.
   (`cmake -P`): every global parameter other than ngen's own (`frame` at set 0 binding 0,
   `lightPool` at set 0 binding 1, `camera` at set 1 binding 0, and `mesh`'s push constants) must
   be one `ParameterBlock` at set 2. Any other parameter, a loose resource in any set or a second
-  block, fails the build with a message naming the output, the parameter and its set and
-  binding: `ngen_compile_material: <output name>: '<parameter>' is at set <s> binding <b>; a
-  material's resources belong in its ParameterBlock at set 2`. A failing check leaves no SPIR-V
+  block, fails the build with a message naming the output, the parameter and where it
+  is: `ngen_compile_material: <output name>: '<parameter>' <where>; a
+  material's resources belong in its ParameterBlock at set 2`, where `<where>` is `is at set <s>
+  binding <b>` for a loose resource or value, `is a ParameterBlock at set <s>` for a block, and `is
+  a push constant` for a push constant. A failing check leaves no SPIR-V
   output, so the next build runs the rule again."
 - **Add** (MaterialStore › Acceptance (against `FakeDevice`)): "A description with no
   parameters and one texture t with sampler s has `Material` layout `{0: SampledTexture, 1:
@@ -488,7 +490,9 @@ material with no values has its textures from binding 0.
 - **Add** (ngen_compile_material › Acceptance (build)): "A material declaring, beside its block,
   `[[vk::binding(1, 0)]] Texture2D` fails the build, and the output names the texture, set 0 and
   binding 1; so does one with an undecorated loose texture (which Slang places in set 0), and one
-  with a second `ParameterBlock` at set 3. The project's own test materials and the example's
+  with a second `ParameterBlock` at set 3, whose message says `is a ParameterBlock at set 3`; and
+  one with a loose value global (`uniform float4 tint;` outside its block), named in the message.
+  Each leaves no SPIR-V output. The project's own test materials and the example's
   pass the check."
 - **Replace** (MaterialStore › Acceptance (a `gpu` test)): "among them is a material with a
   parameter block and two textures, which declares and uses binding 0 and bindings 1 to 4 of set
@@ -513,7 +517,7 @@ material with no values has its textures from binding 0.
 | ngen_renderer/tests (a texture-only material, the failing materials, build tests) | create / modify | code |
 | example/mesh/mesh_material.slang | modify | code |
 
-**Fixed:** `cmake/material_reflection_check.cmake` opens with `# Spec: material. Behaviour
+**Fixed:** The `<where>` wording above. `cmake/material_reflection_check.cmake` opens with `# Spec: material. Behaviour
 changes go through it.` The error message above. Reflection JSON from slangc 2026.17 reports a
 `ParameterBlock` as `"binding": {"kind": "subElementRegisterSpace", "index": <set>}`, a loose
 resource as `{"kind": "descriptorTableSlot", "index": <binding>}` with a `"space"` key giving its
