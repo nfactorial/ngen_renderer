@@ -53,8 +53,8 @@ set(NGEN_LIGHTING_SHADER_DIRECTORY ${NGEN_LIGHTING_SHADER_DIRECTORY} CACHE INTER
 set(NGEN_SHARED_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ngen_shader_modules CACHE INTERNAL
     "Where ngen's own Slang modules are compiled")
 set(ngenSharedModules)
-foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MATERIAL_SHADER_DIRECTORY}/shading"
-                        "${NGEN_MATERIAL_SHADER_DIRECTORY}/unlit" "${NGEN_MATERIAL_SHADER_DIRECTORY}/standard")
+foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MATERIAL_SHADER_DIRECTORY}/mesh"
+                        "${NGEN_MATERIAL_SHADER_DIRECTORY}/shading" "${NGEN_MATERIAL_SHADER_DIRECTORY}/unlit" "${NGEN_MATERIAL_SHADER_DIRECTORY}/standard")
     cmake_path(GET entry FILENAME name)
     ngen_compile_slang_module(${entry}.slang OUTPUT ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module
                               IMPORT_PATH ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY})
@@ -70,7 +70,7 @@ add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 # of a target).
 #
 # The modules are compiled on their own to .slang-modules, then linked with forward.slang: given to one slangc call as
-# sources they form one unit, and their declarations conflict. ngen's lighting, shading, unlit and standard modules are
+# sources they form one unit, and their declarations conflict. ngen's lighting, mesh, shading, unlit and standard modules are
 # the shared ones above; a game's model and the material are compiled beside the output. A material that exports no
 # Material fails at the link. A material and a game model may import helper modules from the material's folder and the
 # model's folder; the link compiles them from source. A material importing another model links with that model, found
@@ -84,6 +84,7 @@ function(ngen_compile_material material)
 
     set(forward ${NGEN_MATERIAL_SHADER_DIRECTORY}/forward.slang)
     set(lightingModule ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module)
+    set(meshModule ${NGEN_SHARED_MODULE_DIRECTORY}/mesh.slang-module)
     set(shadingModule ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module)
 
     cmake_path(ABSOLUTE_PATH material BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
@@ -126,11 +127,11 @@ function(ngen_compile_material material)
     add_custom_command(
         OUTPUT  ${output}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${shadingModule} ${modelModule}
-                ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
+        COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${meshModule} ${shadingModule}
+                ${modelModule} ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
                 -depfile ${output}.d
-        DEPENDS ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
+        DEPENDS ${forward} ${lightingModule} ${meshModule} ${shadingModule} ${modelModule} ${materialModule}
                 ngen_shared_slang_modules
         DEPFILE ${output}.d
         COMMENT "Linking material ${outputName}"

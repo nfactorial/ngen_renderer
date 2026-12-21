@@ -1,7 +1,7 @@
 # Spec: material. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
-# - rebuild: each output is rebuilt when forward.slang, lighting.slang, shading.slang, its model's source or its
+# - rebuild: each output is rebuilt when forward.slang, lighting.slang, mesh.slang, shading.slang, its model's source or its
 #   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
 # - helpers: a material importing a helper in a subfolder, which imports a second helper, is rebuilt when the second
 #   helper changes, and not when nothing has; a game's model importing a helper of its own is rebuilt when that helper
@@ -105,7 +105,7 @@ if (CHECK STREQUAL "rebuild")
     # Two materials share ngen's modules: the second one's build compiles none of them, and no material has copies.
     expectBuilt(unlit_textured)
     expectBuilt(test_model_material)
-    if (buildOutput MATCHES "Compiling Slang module (lighting|shading|unlit|standard)")
+    if (buildOutput MATCHES "Compiling Slang module (lighting|mesh|shading|unlit|standard)")
         message(FATAL_ERROR "Building a second material compiled ngen's shared modules again:\n${buildOutput}")
     endif()
     file(GLOB_RECURSE lightingModules "${WORK_DIR}/build/*lighting.slang-module")
@@ -130,6 +130,7 @@ if (CHECK STREQUAL "rebuild")
     endif()
     expectRelinkedAfterTouching("${materialShaders}/forward.slang" unlit_textured)
     expectRelinkedAfterTouching("${copy}/ngen_renderer/shaders/lighting/lighting.slang" unlit_textured)
+    expectRelinkedAfterTouching("${materialShaders}/mesh.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/shading.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/unlit.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)

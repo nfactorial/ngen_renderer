@@ -80,6 +80,15 @@ foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD
         COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${spirv})
 endforeach()
 
+# Each linked test material declares one push-constant block (world at 0, lights at 64, 112 bytes), and only mesh.slang
+# declares one.
+find_program(SPIRV_DIS_EXECUTABLE spirv-dis HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+add_test(NAME MaterialBuild.LinkedMaterialsDeclareOnePushConstantBlockOfMeshData
+    COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE}
+            "-DSPIRVS=${TEST_UNLIT_MATERIAL};${TEST_STANDARD_MATERIAL};${TEST_MODEL_MATERIAL};${TEST_HELPERS_MATERIAL};${TEST_HELPED_MODEL_MATERIAL}"
+            -DSHADER_DIR=${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/material
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/mesh_push_constants.cmake)
+
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
@@ -155,7 +164,6 @@ add_dependencies(ngen_renderer_tests ngen_renderer_test_lighting)
 # binding.
 add_test(NAME LightingBuild.FragmentShaderIsValidSpirvForVulkan11
     COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${TEST_LIT_OUTPUT})
-find_program(SPIRV_DIS_EXECUTABLE spirv-dis HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 add_test(NAME LightingBuild.FragmentShaderDeclaresOnlyBinding1OfSet0
     COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${TEST_LIT_OUTPUT}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/lighting_bindings.cmake)
