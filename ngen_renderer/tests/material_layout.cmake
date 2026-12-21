@@ -15,53 +15,9 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 set(testShaders "${SOURCE_ROOT}/ngen_renderer/tests/shaders")
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
 
-# Configures the test project, setting configureResult and configureOutput. `ARGN` is added to the command.
-function(configureProject)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_ROOT}/ngen_renderer/tests/material_layout" -B "${WORK_DIR}/build"
-                ${childConfigureArguments}
-                -DNGEN_ROOT=${SOURCE_ROOT} -DTEST_SHADERS=${testShaders}
-                -DSLANGC_EXECUTABLE=${SLANGC} ${ARGN}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(configureResult ${result} PARENT_SCOPE)
-    # CMake wraps the message's lines, so the whitespace is collapsed.
-    string(REGEX REPLACE "[ \n]+" " " flat "${output}")
-    set(configureOutput "${flat}" PARENT_SCOPE)
-endfunction()
-
-# Builds the target, setting buildResult and buildOutput (whitespace collapsed).
-function(build target)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}/build" ${childBuildArguments} --target ${target}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(buildResult ${result} PARENT_SCOPE)
-    string(REGEX REPLACE "[ \n]+" " " flat "${output}")
-    set(buildOutput "${flat}" PARENT_SCOPE)
-endfunction()
-
-function(expectBuilt target)
-    build(${target})
-    if (NOT buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} failed:\n${buildOutput}")
-    endif()
-endfunction()
-
-# The target's build must fail, with output matching `pattern`.
-function(expectFailure target pattern)
-    build(${target})
-    if (buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} succeeded; it must fail:\n${buildOutput}")
-    endif()
-    if (NOT buildOutput MATCHES "${pattern}")
-        message(FATAL_ERROR "Building ${target} failed without output matching '${pattern}':\n${buildOutput}")
-    endif()
-endfunction()
+set(PROJECT_DIRECTORY "${SOURCE_ROOT}/ngen_renderer/tests/material_layout")
+set(PROJECT_ARGUMENTS -DNGEN_ROOT=${SOURCE_ROOT} -DTEST_SHADERS=${testShaders} -DSLANGC_EXECUTABLE=${SLANGC})
+# Not every target writes a SPIR-V (the C++ sources are object libraries), so EXPECT_SPIRV is left off.
 
 if (CHECK STREQUAL "usage")
     foreach (variable IN ITEMS HEADER_WITHOUT_NAMESPACE NAMESPACE_WITHOUT_HEADER)
@@ -69,7 +25,9 @@ if (CHECK STREQUAL "usage")
         if (configureResult EQUAL 0)
             message(FATAL_ERROR "Configuring with ${variable} succeeded; it must fail:\n${configureOutput}")
         endif()
-        if (NOT configureOutput MATCHES "ngen_compile_material\\(<material.slang> MODEL .* \\[LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>\\]\\)")
+        # CMake wraps the message's lines, so compare with the whitespace collapsed.
+        string(REGEX REPLACE "[ \n]+" " " flat "${configureOutput}")
+        if (NOT flat MATCHES "ngen_compile_material\\(<material.slang> MODEL .* \\[LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>\\]\\)")
             message(FATAL_ERROR "The message for ${variable} is not the function's usage:\n${configureOutput}")
         endif()
     endforeach()
@@ -80,7 +38,9 @@ if (CHECK STREQUAL "rewrite")
     # The material is changed in a copy of the shaders, so the repository's own are left alone.
     file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${WORK_DIR}/shaders")
     set(testShaders "${WORK_DIR}/shaders")
+    set(PROJECT_ARGUMENTS -DNGEN_ROOT=${SOURCE_ROOT} -DTEST_SHADERS=${testShaders} -DSLANGC_EXECUTABLE=${SLANGC})
 endif()
+set(PROJECT_ARGUMENTS -DNGEN_ROOT=${SOURCE_ROOT} -DTEST_SHADERS=${testShaders} -DSLANGC_EXECUTABLE=${SLANGC})
 configureProject()
 if (NOT configureResult EQUAL 0)
     message(FATAL_ERROR "Configuring the test project failed:\n${configureOutput}")

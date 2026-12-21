@@ -26,19 +26,10 @@ file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_rende
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
-# Configures the test project, setting configureResult and configureOutput. `extraArguments` are added to the command.
-function(configureProject)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_ROOT}/ngen_renderer/tests/material_build" -B "${WORK_DIR}/build"
-                ${childConfigureArguments}
-                -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC} ${ARGN}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(configureResult ${result} PARENT_SCOPE)
-    set(configureOutput "${output}" PARENT_SCOPE)
-endfunction()
+set(PROJECT_DIRECTORY "${SOURCE_ROOT}/ngen_renderer/tests/material_build")
+set(PROJECT_ARGUMENTS -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC})
+# Each target built through expectBuilt and expectFailure writes <target>.spv.
+set(EXPECT_SPIRV ON)
 
 if (CHECK STREQUAL "model_path")
     configureProject(-DBAD_MODEL=Unlit)
@@ -60,29 +51,6 @@ if (NOT configureResult EQUAL 0)
     message(FATAL_ERROR "Configuring the test project failed:\n${configureOutput}")
 endif()
 
-# Builds the target, setting buildResult and buildOutput.
-function(build target)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}/build" ${childBuildArguments} --target ${target}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(buildResult ${result} PARENT_SCOPE)
-    set(buildOutput "${output}" PARENT_SCOPE)
-endfunction()
-
-# A macro, so buildOutput reaches its caller.
-macro(expectBuilt target)
-    build(${target})
-    if (NOT buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} failed:\n${buildOutput}")
-    endif()
-    if (NOT EXISTS "${WORK_DIR}/build/${target}.spv")
-        message(FATAL_ERROR "Building ${target} made no ${target}.spv:\n${buildOutput}")
-    endif()
-endmacro()
-
 # Touches `file`, rebuilds `target` and checks its output was linked again.
 function(expectRelinkedAfterTouching file target)
     file(TOUCH_NOCREATE "${file}")
@@ -92,21 +60,6 @@ function(expectRelinkedAfterTouching file target)
     endif()
 endfunction()
 
-# Builds the target, which must fail with an error (slangc's, or the reflection check's) matching `pattern`.
-function(expectFailure target pattern)
-    build(${target})
-    if (buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} succeeded; it must fail:\n${buildOutput}")
-    endif()
-    # CMake wraps a message's lines, so compare with the whitespace collapsed.
-    string(REGEX REPLACE "[ \n]+" " " flat "${buildOutput}")
-    if (NOT flat MATCHES "${pattern}")
-        message(FATAL_ERROR "Building ${target} failed without an error matching '${pattern}':\n${buildOutput}")
-    endif()
-    if (EXISTS "${WORK_DIR}/build/${target}.spv")
-        message(FATAL_ERROR "Building ${target} failed but left ${target}.spv")
-    endif()
-endfunction()
 
 if (CHECK STREQUAL "rebuild")
     # Two materials share ngen's modules: the second one's build compiles none of them, and no material has copies.
