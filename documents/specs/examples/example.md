@@ -236,6 +236,13 @@ reports failures, loads shaders, and shuts down in reverse order; defines `Scene
 turning, lit cube with the sprites over it. The sprites' code stays in `example/sprites/` and is
 compiled into `example_mesh` too.
 
+**Requirements:**
+- The cube's values are a C++ struct
+  `MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> roughnessMetalness; }`,
+  checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for both fields against
+  the layout header `ngen_compile_material` writes for `mesh_material.slang`; the description's
+  `parameters` are its bytes.
+
 **Acceptance:**
 - Started with the compiled material missing, `example_mesh` prints an error naming
   `shaders/mesh.spv` and exits with status 1, printing nothing to `stdout`.
@@ -251,7 +258,3 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Material layout check  (in [Material build](../graphics/renderer/material_build/material_build.md))

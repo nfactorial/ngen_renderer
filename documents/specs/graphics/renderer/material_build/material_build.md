@@ -9,7 +9,8 @@
 
 A game builds each of its materials, with the shading model it names, into one SPIR-V at build
 time, through a CMake function that also checks the material declares its resources where ngen
-binds them.
+binds them. A game can also check its C++ parameter struct and texture order against the
+material's layout, so a disagreement fails the build.
 
 ## Scope
 
@@ -19,6 +20,8 @@ binds them.
 - `ngen_compile_material`, the CMake function that links a material, its shading model and ngen's
   forward shader (the [Materials](../material/material.md) spec's modules) into one SPIR-V, and
   its reflection check.
+- The C++ header of a material's layout that `ngen_compile_material` can write, and
+  `material_layout.h`'s value types and compile-time checks against it.
 
 **Out (non-goals):**
 - Compiling Slang at run time: the output is finished SPIR-V.
@@ -64,7 +67,7 @@ reaches through imports or includes changes.
 Builds a material and its shading model into one SPIR-V at build time.
 
 **Interface:**
-- `ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)`
+- `ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv> [LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])`
 
 **Requirements:**
 - ngen's `lighting`, `mesh`, `shading`, `unlit` and `standard` modules are each compiled once per build
@@ -97,8 +100,8 @@ Builds a material and its shading model into one SPIR-V at build time.
   parameter, a loose resource in any set or a second block, fails the build with a message naming
   the output, the parameter and where it is: `ngen_compile_material: <output name>: '<parameter>'
   <where>; a material's resources belong in its ParameterBlock at set 2`, where `<where>` is `is
-  at set <s> binding <b>` for a loose resource, `is a loose value in the global uniform buffer` for
-  a loose value, `is a ParameterBlock at set <s>` for a block, `is a push constant` for a push
+  at set <s> binding <b>` for a loose resource, `is a loose value` for a loose value,
+  `is a ParameterBlock at set <s>` for a block, `is a push constant` for a push
   constant, and `is bound as <kind>` for a binding of any other kind. The check identifies ngen's
   parameters by name and binding together, so a material resource placed at an engine binding
   still fails. It reads a parameter's set and binding from slangc 2026.17's reflection: a
@@ -109,6 +112,32 @@ Builds a material and its shading model into one SPIR-V at build time.
   loose value. A failing check, or an error in the check itself, leaves no SPIR-V output, so the
   next build runs the rule again. The check runs inside the link's rule, so it runs for every
   material in every project that uses `ngen_compile_material`.
+- With `LAYOUT_HEADER`, the rule also writes that C++ header (a relative path is from the calling
+  folder's binary directory) from the reflection the check reads, after the check passes; it is
+  an output of the rule, rewritten whenever the SPIR-V is. `LAYOUT_HEADER` without
+  `LAYOUT_NAMESPACE`, or the reverse, stops configure with the function's usage. The header
+  includes `ngen/renderer/material_layout.h` and declares, in `namespace <name>`:
+  - `inline constexpr std::size_t kParameterSize`: the byte size of the block's values as
+    reflection gives it (0 with none).
+  - in `namespace fields`, for each top-level value field of the block (one reflection binds as
+    uniform data, so a struct or array of values is one field), an
+    `inline constexpr ngen::renderer::MaterialField <field>{offset, size}`, `size` being the
+    field's own size, not its stride to the next.
+  - in `namespace resources`, for each resource field, an
+    `inline constexpr ngen::renderer::MaterialResource <field>{binding, kind}`.
+
+  A material with no `ParameterBlock` gives `kParameterSize` 0 and empty `fields` and
+  `resources`.
+- The layout header describes only resources the store binds: a `Texture2D` is
+  `SampledTexture` and a `SamplerState` is `Sampler`, each a top-level, non-array field, because
+  the store binds texture i and its sampler as single fields. With `LAYOUT_HEADER`, a resource of
+  any other kind, or a texture or sampler in an array or a nested struct, fails the build and
+  leaves no SPIR-V output. The message names the first such field only:
+  `ngen_compile_material: <output name>: <problem>; LAYOUT_HEADER describes only value fields,
+  Texture2D and SamplerState fields in a material's block`, where `<problem>` is, for example,
+  `'<field>' is a <kind> resource`, `'<field>' is an array of resources` or
+  `'<field>' is a struct holding resources`. A texture's `<kind>` is its shape with its access
+  before it and any other modifier after it (`readWrite texture2D`, `texture2D array`).
 - A relative material or model path is resolved from the calling folder's source directory,
   and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
   is a path to the game's model module, whose folder is added to the import path so its
@@ -146,154 +175,43 @@ Builds a material and its shading model into one SPIR-V at build time.
   the output names the texture, set 0 and binding 1; so does one with an undecorated loose texture
   (which Slang places in set 0), and one with a second `ParameterBlock` at set 3, whose message
   says `is a ParameterBlock at set 3`; and one with a loose value global (`uniform float4 tint;`
-  outside its block), named in the message. Each leaves no SPIR-V output. The project's own test
+  outside its block), whose message ends `'tint' is a loose value; a material's resources belong
+  in its ParameterBlock at set 2`. Each leaves no SPIR-V output. The project's own test
   materials and the example's pass the check.
 
-## Pending changes
+### Material layout checks  (ngen_renderer/include/ngen/renderer/material_layout.h)
 
-### Loose-value wording  [ready]
+The C++ side of a material's generated layout: its value types, and the macros a game uses to
+check its parameter struct and textures against it at compile time.
 
-**Blocked by:** none
-**Milestone:** [Material shape](../../../README.md)
+**Interface:**
+- The header includes `ngen/renderer/material.h`, `<cstddef>` and `<cstdint>`, so a generated
+  header that includes it compiles on its own; the macros name everything fully qualified
+  (`::ngen::renderer::`, `::ngen::rhi::`).
+- `struct MaterialField { uint32_t offset; uint32_t size; }` and `struct MaterialResource {
+  uint32_t binding; rhi::BindingKind kind; }`, each with a defaulted `operator==`.
+- `NGEN_CHECK_MATERIAL_SIZE(Type, layout)`: `sizeof(Type)` equals `layout::kParameterSize`.
+- `NGEN_CHECK_MATERIAL_FIELD(Type, field, layout)`: `offsetof(Type, field)` and the member's
+  size equal `layout::fields::field`'s.
+- `NGEN_CHECK_MATERIAL_TEXTURE(index, texture, sampler, layout)`: `layout::resources::texture`
+  is `{materialTextureBinding(index, hasValues), SampledTexture}` and `sampler` is
+  `{materialSamplerBinding(index, hasValues), Sampler}`, `hasValues` being
+  `layout::kParameterSize != 0`, the binding functions being the
+  [Material store](../material_store/material_store.md) spec's.
 
-**Brief:** The reflection check's message for a value declared outside the material's block says
-`is a loose value`, with no buffer named, since reflection gives such a value no set or binding.
+**Requirements:**
+- Each macro is one `static_assert` whose message names the macro's type or field and the
+  layout, so a mismatch stops the build at the game's own source line. The checks promise that
+  the total size and every checked field agree with the layout; a member the game adds inside
+  padding, leaving both unchanged, is not detected. A field or resource the material does not
+  have fails to compile, as an unknown name in the layout's namespace.
 
-**Changes:**
-- **Replace** (ngen_compile_material › Requirements): "`is a loose value in the global uniform buffer` for
-  a loose value" → "`is a loose value` for a loose value"
-- **Replace** (ngen_compile_material › Acceptance (build)): "and one with a loose value global
-  (`uniform float4 tint;` outside its block), named in the message." → "and one with a loose value
-  global (`uniform float4 tint;` outside its block), whose message ends `'tint' is a loose value; a
-  material's resources belong in its ParameterBlock at set 2`."
-
-**Read first:** `cmake/material_reflection_check.cmake` (its uniform branch),
-`ngen_renderer/tests/material_build.cmake` (the `resource_set` check).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| cmake/material_reflection_check.cmake | modify | config |
-| ngen_renderer/tests/material_build.cmake, its loose-value test material | modify | code |
-
-**Fixed:** the message format `ngen_compile_material: <output name>: '<parameter>' <where>; a
-material's resources belong in its ParameterBlock at set 2`; every other `<where>` stays as it is.
-**Free:** the test material's names.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · the build and
-  all tests pass, existing tests each checking what it checked · `in the global uniform buffer`
-  appears nowhere in `cmake/`.
-- *Human check:* add `uniform float4 tint;` outside the block in `example/mesh/mesh_material.slang`,
-  use it in `evaluate`, build, and see the message end `'tint' is a loose value; a material's
-  resources belong in its ParameterBlock at set 2`; remove it.
-
-**Delegation:** Sonnet implementer, light review: one message string in a build script.
-
-### Material layout check  [ready]
-
-**Blocked by:** [Material build](material_build.md) › `Loose-value wording`, [Material store](../material_store/material_store.md), [Example application](../../../examples/example.md)
-**Milestone:** [Material shape](../../../README.md)
-
-**Brief:** `ngen_compile_material` can write a C++ header of a material's layout from its
-reflection, and a game checks its C++ parameter struct and texture order against it with ngen's
-`static_assert` macros, so a disagreement fails the build. The example's cube uses it.
-
-**Changes:**
-- **Replace** (ngen_compile_material › Interface): "`ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)`" →
-  "`ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv> [LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])`"
-- **Add** (ngen_compile_material › Requirements): "With `LAYOUT_HEADER`, the rule also writes that
-  C++ header (relative paths from the calling folder's binary directory) from the reflection the
-  check reads, after the check passes; it is an output of the rule, rewritten whenever the
-  SPIR-V is. `LAYOUT_HEADER` without `LAYOUT_NAMESPACE`, or the reverse, stops configure with the
-  function's usage. The header includes `ngen/renderer/material_layout.h` and declares, in
-  `namespace <name>`: `inline constexpr std::size_t kParameterSize`, the byte size of the block's
-  values (0 with none); in `namespace fields`, for each top-level value field of the block, an
-  `inline constexpr ngen::renderer::MaterialField <field>{offset, size}`; and in `namespace
-  resources`, for each resource field, an `inline constexpr ngen::renderer::MaterialResource
-  <field>{binding, kind}`. A `Texture2D` is `SampledTexture` and a `SamplerState` is `Sampler`; a
-  resource of any other kind fails the build, naming the field and its kind, because the store
-  binds only these. Only top-level, non-array resource fields are accepted: a texture or sampler
-  in an array or a nested struct fails the build, naming the field, because the store binds
-  texture i and its sampler as single fields."
-- **Add** (Modules and interfaces, a module after *ngen_compile_material*):
-
-  > ### Material layout checks  (ngen_renderer/include/ngen/renderer/material_layout.h)
-  >
-  > The C++ side of a material's generated layout: its value types, and the macros a game uses to
-  > check its parameter struct and textures against it at compile time.
-  >
-  > **Interface:**
-  > - The header includes `ngen/renderer/material.h`, so a generated header that includes it
-  >   compiles on its own; the macros name everything fully qualified (`::ngen::renderer::`,
-  >   `::ngen::rhi::`).
-  > - `struct MaterialField { uint32_t offset; uint32_t size; }` and `struct MaterialResource {
-  >   uint32_t binding; rhi::BindingKind kind; }`, each with a defaulted `operator==`.
-  > - `NGEN_CHECK_MATERIAL_SIZE(Type, layout)`: `sizeof(Type)` equals `layout::kParameterSize`.
-  > - `NGEN_CHECK_MATERIAL_FIELD(Type, field, layout)`: `offsetof(Type, field)` and the member's
-  >   size equal `layout::fields::field`'s.
-  > - `NGEN_CHECK_MATERIAL_TEXTURE(index, texture, sampler, layout)`: `layout::resources::texture`
-  >   is `{materialTextureBinding(index, hasValues), SampledTexture}` and `sampler` is
-  >   `{materialSamplerBinding(index, hasValues), Sampler}`, `hasValues` being
-  >   `layout::kParameterSize != 0`, the binding functions being the
-  >   [Material store](../material_store/material_store.md) spec's.
-  >
-  > **Requirements:**
-  > - Each macro is one `static_assert` whose message names the macro's type or field and the
-  >   layout, so a mismatch stops the build at the game's own source line. The checks promise
-  >   that the total size and every checked field agree with the layout; a member the game adds
-  >   inside padding, leaving both unchanged, is not detected. A field or resource the
-  >   material does not have fails to compile, as an unknown name in the layout's namespace.
-  >
-  > **Acceptance (build):**
-  > - For the test material with a `float4 tint` and two textures, the header gives
-  >   `kParameterSize` 16, `fields::tint` {0, 16}, and `baseTexture` {1, SampledTexture},
-  >   `baseSampler` {2, Sampler}, `maskTexture` {3, SampledTexture}, `maskSampler` {4, Sampler}. A
-  >   C++ struct matching it, checked with every macro, compiles; a struct with its fields swapped,
-  >   one with an extra field that changes its size, and a texture checked at the wrong index each fail the build, with
-  >   the compiler output naming the field or texture. A material whose block holds a
-  >   `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does one with a `Texture2D` array in its block.
-- **Replace** (header › Blocked by): "[Materials](../material/material.md)" → "[Materials](../material/material.md),
-  [Material store](../material_store/material_store.md)"
-- **Add** (Example application › Mesh example): "The cube's values are a C++ struct
-  `MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> roughnessMetalness; }`,
-  checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for both fields against
-  the layout header `ngen_compile_material` writes for `mesh_material.slang`; the description's
-  `parameters` are its bytes."
-
-**Read first:** [Material build](material_build.md) and its code (`cmake/materials.cmake` and the
-reflection check, `cmake/material_reflection_check.cmake`),
-[Material store](../material_store/material_store.md) for `materialTextureBinding`,
-`ngen_renderer/tests/material_build.cmake`, `example/CMakeLists.txt` `example_add_material`,
-`example/mesh/mesh.cpp` `makeParameters`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/material_layout.h | create | code |
-| cmake/materials.cmake, the reflection script | modify | config |
-| ngen_renderer/tests (build tests, a compile-fail project) | create / modify | code |
-| example/CMakeLists.txt `example_add_material` | modify | config |
-| example/mesh/mesh.cpp `makeParameters` | modify | code |
-
-**Fixed:** `material_layout.h` opens with `// Spec: material-build. Behaviour changes go through it.`
-The names `LAYOUT_HEADER`, `LAYOUT_NAMESPACE`, `MaterialField`, `MaterialResource`,
-`kParameterSize`, `fields`, `resources` and the three macros. `kParameterSize` is the block's
-value size as reflection gives it.
-**Free:** whether the header is written by the same script as the check or a second one, how the
-compile-fail tests are run (a test project built in a `cmake -P` script, as the existing build
-tests are), and the example's layout namespace name.
-**Guardrails:** the header is written only from reflection of a material that passed the set-2
-check. A field's `size` is its own size from reflection, not its stride to the next field.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · the build and
-  all tests pass on Windows and macOS, and the Android APK builds, existing tests each checking
-  what it checked.
-- *Human check:* swap the two fields of `MeshParameters` in `example/mesh/mesh.cpp`, build, and see
-  the build fail naming the field; swap them back, and `example_mesh` draws the cube as before.
-
-**Delegation:** Sonnet implementer, full review: a public header and a build output games depend
-on.
+**Acceptance (build):**
+- For the test material with a `float4 tint` and two textures, the header gives
+  `kParameterSize` 16, `fields::tint` {0, 16}, and `baseTexture` {1, SampledTexture},
+  `baseSampler` {2, Sampler}, `maskTexture` {3, SampledTexture}, `maskSampler` {4, Sampler}. A
+  C++ struct matching it, checked with every macro, compiles; a struct with its fields swapped,
+  one with an extra field that changes its size, and a texture checked at the wrong index each
+  fail the build, with the compiler output naming the field or texture. A material whose block
+  holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
+  one with a `Texture2D` array in its block.
