@@ -89,12 +89,52 @@ add_test(NAME MaterialBuild.LinkedMaterialsDeclareOnePushConstantBlockOfMeshData
             -DSHADER_DIR=${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/material
             -P ${CMAKE_CURRENT_SOURCE_DIR}/mesh_push_constants.cmake)
 
+# Each shading model's kId and kDeferrable, read through the `Model` type a link resolves, as forward.slang sees it: a
+# probe shader that writes them is linked with each model and its test material, and the check reads the SPIR-V.
+set(PROBE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/probe)
+set(PROBE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe/model_constants.slang)
+set(probeOutputs)
+# name; material output; model module; expected id; expected deferrable
+foreach (entry IN ITEMS "Unlit|${TEST_UNLIT_MATERIAL}|${NGEN_SHARED_MODULE_DIRECTORY}/unlit.slang-module|0|true"
+                       "Standard|${TEST_STANDARD_MATERIAL}|${NGEN_SHARED_MODULE_DIRECTORY}/standard.slang-module|1|true"
+                       "TestModel|${TEST_MODEL_MATERIAL}|${TEST_MODEL_MATERIAL}.modules/test_model.slang-module|2|false"
+                       "HelpedModel|${TEST_HELPED_MODEL_MATERIAL}|${TEST_HELPED_MODEL_MATERIAL}.modules/helped_model.slang-module|3|false")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 name)
+    list(GET entry 1 material)
+    list(GET entry 2 modelModule)
+    list(GET entry 3 id)
+    list(GET entry 4 deferrable)
+    set(probe ${PROBE_DIRECTORY}/${name}.spv)
+    cmake_path(GET material STEM materialName)
+    add_custom_command(
+        OUTPUT  ${probe}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PROBE_DIRECTORY}
+        # The probe is given as source, as forward.slang is: slangc does not find the entry point in its module.
+        COMMAND ${SLANGC_EXECUTABLE} -I ${NGEN_MATERIAL_SHADER_DIRECTORY} -I ${NGEN_LIGHTING_SHADER_DIRECTORY}
+                ${PROBE_SOURCE}
+                ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module
+                ${modelModule} ${material}.modules/${materialName}.slang-module
+                -target spirv -profile spirv_1_3 -entry probeMain -stage compute -o ${probe}
+        DEPENDS ${PROBE_SOURCE} ${material} ngen_shared_slang_modules
+        COMMENT "Linking probe ${name}.spv"
+        VERBATIM
+    )
+    list(APPEND probeOutputs ${probe})
+    add_test(NAME MaterialBuild.${name}ModelConstantsSurviveTheLink
+        COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${probe} -DID=${id} -DDEFERRABLE=${deferrable}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/model_constants.cmake)
+endforeach()
+add_custom_target(ngen_renderer_test_probes DEPENDS ${probeOutputs})
+add_dependencies(ngen_renderer_tests ngen_renderer_test_probes)
+
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
                        "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
                        "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
+                       "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)

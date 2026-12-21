@@ -19,6 +19,10 @@ extern struct Material : ITestModelMaterial;
 
 struct TestModel : IShadingModel
 {
+    typealias Surface = TestModelPins;
+    static const uint kId = 2;
+    static const bool kDeferrable = false;
+
     float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;

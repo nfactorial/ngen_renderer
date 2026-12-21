@@ -19,6 +19,10 @@ addMaterial(test_model_material materials/test_model_material.slang ${TEST_SHADE
 addMaterial(unlit_helpers materials/unlit_helpers.slang unlit)
 # A game's model importing a helper kept beside it.
 addMaterial(helped_model_material materials/helped_model_material.slang ${TEST_SHADERS}/models/helped_model.slang)
+# Game shading models that each omit one member of IShadingModel.
+foreach (name IN ITEMS no_surface no_id no_deferrable)
+    addMaterial(bad_${name} materials/bad_${name}_material.slang ${TEST_SHADERS}/models/bad_${name}.slang)
+endforeach()
 addMaterial(no_export materials/no_export.slang unlit)
 # Only the model_path check gives BAD_MODEL, and its configure must fail on it.
 if (DEFINED BAD_MODEL)

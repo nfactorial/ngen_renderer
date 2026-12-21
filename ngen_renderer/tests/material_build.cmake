@@ -11,6 +11,7 @@
 # - model_path: a MODEL that is neither built-in nor an existing file (Unlit) stops configure, naming the value given and
 #   the built-in names.
 # - no_export: a material that exports no Material fails the build, at the link.
+# - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -168,6 +169,11 @@ elseif (CHECK STREQUAL "module")
     endforeach()
 elseif (CHECK STREQUAL "no_export")
     expectFailure(no_export "E45001")
+elseif (CHECK STREQUAL "model_members")
+    # slangc names the missing member in its error.
+    expectFailure(bad_no_surface "Surface")
+    expectFailure(bad_no_id "kId")
+    expectFailure(bad_no_deferrable "kDeferrable")
 else()
     message(FATAL_ERROR "Unknown CHECK '${CHECK}'")
 endif()
