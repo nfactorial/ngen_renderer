@@ -90,9 +90,8 @@ foreach (i RANGE ${last})
     elseif (bindingKind STREQUAL "descriptorTableSlot")
         set(problem "'${name}' is at set ${set} binding ${index}")
     elseif (bindingKind STREQUAL "uniform")
-        # A loose value: slangc gathers these into a global uniform buffer of its own, and reflection gives them an
-        # offset in it but no set or binding.
-        set(problem "'${name}' is a loose value in the global uniform buffer")
+        # A loose value: reflection gives it an offset but no set or binding, so no buffer is named.
+        set(problem "'${name}' is a loose value")
     else()
         set(problem "'${name}' is bound as ${bindingKind}")
     endif()

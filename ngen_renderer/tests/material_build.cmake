@@ -182,7 +182,8 @@ elseif (CHECK STREQUAL "resource_set")
     expectFailure(bad_loose_texture "'stray' is at set 0 binding [0-9]+")
     expectFailure(bad_second_block
                   "'second' is a ParameterBlock at set 3; a material's resources belong in its ParameterBlock at set 2")
-    expectFailure(bad_loose_value "'stray' is a loose value")
+    expectFailure(bad_loose_value
+                  "'stray' is a loose value; a material's resources belong in its ParameterBlock at set 2")
     # A variable using several binding categories (a value and a texture) is reported by its descriptor slot.
     expectFailure(bad_loose_struct "'stray' is at set 0 binding [0-9]+")
     expectFailure(bad_push_constant "'extraConstants' is a push constant")
