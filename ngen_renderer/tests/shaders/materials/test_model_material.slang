@@ -8,7 +8,7 @@ struct Parameters
     float4 colour;
 }
 
-[[vk::binding(0, 2)]] ConstantBuffer<Parameters> parameters;
+[[vk::binding(0, 2)]] ParameterBlock<Parameters> parameters;
 
 struct TestModelMaterial : ITestModelMaterial
 {

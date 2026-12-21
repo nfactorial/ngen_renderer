@@ -23,6 +23,12 @@ addMaterial(helped_model_material materials/helped_model_material.slang ${TEST_S
 foreach (name IN ITEMS no_surface no_id no_deferrable)
     addMaterial(bad_${name} materials/bad_${name}_material.slang ${TEST_SHADERS}/models/bad_${name}.slang)
 endforeach()
+# A block of one texture and no values, which passes the set 2 check.
+addMaterial(unlit_texture_only materials/unlit_texture_only.slang unlit)
+# Materials with a resource or value outside their one ParameterBlock at set 2, each of which must fail the build.
+foreach (name IN ITEMS texture_set0 loose_texture second_block loose_value loose_struct push_constant)
+    addMaterial(bad_${name} materials/bad_${name}.slang unlit)
+endforeach()
 addMaterial(no_export materials/no_export.slang unlit)
 # Only the model_path check gives BAD_MODEL, and its configure must fail on it.
 if (DEFINED BAD_MODEL)

@@ -238,11 +238,11 @@ TEST_F(MaterialStoreTest, CreateWithTexturesAndNoParametersMakesAGroupOfTheTextu
     EXPECT_TRUE(forwarding.bufferDescriptions.empty());
     ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
     const BindGroupDescription &group = forwarding.bindGroupDescriptions[0];
-    EXPECT_EQ(group.layout, (BindGroupLayout{{{1, BindingKind::SampledTexture}, {2, BindingKind::Sampler}}}));
+    EXPECT_EQ(group.layout, (BindGroupLayout{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}}));
     ASSERT_EQ(group.entries.size(), 2u);
-    EXPECT_EQ(group.entries[0].binding, 1u);
+    EXPECT_EQ(group.entries[0].binding, 0u);
     EXPECT_EQ(std::get<TextureHandle>(group.entries[0].resource), t);
-    EXPECT_EQ(group.entries[1].binding, 2u);
+    EXPECT_EQ(group.entries[1].binding, 1u);
     EXPECT_EQ(std::get<SamplerHandle>(group.entries[1].resource), s);
     EXPECT_EQ(store.find(*created)->group, forwarding.createdBindGroups[0]);
 }
@@ -327,6 +327,15 @@ TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTexture
     EXPECT_EQ(layout.bindings.size(), 33u);
     EXPECT_EQ(layout, MaterialStore::groupLayout(sixteen));
     EXPECT_EQ(store.size(), 2u);
+
+    MaterialDescription noValues = plain();
+    noValues.textures.assign(16, MaterialTexture{t, s});
+    ASSERT_TRUE(store.create(noValues).has_value());
+    const BindGroupLayout &noValuesLayout =
+        forwarding.pipelineDescriptions.back().groups[static_cast<size_t>(BindingSlot::Material)];
+    ASSERT_EQ(noValuesLayout.bindings.size(), 32u);
+    EXPECT_EQ(noValuesLayout.bindings.front().binding, 0u);
+    EXPECT_EQ(noValuesLayout.bindings.back().binding, 31u);
 }
 
 TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTextureAndSampler)
@@ -343,10 +352,10 @@ TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTexture
 
     description.parameters.clear();
     EXPECT_EQ(MaterialStore::groupLayout(description),
-              (BindGroupLayout{{{1, BindingKind::SampledTexture},
-                                {2, BindingKind::Sampler},
-                                {3, BindingKind::SampledTexture},
-                                {4, BindingKind::Sampler}}}));
+              (BindGroupLayout{{{0, BindingKind::SampledTexture},
+                                {1, BindingKind::Sampler},
+                                {2, BindingKind::SampledTexture},
+                                {3, BindingKind::Sampler}}}));
 
     description.textures.clear();
     EXPECT_TRUE(MaterialStore::groupLayout(description).bindings.empty());
@@ -354,8 +363,21 @@ TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTexture
     description.textures.resize(16);
     const BindGroupLayout sixteen = MaterialStore::groupLayout(description);
     ASSERT_EQ(sixteen.bindings.size(), 32u);
-    EXPECT_EQ(sixteen.bindings[30], (LayoutBinding{31, BindingKind::SampledTexture}));
-    EXPECT_EQ(sixteen.bindings[31], (LayoutBinding{32, BindingKind::Sampler}));
+    EXPECT_EQ(sixteen.bindings.front(), (LayoutBinding{0, BindingKind::SampledTexture}));
+    EXPECT_EQ(sixteen.bindings[30], (LayoutBinding{30, BindingKind::SampledTexture}));
+    EXPECT_EQ(sixteen.bindings[31], (LayoutBinding{31, BindingKind::Sampler}));
+}
+
+TEST(MaterialStoreGroupLayoutTest, TextureAndSamplerBindingsStartAtOneWithParametersAndAtZeroWithout)
+{
+    EXPECT_EQ(materialTextureBinding(0, true), 1u);
+    EXPECT_EQ(materialSamplerBinding(0, true), 2u);
+    EXPECT_EQ(materialTextureBinding(3, true), 7u);
+    EXPECT_EQ(materialSamplerBinding(3, true), 8u);
+    EXPECT_EQ(materialTextureBinding(0, false), 0u);
+    EXPECT_EQ(materialSamplerBinding(0, false), 1u);
+    EXPECT_EQ(materialTextureBinding(3, false), 6u);
+    EXPECT_EQ(materialSamplerBinding(3, false), 7u);
 }
 
 TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheBindGroupFails)

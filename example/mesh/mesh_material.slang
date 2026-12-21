@@ -1,6 +1,6 @@
 // Spec: example. Behaviour changes go through it.
-// The cube's material for the Standard model: a constant albedo, alpha, roughness and metalness from its parameter
-// block, a flat normal and no emitted light.
+// The cube's material for the Standard model: a constant albedo, alpha, roughness and metalness from its
+// ParameterBlock, a flat normal and no emitted light.
 import shading;
 import standard;
 
@@ -10,7 +10,7 @@ struct Parameters
     float4 roughnessMetalness; // x roughness, y metalness, zw 0
 }
 
-[[vk::binding(0, 2)]] ConstantBuffer<Parameters> parameters;
+[[vk::binding(0, 2)]] ParameterBlock<Parameters> parameters;
 
 struct MeshMaterial : IStandardMaterial
 {

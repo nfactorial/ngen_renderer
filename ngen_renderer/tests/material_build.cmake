@@ -11,13 +11,17 @@
 # - model_path: a MODEL that is neither built-in nor an existing file (Unlit) stops configure, naming the value given and
 #   the built-in names.
 # - no_export: a material that exports no Material fails the build, at the link.
+# - resource_set: a material resource or value outside its one ParameterBlock at set 2 fails the build with a message
+#   naming the parameter and where it is, and leaves no SPIR-V; materials with a block of values and textures, and of
+#   one texture alone, pass.
 # - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
-file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake" DESTINATION "${copy}/cmake")
+file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake"
+     "${SOURCE_ROOT}/cmake/material_reflection_check.cmake" DESTINATION "${copy}/cmake")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_renderer")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
@@ -88,13 +92,15 @@ function(expectRelinkedAfterTouching file target)
     endif()
 endfunction()
 
-# Builds the target, which must fail with slangc's error matching `pattern`.
+# Builds the target, which must fail with an error (slangc's, or the reflection check's) matching `pattern`.
 function(expectFailure target pattern)
     build(${target})
     if (buildResult EQUAL 0)
         message(FATAL_ERROR "Building ${target} succeeded; it must fail:\n${buildOutput}")
     endif()
-    if (NOT buildOutput MATCHES "${pattern}")
+    # CMake wraps a message's lines, so compare with the whitespace collapsed.
+    string(REGEX REPLACE "[ \n]+" " " flat "${buildOutput}")
+    if (NOT flat MATCHES "${pattern}")
         message(FATAL_ERROR "Building ${target} failed without an error matching '${pattern}':\n${buildOutput}")
     endif()
     if (EXISTS "${WORK_DIR}/build/${target}.spv")
@@ -169,6 +175,19 @@ elseif (CHECK STREQUAL "module")
     endforeach()
 elseif (CHECK STREQUAL "no_export")
     expectFailure(no_export "E45001")
+elseif (CHECK STREQUAL "resource_set")
+    expectBuilt(unlit_textured)
+    expectBuilt(unlit_texture_only)
+    expectFailure(bad_texture_set0 "'stray' is at set 0 binding 1")
+    expectFailure(bad_loose_texture "'stray' is at set 0 binding [0-9]+")
+    expectFailure(bad_second_block
+                  "'second' is a ParameterBlock at set 3; a material's resources belong in its ParameterBlock at set 2")
+    expectFailure(bad_loose_value "'stray' is a loose value")
+    # A variable using several binding categories (a value and a texture) is reported by its descriptor slot.
+    expectFailure(bad_loose_struct "'stray' is at set 0 binding [0-9]+")
+    expectFailure(bad_push_constant "'extraConstants' is a push constant")
+    # The output is named, and a failed check leaves nothing, so the next build runs the rule and fails again.
+    expectFailure(bad_texture_set0 "ngen_compile_material: bad_texture_set0\\.spv: ")
 elseif (CHECK STREQUAL "model_members")
     # slangc names the missing member in its error.
     expectFailure(bad_no_surface "Surface")

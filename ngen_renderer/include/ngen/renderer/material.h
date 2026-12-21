@@ -27,13 +27,27 @@ namespace ngen::renderer
     // RHI's limit.
     constexpr uint32_t kMaxMaterialTextures = 16;
 
+    // The bindings, in the material's group, of texture `index` and its sampler: a material's ParameterBlock puts its
+    // values, when it has any, at binding 0 and its resources after them in declaration order, so texture i is at
+    // 1 + 2i with parameters and 2i without, and its sampler is one more.
+    constexpr uint32_t materialTextureBinding(const size_t index, const bool hasParameters)
+    {
+        return static_cast<uint32_t>(2 * index + (hasParameters ? 1 : 0));
+    }
+
+    constexpr uint32_t materialSamplerBinding(const size_t index, const bool hasParameters)
+    {
+        return materialTextureBinding(index, hasParameters) + 1;
+    }
+
     // How a surface renders: the one entry point for configuring it, so later settings are added as fields whose
     // defaults keep existing materials as they are.
     //
     // The description and its spirv agree, as the caller's contract the store cannot check: `parameters` are byte
-    // for byte the material's parameter block; the material declares binding 0 of set 2 exactly when `parameters` is
-    // not empty; texture i is at bindings 1 + 2i (texture) and 2 + 2i (sampler); and it declares no other bound
-    // resource.
+    // for byte the material's parameter block; the material's ParameterBlock has values exactly when `parameters`
+    // is not empty; its resources are texture and sampler pairs, texture i the 2i-th resource and its sampler the
+    // next; and it declares no other bound resource. ngen_compile_material checks that the material's resources are
+    // in set 2; the store cannot check the rest.
     struct MaterialDescription
     {
         // ngen_compile_material's output, copied by create.
@@ -90,7 +104,8 @@ namespace ngen::renderer
         [[nodiscard]] size_t size() const;
 
         // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for texture i
-        // 1 + 2i: SampledTexture and 2 + 2i: Sampler, in that order.
+        // materialTextureBinding(i, hasParameters): SampledTexture and materialSamplerBinding(i, hasParameters):
+        // Sampler, in that order, `hasParameters` being `parameters` not empty.
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:

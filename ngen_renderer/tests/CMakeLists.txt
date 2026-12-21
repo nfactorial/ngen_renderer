@@ -34,8 +34,8 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_FRAME_SHADER_PATH="${TEST_FRAME_SHADER_OUTPUT}"
 )
 
-# The test materials, built through ngen_compile_material: one for each built-in model, and one for a test-only model
-# given by path.
+# The test materials, built through ngen_compile_material: for each built-in model, for a test-only model given by
+# path, and for the helper and texture cases.
 set(TEST_MATERIAL_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/materials)
 set(TEST_UNLIT_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_textured.spv)
 set(TEST_STANDARD_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_plain.spv)
@@ -49,14 +49,17 @@ ngen_compile_material(shaders/materials/unlit_helpers.slang MODEL unlit OUTPUT $
 set(TEST_HELPED_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/helped_model_material.spv)
 ngen_compile_material(shaders/materials/helped_model_material.slang MODEL shaders/models/helped_model.slang
                       OUTPUT ${TEST_HELPED_MODEL_MATERIAL})
+set(TEST_TEXTURE_ONLY_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_texture_only.spv)
+ngen_compile_material(shaders/materials/unlit_texture_only.slang MODEL unlit OUTPUT ${TEST_TEXTURE_ONLY_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
-            ${TEST_HELPED_MODEL_MATERIAL})
+            ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
     NGEN_TEST_STANDARD_MATERIAL_PATH="${TEST_STANDARD_MATERIAL}"
     NGEN_TEST_MODEL_MATERIAL_PATH="${TEST_MODEL_MATERIAL}"
+    NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
 )
 
 include(GoogleTest)
@@ -73,7 +76,7 @@ gtest_discover_tests(ngen_renderer_tests
 find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD_MATERIAL}"
                        "TestModel;${TEST_MODEL_MATERIAL}" "Helpers;${TEST_HELPERS_MATERIAL}"
-                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}")
+                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}" "TextureOnly;${TEST_TEXTURE_ONLY_MATERIAL}")
     list(GET entry 0 name)
     list(GET entry 1 spirv)
     add_test(NAME MaterialBuild.${name}MaterialIsValidSpirvForVulkan11
@@ -135,7 +138,8 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
                        "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
                        "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
-                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
+                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
+                       "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}

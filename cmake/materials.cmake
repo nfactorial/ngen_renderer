@@ -61,6 +61,9 @@ foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MAT
     list(APPEND ngenSharedModules ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module)
 endforeach()
 add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
+# The script every material's link runs on its reflection. A cache variable, as the directories above are.
+cmake_path(SET NGEN_REFLECTION_CHECK NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_reflection_check.cmake")
+set(NGEN_REFLECTION_CHECK ${NGEN_REFLECTION_CHECK} CACHE INTERNAL "Checks a linked material's reflection")
 
 # ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)
 # Adds the rules that build <file.spv>, SPIR-V 1.3 holding vertexMain and fragmentMain. MODEL names a built-in shading
@@ -73,7 +76,9 @@ add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 # sources they form one unit, and their declarations conflict. ngen's lighting, mesh, shading, unlit and standard modules are
 # the shared ones above; a game's model and the material are compiled beside the output. A material that exports no
 # Material fails at the link. A material and a game model may import helper modules from the material's folder and the
-# model's folder; the link compiles them from source. A material importing another model links with that model, found
+# model's folder; the link compiles them from source. The link also writes the program's reflection, and
+# material_reflection_check.cmake fails the build, leaving no SPIR-V, unless the material's resources are its one
+# ParameterBlock at set 2. A material importing another model links with that model, found
 # on the import path, in place of the one MODEL names.
 function(ngen_compile_material material)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT" "")
@@ -130,9 +135,11 @@ function(ngen_compile_material material)
         COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${meshModule} ${shadingModule}
                 ${modelModule} ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
-                -depfile ${output}.d
+                -depfile ${output}.d -reflection-json ${output}.json
+        COMMAND ${CMAKE_COMMAND} -DREFLECTION=${output}.json -DSPIRV=${output} -DOUTPUT_NAME=${outputName}
+                -P ${NGEN_REFLECTION_CHECK}
         DEPENDS ${forward} ${lightingModule} ${meshModule} ${shadingModule} ${modelModule} ${materialModule}
-                ngen_shared_slang_modules
+                ngen_shared_slang_modules ${NGEN_REFLECTION_CHECK}
         DEPFILE ${output}.d
         COMMENT "Linking material ${outputName}"
         VERBATIM

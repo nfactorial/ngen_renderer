@@ -4,8 +4,10 @@
 // BindingSlot values: the Frame group (set 0) holds the frame's rotation (a, b, c, d), which turns clip (x, y) into
 // (a*x + b*y, c*x + d*y), and, at binding 1, the light pool that `lighting` declares; the camera group (set 1) holds
 // the view, the projection, then the camera's world position; the mesh's world matrix and light set are read through
-// `mesh`'s meshData(). A material declares its own values in set 2: its parameter block at binding 0, texture i at
-// binding 1 + 2i and its sampler at 2 + 2i. Matrices are column-major, so mul(M, p) transforms a column vector.
+// `mesh`'s meshData(). A material declares its own parameters, values and resources alike, as one
+// ParameterBlock at set 2: Slang puts the values, when it has any, at binding 0 and the resources after them in
+// declaration order, texture i at 1 + 2i with values and 2i without, and its sampler
+// one more. Matrices are column-major, so mul(M, p) transforms a column vector.
 
 import mesh;
 import shading;
