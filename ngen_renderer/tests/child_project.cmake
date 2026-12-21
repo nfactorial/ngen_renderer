@@ -1,8 +1,8 @@
 # Spec: material-build. Behaviour changes go through it.
 # Included by material_build.cmake, material_layout.cmake and material_parent.cmake: the arguments that configure and
-# build a test's own project with the main build's generator and tools, and (at the end) helpers that drive one. Reads GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE,
-# MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be empty, and an empty one is not passed on, so no
-# option is left without its value.
+# build a test's own project with the main build's generator and tools, and (at the end) helpers that drive one. Reads
+# GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE, MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be
+# empty, and an empty one is not passed on, so no option is left without its value.
 set(childConfigureArguments -G "${GENERATOR}")
 if (PLATFORM)
     list(APPEND childConfigureArguments -A "${PLATFORM}")

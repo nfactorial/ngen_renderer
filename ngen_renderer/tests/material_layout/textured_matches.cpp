@@ -1,7 +1,6 @@
 // Spec: material-build. Behaviour changes go through it.
 // A struct matching unlit_textured's block, checked with every macro.
-#include <ngen/renderer/material_layout.h>
-
+// The generated header comes first, with nothing of ngen's before it, to show it compiles on its own.
 #include <textured.h>
 
 #include <array>

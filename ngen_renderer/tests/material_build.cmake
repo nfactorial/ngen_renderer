@@ -60,7 +60,6 @@ function(expectRelinkedAfterTouching file target)
     endif()
 endfunction()
 
-
 if (CHECK STREQUAL "rebuild")
     # Two materials share ngen's modules: the second one's build compiles none of them, and no material has copies.
     expectBuilt(unlit_textured)
