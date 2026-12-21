@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 cmake_minimum_required(VERSION 3.24)
 #
 # Checks a linked material's reflection (slangc's -reflection-json): every global parameter other than ngen's own must be

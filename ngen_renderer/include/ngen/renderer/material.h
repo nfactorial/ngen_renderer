@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-store. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/error.h>
@@ -75,8 +75,9 @@ namespace ngen::renderer
     {
     public:
         // `device` is not owned and must outlive the store. `frameLayout` and `passLayout` are the layouts of the
-        // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials, each {0: UniformBuffer} over the
-        // forward shader's frame and camera blocks.
+        // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials: {0: UniformBuffer,
+        // 1: UniformBuffer} over the forward shader's frame block and the light pool, and {0: UniformBuffer} over its
+        // camera block.
         MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout);
 
         // Each material's Resources destroys it, so the store needs no destructor of its own. A moved-from store holds

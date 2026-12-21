@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // An imported module of chain_top, importing chain_leaf in turn.
 module chain_mid;
 

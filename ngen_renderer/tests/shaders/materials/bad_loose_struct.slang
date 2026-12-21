@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A material that must fail the build: a loose struct of a value and a texture outside its block.
 import shading;
 import unlit;

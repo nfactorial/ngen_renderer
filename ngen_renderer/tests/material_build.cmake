@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
 # - rebuild: each output is rebuilt when forward.slang, lighting.slang, mesh.slang, shading.slang, its model's source or its

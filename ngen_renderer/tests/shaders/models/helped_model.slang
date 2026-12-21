@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test-only shading model that imports a helper kept in a subfolder beside it, as a game's model may.
 module helped_model;
 

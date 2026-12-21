@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A material that must fail the build: an undecorated texture, which Slang places in set 0.
 import shading;
 import unlit;

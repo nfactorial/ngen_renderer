@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # Included by material_build.cmake and material_parent.cmake: the arguments that configure and build a test's own
 # project with the main build's generator and tools. Reads GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE,
 # MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be empty, and an empty one is not passed on, so no

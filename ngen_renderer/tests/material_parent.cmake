@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # Configures material_parent, a project that adds ngen with add_subdirectory and has two sibling subdirectories that each
 # build a material: proves ngen_compile_material is available to such a project, finds ngen's shaders from there, and
 # compiles ngen's modules once for both, linking both after them.

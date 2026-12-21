@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test material for the Unlit model with a parameter block and two textures: its block holds the tint at binding 0
 // and the textures and samplers at bindings 1 to 4 of set 2. Its colour is the tint times both textures' samples.
 import shading;

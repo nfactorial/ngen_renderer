@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # The project material_build.cmake configures: ngen_compile_material and ngen_compile_slang_module from a copy of
 # ngen's cmake and shader folders (NGEN_COPY) and of the test shaders (TEST_SHADERS), so a test can touch the sources
 # without touching ngen's own. Each target is built only when named.

@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-store. Behaviour changes go through it.
 #include "forwarding_device.h"
 
 #include <ngen/renderer/material.h>

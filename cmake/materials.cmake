@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 #
 # Builds materials: a material and its shading model linked with ngen's forward shader into one SPIR-V. Needs
 # SLANGC_EXECUTABLE (cmake/shaders.cmake). The functions are global once this file is included, so a project that adds

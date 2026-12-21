@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test material for the Standard model with no bound resources: its pins come from the surface point alone.
 import shading;
 import standard;

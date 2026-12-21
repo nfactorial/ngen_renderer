@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** example
 > - **Status:** built
-> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Forward lighting](../graphics/renderer/lighting/lighting.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md)
+> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Material build](../graphics/renderer/material_build/material_build.md), [Material store](../graphics/renderer/material_store/material_store.md), [Forward lighting](../graphics/renderer/lighting/lighting.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md)
 > - **Background (not needed to build):** Feature: [ngen](../README.md) · Design: [renderer](../../design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal
@@ -254,4 +254,4 @@ compiled into `example_mesh` too.
 
 ## Pending changes
 
-### Material layout check  (in [Materials](../graphics/renderer/material/material.md))
+### Material layout check  (in [Material build](../graphics/renderer/material_build/material_build.md))

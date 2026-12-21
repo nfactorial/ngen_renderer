@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test material for the Unlit model whose block holds one texture and its sampler and no values, so they are at
 // bindings 0 and 1 of set 2.
 import shading;
