@@ -17,7 +17,7 @@ time into one SPIR-V, and `MaterialStore` makes a pipeline and a bind group from
 
 **In:**
 - The Slang interfaces for shading models and materials, the built-in Unlit and Standard
-  models, and ngen's forward shader.
+  models, the module holding a mesh's per-draw data, and ngen's forward shader.
 - `ngen_compile_slang_module`, the CMake function that compiles one Slang source to a
   `.slang-module`, and `ngen_compile_material`, the CMake function that builds a material and its
   shading model into one SPIR-V.
@@ -44,7 +44,9 @@ time into one SPIR-V, and `MaterialStore` makes a pipeline and a bind group from
   as sources in one `slangc` call is one unit and their declarations conflict.
 - Each shading model owns its pins and the material interface that outputs them: a material is
   written for one shading model. A game adds a shading model by writing a module of that shape;
-  built-in models are not replaced in place.
+  built-in models are not replaced in place. A shading model's material interface returns the
+  model's `Surface` from `evaluate`; the build does not check that it does. ngen's models take IDs
+  0 and 1; a game's models take 2 to 15.
 - A `MaterialDescription` is the one entry point for configuring how a surface renders, so later
   settings (transparency's stage, foliage's two-sided lighting) are added as fields with
   defaults that keep existing materials as they are.
@@ -66,9 +68,12 @@ material, and what a shading model provides.
 - `public struct MaterialInput { public float3 worldPosition; public float3 worldNormal; public float4 worldTangent; public float2 uv; public float3 viewDirection; }`:
   the interpolated surface point; `worldNormal` is unit length, `worldTangent.w` is the
   bitangent's sign.
-- `public interface IShadingModel { public float4 shade(MaterialInput input, LightSetData lights); }`: `lights` is the mesh's
-  light set, for `lighting`'s `sumLights`; the colour and
-  alpha of a surface point.
+- `public interface IShadingModel { associatedtype Surface; static const uint kId; static const bool kDeferrable; public float4 shade(MaterialInput input, LightSetData lights); }`:
+  `shade` gives the colour and alpha of a surface point, and `lights` is the mesh's light set, for
+  `lighting`'s `sumLights`. `Surface` is the struct its materials output, the model's pins; `kId`
+  is the model's ID, from 0 to 15 because a G-buffer stores it in four stencil bits, and unique
+  among the models a game links; `kDeferrable` is false when the model's surface cannot be stored
+  in a G-buffer or the model does its own lighting, so it can only be drawn forward.
 
 ### Unlit  (ngen_renderer/shaders/material/unlit.slang)
 
@@ -78,6 +83,7 @@ The shading model that outputs its material's colour as it is.
 - `module unlit;`, importing `shading`.
 - `public struct UnlitPins { public float3 color; public float alpha; }`
 - `public interface IUnlitMaterial { public UnlitPins evaluate(MaterialInput input); }`
+- `Surface` is `UnlitPins`, `kId` is 0 and `kDeferrable` is true.
 - `shade` ignores `lights` and returns `float4(color, alpha)`.
 
 ### Standard  (ngen_renderer/shaders/material/standard.slang)
@@ -91,6 +97,7 @@ and emitted light.
   `normal` is in tangent space, (0, 0, 1) for a flat surface; `roughness` and `metalness` are
   from 0 to 1.
 - `public interface IStandardMaterial { public StandardPins evaluate(MaterialInput input); }`
+- `Surface` is `StandardPins`, `kId` is 1 and `kDeferrable` is true.
 - `shade` returns `float4(ambientLight() × albedo + sumLights(surface, worldPosition, lights) + emissive, alpha)`,
   where `surface` is an `ILitSurface` built from the pins and the input as *Requirements* says.
 
@@ -116,6 +123,22 @@ and emitted light.
   Vis = 0.25 and F = 0.04. With an empty light set it shades to black; with ambient
   (0.2, 0.2, 0.2) and albedo (0.5, 0.25, 1) and no lights, to (0.1, 0.05, 0.2).
 
+### Mesh data  (ngen_renderer/shaders/material/mesh.slang)
+
+The Slang module that holds a mesh's per-draw data: its world transform and its light set.
+
+**Interface:**
+- `module mesh;`, importing `lighting` for `LightSetData`.
+- `public struct MeshData { public column_major float4x4 world; public LightSetData lights; }`:
+  112 bytes, `world` at offset 0 and `lights` at 64.
+- `public MeshData meshData()`: the current draw's data.
+
+**Requirements:**
+- The data is the mesh's push constants (`[[vk::push_constant]]`, 112 bytes), declared in this
+  module only, as the variable `meshConstants`, and read only through `meshData`. The size is
+  frozen at 112 bytes, because `MaterialStore` makes every pipeline with a `pushConstantSize` of
+  112.
+
 ### Forward shader  (ngen_renderer/shaders/material/forward.slang)
 
 ngen's mesh shader: entry points `vertexMain` and `fragmentMain`, calling the linked shading
@@ -125,10 +148,9 @@ model.
 - It reads a frame block (`[[vk::binding(0, 0)]]`, 16 bytes: `float4 rotation` holding
   (a, b, c, d)), the light pool (declared by `lighting`,
   `[[vk::binding(1, 0)]]`), a camera block (`[[vk::binding(0, 1)]]`, 144 bytes: `column_major
-  float4x4 view`, `column_major float4x4 projection`, then `float4 position`) and the mesh's push
-  constants (`[[vk::push_constant]]`, 112 bytes: `column_major float4x4 world` then `LightSetData
-  lights`), with the vertex layout above. Matrices are column-major and
-  multiply column vectors, `mul(M, p)`.
+  float4x4 view`, `column_major float4x4 projection`, then `float4 position`) and the mesh's `world` and `lights`, read through
+  `mesh`'s `meshData()`, with the vertex layout above. It declares no push constant of its own.
+  Matrices are column-major and multiply column vectors, `mul(M, p)`.
 - `vertexMain` outputs the clip position `mul(projection, mul(view, mul(world, position)))`, with
   its (x, y) then rotated to (a·x + b·y, c·x + d·y); the world position;
   the world normal and the world tangent's xyz (each `mul(world, float4(v, 0))`, normalised;
@@ -136,9 +158,11 @@ model.
 - `fragmentMain` builds a `MaterialInput` from them, normalising the interpolated normal and
   tangent, with `viewDirection` the unit vector from the world position to the camera's position
   (the unit normal when they coincide), and returns `shade(input, lights)` of a `Model` instance.
-- A material's own values are declared in its module: its parameter block at
-  `[[vk::binding(0, 2)]]` as a `ConstantBuffer`, texture i at `[[vk::binding(1 + 2i, 2)]]` and its
-  sampler at `[[vk::binding(2 + 2i, 2)]]`.
+- A material declares its parameters, values and resources alike, as the fields of one struct `P`
+  in `[[vk::binding(0, 2)]] ParameterBlock<P>`, and declares no other bound global. Slang puts the
+  block's values, when it has any, in a uniform buffer at binding 0, and its resources after it in
+  declaration order: texture i and its sampler are the block's `Texture2D` and `SamplerState`
+  fields at `materialTextureBinding(i, hasValues)` and `materialSamplerBinding(i, hasValues)`.
 
 ### ngen_compile_slang_module  (cmake/materials.cmake)
 
@@ -168,7 +192,7 @@ reaches through imports or includes changes.
   its source is touched, after a module it imports indirectly is touched, and after a file it
   `#include`s is touched, and its rule does not run when nothing has changed.
 
-### ngen_compile_material  (cmake/materials.cmake)
+### ngen_compile_material  (cmake/materials.cmake, cmake/material_reflection_check.cmake)
 
 Builds a material and its shading model into one SPIR-V at build time.
 
@@ -176,7 +200,7 @@ Builds a material and its shading model into one SPIR-V at build time.
 - `ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)`
 
 **Requirements:**
-- ngen's `lighting`, `shading`, `unlit` and `standard` modules are each compiled once per build
+- ngen's `lighting`, `mesh`, `shading`, `unlit` and `standard` modules are each compiled once per build
   tree, through `ngen_compile_slang_module`, into the `ngen_shader_modules` folder of the binary
   directory of the folder that includes `materials.cmake`, one folder shared by every material,
   with ngen's material and lighting shader folders on the import path. Their rules are defined
@@ -187,7 +211,7 @@ Builds a material and its shading model into one SPIR-V at build time.
   `ngen_compile_slang_module` into a folder beside the material's output, with ngen's material
   and lighting shader folders and the material's folder on the import path, and, for a game's
   model, the model's folder too (a built-in model's folder is ngen's material folder).
-- The link takes `forward.slang`, the shared `lighting` and `shading` modules, the one model the
+- The link takes `forward.slang`, the shared `lighting`, `mesh` and `shading` modules, the one model the
   material names (the shared `unlit` or `standard` module, or the game's model module) and the
   material's module, with the same import path as the material's module, given ahead of
   `forward.slang` and every module argument. It links them to SPIR-V 1.3, as `ngen_compile_slang`
@@ -199,6 +223,25 @@ Builds a material and its shading model into one SPIR-V at build time.
   another shading model by name links without error, with the model it imports in place of the
   one `MODEL` names, because that model is found on the import path and compiled from source at
   the link.
+- The link also writes the program's reflection (`-reflection-json <output>.json`), and the rule
+  then checks it with a CMake script (`cmake -P`): every global parameter other than ngen's own
+  (`frame` at set 0 binding 0, `lightPool` at set 0 binding 1, `camera` at set 1 binding 0, and
+  `mesh`'s push constants, `meshConstants`) must be one `ParameterBlock` at set 2. Any other
+  parameter, a loose resource in any set or a second block, fails the build with a message naming
+  the output, the parameter and where it is: `ngen_compile_material: <output name>: '<parameter>'
+  <where>; a material's resources belong in its ParameterBlock at set 2`, where `<where>` is `is
+  at set <s> binding <b>` for a loose resource, `is a loose value in the global uniform buffer` for
+  a loose value, `is a ParameterBlock at set <s>` for a block, `is a push constant` for a push
+  constant, and `is bound as <kind>` for a binding of any other kind. The check identifies ngen's
+  parameters by name and binding together, so a material resource placed at an engine binding
+  still fails. It reads a parameter's set and binding from slangc 2026.17's reflection: a
+  `ParameterBlock`'s binding is kind `subElementRegisterSpace` with its set as the index, a loose
+  resource's is `descriptorTableSlot` with its binding as the index and its set as `space` (absent
+  for set 0), and a push constant has its own kind. It reports the first violation only, and the first `ParameterBlock` it meets is the
+  material's, so a second one fails even at set 2. A parameter with no descriptor-slot binding is a
+  loose value. A failing check, or an error in the check itself, leaves no SPIR-V output, so the
+  next build runs the rule again. The check runs inside the link's rule, so it runs for every
+  material in every project that uses `ngen_compile_material`.
 - A relative material or model path is resolved from the calling folder's source directory,
   and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
   is a path to the game's model module, whose folder is added to the import path so its
@@ -223,6 +266,12 @@ Builds a material and its shading model into one SPIR-V at build time.
   rebuilds the output.
 - Configuring a project that calls `ngen_compile_material` with `MODEL Unlit` fails, and the
   output names `Unlit`, `unlit` and `standard`.
+- A material declaring, beside its block, `[[vk::binding(1, 0)]] Texture2D` fails the build, and
+  the output names the texture, set 0 and binding 1; so does one with an undecorated loose texture
+  (which Slang places in set 0), and one with a second `ParameterBlock` at set 3, whose message
+  says `is a ParameterBlock at set 3`; and one with a loose value global (`uniform float4 tint;`
+  outside its block), named in the message. Each leaves no SPIR-V output. The project's own test
+  materials and the example's pass the check.
 
 ### MaterialStore  (ngen_renderer/include/ngen/renderer/material.h)
 
@@ -236,6 +285,9 @@ group, named by a handle.
   RHI allows 16 `SampledTexture` and 16 `Sampler` bindings across a pipeline, and the `Frame` and
   `Pass` groups hold none. Raising it for devices with more is a change to this constant and the
   RHI's limit.
+- `constexpr uint32_t materialTextureBinding(size_t index, bool hasParameters)` and
+  `constexpr uint32_t materialSamplerBinding(size_t index, bool hasParameters)`: texture i's
+  binding is 1 + 2i with parameters and 2i without; its sampler's is one more.
 - `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialTexture> textures; rhi::BlendMode blend = rhi::BlendMode::Opaque; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; }`:
   `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
   the material's parameter block; `depth` makes the pipeline test and write depth
@@ -254,13 +306,16 @@ group, named by a handle.
   - `size_t size() const`: live materials.
   - `static rhi::BindGroupLayout groupLayout(const MaterialDescription&)`: the material's group
     layout: `0: UniformBuffer` when `parameters` is not empty, then for texture i
-    `1 + 2i: SampledTexture` and `2 + 2i: Sampler`, in that order.
+    `materialTextureBinding(i, hasParameters): SampledTexture` and
+    `materialSamplerBinding(i, hasParameters): Sampler`, in that order, `hasParameters` being
+    `parameters` not empty; the group `create` makes uses the same bindings.
 
 **Requirements:**
 - A description and its `spirv` agree, as the caller's contract: `parameters` are byte for byte
-  the material's parameter block; the material declares binding 0 of set 2 exactly when
-  `parameters` is not empty; texture i is at bindings 1 + 2i (texture) and 2 + 2i (sampler); and
-  the material declares no other bound resource. The store cannot check this.
+  the material's parameter block; the material's block has values exactly when `parameters` is
+  not empty; its resources are texture and sampler pairs, texture i the 2i-th resource and its
+  sampler the next; and it declares no other bound resource. `ngen_compile_material` checks that
+  the material's resources are in set 2; the store cannot check the rest.
 - `create` checks first: `spirv` is not empty and its size is a multiple of 4; `parameters`' size
   is a multiple of 16 and at most 16384 (the uniform size every Vulkan device supports);
   `textures` holds at most `kMaxMaterialTextures` entries. A breach returns `InvalidArgument`
@@ -291,6 +346,9 @@ group, named by a handle.
 - Empty `spirv`, `parameters` of 12 bytes, `parameters` of 16400 bytes and 17 textures each
   return `InvalidArgument` naming the field and create nothing. 16 textures and 16 parameter bytes
   create a material whose `Material` layout has 33 bindings.
+- A description with no parameters and one texture t with sampler s has `Material` layout
+  `{0: SampledTexture, 1: Sampler}` and a group with entries `{0: t, 1: s}`. 16 textures and no
+  parameters give a `Material` layout of 32 bindings, 0 to 31.
 - When the bind group fails (a destroyed texture), `create` returns the device's error and
   `liveShaders()`, `livePipelines()`, `liveBuffers()` and `liveBindGroups()` return to their
   values before it once frames complete.
@@ -308,243 +366,23 @@ group, named by a handle.
 - A project that adds ngen with `add_subdirectory` and has two sibling subdirectories, each
   calling `ngen_compile_material`, builds both materials from a clean tree, compiles each shared
   module exactly once, and links both after it.
+- A linked test material's SPIR-V declares exactly one push-constant block, of 112 bytes, holding
+  `world` at offset 0 and `lights` at 64, and `forward.slang` declares no push constant of its
+  own.
+- Unlit's `kId` is 0 and Standard's is 1, and both are deferrable, read from a model linked as
+  `Model` through `ngen_compile_material`. A shading model given by path that omits `Surface`,
+  `kId` or `kDeferrable` fails the build.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material from each
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
-is a material with a parameter block and two textures, which declares and uses binding 0 and
-bindings 1 to 4 of set 2.
+are a material whose block has values and two textures, at bindings 0 to 4 of set 2, and one whose
+block has one texture and no values, at bindings 0 and 1.
 
 ## Pending changes
 
-### Per-mesh data accessor  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material shape](../../../README.md)
-
-**Brief:** The mesh's 112 bytes of push constants move out of `forward.slang` into a shared `mesh`
-module, and every shader reads them through that module's one accessor, so where per-mesh data
-lives can change in one place.
-
-**Changes:**
-- **Add** (Modules and interfaces, a module before *Forward shader*):
-
-  > ### Mesh data  (ngen_renderer/shaders/material/mesh.slang)
-  >
-  > The Slang module that holds a mesh's per-draw data: its world transform and its light set.
-  >
-  > **Interface:**
-  > - `module mesh;`, importing `lighting` for `LightSetData`.
-  > - `public struct MeshData { public column_major float4x4 world; public LightSetData lights; }`:
-  >   112 bytes, `world` at offset 0 and `lights` at 64.
-  > - `public MeshData meshData()`: the current draw's data.
-  >
-  > **Requirements:**
-  > - The data is the mesh's push constants (`[[vk::push_constant]]`, 112 bytes), declared in this
-  >   module only and read only through `meshData`. The size is frozen at 112 bytes, because
-  >   `MaterialStore` makes every pipeline with a `pushConstantSize` of 112.
-- **Replace** (Forward shader › Requirements): "and the mesh's push constants
-  (`[[vk::push_constant]]`, 112 bytes: `column_major float4x4 world` then `LightSetData
-  lights`)" → "and the mesh's `world` and `lights`, read through `mesh`'s `meshData()`".
-- **Replace** (ngen_compile_material › Requirements): "ngen's `lighting`, `shading`, `unlit` and
-  `standard` modules" → "ngen's `lighting`, `mesh`, `shading`, `unlit` and `standard` modules", and
-  "The link takes `forward.slang`, the shared `lighting` and `shading` modules" → "The link takes
-  `forward.slang`, the shared `lighting`, `mesh` and `shading` modules".
-- **Add** (MaterialStore › Acceptance (build)): "A linked test material's SPIR-V declares exactly
-  one push-constant block, of 112 bytes, holding `world` at offset 0 and `lights` at 64, and
-  `forward.slang` declares no push constant of its own."
-
-**Read first:** `ngen_renderer/shaders/material/forward.slang`,
-`ngen_renderer/shaders/lighting/lighting.slang` (a module that declares a bound global another
-module reads), `cmake/materials.cmake`, `ngen_renderer/tests/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/shaders/material/mesh.slang | create | code |
-| ngen_renderer/shaders/material/forward.slang | modify | code |
-| cmake/materials.cmake (shared module list, link) | modify | config |
-| ngen_renderer/tests/CMakeLists.txt and a check script | modify | config |
-
-**Fixed:** `mesh.slang` opens with `// Spec: material. Behaviour changes go through it.` The module
-name `mesh`, `MeshData`'s layout and the accessor's name `meshData`. The C++ side (the renderer's
-push-constant writes, `pushConstantSize` 112) is unchanged.
-**Free:** the push-constant variable's own name, and how the build test reads the SPIR-V
-(`spirv-dis`, or `slangc -reflection-json`).
-**Guardrails:** the `mesh` module is a shared module, compiled once with the others and linked
-into every material, as `lighting` is.
-
-**Done when:**
-- *Agent-checkable:* every criterion above is covered by a test · the build and all tests pass,
-  existing ones each checking what it checked, the `gpu` material test included · a grep finds
-  `push_constant` in `mesh.slang` only, among ngen's shaders.
-- *Human check:* run `example_mesh`: the cube turns and is lit as before.
-
-**Delegation:** Sonnet implementer, light review: a move behind an unchanged binary interface.
-
-### Shading model surface  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material shape](../../../README.md)
-
-**Brief:** `IShadingModel` declares each model's surface as an associated type, a small integer ID
-and whether the model can be deferred, so a later deferred path can choose and tag models
-without changing them.
-
-**Changes:**
-- **Replace** (Shading interfaces › Interface): "`public interface IShadingModel { public float4
-  shade(MaterialInput input, LightSetData lights); }`" →
-  "`public interface IShadingModel { associatedtype Surface; static const uint kId; static const
-  bool kDeferrable; public float4 shade(MaterialInput input, LightSetData lights); }`: `Surface` is
-  the struct its materials output, the model's pins; `kId` is the model's ID, from 0 to 15
-  because a G-buffer stores it in four stencil bits, and unique among the models a game links;
-  `kDeferrable` is false when the model's surface cannot be stored in a G-buffer or the model
-  does its own lighting, so it can only be drawn forward."
-- **Add** (Constraints and key decisions): "A shading model's material interface returns the
-  model's `Surface` from `evaluate`. ngen's models take IDs 0 and 1; a game's models take 2 to
-  15."
-- **Add** (Unlit › Interface): "`Surface` is `UnlitPins`, `kId` is 0 and `kDeferrable` is true."
-- **Add** (Standard › Interface): "`Surface` is `StandardPins`, `kId` is 1 and `kDeferrable` is
-  true."
-- **Add** (MaterialStore › Acceptance (build)): "Unlit's `kId` is 0 and Standard's is 1, and both
-  are deferrable, read from a model linked as `Model` through `ngen_compile_material`. A shading
-  model given by path that omits `Surface`, `kId` or `kDeferrable` fails the build."
-
-**Read first:** `ngen_renderer/shaders/material/shading.slang`, `unlit.slang`, `standard.slang`,
-`ngen_renderer/tests/shaders/models/`, `ngen_renderer/tests/material_build.cmake`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/shaders/material/shading.slang `IShadingModel` | modify | code |
-| ngen_renderer/shaders/material/unlit.slang, standard.slang | modify | code |
-| ngen_renderer/tests/shaders/models/test_model.slang, helped_model.slang | modify | code |
-| ngen_renderer/tests (build tests) | modify | config |
-
-**Fixed:** the requirement names `Surface`, `kId` and `kDeferrable`. `UnlitPins`,
-`StandardPins`, `IUnlitMaterial` and `IStandardMaterial` keep their names, so materials are
-unchanged. The test-only models take `kId` 2 and 3 and `kDeferrable` false.
-**Free:** how the test reads a linked model's constants (a test shader that outputs them, read
-from the SPIR-V, for instance), and whether `kId` and `kDeferrable` carry `public`.
-**Guardrails:** the constants are read through the linked `Model` type, as the forward shader
-sees it, so the test proves they survive link-time specialisation.
-
-**Done when:**
-- *Agent-checkable:* every criterion above is covered by a test · the build and all tests pass,
-  existing ones each checking what it checked.
-- *Human check:* none visible beyond the build; run `example_mesh` and the cube draws as before.
-  The milestone check proves the rest.
-
-**Delegation:** Sonnet implementer, light review: Slang declarations no C++ relies on yet.
-
-### Material parameter block  [ready]
-
-**Blocked by:** [Materials](material.md) › `Per-mesh data accessor`, [Example application](../../../examples/example.md)
-**Milestone:** [Material shape](../../../README.md)
-
-**Brief:** A material declares all its parameters, values and resources alike, as one
-`ParameterBlock` at set 2, and the build fails when a material resource lands anywhere else. A
-material with no values has its textures from binding 0.
-
-**Changes:**
-- **Replace** (Forward shader › Requirements): "A material's own values are declared in its
-  module: its parameter block at `[[vk::binding(0, 2)]]` as a `ConstantBuffer`, texture i at
-  `[[vk::binding(1 + 2i, 2)]]` and its sampler at `[[vk::binding(2 + 2i, 2)]]`." → "A material
-  declares its parameters, values and resources alike, as the fields of one struct `P` in
-  `[[vk::binding(0, 2)]] ParameterBlock<P>`, and declares no other bound global. Slang puts the
-  block's values, when it has any, in a uniform buffer at binding 0, and its resources after it in
-  declaration order: texture i and its sampler are the block's `Texture2D` and `SamplerState`
-  fields at `materialTextureBinding(i, hasValues)` and `materialSamplerBinding(i, hasValues)`."
-- **Add** (MaterialStore › Interface): "`constexpr uint32_t materialTextureBinding(size_t index,
-  bool hasParameters)` and `constexpr uint32_t materialSamplerBinding(size_t index, bool
-  hasParameters)`: texture i's binding is 1 + 2i with parameters and 2i without; its sampler's is
-  one more."
-- **Replace** (MaterialStore › Interface, `groupLayout`): "then for texture i `1 + 2i:
-  SampledTexture` and `2 + 2i: Sampler`" → "then for texture i
-  `materialTextureBinding(i, hasParameters): SampledTexture` and
-  `materialSamplerBinding(i, hasParameters): Sampler`, `hasParameters` being `parameters` not
-  empty"; the group `create` makes uses the same bindings.
-- **Replace** (MaterialStore › Requirements, the caller's contract): "the material declares
-  binding 0 of set 2 exactly when `parameters` is not empty; texture i is at bindings 1 + 2i
-  (texture) and 2 + 2i (sampler); and the material declares no other bound resource" → "the
-  material's block has values exactly when `parameters` is not empty; its resources are texture
-  and sampler pairs, texture i the 2i-th resource and its sampler the next; and it declares no
-  other bound resource. `ngen_compile_material` checks that the material's resources are in set
-  2; the store cannot check the rest."
-- **Add** (ngen_compile_material › Requirements): "The link also writes the program's reflection
-  (`-reflection-json <output>.json`), and the rule then checks it with a CMake script
-  (`cmake -P`): every global parameter other than ngen's own (`frame` at set 0 binding 0,
-  `lightPool` at set 0 binding 1, `camera` at set 1 binding 0, and `mesh`'s push constants) must
-  be one `ParameterBlock` at set 2. Any other parameter, a loose resource in any set or a second
-  block, fails the build with a message naming the output, the parameter and where it
-  is: `ngen_compile_material: <output name>: '<parameter>' <where>; a
-  material's resources belong in its ParameterBlock at set 2`, where `<where>` is `is at set <s>
-  binding <b>` for a loose resource or value, `is a ParameterBlock at set <s>` for a block, and `is
-  a push constant` for a push constant. A failing check leaves no SPIR-V
-  output, so the next build runs the rule again."
-- **Add** (MaterialStore › Acceptance (against `FakeDevice`)): "A description with no
-  parameters and one texture t with sampler s has `Material` layout `{0: SampledTexture, 1:
-  Sampler}` and a group with entries `{0: t, 1: s}`. 16 textures and no parameters give a
-  `Material` layout of 32 bindings, 0 to 31."
-- **Add** (ngen_compile_material › Acceptance (build)): "A material declaring, beside its block,
-  `[[vk::binding(1, 0)]] Texture2D` fails the build, and the output names the texture, set 0 and
-  binding 1; so does one with an undecorated loose texture (which Slang places in set 0), and one
-  with a second `ParameterBlock` at set 3, whose message says `is a ParameterBlock at set 3`; and
-  one with a loose value global (`uniform float4 tint;` outside its block), named in the message.
-  Each leaves no SPIR-V output. The project's own test materials and the example's
-  pass the check."
-- **Replace** (MaterialStore › Acceptance (a `gpu` test)): "among them is a material with a
-  parameter block and two textures, which declares and uses binding 0 and bindings 1 to 4 of set
-  2" → "among them are a material whose block has values and two textures, at bindings 0 to 4 of
-  set 2, and one whose block has one texture and no values, at bindings 0 and 1".
-- **Replace** (Example application › Mesh example, its constraint on the material): "Its parameter
-  block is 32 bytes:" → "Its `ParameterBlock` at set 2 holds 32 bytes of values:".
-
-**Read first:** [Materials](material.md) and its code: `ngen_renderer/source/material.cpp`,
-`ngen_renderer/include/ngen/renderer/material.h`, `cmake/materials.cmake`,
-`ngen_renderer/tests/material_build.cmake`, `ngen_renderer/tests/shaders/materials/`,
-`example/mesh/mesh_material.slang`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/material.h, source/material.cpp `groupLayout`, `create` | modify | code |
-| cmake/materials.cmake `ngen_compile_material` | modify | config |
-| cmake/material_reflection_check.cmake | create | config |
-| ngen_renderer/tests/shaders/materials/*.slang (each with bound resources) | modify | code |
-| ngen_renderer/tests (a texture-only material, the failing materials, build tests) | create / modify | code |
-| example/mesh/mesh_material.slang | modify | code |
-
-**Fixed:** The `<where>` wording above. `cmake/material_reflection_check.cmake` opens with `# Spec: material. Behaviour
-changes go through it.` The error message above. Reflection JSON from slangc 2026.17 reports a
-`ParameterBlock` as `"binding": {"kind": "subElementRegisterSpace", "index": <set>}`, a loose
-resource as `{"kind": "descriptorTableSlot", "index": <binding>}` with a `"space"` key giving its
-set, absent for set 0, and push constants by their own kind; the check reads the set from these.
-A parameter block with only resources starts them at binding 0 (checked with slangc 2026.17).
-**Free:** the check's script structure, the helper functions' placement in `material.h`, and the
-failing test materials' names.
-**Guardrails:** the check identifies ngen's parameters by name and binding together, so a
-material resource placed at an engine binding still fails. The check runs inside the link's rule,
-so it runs for every material in every project that uses `ngen_compile_material`.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · the build and
-  all tests pass on Windows and macOS, existing ones each checking what it checked
-  (`T-kept-tests`: the texture-binding expectations change only where a material has no values) ·
-  a grep finds no `vk::binding(` with set 2 outside a `ParameterBlock` declaration in ngen's and
-  the example's materials.
-- *Human check:* run `example_mesh`: the cube looks as before. Then add a global
-  `Texture2D stray;` to `example/mesh/mesh_material.slang`, use it in `evaluate`, build, and see the
-  build fail naming `stray`; remove it.
-
-**Delegation:** Sonnet implementer, full review: a shared build function every material goes
-through, and a public layout rule.
-
 ### Material layout check  [ready]
 
-**Blocked by:** [Materials](material.md) › `Material parameter block`, [Example application](../../../examples/example.md)
+**Blocked by:** [Materials](material.md), [Example application](../../../examples/example.md)
 **Milestone:** [Material shape](../../../README.md)
 
 **Brief:** `ngen_compile_material` can write a C++ header of a material's layout from its
@@ -603,7 +441,7 @@ reflection, and a game checks its C++ parameter struct and texture order against
   `parameters` are its bytes."
 
 **Read first:** [Materials](material.md) and its code (`cmake/materials.cmake` and the reflection
-check the parameter-block change adds), `ngen_renderer/tests/material_build.cmake`,
+check, `cmake/material_reflection_check.cmake`), `ngen_renderer/tests/material_build.cmake`,
 `example/CMakeLists.txt` `example_add_material`, `example/mesh/mesh.cpp` `makeParameters`.
 
 **Touchpoints:**

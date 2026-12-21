@@ -23,6 +23,8 @@ backend) and renderer.
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
 
+- Loose-value wording (change to `material`): the reflection check's <where> adds 'is a loose value' for a value outside any block, and the check's message drops 'in the global uniform buffer' to match; decided amend-spec-short by the answerer for Material shape item 3.D1.
+
 ### Milestone: Material pipelines
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.

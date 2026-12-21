@@ -82,8 +82,8 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   is counter-clockwise on screen, which the material's `CullMode::Back` and
   `FrontFace::CounterClockwise` draw.
 - The material is `example/mesh/mesh_material.slang`, for the Standard model, built with
-  `ngen_compile_material` to `shaders/mesh.spv` beside the executable. Its parameter block is
-  32 bytes: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
+  `ngen_compile_material` to `shaders/mesh.spv` beside the executable. Its `ParameterBlock` at set 2 holds
+  32 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
   roughness, y metalness, zw 0), holding the *Tunables*' albedo with alpha 1, and their
   roughness and metalness. `evaluate` returns those values, a flat normal (0, 0, 1) and no
   emissive. The description takes the material defaults (`Opaque`, back culling,
@@ -253,7 +253,5 @@ compiled into `example_mesh` too.
 | Light intensity | 0 – 10 | 3 | 3 |
 
 ## Pending changes
-
-### Material parameter block  (in [Materials](../graphics/renderer/material/material.md))
 
 ### Material layout check  (in [Materials](../graphics/renderer/material/material.md))
