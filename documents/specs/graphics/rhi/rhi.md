@@ -200,3 +200,7 @@ The abstract recorder for one frame's commands.
   pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
   groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
   push constants.
+
+## Pending changes
+
+### Suspend and resume while recording  (in [RHI fake device](../rhi_fake.md))

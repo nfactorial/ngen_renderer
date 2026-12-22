@@ -41,6 +41,7 @@ Check: the example draws many instances of one material, each with its own param
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
 
+- Standard shading values test (change to `material`): a test evaluates the Standard model and checks the colours its acceptance criteria state, which no test does; before the changes below, so they are checked against it.
 - Standard dielectric reflectance (change to `material`): F0 from an index of refraction and a specular weight and colour, defaulting to glTF's 4%, and an emissive strength.
 - Second UV set (change to `material` and `renderer`): the vertex layout and `MaterialInput` carry two UV sets.
 - 16-bit-safe Standard (change to `material`): the BRDF clamps roughness at 0.089 and saturates values before 65504, compiled at 32-bit.
