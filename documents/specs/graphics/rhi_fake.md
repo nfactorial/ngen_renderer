@@ -43,7 +43,7 @@ code built on the RHI.
 - `const std::vector<std::vector<RecordedCommand>> &frames() const`: the commands of each frame
   ended so far, in order.
 - `depthFormat()` is `D32Float`.
-- Recorded commands `BeginRenderingCommand { ColorTarget color; std::optional<DepthTarget> depth; }`,
+- Recorded commands `BeginRenderingCommand { ColorTarget target; std::optional<DepthTarget> depth; }`,
   `BindIndexBufferCommand { BufferHandle buffer; IndexType type; uint64_t offset; }`,
   `DrawIndexedCommand { uint32_t indexCount; uint32_t instanceCount; uint32_t firstIndex; int32_t vertexOffset; uint32_t firstInstance; }`,
   `BindGroupCommand { BindingSlot slot; BindGroupHandle group; }` and

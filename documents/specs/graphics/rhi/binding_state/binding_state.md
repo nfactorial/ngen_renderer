@@ -58,12 +58,14 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
 
 **Requirements:**
 - A check that fails returns `InvalidArgument` with the message the command list sends to its
-  sink, and changes nothing; the command list skips the command. Whether the command list is
+  sink, and changes nothing, except a refused `bindPipeline` (below); the command list skips the
+  command. Whether the command list is
   recording, and inside a pass, is the command list's to check first.
 - `bindPipeline` fails when the pipeline uses depth and the pass has none, or the pass has
-  depth and the pipeline does not use it; the message says which. A failed `bindPipeline` still
-  drops the pipeline bound before it, so the draws that follow fail until a matching pipeline is
-  bound. It keeps the binding numbers, strides and attribute extents of the pipeline's `bindings`
+  depth and the pipeline does not use it; the message says which. A refused pipeline
+  still replaces the one bound before it: it counts as bound in the frame (`pipelineBound()` is
+  true, and `draw` checks its depth use) but not in the pass, and every group and the push
+  constants are cleared, so the draws that follow fail until a matching pipeline is bound. It keeps the binding numbers, strides and attribute extents of the pipeline's `bindings`
   (a binding number below `kMaxVertexBindings`, which `validate` guarantees).
 - `bindGroup` fails with no pipeline bound in the pass, for a slot that is not a `BindingSlot`,
   for a null group (the command list passes none for a null or stale handle), for a group one of

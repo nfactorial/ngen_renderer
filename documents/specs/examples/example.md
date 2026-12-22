@@ -34,8 +34,8 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
     scene's resources and looks up the renderer's stages it draws in;
   - `void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and
     sprites to a cleared list, `size` being the window's `pixelSize()` when the frame is drawn;
-  - `void destroy() noexcept` destroys what `create` made, and does nothing after a failed or
-    missing `create` or when called again. `run` calls it before destroying the renderer and
+  - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
+    made before it failed, and does nothing after a missing `create` or when called again. `run` calls it before destroying the renderer and
     device, because the scene is owned by the caller and its destructor runs too late; the
     destructor calls it as well.
 

@@ -67,9 +67,9 @@ records the command list's barriers. A device can also be created with no window
 - A `VkDescriptorSetLayout` is made once per distinct `BindGroupLayout` and cached for the
   device's life; an empty layout is a set layout with no bindings.
 - A bind group's set is allocated from descriptor pools created with
-  `FREE_DESCRIPTOR_SET_BIT`, each holding 256 sets and 256 descriptors of each kind. When
-  allocation returns `VK_ERROR_OUT_OF_POOL_MEMORY` or `VK_ERROR_FRAGMENTED_POOL`, a new pool is
-  added and the allocation tried once more. A destroyed group is retired, and its set freed to
+  `FREE_DESCRIPTOR_SET_BIT`, each holding 256 sets and 256 descriptors of each kind.
+  Allocation tries each pool, newest first; when every one returns `VK_ERROR_OUT_OF_POOL_MEMORY`
+  or `VK_ERROR_FRAGMENTED_POOL`, a new pool is added and the allocation tried once more. A destroyed group is retired, and its set freed to
   its pool, by the same rule as buffers: only after every frame begun before its `destroy` has
   finished.
 - A uniform buffer entry covers the whole buffer, so `createBindGroup` returns
@@ -149,8 +149,9 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   the failure is not device loss, the swap chain is marked for recreation and an empty submit
   waits on the acquire's semaphore and signals the slot's fence. If that recovery fails, the
   device is treated as lost.
-- While the window size is 0 in either dimension, no swap chain exists and `beginFrame` returns
-  `nullptr`; the first non-zero size recreates it.
+- A window size of 0 in either dimension applies at the next `beginFrame`, which destroys the swap
+  chain and returns `nullptr`, as every `beginFrame` does until the first non-zero size recreates
+  it.
 - `onSuspended` waits for the GPU, then destroys the swap chain and the surface; `onResumed`
   creates a new surface from the handles given (replacing any that remains) and a new swap
   chain. `onSuspended` while a frame is being recorded takes effect once `endFrame` has
@@ -183,8 +184,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 **Acceptance (window test, real Vulkan, validation on, `WindowSupport::Expected`):**
 - With a real `ngen::platform::SdlWindow` of 640 × 480 attached, the device presents 3 frames
   (each clearing the image and drawing the test pipeline); after `SDL_SetWindowSize` to
-  800 × 600 and the resulting `onResized`, it presents 3 frames at 800 × 600
-  (`swapChainSize()`); after `onSuspended`, `beginFrame` returns `nullptr`; after `onResumed`
+  800 × 600 and the resulting `onResized`, it presents 3 frames at that size in pixels
+  (`swapChainSize()` is 800 × 600 times the window's pixel density); after `onSuspended`, `beginFrame` returns `nullptr`; after `onResumed`
   with the window's handles, it presents 3 more frames. No `Warning` or `Error` message reaches
   the sink. On the desktop test machine, `swapChainTransform()` is `Identity` and
   `swapChainWindowSize()` equals `swapChainSize()` at every size the test presents.

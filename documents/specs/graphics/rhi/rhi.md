@@ -43,7 +43,7 @@ descriptions, barrier model and binding rules the contract is written in are its
 - A resource is destroyed only once no frame in flight uses it: `destroy` retires the handle at
   once and frees the resource after every frame begun before the call has finished. Destruction
   counts frames, not calls: a resource destroyed while no frame is in flight is freed by the next
-  `beginFrame`.
+  `beginFrame`. A shader may be freed at once, because no frame uses its bytecode.
 - ngen prints nothing when all is well. Diagnostics (validation warnings and errors, misuse such
   as a stale handle) go to the device's message sink, which by default writes errors and
   warnings to `stderr`.
@@ -88,13 +88,13 @@ frames that end by presenting to the swap chain.
     `onSuspended` are ignored and `onResumed` returns `InvalidArgument`.
   - `std::expected<CommandList*, ngen::Error> beginFrame()`: waits until a frame slot is free and
     returns its command list, recording; `nullptr` (no error) when there is nothing to present to:
-    no window attached, suspended, or a 0-sized window. The command list is valid until `endFrame`.
+    no window attached, suspended, a 0-sized window or a lost surface. The command list is valid until `endFrame`.
   - `std::expected<void, ngen::Error> endFrame()`: ends recording, submits, and presents. Called
     only after a `beginFrame` that returned a command list.
   - `ngen::platform::PixelSize swapChainSize() const`: the size of the images being presented,
     in the display's native orientation; viewports and scissors are in these image pixels;
-    `{0, 0}` with no swap chain, which is the case while suspended or while the window is 0 in
-    either dimension.
+    `{0, 0}` with no swap chain, which is the case while suspended, or once a window size of 0 in
+    either dimension has applied (after `onResized`, at the next `beginFrame`).
   - `SurfaceTransform swapChainTransform() const`: the swap chain's transform; `Identity` with
     no swap chain.
   - `ngen::platform::PixelSize swapChainWindowSize() const`: the swap chain's size in window
@@ -123,11 +123,11 @@ frames that end by presenting to the swap chain.
   message to the sink and returns `InvalidArgument`.
 - After `onResized`, the next `beginFrame` presents at the new size (the resize applies there); after `onSuspended`,
   `beginFrame` returns `nullptr` until `onResumed` succeeds.
-- A destroyed resource stays alive while a frame begun before `destroy` has not finished; it is
+- A destroyed resource other than a shader stays alive while a frame begun before `destroy` has not finished; it is
   freed by the first `beginFrame` (or the destructor) after that frame finishes, whether or not
   that `beginFrame` returns a command list.
-- `swapChainTransform()` and `swapChainWindowSize()` change only when the swap chain is created
-  or recreated, and a `CommandList` from `beginFrame` records for the values they return during
+- `swapChainTransform()` and `swapChainWindowSize()` change only when the swap chain is created,
+  recreated or destroyed, and a `CommandList` from `beginFrame` records for the values they return during
   that frame.
 - While a swap chain exists, the device owns one depth image of `swapChainSize()`, created,
   recreated and destroyed with the swap chain. It is the only depth image, used by every frame.
@@ -178,8 +178,8 @@ The abstract recorder for one frame's commands.
   - `beginRendering` with a `clearDepth` that is not finite or is outside 0 to 1;
   - `barrier` inside `beginRendering`…`endRendering`; `barrier` whose `before` is not the
     target's tracked state (the message names both states); `barrier` with `after` of
-    `Undefined`; `barrier` on the swap chain image with `before` or `after` of `ShaderRead`,
-    because the swap chain image is never read by shaders;
+    `Undefined`; `barrier` with a `before` or `after` its target never takes, as the
+    RHI barriers state;
   - `barrier` on a `TestImage` (reported as a test-only target, nothing else), because a
     device has no image behind it. It is rejected before any state tracking, so the swap chain
     image's tracked state is unchanged by it.

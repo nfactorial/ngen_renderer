@@ -74,5 +74,7 @@ Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth imag
 - Offered `B8G8R8A8_UNORM` with sRGB non-linear among others, that is chosen; offered neither, the
   first format is.
 - Offered `MAILBOX` and `FIFO`, `FIFO` is chosen.
-- With a defined `currentExtent` the extent is that; with an undefined one it is the window size,
-  clamped to the surface's limits.
+- With the `Identity` transform, a defined `currentExtent` is the extent, and an undefined one
+  gives the window size clamped to the surface's limits.
+- A defined `currentExtent` of 640 × 480 gives 480 × 640 at `Rotate270`. With an undefined one, a
+  1500 × 800 window on a surface whose maximum is 1000 × 2000 gives 800 × 1500 at `Rotate90`.

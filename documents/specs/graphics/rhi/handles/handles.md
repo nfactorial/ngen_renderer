@@ -40,7 +40,8 @@ destroyed values until they are finished with.
   `TextureHandle`, `SamplerHandle` and `BindGroupHandle` likewise.
 - `template <typename Tag, typename T> class HandlePool`:
   - `Handle<Tag> insert(T value)`
-  - `T *get(Handle<Tag>)`: the value, or `nullptr` for a null, stale or out-of-range handle.
+  - `T *get(Handle<Tag>)` and `const T *get(Handle<Tag>) const`: the value, or `nullptr` for a
+    null, stale or out-of-range handle.
   - `std::optional<T> remove(Handle<Tag>)`: removes and returns the value; empty for a handle
     `get` would reject.
   - `size_t size() const`: live values.

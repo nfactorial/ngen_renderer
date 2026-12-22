@@ -88,8 +88,8 @@ Builds a material and its shading model into one SPIR-V at build time.
   `forward.slang` and every module argument. It links them to SPIR-V 1.3, as `ngen_compile_slang`
   compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`, both entry points).
 - The output is rebuilt when `forward.slang`, the source of any module it links, or a helper
-  module (below) or a helper's own import changes, and not when none has: the link rule depends
-  explicitly on `forward.slang` and every module it names, and also writes a depfile and gives it
+  module (below), a helper's own import or the reflection check's script changes, and not when none
+  has: the link rule depends explicitly on `forward.slang`, every module it names and that script, and also writes a depfile and gives it
   to CMake (`DEPFILE`). A material that names no export fails the build. A material that imports
   another shading model by name links without error, with the model it imports in place of the
   one `MODEL` names, because that model is found on the import path and compiled from source at
@@ -109,8 +109,8 @@ Builds a material and its shading model into one SPIR-V at build time.
   `ParameterBlock`'s binding is kind `subElementRegisterSpace` with its set as the index, a loose
   resource's is `descriptorTableSlot` with its binding as the index and its set as `space` (absent
   for set 0), and a push constant has its own kind. It reports the first violation only, and the first `ParameterBlock` it meets is the
-  material's, so a second one fails even at set 2. A parameter with no descriptor-slot binding is a
-  loose value. A failing check, or an error in the check itself, leaves no SPIR-V output, so the
+  material's, so a second one fails even at set 2. A parameter bound as uniform data, or one with
+  several bindings and no descriptor slot among them, is a loose value. A failing check, or an error in the check itself, leaves no SPIR-V output, so the
   next build runs the rule again. The check runs inside the link's rule, so it runs for every
   material in every project that uses `ngen_compile_material`.
 - With `LAYOUT_HEADER`, the rule also writes that C++ header (a relative path is from the calling
@@ -229,6 +229,7 @@ check its parameter struct and textures against it at compile time.
   `baseSampler` {2, Sampler}, `maskTexture` {3, SampledTexture}, `maskSampler` {4, Sampler}. A
   C++ struct matching it, checked with every macro, compiles; a struct with its fields swapped,
   one with an extra field that changes its size, and a texture checked at the wrong index each
-  fail the build, with the compiler output naming the field or texture. A material whose block
+  fail the build, with the compiler output naming the field or texture, or, for the size, the
+  struct and the layout. A material whose block
   holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
   one with a `Texture2D` array in its block.

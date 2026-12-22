@@ -120,6 +120,7 @@ present before a surface exists, and the surface made from a window's native han
 Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints*.
 
 **Interface:**
-- `resultName(VkResult) → const char*`: the enumerator's name, e.g. `VK_ERROR_DEVICE_LOST`.
-- `vulkanError(what, VkResult) → ngen::Error`: the message `<what> failed: <result name>`, with
-  the mapped code.
+- `resultName(VkResult) → const char*`: the enumerator's name, e.g. `VK_ERROR_DEVICE_LOST`, or
+  `an unknown VkResult` for one it does not name.
+- `vulkanError(what, VkResult) → ngen::Error`: the message
+  `<what> failed: <result name> (<the result's integer value>)`, with the mapped code.

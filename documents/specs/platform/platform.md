@@ -37,10 +37,12 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - Functions that can fail return `std::expected<T, ngen::Error>`, marked `[[nodiscard]]`. ngen
   code throws no exceptions.
 - `ngen_platform` prints nothing; failures are returned as errors.
-- Every public type is in namespace `ngen::platform`, except `ngen::Error`.
+- Every public type is in namespace `ngen::platform`, except `ngen::Error` and
+  `ngen::ErrorCode`.
 - Public headers live under `ngen_platform/include/ngen/platform/` (and
   `ngen_platform/include/ngen/error.h`), and the SDL target's under
-  `ngen_platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`.
+  `ngen_platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`,
+  except `error.h`, included as `<ngen/error.h>`.
 - The CMake target `ngen_platform` (alias `ngen::platform`) holds `Error`, `Window` and `FakeWindow`
   and links no SDL3. `SdlWindow` and `runEventLoop` are in `ngen_platform_sdl` (alias
   `ngen::platform_sdl`), in `ngen_platform/sdl/`, which links `ngen::platform` and SDL3 publicly,
@@ -120,7 +122,8 @@ the application.
   polls; the window turns those about itself into `WindowEvent`s for `pollEvents`.
 - `void SdlWindow::setSuspendHandler(std::function<void()> handler)`: the function called when the
   application is about to lose its native window; an empty function (the default) calls nothing.
-  It is called only from the thread pumping SDL's events.
+  The handler is called on the thread pumping SDL's events, and `setSuspendHandler` itself is called
+  only from that thread.
 - `createWith(const WindowDescription&, AddEventWatch)`, a free function in the internal header
   `ngen_platform/sdl/source/sdl_window_internal.h` and a friend of `SdlWindow`, so it reaches the private
   constructor: `create` with the given function in place of `SDL_AddEventWatch`. `AddEventWatch` is a
@@ -128,13 +131,14 @@ the application.
 
 **Requirements:**
 - `create` with a width or height of 0, or an empty title, returns `InvalidArgument`.
-- `create` returns `Internal` with SDL's error text when SDL fails to create the window.
+- `create` returns `Internal` with SDL's error text when SDL fails to create the window or,
+  on Apple, its Metal view, leaving no window behind.
 - The window is created with the flag each platform needs for its native handle (on Apple, a
   Metal view; elsewhere none), and is high-pixel-density aware.
 - Native handles come from the SDL3 window properties (`SDL_PROP_WINDOW_WIN32_HWND_POINTER` and
   `SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER`, `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER`) and, on
   Apple, the `CAMetalLayer` of a Metal view made with `SDL_Metal_CreateView`. A missing Win32
-  handle gives `Internal`, a missing Android window gives `SurfaceLost`, and any other platform
+  handle gives `Internal`, a missing Metal layer gives `Internal` with SDL's error text, a missing Android window gives `SurfaceLost`, and any other platform
   gives `Unsupported`.
 - SDL's `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` for this window becomes `Resized` from the window's
   event watch, before the event is queued, because during a live resize SDL raises it only inside the

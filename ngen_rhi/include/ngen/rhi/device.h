@@ -103,8 +103,8 @@ namespace ngen::rhi
                                                                          ngen::platform::PixelSize size) = 0;
 
         // Waits until a frame slot is free and returns its command list, recording. nullptr (no error) when
-        // there is nothing to present to: no window attached, suspended, or a 0-sized window. The command
-        // list is valid until endFrame.
+        // there is nothing to present to: no window attached, suspended, a 0-sized window or a lost surface.
+        // The command list is valid until endFrame.
         [[nodiscard]] virtual std::expected<CommandList *, ngen::Error> beginFrame() = 0;
 
         // Ends recording, submits and presents. Called only after a beginFrame that returned a command list.

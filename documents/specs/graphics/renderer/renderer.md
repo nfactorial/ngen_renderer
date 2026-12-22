@@ -40,7 +40,7 @@ records it and presents. It keeps no game state between frames.
 - The configuration is fixed once the renderer is created.
 - The renderer uses the device it was created with and does not own it. It must be destroyed
   before that device.
-- A stage with no draw items in a frame adds no pass.
+- A stage with no draw items, mesh items or sprites in a frame adds no pass.
 - The renderer writes no barrier and chooses no load op: its render graph does both.
 - The sprite path is simple, not tuned for performance; `sprite_path.cpp` opens, after its spec
   line, with a comment saying so and naming its per-frame buffer and bind groups and its
@@ -154,7 +154,7 @@ them, and a camera for each stage that has one.
 ### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
 
 Turns a render list into a frame on the device: one render graph pass per stage that has
-items or sprites, in stage order.
+draw items, mesh items or sprites, in stage order.
 
 **Interface:**
 - `enum class FrameResult { Presented, Skipped }`
@@ -227,7 +227,7 @@ items or sprites, in stage order.
 - The frame's graph imports the swap chain image as `Undefined`. Each stage with draw items, mesh items or sprites adds one
   pass named after the stage, with `order` equal to the stage's index, writing the swap chain
   image. The first such pass in stage order clears to `clearColor`; the others take what the
-  graph decides. A list with no items and no sprites adds one pass named "Clear", clearing to
+  graph decides. A list with no draw items, mesh items or sprites adds one pass named "Clear", clearing to
   `clearColor` and drawing nothing, so every presented frame is cleared. A stage with only sprites,
   or only mesh items, adds a pass as one with draw items does; a camera alone adds none. When a
   pass is added for a stage with `depth`, the graph imports `SwapChainDepth` as `Undefined`, once

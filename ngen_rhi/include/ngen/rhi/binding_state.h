@@ -39,7 +39,8 @@ namespace ngen::rhi
     // constants.
     //
     // Each check returns InvalidArgument whose message the command list sends to its sink; a check that fails
-    // changes nothing, and the command list skips the command. Whether the command list is recording, and inside a
+    // changes nothing (except a refused bindPipeline, which still replaces the bound pipeline and clears the groups
+    // and push constants), and the command list skips the command. Whether the command list is recording, and inside a
     // pass, is the command list's to check first.
     class BindingState
     {
