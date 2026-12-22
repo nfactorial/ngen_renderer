@@ -45,9 +45,6 @@ group, named by a handle.
   RHI allows 16 `SampledTexture` and 16 `Sampler` bindings across a pipeline, and the `Frame` and
   `Pass` groups hold none. Raising it for devices with more is a change to this constant and the
   RHI's limit.
-- `constexpr uint32_t materialTextureBinding(size_t index, bool hasParameters)` and
-  `constexpr uint32_t materialSamplerBinding(size_t index, bool hasParameters)`: texture i's
-  binding is 1 + 2i with parameters and 2i without; its sampler's is one more.
 - `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialTexture> textures; rhi::BlendMode blend = rhi::BlendMode::Opaque; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; }`:
   `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
   the material's parameter block; `depth` makes the pipeline test and write depth
@@ -68,7 +65,9 @@ group, named by a handle.
     layout: `0: UniformBuffer` when `parameters` is not empty, then for texture i
     `materialTextureBinding(i, hasParameters): SampledTexture` and
     `materialSamplerBinding(i, hasParameters): Sampler`, in that order, `hasParameters` being
-    `parameters` not empty; the group `create` makes uses the same bindings.
+    `parameters` not empty, the binding functions being the
+    [Material build](../material_build/material_build.md) spec's; the group `create` makes uses the
+    same bindings.
 
 **Requirements:**
 - A description and its `spirv` agree, as the caller's contract: `parameters` are byte for byte
@@ -121,7 +120,3 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 are a material whose block has values and two textures, at bindings 0 to 4 of set 2, and one whose
 block has one texture and no values, at bindings 0 and 1.
-
-## Pending changes
-
-### Material binding numbers header  (in [Material build](../material_build/material_build.md))

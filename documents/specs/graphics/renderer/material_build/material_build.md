@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** material-build
 > - **Status:** built
-> - **Blocked by:** [Materials](../material/material.md)
+> - **Blocked by:** [Materials](../material/material.md), [RHI descriptions](../../rhi/descriptions/descriptions.md)
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -22,6 +22,7 @@ material's layout, so a disagreement fails the build.
   its reflection check.
 - The C++ header of a material's layout that `ngen_compile_material` can write, and
   `material_layout.h`'s value types and compile-time checks against it.
+- `material_bindings.h`, the binding numbers of a material's textures and samplers in its group.
 
 **Out (non-goals):**
 - Compiling Slang at run time: the output is finished SPIR-V.
@@ -128,11 +129,11 @@ Builds a material and its shading model into one SPIR-V at build time.
 
   A material with no `ParameterBlock` gives `kParameterSize` 0 and empty `fields` and
   `resources`.
-- The layout header describes only resources the store binds: a `Texture2D` is
-  `SampledTexture` and a `SamplerState` is `Sampler`, each a top-level, non-array field, because
-  the store binds texture i and its sampler as single fields. With `LAYOUT_HEADER`, a resource of
-  any other kind, or a texture or sampler in an array or a nested struct, fails the build and
-  leaves no SPIR-V output. The message names the first such field only:
+- The layout header describes only two kinds of resource: a `Texture2D`, as `SampledTexture`,
+  and a `SamplerState`, as `Sampler`, each a top-level, non-array field, because texture i and its
+  sampler each take one binding number. With `LAYOUT_HEADER`, a resource of any other kind, or a
+  texture or sampler in an array or a nested struct, fails the build and leaves no SPIR-V output.
+  The message names the first such field only:
   `ngen_compile_material: <output name>: <problem>; LAYOUT_HEADER describes only value fields,
   Texture2D and SamplerState fields in a material's block`, where `<problem>` is, for example,
   `'<field>' is a <kind> resource`, `'<field>' is an array of resources` or
@@ -179,15 +180,32 @@ Builds a material and its shading model into one SPIR-V at build time.
   in its ParameterBlock at set 2`. Each leaves no SPIR-V output. The project's own test
   materials and the example's pass the check.
 
+### Material binding numbers  (ngen_renderer/include/ngen/renderer/material_bindings.h)
+
+The bindings, in a material's group, of its textures and their samplers.
+
+**Interface:** (namespace `ngen::renderer`)
+- `constexpr uint32_t materialTextureBinding(size_t index, bool hasParameters)` and
+  `constexpr uint32_t materialSamplerBinding(size_t index, bool hasParameters)`: texture
+  `index`'s binding is 1 + 2 × `index` with parameters and 2 × `index` without; its sampler's is
+  one more. `hasParameters` says whether the material's block has values.
+
+**Requirements:**
+- The header includes only standard headers, and compiles on its own.
+
+**Acceptance:**
+- With parameters, texture 0 and its sampler are at 1 and 2, and texture 3 and its sampler at 7
+  and 8. Without, they are at 0 and 1, and at 6 and 7.
+
 ### Material layout checks  (ngen_renderer/include/ngen/renderer/material_layout.h)
 
 The C++ side of a material's generated layout: its value types, and the macros a game uses to
 check its parameter struct and textures against it at compile time.
 
 **Interface:**
-- The header includes `ngen/renderer/material.h`, `<cstddef>` and `<cstdint>`, so a generated
-  header that includes it compiles on its own; the macros name everything fully qualified
-  (`::ngen::renderer::`, `::ngen::rhi::`).
+- The header includes `ngen/renderer/material_bindings.h`, `ngen/rhi/descriptions.h`,
+  `<cstddef>` and `<cstdint>`, so a generated header that includes it compiles on its own; the
+  macros name everything fully qualified (`::ngen::renderer::`, `::ngen::rhi::`).
 - `struct MaterialField { uint32_t offset; uint32_t size; }` and `struct MaterialResource {
   uint32_t binding; rhi::BindingKind kind; }`, each with a defaulted `operator==`.
 - `NGEN_CHECK_MATERIAL_SIZE(Type, layout)`: `sizeof(Type)` equals `layout::kParameterSize`.
@@ -196,8 +214,7 @@ check its parameter struct and textures against it at compile time.
 - `NGEN_CHECK_MATERIAL_TEXTURE(index, texture, sampler, layout)`: `layout::resources::texture`
   is `{materialTextureBinding(index, hasValues), SampledTexture}` and `sampler` is
   `{materialSamplerBinding(index, hasValues), Sampler}`, `hasValues` being
-  `layout::kParameterSize != 0`, the binding functions being the
-  [Material store](../material_store/material_store.md) spec's.
+  `layout::kParameterSize != 0`.
 
 **Requirements:**
 - Each macro is one `static_assert` whose message names the macro's type or field and the
@@ -215,98 +232,3 @@ check its parameter struct and textures against it at compile time.
   fail the build, with the compiler output naming the field or texture. A material whose block
   holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
   one with a `Texture2D` array in its block.
-
-## Pending changes
-
-### Material binding numbers header  [ready]
-
-**Blocked by:** [Material store](../material_store/material_store.md), [RHI descriptions](../../rhi/descriptions/descriptions.md)
-**Milestone:** [Material shape](../../../README.md)
-
-**Brief:** The two functions that give a texture's and its sampler's binding in a material's group,
-`materialTextureBinding` and `materialSamplerBinding`, move unchanged from `material.h` to a new
-public header this spec owns, `material_bindings.h`. `material.h` and `material_layout.h` both
-include it, so `material_layout.h` no longer needs `material.h`, and every source that includes
-either header compiles as before.
-
-**Changes:**
-- **Replace** (header, *Blocked by*): "[Materials](../material/material.md)" with
-  "[Materials](../material/material.md), [RHI descriptions](../../rhi/descriptions/descriptions.md)".
-- **Add** (Scope, In): "`material_bindings.h`, the binding numbers of a material's textures and
-  samplers in its group."
-- **Add** (Modules and interfaces, before *Material layout checks*):
-
-  "### Material binding numbers  (ngen_renderer/include/ngen/renderer/material_bindings.h)
-
-  The bindings, in a material's group, of its textures and their samplers.
-
-  **Interface:** (namespace `ngen::renderer`)
-  - `constexpr uint32_t materialTextureBinding(size_t index, bool hasParameters)` and
-    `constexpr uint32_t materialSamplerBinding(size_t index, bool hasParameters)`: texture
-    `index`'s binding is 1 + 2 × `index` with parameters and 2 × `index` without; its sampler's is
-    one more. `hasParameters` says whether the material's block has values.
-
-  **Requirements:**
-  - The header includes only standard headers, and compiles on its own.
-
-  **Acceptance:**
-  - With parameters, texture 0 and its sampler are at 1 and 2, and texture 3 and its sampler at 7
-    and 8. Without, they are at 0 and 1, and at 6 and 7."
-- **Replace** (Material layout checks, Interface): "The header includes `ngen/renderer/material.h`,
-  `<cstddef>` and `<cstdint>`" with "The header includes `ngen/renderer/material_bindings.h`,
-  `ngen/rhi/descriptions.h`, `<cstddef>` and `<cstdint>`".
-- **Replace** (Material layout checks, Interface): "`layout::kParameterSize != 0`, the binding
-  functions being the [Material store](../material_store/material_store.md) spec's." with
-  "`layout::kParameterSize != 0`."
-- **Remove** (Material store › MaterialStore, Interface): the item "`constexpr uint32_t
-  materialTextureBinding(size_t index, bool hasParameters)` and `constexpr uint32_t
-  materialSamplerBinding(size_t index, bool hasParameters)`: texture i's binding is 1 + 2i with
-  parameters and 2i without; its sampler's is one more."
-- **Replace** (Material store › MaterialStore, Interface, `groupLayout`): "`hasParameters` being
-  `parameters` not empty; the group `create` makes uses the same bindings." with "`hasParameters`
-  being `parameters` not empty, the binding functions being the
-  [Material build](../material_build/material_build.md) spec's; the group `create` makes uses the
-  same bindings."
-
-**Read first:** `ngen_renderer/include/ngen/renderer/material.h`,
-`ngen_renderer/include/ngen/renderer/material_layout.h`,
-`ngen_renderer/tests/material_layout/CMakeLists.txt` (its sources compile against the headers with
-no library linked).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/material_bindings.h` | create | code |
-| `ngen_renderer/include/ngen/renderer/material.h` (the two functions leave; it includes the new header) | modify | code |
-| `ngen_renderer/include/ngen/renderer/material_layout.h` (its includes) | modify | code |
-| `ngen_renderer/tests/material_tests.cpp` (the test of the two functions' values leaves) | modify | code |
-| `ngen_renderer/tests/material_bindings_tests.cpp` (that test, with the same assertions) | create | code |
-| `ngen_renderer/tests/CMakeLists.txt` (the new test source) | modify | code |
-
-**Fixed:**
-- The header's path, and the two functions' names, namespace, signatures and values.
-- `material_bindings.h` and `material_bindings_tests.cpp` each open with
-  `// Spec: material-build. Behaviour changes go through it.`
-- `material.h` includes `ngen/renderer/material_bindings.h`, so a source that includes only
-  `material.h` still has both functions.
-- `kMaxMaterialTextures` stays in `material.h`.
-
-**Free:** comment wording, and any further tests.
-
-**Guardrails:**
-- The comment on the functions in `material.h`, which says why the bindings are what they are,
-  moves with them.
-- A source that used something `material_layout.h` brought in only through `material.h` gets its
-  own include of the header that declares it.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test, the new header's
-  test source including it before any other header · CLAUDE.md's checks pass for the machine in
-  use, and the Android APK builds, existing tests each checking what it checked ·
-  `material_layout.h` does not include `material.h` · the two functions are defined only in
-  `material_bindings.h`.
-- *Human check:* build and run `example_mesh`: it draws the cube as before.
-
-**Delegation:** Sonnet implementer, full review: a small move, but between public headers games
-include.
