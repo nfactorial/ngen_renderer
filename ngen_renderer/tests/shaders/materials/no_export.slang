@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A material for the Unlit model that exports no Material, which must fail the build.
 import shading;
 import unlit;

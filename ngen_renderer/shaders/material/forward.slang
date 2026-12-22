@@ -3,10 +3,13 @@
 // ngen's mesh shader, linked by ngen_compile_material with a shading model and a material. Set numbers are
 // BindingSlot values: the Frame group (set 0) holds the frame's rotation (a, b, c, d), which turns clip (x, y) into
 // (a*x + b*y, c*x + d*y), and, at binding 1, the light pool that `lighting` declares; the camera group (set 1) holds
-// the view, the projection, then the camera's world position; the push constants hold the mesh's world matrix then its
-// light set. A material declares its own values in set 2: its parameter block at binding 0, texture i at
-// binding 1 + 2i and its sampler at 2 + 2i. Matrices are column-major, so mul(M, p) transforms a column vector.
+// the view, the projection, then the camera's world position; the mesh's world matrix and light set are read through
+// `mesh`'s meshData(). A material declares its own parameters, values and resources alike, as one
+// ParameterBlock at set 2: Slang puts the values, when it has any, at binding 0 and the resources after them in
+// declaration order, texture i at 1 + 2i with values and 2i without, and its sampler
+// one more. Matrices are column-major, so mul(M, p) transforms a column vector.
 
+import mesh;
 import shading;
 
 extern struct Model : IShadingModel;
@@ -23,15 +26,8 @@ struct CameraData
     float4 position;
 }
 
-struct MeshData
-{
-    column_major float4x4 world;
-    LightSetData lights;
-}
-
 [[vk::binding(0, 0)]] ConstantBuffer<FrameData> frame;
 [[vk::binding(0, 1)]] ConstantBuffer<CameraData> camera;
-[[vk::push_constant]] ConstantBuffer<MeshData> mesh;
 
 // Every material's vertex layout: one interleaved binding of stride 48.
 struct VertexInput
@@ -56,15 +52,16 @@ struct VertexOutput
 [shader("vertex")]
 VertexOutput vertexMain(VertexInput input)
 {
-    const float4 world = mul(mesh.world, float4(input.position, 1.0));
+    const column_major float4x4 meshWorld = meshData().world;
+    const float4 world = mul(meshWorld, float4(input.position, 1.0));
     const float4 clip = mul(camera.projection, mul(camera.view, world));
     const float4 r = frame.rotation;
 
     VertexOutput output;
     output.position = float4(r.x * clip.x + r.y * clip.y, r.z * clip.x + r.w * clip.y, clip.z, clip.w);
     output.worldPosition = world.xyz;
-    output.worldNormal = normalize(mul(mesh.world, float4(input.normal, 0.0)).xyz);
-    output.worldTangent = float4(normalize(mul(mesh.world, float4(input.tangent.xyz, 0.0)).xyz), input.tangent.w);
+    output.worldNormal = normalize(mul(meshWorld, float4(input.normal, 0.0)).xyz);
+    output.worldTangent = float4(normalize(mul(meshWorld,float4(input.tangent.xyz, 0.0)).xyz), input.tangent.w);
     output.uv = input.uv;
     return output;
 }
@@ -84,5 +81,5 @@ float4 fragmentMain(VertexOutput vertex) : SV_Target
     input.viewDirection = distance > 0.0 ? toCamera / distance : input.worldNormal;
 
     Model model;
-    return model.shade(input, mesh.lights);
+    return model.shade(input, meshData().lights);
 }

@@ -1,5 +1,6 @@
 add_executable(ngen_renderer_tests
     lighting_tests.cpp
+    material_bindings_tests.cpp
     material_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
@@ -34,8 +35,8 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_FRAME_SHADER_PATH="${TEST_FRAME_SHADER_OUTPUT}"
 )
 
-# The test materials, built through ngen_compile_material: one for each built-in model, and one for a test-only model
-# given by path.
+# The test materials, built through ngen_compile_material: for each built-in model, for a test-only model given by
+# path, and for the helper and texture cases.
 set(TEST_MATERIAL_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/materials)
 set(TEST_UNLIT_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_textured.spv)
 set(TEST_STANDARD_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_plain.spv)
@@ -49,14 +50,17 @@ ngen_compile_material(shaders/materials/unlit_helpers.slang MODEL unlit OUTPUT $
 set(TEST_HELPED_MODEL_MATERIAL ${TEST_MATERIAL_DIRECTORY}/helped_model_material.spv)
 ngen_compile_material(shaders/materials/helped_model_material.slang MODEL shaders/models/helped_model.slang
                       OUTPUT ${TEST_HELPED_MODEL_MATERIAL})
+set(TEST_TEXTURE_ONLY_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_texture_only.spv)
+ngen_compile_material(shaders/materials/unlit_texture_only.slang MODEL unlit OUTPUT ${TEST_TEXTURE_ONLY_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
-            ${TEST_HELPED_MODEL_MATERIAL})
+            ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
     NGEN_TEST_STANDARD_MATERIAL_PATH="${TEST_STANDARD_MATERIAL}"
     NGEN_TEST_MODEL_MATERIAL_PATH="${TEST_MODEL_MATERIAL}"
+    NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
 )
 
 include(GoogleTest)
@@ -73,12 +77,60 @@ gtest_discover_tests(ngen_renderer_tests
 find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD_MATERIAL}"
                        "TestModel;${TEST_MODEL_MATERIAL}" "Helpers;${TEST_HELPERS_MATERIAL}"
-                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}")
+                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}" "TextureOnly;${TEST_TEXTURE_ONLY_MATERIAL}")
     list(GET entry 0 name)
     list(GET entry 1 spirv)
     add_test(NAME MaterialBuild.${name}MaterialIsValidSpirvForVulkan11
         COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${spirv})
 endforeach()
+
+# Each linked test material declares one push-constant block (world at 0, lights at 64, 112 bytes), and only mesh.slang
+# declares one.
+find_program(SPIRV_DIS_EXECUTABLE spirv-dis HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
+add_test(NAME MaterialBuild.LinkedMaterialsDeclareOnePushConstantBlockOfMeshData
+    COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE}
+            "-DSPIRVS=${TEST_UNLIT_MATERIAL};${TEST_STANDARD_MATERIAL};${TEST_MODEL_MATERIAL};${TEST_HELPERS_MATERIAL};${TEST_HELPED_MODEL_MATERIAL}"
+            -DSHADER_DIR=${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/material
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/mesh_push_constants.cmake)
+
+# Each shading model's kId and kDeferrable, read through the `Model` type a link resolves, as forward.slang sees it: a
+# probe shader that writes them is linked with each model and its test material, and the check reads the SPIR-V.
+set(PROBE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/probe)
+set(PROBE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe/model_constants.slang)
+set(probeOutputs)
+# name; material output; model module; expected id; expected deferrable
+foreach (entry IN ITEMS "Unlit|${TEST_UNLIT_MATERIAL}|${NGEN_SHARED_MODULE_DIRECTORY}/unlit.slang-module|0|true"
+                       "Standard|${TEST_STANDARD_MATERIAL}|${NGEN_SHARED_MODULE_DIRECTORY}/standard.slang-module|1|true"
+                       "TestModel|${TEST_MODEL_MATERIAL}|${TEST_MODEL_MATERIAL}.modules/test_model.slang-module|2|false"
+                       "HelpedModel|${TEST_HELPED_MODEL_MATERIAL}|${TEST_HELPED_MODEL_MATERIAL}.modules/helped_model.slang-module|3|false")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 name)
+    list(GET entry 1 material)
+    list(GET entry 2 modelModule)
+    list(GET entry 3 id)
+    list(GET entry 4 deferrable)
+    set(probe ${PROBE_DIRECTORY}/${name}.spv)
+    cmake_path(GET material STEM materialName)
+    add_custom_command(
+        OUTPUT  ${probe}
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${PROBE_DIRECTORY}
+        # The probe is given as source, as forward.slang is: slangc does not find the entry point in its module.
+        COMMAND ${SLANGC_EXECUTABLE} -I ${NGEN_MATERIAL_SHADER_DIRECTORY} -I ${NGEN_LIGHTING_SHADER_DIRECTORY}
+                ${PROBE_SOURCE}
+                ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module
+                ${modelModule} ${material}.modules/${materialName}.slang-module
+                -target spirv -profile spirv_1_3 -entry probeMain -stage compute -o ${probe}
+        DEPENDS ${PROBE_SOURCE} ${material} ngen_shared_slang_modules
+        COMMENT "Linking probe ${name}.spv"
+        VERBATIM
+    )
+    list(APPEND probeOutputs ${probe})
+    add_test(NAME MaterialBuild.${name}ModelConstantsSurviveTheLink
+        COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${probe} -DID=${id} -DDEFERRABLE=${deferrable}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/model_constants.cmake)
+endforeach()
+add_custom_target(ngen_renderer_test_probes DEPENDS ${probeOutputs})
+add_dependencies(ngen_renderer_tests ngen_renderer_test_probes)
 
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.
@@ -86,7 +138,9 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
                        "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
                        "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
-                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild")
+                       "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
+                       "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
+                       "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}
@@ -102,6 +156,30 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
             -DCONFIG=$<CONFIG>
             -DSLANGC=${SLANGC_EXECUTABLE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_build.cmake
+    )
+endforeach()
+# LAYOUT_HEADER's output and the macros that check a game's structs against it, in a project with a C++ compiler.
+foreach (entry IN ITEMS "matches;StructsAgreeingWithTheHeaderCompile"
+                       "rewrite;HeaderIsWrittenAgainWhenTheSpirvIs"
+                       "mismatches;StructMismatchingTheHeaderFailsTheBuild"
+                       "unsupported;BlockFieldTheStoreCannotBindFailsTheBuild"
+                       "usage;LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
+    list(GET entry 0 check)
+    list(GET entry 1 name)
+    add_test(NAME MaterialLayout.${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DCHECK=${check}
+            -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/material_layout/${check}
+            -DGENERATOR=${CMAKE_GENERATOR}
+            -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+            -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
+            -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
+            -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+            -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+            -DCONFIG=$<CONFIG>
+            -DSLANGC=${SLANGC_EXECUTABLE}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/material_layout.cmake
     )
 endforeach()
 add_test(NAME MaterialBuild.SlangModuleWithoutOutputOrWithExtraArgumentStopsConfigureWithUsage
@@ -155,7 +233,6 @@ add_dependencies(ngen_renderer_tests ngen_renderer_test_lighting)
 # binding.
 add_test(NAME LightingBuild.FragmentShaderIsValidSpirvForVulkan11
     COMMAND ${SPIRV_VAL_EXECUTABLE} --target-env vulkan1.1 ${TEST_LIT_OUTPUT})
-find_program(SPIRV_DIS_EXECUTABLE spirv-dis HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 add_test(NAME LightingBuild.FragmentShaderDeclaresOnlyBinding1OfSet0
     COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${TEST_LIT_OUTPUT}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/lighting_bindings.cmake)

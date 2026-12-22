@@ -1,7 +1,8 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-store. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/renderer/material_bindings.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
@@ -31,9 +32,10 @@ namespace ngen::renderer
     // defaults keep existing materials as they are.
     //
     // The description and its spirv agree, as the caller's contract the store cannot check: `parameters` are byte
-    // for byte the material's parameter block; the material declares binding 0 of set 2 exactly when `parameters` is
-    // not empty; texture i is at bindings 1 + 2i (texture) and 2 + 2i (sampler); and it declares no other bound
-    // resource.
+    // for byte the material's parameter block; the material's ParameterBlock has values exactly when `parameters`
+    // is not empty; its resources are texture and sampler pairs, texture i the 2i-th resource and its sampler the
+    // next; and it declares no other bound resource. ngen_compile_material checks that the material's resources are
+    // in set 2; the store cannot check the rest.
     struct MaterialDescription
     {
         // ngen_compile_material's output, copied by create.
@@ -61,8 +63,9 @@ namespace ngen::renderer
     {
     public:
         // `device` is not owned and must outlive the store. `frameLayout` and `passLayout` are the layouts of the
-        // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials, each {0: UniformBuffer} over the
-        // forward shader's frame and camera blocks.
+        // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials: {0: UniformBuffer,
+        // 1: UniformBuffer} over the forward shader's frame block and the light pool, and {0: UniformBuffer} over its
+        // camera block.
         MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout);
 
         // Each material's Resources destroys it, so the store needs no destructor of its own. A moved-from store holds
@@ -90,7 +93,8 @@ namespace ngen::renderer
         [[nodiscard]] size_t size() const;
 
         // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for texture i
-        // 1 + 2i: SampledTexture and 2 + 2i: Sampler, in that order.
+        // materialTextureBinding(i, hasParameters): SampledTexture and materialSamplerBinding(i, hasParameters):
+        // Sampler, in that order, `hasParameters` being `parameters` not empty.
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:

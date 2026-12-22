@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # A project that adds ngen with add_subdirectory and builds materials through ngen_compile_material from two sibling
 # subdirectories, from material_parent.cmake.
 cmake_minimum_required(VERSION 3.24)

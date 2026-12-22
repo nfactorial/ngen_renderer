@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test material for the test-only model in ../models that imports a helper of its own.
 import shading;
 import helped_model;

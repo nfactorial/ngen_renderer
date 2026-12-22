@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** example
 > - **Status:** built
-> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Forward lighting](../graphics/renderer/lighting/lighting.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md)
+> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Material build](../graphics/renderer/material_build/material_build.md), [Material store](../graphics/renderer/material_store/material_store.md), [Forward lighting](../graphics/renderer/lighting/lighting.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md)
 > - **Background (not needed to build):** Feature: [ngen](../README.md) · Design: [renderer](../../design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal
@@ -82,8 +82,8 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   is counter-clockwise on screen, which the material's `CullMode::Back` and
   `FrontFace::CounterClockwise` draw.
 - The material is `example/mesh/mesh_material.slang`, for the Standard model, built with
-  `ngen_compile_material` to `shaders/mesh.spv` beside the executable. Its parameter block is
-  32 bytes: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
+  `ngen_compile_material` to `shaders/mesh.spv` beside the executable. Its `ParameterBlock` at set 2 holds
+  32 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
   roughness, y metalness, zw 0), holding the *Tunables*' albedo with alpha 1, and their
   roughness and metalness. `evaluate` returns those values, a flat normal (0, 0, 1) and no
   emissive. The description takes the material defaults (`Opaque`, back culling,
@@ -236,6 +236,13 @@ reports failures, loads shaders, and shuts down in reverse order; defines `Scene
 turning, lit cube with the sprites over it. The sprites' code stays in `example/sprites/` and is
 compiled into `example_mesh` too.
 
+**Requirements:**
+- The cube's values are a C++ struct
+  `MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> roughnessMetalness; }`,
+  checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for both fields against
+  the layout header `ngen_compile_material` writes for `mesh_material.slang`; the description's
+  `parameters` are its bytes.
+
 **Acceptance:**
 - Started with the compiled material missing, `example_mesh` prints an error naming
   `shaders/mesh.spv` and exits with status 1, printing nothing to `stdout`.
@@ -251,9 +258,3 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Material parameter block  (in [Materials](../graphics/renderer/material/material.md))
-
-### Material layout check  (in [Materials](../graphics/renderer/material/material.md))

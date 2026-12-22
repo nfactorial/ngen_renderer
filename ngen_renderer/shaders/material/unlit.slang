@@ -21,6 +21,10 @@ extern struct Material : IUnlitMaterial;
 
 struct Unlit : IShadingModel
 {
+    typealias Surface = UnlitPins;
+    static const uint kId = 0;
+    static const bool kDeferrable = true;
+
     float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;

@@ -1,8 +1,8 @@
-# Spec: material. Behaviour changes go through it.
-# Included by material_build.cmake and material_parent.cmake: the arguments that configure and build a test's own
-# project with the main build's generator and tools. Reads GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE,
-# MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be empty, and an empty one is not passed on, so no
-# option is left without its value.
+# Spec: material-build. Behaviour changes go through it.
+# Included by material_build.cmake, material_layout.cmake and material_parent.cmake: the arguments that configure and
+# build a test's own project with the main build's generator and tools, and (at the end) helpers that drive one. Reads
+# GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE, MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be
+# empty, and an empty one is not passed on, so no option is left without its value.
 set(childConfigureArguments -G "${GENERATOR}")
 if (PLATFORM)
     list(APPEND childConfigureArguments -A "${PLATFORM}")
@@ -25,3 +25,60 @@ if (CONFIG)
     list(APPEND childConfigureArguments "-DCMAKE_BUILD_TYPE=${CONFIG}")
     list(APPEND childBuildArguments --config "${CONFIG}")
 endif()
+
+# The helpers a test script drives its project with. The script sets PROJECT_DIRECTORY (the project's source folder),
+# PROJECT_ARGUMENTS (the -D options every configure gives it) and WORK_DIR (the project is built in WORK_DIR/build), and
+# sets EXPECT_SPIRV when each target it builds writes <target>.spv there, which then must exist after a successful build
+# and not after a failed one.
+
+# Configures the project, setting configureResult and configureOutput. `ARGN` is added to the command.
+function(configureProject)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" -S "${PROJECT_DIRECTORY}" -B "${WORK_DIR}/build" ${childConfigureArguments}
+                ${PROJECT_ARGUMENTS} ${ARGN}
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE output
+    )
+    set(configureResult ${result} PARENT_SCOPE)
+    set(configureOutput "${output}" PARENT_SCOPE)
+endfunction()
+
+# Builds the target, setting buildResult and buildOutput.
+function(build target)
+    execute_process(
+        COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}/build" ${childBuildArguments} --target ${target}
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE output
+    )
+    set(buildResult ${result} PARENT_SCOPE)
+    set(buildOutput "${output}" PARENT_SCOPE)
+endfunction()
+
+# A macro, so buildOutput reaches its caller.
+macro(expectBuilt target)
+    build(${target})
+    if (NOT buildResult EQUAL 0)
+        message(FATAL_ERROR "Building ${target} failed:\n${buildOutput}")
+    endif()
+    if (EXPECT_SPIRV AND NOT EXISTS "${WORK_DIR}/build/${target}.spv")
+        message(FATAL_ERROR "Building ${target} made no ${target}.spv:\n${buildOutput}")
+    endif()
+endmacro()
+
+# Builds the target, which must fail with an error (the compiler's, slangc's or the reflection check's) matching `pattern`.
+function(expectFailure target pattern)
+    build(${target})
+    if (buildResult EQUAL 0)
+        message(FATAL_ERROR "Building ${target} succeeded; it must fail:\n${buildOutput}")
+    endif()
+    # CMake wraps a message's lines, so compare with the whitespace collapsed.
+    string(REGEX REPLACE "[ \n]+" " " flat "${buildOutput}")
+    if (NOT flat MATCHES "${pattern}")
+        message(FATAL_ERROR "Building ${target} failed without an error matching '${pattern}':\n${buildOutput}")
+    endif()
+    if (EXPECT_SPIRV AND EXISTS "${WORK_DIR}/build/${target}.spv")
+        message(FATAL_ERROR "Building ${target} failed but left ${target}.spv")
+    endif()
+endfunction()

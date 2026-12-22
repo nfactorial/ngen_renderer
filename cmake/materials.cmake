@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 #
 # Builds materials: a material and its shading model linked with ngen's forward shader into one SPIR-V. Needs
 # SLANGC_EXECUTABLE (cmake/shaders.cmake). The functions are global once this file is included, so a project that adds
@@ -53,16 +53,20 @@ set(NGEN_LIGHTING_SHADER_DIRECTORY ${NGEN_LIGHTING_SHADER_DIRECTORY} CACHE INTER
 set(NGEN_SHARED_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ngen_shader_modules CACHE INTERNAL
     "Where ngen's own Slang modules are compiled")
 set(ngenSharedModules)
-foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MATERIAL_SHADER_DIRECTORY}/shading"
-                        "${NGEN_MATERIAL_SHADER_DIRECTORY}/unlit" "${NGEN_MATERIAL_SHADER_DIRECTORY}/standard")
+foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MATERIAL_SHADER_DIRECTORY}/mesh"
+                        "${NGEN_MATERIAL_SHADER_DIRECTORY}/shading" "${NGEN_MATERIAL_SHADER_DIRECTORY}/unlit" "${NGEN_MATERIAL_SHADER_DIRECTORY}/standard")
     cmake_path(GET entry FILENAME name)
     ngen_compile_slang_module(${entry}.slang OUTPUT ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module
                               IMPORT_PATH ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY})
     list(APPEND ngenSharedModules ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module)
 endforeach()
 add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
+# The script every material's link runs on its reflection. A cache variable, as the directories above are.
+cmake_path(SET NGEN_REFLECTION_CHECK NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_reflection_check.cmake")
+set(NGEN_REFLECTION_CHECK ${NGEN_REFLECTION_CHECK} CACHE INTERNAL "Checks a linked material's reflection")
 
-# ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)
+# ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>
+#                       [LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])
 # Adds the rules that build <file.spv>, SPIR-V 1.3 holding vertexMain and fragmentMain. MODEL names a built-in shading
 # model, or gives a game's shading model module by path; any other MODEL that is not an existing file stops configure.
 # Relative source paths are from the current source folder, and
@@ -70,20 +74,27 @@ add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
 # of a target).
 #
 # The modules are compiled on their own to .slang-modules, then linked with forward.slang: given to one slangc call as
-# sources they form one unit, and their declarations conflict. ngen's lighting, shading, unlit and standard modules are
+# sources they form one unit, and their declarations conflict. ngen's lighting, mesh, shading, unlit and standard modules are
 # the shared ones above; a game's model and the material are compiled beside the output. A material that exports no
 # Material fails at the link. A material and a game model may import helper modules from the material's folder and the
-# model's folder; the link compiles them from source. A material importing another model links with that model, found
-# on the import path, in place of the one MODEL names.
+# model's folder; the link compiles them from source. The link also writes the program's reflection, and
+# material_reflection_check.cmake fails the build, leaving no SPIR-V, unless the material's resources are its one
+# ParameterBlock at set 2. A material importing another model links with that model, found
+# on the import path, in place of the one MODEL names. With LAYOUT_HEADER the same script then writes that C++ header, in
+# namespace <name>, of the material's layout (ngen/renderer/material_layout.h checks a game's structs against it); it is
+# an output of the link's rule, and a relative path is from the current binary folder.
 function(ngen_compile_material material)
-    cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT" "")
-    if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT;LAYOUT_HEADER;LAYOUT_NAMESPACE" "")
+    if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS
+        OR (arg_LAYOUT_HEADER AND NOT arg_LAYOUT_NAMESPACE) OR (arg_LAYOUT_NAMESPACE AND NOT arg_LAYOUT_HEADER))
         message(FATAL_ERROR
-            "ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>)")
+            "ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv> "
+            "[LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])")
     endif()
 
     set(forward ${NGEN_MATERIAL_SHADER_DIRECTORY}/forward.slang)
     set(lightingModule ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module)
+    set(meshModule ${NGEN_SHARED_MODULE_DIRECTORY}/mesh.slang-module)
     set(shadingModule ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module)
 
     cmake_path(ABSOLUTE_PATH material BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
@@ -116,6 +127,18 @@ function(ngen_compile_material material)
     endif()
     ngen_compile_slang_module(${material} OUTPUT ${materialModule} IMPORT_PATH ${importPath})
 
+    set(layoutOutputs)
+    set(layoutMakeDirectory)
+    set(layoutArguments)
+    if (arg_LAYOUT_HEADER)
+        cmake_path(ABSOLUTE_PATH arg_LAYOUT_HEADER BASE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR} NORMALIZE
+                   OUTPUT_VARIABLE layoutHeader)
+        cmake_path(GET layoutHeader PARENT_PATH layoutDirectory)
+        set(layoutOutputs ${layoutHeader})
+        set(layoutMakeDirectory COMMAND ${CMAKE_COMMAND} -E make_directory ${layoutDirectory})
+        set(layoutArguments -DLAYOUT_HEADER=${layoutHeader} -DLAYOUT_NAMESPACE=${arg_LAYOUT_NAMESPACE})
+    endif()
+
     set(linkPath)
     foreach (directory IN LISTS importPath)
         list(APPEND linkPath -I ${directory})
@@ -124,14 +147,18 @@ function(ngen_compile_material material)
     # is what compiles helpers from source at the link.
     # The target is named so the link is ordered after the shared modules, whichever directory this is called from.
     add_custom_command(
-        OUTPUT  ${output}
+        OUTPUT  ${output} ${layoutOutputs}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${outputDirectory}
-        COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${shadingModule} ${modelModule}
-                ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
+        ${layoutMakeDirectory}
+        COMMAND ${SLANGC_EXECUTABLE} ${linkPath} ${forward} ${lightingModule} ${meshModule} ${shadingModule}
+                ${modelModule} ${materialModule} -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name
                 -entry vertexMain -stage vertex -entry fragmentMain -stage fragment -o ${output}
-                -depfile ${output}.d
-        DEPENDS ${forward} ${lightingModule} ${shadingModule} ${modelModule} ${materialModule}
-                ngen_shared_slang_modules
+                -depfile ${output}.d -reflection-json ${output}.json
+        COMMAND ${CMAKE_COMMAND} -DREFLECTION=${output}.json -DSPIRV=${output} -DOUTPUT_NAME=${outputName}
+                ${layoutArguments}
+                -P ${NGEN_REFLECTION_CHECK}
+        DEPENDS ${forward} ${lightingModule} ${meshModule} ${shadingModule} ${modelModule} ${materialModule}
+                ngen_shared_slang_modules ${NGEN_REFLECTION_CHECK}
         DEPFILE ${output}.d
         COMMENT "Linking material ${outputName}"
         VERBATIM

@@ -299,18 +299,20 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
         textures.push_back({*texture, *sampler});
     }
 
-    // Each test material's parameter block and textures, as its module declares them: unlit_textured declares and
-    // uses binding 0 and bindings 1 to 4 of set 2.
+    // Each test material's parameter block and textures, as its module declares them: unlit_textured's block has
+    // values and two textures, at bindings 0 to 4 of set 2, and unlit_texture_only's has one texture and no values, at
+    // bindings 0 and 1.
     struct TestMaterial
     {
         const char *path;
         size_t parameterBytes;
         size_t textureCount;
     };
-    const std::array<TestMaterial, 3> materials{{
+    const std::array<TestMaterial, 4> materials{{
         {NGEN_TEST_UNLIT_MATERIAL_PATH, 16, 2},
         {NGEN_TEST_STANDARD_MATERIAL_PATH, 0, 0},
         {NGEN_TEST_MODEL_MATERIAL_PATH, 16, 0},
+        {NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH, 0, 1},
     }};
 
     {

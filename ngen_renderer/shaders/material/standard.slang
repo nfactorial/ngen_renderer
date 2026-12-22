@@ -63,6 +63,10 @@ struct StandardSurface : ILitSurface
 
 struct Standard : IShadingModel
 {
+    typealias Surface = StandardPins;
+    static const uint kId = 1;
+    static const bool kDeferrable = true;
+
     float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;

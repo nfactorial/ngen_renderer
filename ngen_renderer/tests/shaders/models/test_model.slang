@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test-only shading model, given to ngen_compile_material by path as a game's model would be: its colour is its
 // material's, darkened where the normal faces down.
 module test_model;
@@ -19,6 +19,10 @@ extern struct Material : ITestModelMaterial;
 
 struct TestModel : IShadingModel
 {
+    typealias Surface = TestModelPins;
+    static const uint kId = 2;
+    static const bool kDeferrable = false;
+
     float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;

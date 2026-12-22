@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test-only shading model that imports a helper kept in a subfolder beside it, as a game's model may.
 module helped_model;
 
@@ -19,6 +19,10 @@ extern struct Material : IHelpedModelMaterial;
 
 struct HelpedModel : IShadingModel
 {
+    typealias Surface = HelpedModelPins;
+    static const uint kId = 3;
+    static const bool kDeferrable = false;
+
     float4 shade(MaterialInput input, LightSetData lights)
     {
         Material material;

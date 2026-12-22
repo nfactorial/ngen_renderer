@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-store. Behaviour changes go through it.
 #include <ngen/renderer/material.h>
 
 #include <string>
@@ -170,7 +170,8 @@ namespace ngen::renderer
         }
         material.binding.pipeline = *pipeline;
 
-        if (!description.parameters.empty())
+        const bool hasParameters = !description.parameters.empty();
+        if (hasParameters)
         {
             auto buffer = device_->createBuffer(
                 rhi::BufferDescription{description.parameters.size(), rhi::BufferUsage::Uniform});
@@ -195,8 +196,8 @@ namespace ngen::renderer
             }
             for (uint32_t i = 0; i < description.textures.size(); ++i)
             {
-                group.entries.push_back({1 + 2 * i, description.textures[i].texture});
-                group.entries.push_back({2 + 2 * i, description.textures[i].sampler});
+                group.entries.push_back({materialTextureBinding(i, hasParameters), description.textures[i].texture});
+                group.entries.push_back({materialSamplerBinding(i, hasParameters), description.textures[i].sampler});
             }
             auto created = device_->createBindGroup(group);
             if (!created)
@@ -229,14 +230,15 @@ namespace ngen::renderer
     rhi::BindGroupLayout MaterialStore::groupLayout(const MaterialDescription &description)
     {
         rhi::BindGroupLayout layout;
-        if (!description.parameters.empty())
+        const bool hasParameters = !description.parameters.empty();
+        if (hasParameters)
         {
             layout.bindings.push_back({0, rhi::BindingKind::UniformBuffer});
         }
         for (uint32_t i = 0; i < description.textures.size(); ++i)
         {
-            layout.bindings.push_back({1 + 2 * i, rhi::BindingKind::SampledTexture});
-            layout.bindings.push_back({2 + 2 * i, rhi::BindingKind::Sampler});
+            layout.bindings.push_back({materialTextureBinding(i, hasParameters), rhi::BindingKind::SampledTexture});
+            layout.bindings.push_back({materialSamplerBinding(i, hasParameters), rhi::BindingKind::Sampler});
         }
         return layout;
     }

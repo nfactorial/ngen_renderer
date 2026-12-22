@@ -1,4 +1,4 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # Checks that ngen_compile_slang_module called without OUTPUT, or with an extra argument, stops configure with its usage.
 # Run with: cmake -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> -P module_usage.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")

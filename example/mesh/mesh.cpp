@@ -3,6 +3,9 @@
 
 #include "projection.h"
 
+#include <mesh_material_layout.h>
+
+#include <ngen/renderer/material_layout.h>
 #include <ngen/rhi/descriptions.h>
 
 #include <SDL3/SDL.h>
@@ -35,9 +38,21 @@ namespace
     // Tunables.
     constexpr float kTurnSpeed = 0.6f; // rad/s about Y
     constexpr float kTilt = 0.5f;      // rad about X
-    constexpr std::array<float, 4> kAlbedoAlpha = {0.8f, 0.35f, 0.2f, 1.0f};
-    constexpr std::array<float, 4> kRoughnessMetalness = {0.4f, 0.0f, 0.0f, 0.0f};
     constexpr float kLightIntensity = 3.0f;
+
+    // The bytes of the material's ParameterBlock, checked against the layout ngen_compile_material wrote for it, so
+    // changing the block in mesh_material.slang without this struct fails the build.
+    struct MeshParameters
+    {
+        std::array<float, 4> albedoAlpha;        // rgb albedo, a alpha
+        std::array<float, 4> roughnessMetalness; // x roughness, y metalness
+    };
+
+    NGEN_CHECK_MATERIAL_SIZE(MeshParameters, mesh_material_layout);
+    NGEN_CHECK_MATERIAL_FIELD(MeshParameters, albedoAlpha, mesh_material_layout);
+    NGEN_CHECK_MATERIAL_FIELD(MeshParameters, roughnessMetalness, mesh_material_layout);
+
+    constexpr MeshParameters kParameters = {{0.8f, 0.35f, 0.2f, 1.0f}, {0.4f, 0.0f, 0.0f, 0.0f}};
 
     std::array<float, 3> cross(const std::array<float, 3> &a, const std::array<float, 3> &b)
     {
@@ -142,9 +157,8 @@ namespace
 
     std::vector<std::byte> makeParameters()
     {
-        std::vector<std::byte> bytes(2 * sizeof(kAlbedoAlpha));
-        std::memcpy(bytes.data(), kAlbedoAlpha.data(), sizeof(kAlbedoAlpha));
-        std::memcpy(bytes.data() + sizeof(kAlbedoAlpha), kRoughnessMetalness.data(), sizeof(kRoughnessMetalness));
+        std::vector<std::byte> bytes(sizeof(kParameters));
+        std::memcpy(bytes.data(), &kParameters, sizeof(kParameters));
         return bytes;
     }
 } // namespace

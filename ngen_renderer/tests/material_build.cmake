@@ -1,7 +1,7 @@
-# Spec: material. Behaviour changes go through it.
+# Spec: material-build. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
-# - rebuild: each output is rebuilt when forward.slang, lighting.slang, shading.slang, its model's source or its
+# - rebuild: each output is rebuilt when forward.slang, lighting.slang, mesh.slang, shading.slang, its model's source or its
 #   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
 # - helpers: a material importing a helper in a subfolder, which imports a second helper, is rebuilt when the second
 #   helper changes, and not when nothing has; a game's model importing a helper of its own is rebuilt when that helper
@@ -11,29 +11,25 @@
 # - model_path: a MODEL that is neither built-in nor an existing file (Unlit) stops configure, naming the value given and
 #   the built-in names.
 # - no_export: a material that exports no Material fails the build, at the link.
+# - resource_set: a material resource or value outside its one ParameterBlock at set 2 fails the build with a message
+#   naming the parameter and where it is, and leaves no SPIR-V; materials with a block of values and textures, and of
+#   one texture alone, pass.
+# - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
-file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake" DESTINATION "${copy}/cmake")
+file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake"
+     "${SOURCE_ROOT}/cmake/material_reflection_check.cmake" DESTINATION "${copy}/cmake")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_renderer")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
-# Configures the test project, setting configureResult and configureOutput. `extraArguments` are added to the command.
-function(configureProject)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" -S "${SOURCE_ROOT}/ngen_renderer/tests/material_build" -B "${WORK_DIR}/build"
-                ${childConfigureArguments}
-                -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC} ${ARGN}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(configureResult ${result} PARENT_SCOPE)
-    set(configureOutput "${output}" PARENT_SCOPE)
-endfunction()
+set(PROJECT_DIRECTORY "${SOURCE_ROOT}/ngen_renderer/tests/material_build")
+set(PROJECT_ARGUMENTS -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC})
+# Each target built through expectBuilt and expectFailure writes <target>.spv.
+set(EXPECT_SPIRV ON)
 
 if (CHECK STREQUAL "model_path")
     configureProject(-DBAD_MODEL=Unlit)
@@ -55,29 +51,6 @@ if (NOT configureResult EQUAL 0)
     message(FATAL_ERROR "Configuring the test project failed:\n${configureOutput}")
 endif()
 
-# Builds the target, setting buildResult and buildOutput.
-function(build target)
-    execute_process(
-        COMMAND "${CMAKE_COMMAND}" --build "${WORK_DIR}/build" ${childBuildArguments} --target ${target}
-        RESULT_VARIABLE result
-        OUTPUT_VARIABLE output
-        ERROR_VARIABLE output
-    )
-    set(buildResult ${result} PARENT_SCOPE)
-    set(buildOutput "${output}" PARENT_SCOPE)
-endfunction()
-
-# A macro, so buildOutput reaches its caller.
-macro(expectBuilt target)
-    build(${target})
-    if (NOT buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} failed:\n${buildOutput}")
-    endif()
-    if (NOT EXISTS "${WORK_DIR}/build/${target}.spv")
-        message(FATAL_ERROR "Building ${target} made no ${target}.spv:\n${buildOutput}")
-    endif()
-endmacro()
-
 # Touches `file`, rebuilds `target` and checks its output was linked again.
 function(expectRelinkedAfterTouching file target)
     file(TOUCH_NOCREATE "${file}")
@@ -87,25 +60,11 @@ function(expectRelinkedAfterTouching file target)
     endif()
 endfunction()
 
-# Builds the target, which must fail with slangc's error matching `pattern`.
-function(expectFailure target pattern)
-    build(${target})
-    if (buildResult EQUAL 0)
-        message(FATAL_ERROR "Building ${target} succeeded; it must fail:\n${buildOutput}")
-    endif()
-    if (NOT buildOutput MATCHES "${pattern}")
-        message(FATAL_ERROR "Building ${target} failed without an error matching '${pattern}':\n${buildOutput}")
-    endif()
-    if (EXISTS "${WORK_DIR}/build/${target}.spv")
-        message(FATAL_ERROR "Building ${target} failed but left ${target}.spv")
-    endif()
-endfunction()
-
 if (CHECK STREQUAL "rebuild")
     # Two materials share ngen's modules: the second one's build compiles none of them, and no material has copies.
     expectBuilt(unlit_textured)
     expectBuilt(test_model_material)
-    if (buildOutput MATCHES "Compiling Slang module (lighting|shading|unlit|standard)")
+    if (buildOutput MATCHES "Compiling Slang module (lighting|mesh|shading|unlit|standard)")
         message(FATAL_ERROR "Building a second material compiled ngen's shared modules again:\n${buildOutput}")
     endif()
     file(GLOB_RECURSE lightingModules "${WORK_DIR}/build/*lighting.slang-module")
@@ -130,6 +89,7 @@ if (CHECK STREQUAL "rebuild")
     endif()
     expectRelinkedAfterTouching("${materialShaders}/forward.slang" unlit_textured)
     expectRelinkedAfterTouching("${copy}/ngen_renderer/shaders/lighting/lighting.slang" unlit_textured)
+    expectRelinkedAfterTouching("${materialShaders}/mesh.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/shading.slang" unlit_textured)
     expectRelinkedAfterTouching("${materialShaders}/unlit.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)
@@ -167,6 +127,25 @@ elseif (CHECK STREQUAL "module")
     endforeach()
 elseif (CHECK STREQUAL "no_export")
     expectFailure(no_export "E45001")
+elseif (CHECK STREQUAL "resource_set")
+    expectBuilt(unlit_textured)
+    expectBuilt(unlit_texture_only)
+    expectFailure(bad_texture_set0 "'stray' is at set 0 binding 1")
+    expectFailure(bad_loose_texture "'stray' is at set 0 binding [0-9]+")
+    expectFailure(bad_second_block
+                  "'second' is a ParameterBlock at set 3; a material's resources belong in its ParameterBlock at set 2")
+    expectFailure(bad_loose_value
+                  "'stray' is a loose value; a material's resources belong in its ParameterBlock at set 2")
+    # A variable using several binding categories (a value and a texture) is reported by its descriptor slot.
+    expectFailure(bad_loose_struct "'stray' is at set 0 binding [0-9]+")
+    expectFailure(bad_push_constant "'extraConstants' is a push constant")
+    # The output is named, and a failed check leaves nothing, so the next build runs the rule and fails again.
+    expectFailure(bad_texture_set0 "ngen_compile_material: bad_texture_set0\\.spv: ")
+elseif (CHECK STREQUAL "model_members")
+    # slangc names the missing member in its error.
+    expectFailure(bad_no_surface "Surface")
+    expectFailure(bad_no_id "kId")
+    expectFailure(bad_no_deferrable "kDeferrable")
 else()
     message(FATAL_ERROR "Unknown CHECK '${CHECK}'")
 endif()

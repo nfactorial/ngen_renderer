@@ -1,4 +1,4 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material-build. Behaviour changes go through it.
 // A test material for the Unlit model that imports a helper in a subfolder, which imports a second helper.
 import shading;
 import unlit;
