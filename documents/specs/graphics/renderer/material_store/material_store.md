@@ -121,3 +121,7 @@ group, named by a handle.
 test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
 are a material whose block has values and two textures, at bindings 0 to 4 of set 2, and one whose
 block has one texture and no values, at bindings 0 and 1.
+
+## Pending changes
+
+### Material binding numbers header  (in [Material build](../material_build/material_build.md))

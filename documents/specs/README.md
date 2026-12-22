@@ -23,8 +23,6 @@ backend) and renderer.
 
 Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
 
-- Material binding numbers header (change to `material-build` and `material-store`): `materialTextureBinding` and `materialSamplerBinding` move from the store's `material.h` to a header Material build owns, which `material_layout.h` and the store include, so Material build no longer depends on Material store; decided plan into this milestone by the user for Material shape item F3.
-
 ### Milestone: Material pipelines
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
