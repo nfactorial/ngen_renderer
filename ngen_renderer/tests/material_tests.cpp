@@ -368,18 +368,6 @@ TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTexture
     EXPECT_EQ(sixteen.bindings[31], (LayoutBinding{31, BindingKind::Sampler}));
 }
 
-TEST(MaterialStoreGroupLayoutTest, TextureAndSamplerBindingsStartAtOneWithParametersAndAtZeroWithout)
-{
-    EXPECT_EQ(materialTextureBinding(0, true), 1u);
-    EXPECT_EQ(materialSamplerBinding(0, true), 2u);
-    EXPECT_EQ(materialTextureBinding(3, true), 7u);
-    EXPECT_EQ(materialSamplerBinding(3, true), 8u);
-    EXPECT_EQ(materialTextureBinding(0, false), 0u);
-    EXPECT_EQ(materialSamplerBinding(0, false), 1u);
-    EXPECT_EQ(materialTextureBinding(3, false), 6u);
-    EXPECT_EQ(materialSamplerBinding(3, false), 7u);
-}
-
 TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheBindGroupFails)
 {
     const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();

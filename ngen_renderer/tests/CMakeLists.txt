@@ -1,5 +1,6 @@
 add_executable(ngen_renderer_tests
     lighting_tests.cpp
+    material_bindings_tests.cpp
     material_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp

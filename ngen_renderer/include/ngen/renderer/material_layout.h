@@ -1,7 +1,8 @@
 // Spec: material-build. Behaviour changes go through it.
 #pragma once
 
-#include <ngen/renderer/material.h>
+#include <ngen/renderer/material_bindings.h>
+#include <ngen/rhi/descriptions.h>
 
 #include <cstddef>
 #include <cstdint>

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/renderer/material_bindings.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
@@ -26,19 +27,6 @@ namespace ngen::renderer
     // and the Frame and Pass groups hold none. Raising it for devices with more is a change to this constant and the
     // RHI's limit.
     constexpr uint32_t kMaxMaterialTextures = 16;
-
-    // The bindings, in the material's group, of texture `index` and its sampler: a material's ParameterBlock puts its
-    // values, when it has any, at binding 0 and its resources after them in declaration order, so texture i is at
-    // 1 + 2i with parameters and 2i without, and its sampler is one more.
-    constexpr uint32_t materialTextureBinding(const size_t index, const bool hasParameters)
-    {
-        return static_cast<uint32_t>(2 * index + (hasParameters ? 1 : 0));
-    }
-
-    constexpr uint32_t materialSamplerBinding(const size_t index, const bool hasParameters)
-    {
-        return materialTextureBinding(index, hasParameters) + 1;
-    }
 
     // How a surface renders: the one entry point for configuring it, so later settings are added as fields whose
     // defaults keep existing materials as they are.
