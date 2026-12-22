@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Material shape
-
-Check: the example renders as before with its materials in the new shape, a material declaring a resource outside set 2 fails the build naming it, and a C++ parameter struct that disagrees with its material's layout fails the build test.
-
 ### Milestone: Material pipelines
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
