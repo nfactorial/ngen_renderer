@@ -15,13 +15,16 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle, textured sprites and a lit, turning cube drawn through ngen, the visual checks.
+- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning cube and a scene of every kind of material drawn through ngen, the visual checks.
 
 ## Not yet planned
 
 ### Milestone: Material pipelines
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
+
+- Offscreen tests on an RHI device (change to `rhi-vulkan`, `renderer`, `material-store` and `example`): the offscreen test fixture gives tests an `rhi::Device`, so pixel tests draw with `MaterialStore`'s own pipeline, buffer and group; the setup `material_shading_tests.cpp` and `tile_material_tests.cpp` both hold moves to one shared test-support target, and `loadSpirv` replaces `readShader` in `vulkan_renderer_tests.cpp`; how the fixture gives the device (a forwarding test adapter, or access to `VulkanDevice`'s implementation) is still to be chosen; decided plan into this milestone by the user for Material pipelines items 6.F1, 7.T1 and 5.F1.
+- One copy of a stage's entry point (change to `rhi-vulkan-rendering`): `PipelineStage` drops its entry point, and `Pipeline` reads it from the description it keeps, as it does the shader constants; decided plan into this milestone by the user for Material pipelines item 3.F1.
 
 ### Milestone: Material instances and parameter storage
 

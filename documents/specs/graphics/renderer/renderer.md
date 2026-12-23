@@ -90,12 +90,15 @@ records it and presents. It keeps no game state between frames.
   configuration and stages, draw items, sprites, the frame group, the device resources, the frame
   steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
   file.
-- The renderer's tests reach the device through a forwarding device over a `FakeDevice` that
-  records each buffer, bind group and pipeline the `FakeDevice` created, and counts only those, and
-  each destroy call, in order; a creation limit fails the call after that many have been created.
-- The renderer's `gpu` tests destroy every device handle and renderer they create before the
-  device, whether or not an assertion fails: the fixture destroys the handles a test creates when
-  the test ends, and a renderer is a local of the test body.
+- Where a test of `Renderer` or `MaterialStore` needs to see or fail the device's calls, it reaches
+  the device through a forwarding device over a `FakeDevice` that records each buffer, bind group and
+  pipeline the `FakeDevice` created, and counts only those, and each destroy call, in order; a
+  creation limit fails the call after that many have been created.
+- The `gpu` tests of `Renderer` and `MaterialStore` on a `VulkanDevice` destroy every device handle
+  and renderer they create before the device, whether or not an assertion fails: the fixture
+  destroys the handles a test creates when the test ends, and a renderer is a local of the test
+  body. The material shading tests draw on the backend's internal device instead, and leave their
+  handles to its destructor.
 
 ## Modules and interfaces
 
