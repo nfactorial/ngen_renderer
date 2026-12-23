@@ -9,15 +9,15 @@
 
 The Vulkan context is the instance, debug messenger, physical and logical device, queue and memory
 allocator a Vulkan device is built on, and the message sink everything is reported through. It
-chooses the physical device, the queue family and the depth format, and it maps Vulkan results to
-`ngen::Error`.
+chooses the physical device, the queue family, the depth format and the sample count, and it maps
+Vulkan results to `ngen::Error`.
 
 ## Scope
 
 **In:**
 - Instance creation on Vulkan 1.1, with portability (MoltenVK) and validation.
-- Physical device, queue family and depth format choice; logical device and VMA allocator
-  creation.
+- Physical device, queue family, depth format and sample count choice; logical device and VMA
+  allocator creation.
 - Mapping Vulkan results to `ngen::ErrorCode`.
 - The platform's surface extension, its presentation check, and surface creation from
   `Win32Handles`, `AndroidHandles` and `AppleHandles`.
@@ -54,6 +54,8 @@ chooses the physical device, the queue family and the depth format, and it maps 
   `v3.3.0`).
 - The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
   physical device supports as an optimal-tiling depth attachment, fixed for the context's life.
+- The sample count is the largest that is not above the one asked for and is in both
+  `framebufferColorSampleCounts` and `framebufferDepthSampleCounts`, fixed for the context's life.
 - Vulkan results map to `ngen::ErrorCode`: incompatible driver, a missing layer, extension or
   feature, and an unsupported format are `Unsupported`; out-of-memory results are
   `OutOfMemory`; device and surface loss are `DeviceLost` and `SurfaceLost`; any other failure is
@@ -67,12 +69,12 @@ Owns the Vulkan objects every other part of the device is created from, and dest
 reverse order of creation.
 
 **Interface:**
-- `static create(applicationName, enableValidation, windowExpected, MessageSink, validationLayer = VK_LAYER_KHRONOS_validation) → std::expected<std::unique_ptr<VulkanContext>, ngen::Error>`:
+- `static create(applicationName, enableValidation, windowExpected, MessageSink, sampleCount = 1, validationLayer = VK_LAYER_KHRONOS_validation) → std::expected<std::unique_ptr<VulkanContext>, ngen::Error>`:
   `windowExpected` enables the surface and swap chain extensions and requires a queue family
   that can present; an empty sink is replaced by `makeDefaultMessageSink()`.
 - `report(Severity, message)`: sends a message to the sink.
 - Accessors for the instance, physical device, device, queue, queue family, allocator, device
-  limits, whether a window is expected, the depth format and whether `fillModeNonSolid` is
+  limits, whether a window is expected, the depth format, the sample count and whether `fillModeNonSolid` is
   available.
 
 **Requirements:**
@@ -85,8 +87,8 @@ reverse order of creation.
 
 ### Device selection  (ngen_rhi_vulkan/source/device_selection.h)
 
-The physical device, queue family and depth format choices as pure functions of what the
-devices report, so they are tested without a GPU.
+The physical device, queue family, depth format and sample count choices as pure functions of
+what the devices report, so they are tested without a GPU.
 
 **Interface:**
 - `choosePhysicalDevice(candidates, windowExpected) → std::expected<DeviceChoice, std::string>`:
@@ -94,6 +96,8 @@ devices report, so they are tested without a GPU.
   rejected.
 - `chooseDepthFormat(supported) → std::optional<DepthFormat>`: the first supported depth format
   in the order of *Constraints*.
+- `chooseSampleCount(requested, supported) → uint32_t`: the largest count in `supported` (a
+  `VkSampleCountFlags`) that is not above `requested`; 1 when there is none.
 
 **Acceptance:**
 - A discrete GPU listed after a suitable integrated one is chosen; with no discrete GPU, the
@@ -101,6 +105,7 @@ devices report, so they are tested without a GPU.
 - With a window expected, the queue family is the first graphics family that can present;
   without one, no swap chain extension or presentation is needed.
 - With no candidates at all, the result is an error.
+- With 1 and 4 supported, 8 and 4 choose 4, and 2 and 1 choose 1.
 
 ### Surface  (ngen_rhi_vulkan/source/surface.h)
 
@@ -124,7 +129,3 @@ Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints
   `an unknown VkResult` for one it does not name.
 - `vulkanError(what, VkResult) → ngen::Error`: the message
   `<what> failed: <result name> (<the result's integer value>)`, with the mapped code.
-
-## Pending changes
-
-### Multisampling and alpha-to-coverage  (in [RHI](../../rhi/rhi.md))

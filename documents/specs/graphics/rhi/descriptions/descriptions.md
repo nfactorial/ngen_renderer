@@ -56,17 +56,22 @@ The plain values that say what to create, and the rules they must keep.
   `constexpr uint32_t kMaxVertexBindings = 16`: the vertex binding numbers a pipeline and
   `bindVertexBuffer` may use, because 16 is the `maxVertexInputBindings` every Vulkan device
   supports.
-- `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; }`
+- `struct ShaderConstant { uint32_t id; uint32_t value; }`, comparable with `==`: a value for
+  the shader's specialization constant `id`, as its 32 bits: an unsigned integer as it is, a float
+  through `std::bit_cast`, a boolean as 0 or 1.
+- `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; std::vector<ShaderConstant> constants; }`:
+  a constant the shader declares and `constants` leaves out keeps the shader's default; one the shader
+  does not declare is ignored.
 - `enum class Topology { TriangleList, TriangleStrip, LineList }`, `enum class CullMode { None, Front, Back }`,
   `enum class FrontFace { Clockwise, CounterClockwise }`, `enum class PolygonMode { Fill, Line }`
-- `enum class BlendMode { Opaque, Alpha }`
+- `enum class BlendMode { Opaque, Alpha, Premultiplied, Additive, Multiply }`
 - `enum class BindingSlot : uint32_t { Frame = 0, Pass = 1, Material = 2 }`, ordered by how often
   a slot's group changes, and `constexpr uint32_t kBindingSlotCount = 3`.
 - `enum class BindingKind { UniformBuffer, SampledTexture, Sampler }`
 - `struct LayoutBinding { uint32_t binding; BindingKind kind; }`, comparable with `==`. Every
   binding is visible to the vertex and fragment stages.
 - `struct BindGroupLayout { std::vector<LayoutBinding> bindings; }`, comparable with `==`.
-- `struct GraphicsPipelineDescription { ShaderEntry vertex; ShaderEntry fragment; std::vector<VertexBinding> bindings; std::vector<VertexAttribute> attributes; Topology topology = TriangleList; CullMode cull = Back; FrontFace frontFace = Clockwise; PolygonMode polygonMode = Fill; BlendMode blend = Opaque; std::array<BindGroupLayout, kBindingSlotCount> groups; uint32_t pushConstantSize = 0; DepthState depth; }`:
+- `struct GraphicsPipelineDescription { ShaderEntry vertex; ShaderEntry fragment; std::vector<VertexBinding> bindings; std::vector<VertexAttribute> attributes; Topology topology = TriangleList; CullMode cull = Back; FrontFace frontFace = Clockwise; PolygonMode polygonMode = Fill; BlendMode blend = Opaque; bool alphaToCoverage = false; std::array<BindGroupLayout, kBindingSlotCount> groups; uint32_t pushConstantSize = 0; DepthState depth; }`:
   the pipeline renders to the swap chain's colour format; viewport and scissor are set while
   recording. `groups` is indexed by `BindingSlot`, every layout empty by default; push constants
   are visible to the vertex and fragment stages. The default `depth` uses no depth.
@@ -106,8 +111,14 @@ The plain values that say what to create, and the rules they must keep.
   below `kMaxVertexBindings` (checked before uniqueness, and the message names the binding's
   index in `bindings`); attribute locations are unique.
 - The vertex and fragment `entryPoint`s are non-empty.
+- The ids in one `ShaderEntry`'s `constants` are unique.
 - `Opaque` writes the fragment's colour as it is. `Alpha` gives colour
   `src.rgb × src.a + dst.rgb × (1 − src.a)` and alpha `src.a + dst.a × (1 − src.a)`.
+- `Premultiplied` gives colour `src.rgb + dst.rgb × (1 − src.a)` and alpha
+  `src.a + dst.a × (1 − src.a)`. `Additive` gives colour `src.rgb + dst.rgb`, and `Multiply`
+  `src.rgb × dst.rgb`; both leave the target's alpha as it is.
+- With `alphaToCoverage`, the fragment's alpha is the share of the pixel's samples it covers. Where the
+  target has one sample per pixel it has no effect.
 - A texture's `width` and `height` are each 1 to `kMaxTextureSize`, because 4096 is the 2D size
   every Vulkan 1.1 device supports.
 - In a layout, binding numbers are unique.
@@ -128,79 +139,5 @@ The plain values that say what to create, and the rules they must keep.
 - A pipeline description with a `VertexBinding` of binding 16 is `InvalidArgument` naming
   `bindings`.
 - `rotateSize({640, 480}, Rotate270)` is 480 × 640; with `Rotate180` it is 640 × 480.
-
-## Pending changes
-
-### Blend modes and shader constants  [ready]
-
-**Blocked by:** [RHI Vulkan rendering](../../rhi_vulkan/rendering/rendering.md)
-**Milestone:** [Material pipelines](../../../README.md)
-
-**Brief:** A pipeline can blend in three more ways (premultiplied, additive and multiply), and each of
-its shader entries can be given values for the shader's specialization constants, so one shader serves
-pipelines that differ in a few fixed switches. The Vulkan backend maps both.
-
-**Changes:**
-- **Replace** (Descriptions, Interface): "- `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; }`"
-  with "- `struct ShaderConstant { uint32_t id; uint32_t value; }`, comparable with `==`: a value for
-  the shader's specialization constant `id`, as its 32 bits: an unsigned integer as it is, a float
-  through `std::bit_cast`, a boolean as 0 or 1.
-  - `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; std::vector<ShaderConstant> constants; }`:
-  a constant the shader declares and `constants` leaves out keeps the shader's default; one the shader
-  does not declare is ignored." (two items of the list)
-- **Replace** (Descriptions, Interface): "- `enum class BlendMode { Opaque, Alpha }`" with
-  "- `enum class BlendMode { Opaque, Alpha, Premultiplied, Additive, Multiply }`"
-- **Add** (Descriptions, Requirements, after the item beginning "The vertex and fragment `entryPoint`s"):
-  "- The ids in one `ShaderEntry`'s `constants` are unique."
-- **Add** (Descriptions, Requirements, after the item beginning "`Opaque` writes the fragment's colour"):
-  "- `Premultiplied` gives colour `src.rgb + dst.rgb × (1 − src.a)` and alpha
-  `src.a + dst.a × (1 − src.a)`. `Additive` gives colour `src.rgb + dst.rgb`, and `Multiply`
-  `src.rgb × dst.rgb`; both leave the target's alpha as it is."
-- **Add** (Descriptions, Acceptance): "- A pipeline description whose fragment entry has two constants of
-  id 1 is `InvalidArgument` naming `fragment.constants`; the same id in the vertex and in the fragment
-  entry is valid."
-- **Add** (RHI Vulkan rendering › Pipeline, Requirements, after the item beginning "`Opaque` disables
-  blending"): "- `Premultiplied`, `Additive` and `Multiply` enable blending with `ADD` and these
-  factors (source, then destination): `Premultiplied` colour and alpha `ONE`, `ONE_MINUS_SRC_ALPHA`;
-  `Additive` colour `ONE`, `ONE`, alpha `ZERO`, `ONE`; `Multiply` colour `DST_COLOR`, `ZERO`, alpha
-  `ZERO`, `ONE`. All four channels are written.
-  - Each stage's `constants` are its `VkSpecializationInfo`, one 4-byte map entry per constant; a stage
-  with none has no specialization info." (two items of the list)
-- **Add** (RHI Vulkan rendering › Pipeline, a new **Acceptance:** part after Requirements): "- Each
-  `BlendMode` maps to the factors above, and `Opaque` leaves blending off.
-  - On a real device with validation on, a pipeline of each `BlendMode`, and one whose fragment shader
-  declares a `uint`, a `float` and a `bool` specialization constant and is given all three, are created
-  with no `Warning` or `Error` message."
-
-**Read first:** `ngen_rhi/source/descriptions.cpp` (`validate(const GraphicsPipelineDescription &)`),
-`ngen_rhi_vulkan/source/pipeline.cpp` (the blend mapping, `Pipeline::variant`),
-`ngen_rhi_vulkan/tests/smoke_tests.cpp` (`EveryPipelineStateCreatesAValidPipeline`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi/include/ngen/rhi/descriptions.h` `BlendMode`, `ShaderConstant`, `ShaderEntry` | modify | code |
-| `ngen_rhi/source/descriptions.cpp` `validate(const GraphicsPipelineDescription &)` | modify | code |
-| `ngen_rhi/tests/descriptions_tests.cpp` | modify | code |
-| `ngen_rhi_vulkan/source/pipeline.h`, `pipeline.cpp` | modify | code |
-| `ngen_rhi_vulkan/tests/` (choice and smoke tests, a test shader with constants, `CMakeLists.txt`) | modify | code |
-
-**Fixed:** the public names above; `constants` is the last member of `ShaderEntry`, so
-`{shader, "vertexMain"}` still initialises one; `Alpha`'s blending is as it is, since the sprites use it.
-**Free:** where the blend mapping is declared so a test can reach it, and the tests.
-**Guardrails:**
-- The specialization data must outlive the `vkCreateGraphicsPipelines` call, and every format variant
-  of a pipeline is made with the same constants.
-- The blend mapping's switch names every mode, so a mode added later is noticed by the compiler.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · CLAUDE.md's checks
-  pass for the machine in use, and the Android APK builds, existing tests each checking what they
-  checked.
-- *Human check:* none by eye: nothing draws with the new modes yet. The milestone's example shows them.
-
-**Delegation:** Sonnet implementer, full review: a direct mapping, but it changes the RHI's public
-descriptions.
-
-### Multisampling and alpha-to-coverage  (in [RHI](../rhi.md))
+- A pipeline description whose fragment entry has two constants of id 1 is `InvalidArgument` naming
+  `fragment.constants`; the same id in the vertex and in the fragment entry is valid.
