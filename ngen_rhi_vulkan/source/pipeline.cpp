@@ -169,11 +169,12 @@ namespace ngen::rhi::vulkan
     std::expected<Pipeline, ngen::Error> Pipeline::create(
         const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
         PipelineStage vertex, PipelineStage fragment,
-        const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, const VkFormat initialFormat)
+        const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, const VkPipelineCache cache,
+        const VkFormat initialFormat)
     {
         const VkPushConstantRange pushConstants{kBindingStages, 0, description.pushConstantSize};
         const bool hasPushConstants = description.pushConstantSize > 0;
-        Pipeline pipeline(device, std::move(description), std::move(vertex), std::move(fragment));
+        Pipeline pipeline(device, std::move(description), std::move(vertex), std::move(fragment), cache);
 
         // All three set layouts, empty ones included, so set numbers match BindingSlot whichever slots are used.
         VkPipelineLayoutCreateInfo layoutInfo{};
@@ -197,16 +198,17 @@ namespace ngen::rhi::vulkan
     }
 
     Pipeline::Pipeline(const VkDevice device, GraphicsPipelineDescription description, PipelineStage vertex,
-                       PipelineStage fragment)
+                       PipelineStage fragment, const VkPipelineCache cache)
         : device_(device), description_(std::move(description)), vertex_(std::move(vertex)),
-          fragment_(std::move(fragment))
+          fragment_(std::move(fragment)), cache_(cache)
     {
     }
 
     Pipeline::Pipeline(Pipeline &&other) noexcept
         : device_(std::exchange(other.device_, VK_NULL_HANDLE)), description_(std::move(other.description_)),
           vertex_(std::move(other.vertex_)), fragment_(std::move(other.fragment_)),
-          layout_(std::exchange(other.layout_, VK_NULL_HANDLE)), variants_(std::exchange(other.variants_, {}))
+          cache_(std::exchange(other.cache_, VK_NULL_HANDLE)), layout_(std::exchange(other.layout_, VK_NULL_HANDLE)),
+          variants_(std::exchange(other.variants_, {}))
     {
     }
 
@@ -219,6 +221,7 @@ namespace ngen::rhi::vulkan
             description_ = std::move(other.description_);
             vertex_ = std::move(other.vertex_);
             fragment_ = std::move(other.fragment_);
+            cache_ = std::exchange(other.cache_, VK_NULL_HANDLE);
             layout_ = std::exchange(other.layout_, VK_NULL_HANDLE);
             variants_ = std::exchange(other.variants_, {});
         }
@@ -361,7 +364,7 @@ namespace ngen::rhi::vulkan
 
         VkPipeline created = VK_NULL_HANDLE;
         if (const VkResult result =
-                vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &createInfo, nullptr, &created);
+                vkCreateGraphicsPipelines(device_, cache_, 1, &createInfo, nullptr, &created);
             result != VK_SUCCESS)
         {
             return std::unexpected(vulkanError("vkCreateGraphicsPipelines", result));

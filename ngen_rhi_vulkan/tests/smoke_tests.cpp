@@ -30,6 +30,40 @@ namespace
         EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
         return device.has_value() ? std::move(*device) : nullptr;
     }
+
+    // makeDevice's device, started from the bytes of an earlier one's pipeline cache.
+    std::unique_ptr<Device> makeDeviceFrom(const MessageLog &log, const std::vector<std::byte> &pipelineCache)
+    {
+        DeviceDescription description{"ngen_rhi_vulkan_tests", true, log.sink()};
+        description.pipelineCache = pipelineCache;
+        auto device = VulkanDevice::create(description, WindowSupport::None);
+        EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+        return device.has_value() ? std::move(*device) : nullptr;
+    }
+
+    // The pipeline every pipeline cache test makes.
+    void createTestPipeline(Device &device)
+    {
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        const auto shader = device.createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        const auto pipeline = device.createPipeline(test_support::testPipelineDescription(*shader));
+        ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+    }
+
+    // What pipelineCacheData gives after a device given no bytes has made the test pipeline.
+    std::vector<std::byte> savedPipelineCache()
+    {
+        const MessageLog log;
+        std::vector<std::byte> saved;
+        if (const auto device = makeDevice(log); device != nullptr)
+        {
+            createTestPipeline(*device);
+            saved = device->pipelineCacheData().value();
+        }
+        EXPECT_TRUE(log.messages().empty()) << "a device given no pipeline cache said: " << log.messages()[0].text;
+        return saved;
+    }
 } // namespace
 
 // Acceptance: creating the device, a 1 KB vertex buffer, writing 36 bytes, a shader from the test's Slang module
@@ -603,4 +637,63 @@ TEST(VulkanDeviceSmoke, TheSetLayoutCacheMakesOneSetLayoutPerDistinctLayout)
         EXPECT_EQ(cache.get(BindGroupLayout{}).value_or(VK_NULL_HANDLE), *empty);
     }
     EXPECT_EQ(log.problems(), "");
+}
+
+// The driver adds what it compiles to the device's cache, so its bytes grow when a pipeline is made.
+TEST(VulkanDeviceSmoke, PipelinesAreMadeWithTheDevicesPipelineCache)
+{
+    const MessageLog log;
+    const auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const std::vector<std::byte> empty = device->pipelineCacheData().value();
+    ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    EXPECT_GT(device->pipelineCacheData().value().size(), empty.size());
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: after creating a pipeline, pipelineCacheData() is not empty; a second device created with those bytes
+// says it starts from them in one Info message, and creates the same pipeline with no Warning or Error.
+TEST(VulkanDeviceSmoke, ADeviceGivenAnEarlierDevicesPipelineCacheStartsFromIt)
+{
+    const std::vector<std::byte> saved = savedPipelineCache();
+    ASSERT_FALSE(saved.empty());
+
+    const MessageLog log;
+    {
+        const auto device = makeDeviceFrom(log, saved);
+        ASSERT_NE(device, nullptr);
+        ASSERT_EQ(log.messages().size(), 1u);
+        EXPECT_EQ(log.messages()[0].severity, Severity::Info);
+        EXPECT_EQ(log.messages()[0].text,
+                  "pipeline cache: starting from " + std::to_string(saved.size()) + " bytes");
+        ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    }
+    EXPECT_EQ(log.messages().size(), 1u) << log.problems();
+}
+
+// Acceptance: with the last byte changed, a device is still created, and says it starts empty in one Info message.
+TEST(VulkanDeviceSmoke, ADeviceGivenADamagedPipelineCacheStartsEmptyAndSaysWhy)
+{
+    std::vector<std::byte> saved = savedPipelineCache();
+    ASSERT_FALSE(saved.empty());
+    saved.back() ^= std::byte{1};
+
+    const MessageLog log;
+    {
+        const auto device = makeDeviceFrom(log, saved);
+        ASSERT_NE(device, nullptr);
+        ASSERT_EQ(log.messages().size(), 1u);
+        EXPECT_EQ(log.messages()[0].severity, Severity::Info);
+        const std::string prefix = "pipeline cache: starting empty, because ";
+        EXPECT_TRUE(log.messages()[0].text.starts_with(prefix)) << log.messages()[0].text;
+        EXPECT_GT(log.messages()[0].text.size(), prefix.size());
+
+        // Its cache is as empty as that of a device given none.
+        const MessageLog emptyLog;
+        const auto emptyDevice = makeDevice(emptyLog);
+        ASSERT_NE(emptyDevice, nullptr);
+        EXPECT_EQ(device->pipelineCacheData().value().size(), emptyDevice->pipelineCacheData().value().size());
+        ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    }
+    EXPECT_EQ(log.messages().size(), 1u) << log.problems();
 }

@@ -201,6 +201,10 @@ namespace ngen::renderer::tests
         platform::PixelSize swapChainWindowSize() const override { return inner_.swapChainWindowSize(); }
         rhi::DepthFormat depthFormat() const override { return inner_.depthFormat(); }
         uint32_t sampleCount() const override { return inner_.sampleCount(); }
+        std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override
+        {
+            return inner_.pipelineCacheData();
+        }
         void waitIdle() override { inner_.waitIdle(); }
 
     private:

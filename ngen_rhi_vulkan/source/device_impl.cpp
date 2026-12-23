@@ -49,7 +49,13 @@ namespace ngen::rhi::vulkan
             return std::unexpected(std::move(context.error()));
         }
 
-        std::unique_ptr<DeviceImpl> device(new DeviceImpl(std::move(*context)));
+        auto pipelineCache = PipelineCache::create(**context, description.pipelineCache);
+        if (!pipelineCache)
+        {
+            return std::unexpected(std::move(pipelineCache.error()));
+        }
+
+        std::unique_ptr<DeviceImpl> device(new DeviceImpl(std::move(*context), std::move(*pipelineCache)));
         if (auto created = device->createFrameSlots(); !created)
         {
             return std::unexpected(std::move(created.error()));
@@ -61,8 +67,8 @@ namespace ngen::rhi::vulkan
         return device;
     }
 
-    DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context)
-        : context_(std::move(context)),
+    DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context, PipelineCache pipelineCache)
+        : context_(std::move(context)), pipelineCache_(std::move(pipelineCache)),
           renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()),
                                                           context_->sampleCount())),
           setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
@@ -282,7 +288,7 @@ namespace ngen::rhi::vulkan
         auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description,
                                          PipelineStage{vertex->code, description.vertex.entryPoint},
                                          PipelineStage{fragment->code, description.fragment.entryPoint}, setLayouts,
-                                         format);
+                                         pipelineCache_.get(), format);
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
@@ -961,6 +967,11 @@ namespace ngen::rhi::vulkan
     uint32_t DeviceImpl::sampleCount() const
     {
         return context_->sampleCount();
+    }
+
+    std::expected<std::vector<std::byte>, ngen::Error> DeviceImpl::pipelineCacheData() const
+    {
+        return pipelineCache_.data();
     }
 
     void DeviceImpl::waitIdle()

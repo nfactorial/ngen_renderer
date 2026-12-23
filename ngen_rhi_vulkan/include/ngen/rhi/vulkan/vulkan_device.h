@@ -13,6 +13,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -74,6 +75,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         [[nodiscard]] DepthFormat depthFormat() const override;
         [[nodiscard]] uint32_t sampleCount() const override;
+        [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override;
         void waitIdle() override;
 
     private:

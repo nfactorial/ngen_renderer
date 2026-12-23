@@ -46,11 +46,12 @@ namespace ngen::rhi::vulkan
     public:
         // Makes the layout, from the set layouts of description.groups (indexed by BindingSlot, so set numbers
         // match the slots) and one push-constant range when pushConstantSize is above 0, and the variant for
-        // initialFormat. The set layouts outlive the pipeline.
+        // initialFormat. Every variant is made with cache. The set layouts and cache outlive the pipeline.
         [[nodiscard]] static std::expected<Pipeline, ngen::Error> create(
             VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
             PipelineStage vertex, PipelineStage fragment,
-            const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, VkFormat initialFormat);
+            const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, VkPipelineCache cache,
+            VkFormat initialFormat);
 
         Pipeline(Pipeline &&other) noexcept;
         Pipeline &operator=(Pipeline &&other) noexcept;
@@ -79,13 +80,14 @@ namespace ngen::rhi::vulkan
         };
 
         Pipeline(VkDevice device, GraphicsPipelineDescription description, PipelineStage vertex,
-                 PipelineStage fragment);
+                 PipelineStage fragment, VkPipelineCache cache);
         void release();
 
         VkDevice device_ = VK_NULL_HANDLE;
         GraphicsPipelineDescription description_;
         PipelineStage vertex_;
         PipelineStage fragment_;
+        VkPipelineCache cache_ = VK_NULL_HANDLE; // not owned
         VkPipelineLayout layout_ = VK_NULL_HANDLE;
         std::vector<Variant> variants_;
     };

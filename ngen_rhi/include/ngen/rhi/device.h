@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace ngen::rhi
 {
@@ -39,6 +40,10 @@ namespace ngen::rhi
         MessageSink messageSink; // empty means makeDefaultMessageSink()
         // The samples per pixel asked for when rendering to the swap chain image: 1, 2, 4 or 8.
         uint32_t sampleCount = 1;
+        // What an earlier device's pipelineCacheData() returned, or empty to start with an empty cache. Bytes the device
+        // cannot use are no error: it starts with an empty cache, and sends one Info message saying why. One that uses
+        // them sends one Info message giving their size.
+        std::vector<std::byte> pipelineCache;
     };
 
     // The interface a graphics backend implements. All calls are made on the thread that created the device.
@@ -138,6 +143,10 @@ namespace ngen::rhi
         // A pass renders to that image, its load and store ops apply to it, and a pass that Stores also resolves it
         // into the swap chain image when the pass ends. Commands and tracked states are the same at every count.
         [[nodiscard]] virtual uint32_t sampleCount() const = 0;
+
+        // The device's pipeline cache, for a later device's DeviceDescription. The bytes are opaque, and are used only
+        // by a device on the same GPU and driver.
+        [[nodiscard]] virtual std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const = 0;
 
         // Blocks until the GPU has finished all submitted work.
         virtual void waitIdle() = 0;

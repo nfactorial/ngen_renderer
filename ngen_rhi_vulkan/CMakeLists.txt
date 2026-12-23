@@ -5,6 +5,7 @@ add_library(ngen_rhi_vulkan STATIC
     source/device_impl.cpp
     source/device_selection.cpp
     source/pipeline.cpp
+    source/pipeline_cache.cpp
     source/render_pass_cache.cpp
     source/surface.cpp
     source/swap_chain.cpp

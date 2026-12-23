@@ -154,6 +154,11 @@ namespace ngen::rhi::vulkan
         return impl_->sampleCount();
     }
 
+    std::expected<std::vector<std::byte>, ngen::Error> VulkanDevice::pipelineCacheData() const
+    {
+        return impl_->pipelineCacheData();
+    }
+
     void VulkanDevice::waitIdle()
     {
         impl_->waitIdle();
