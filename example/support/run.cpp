@@ -3,6 +3,8 @@
 
 #include "failure.h"
 #include "frame_step.h"
+#include "message_sink.h"
+#include "pipeline_cache_file.h"
 
 #include <ngen/error.h>
 #include <ngen/platform/event_loop.h>
@@ -140,9 +142,21 @@ namespace
         return result;
     }
 
+    // Where `file` is in the examples' preference folder, which SDL creates.
+    std::expected<std::string, ngen::Error> preferencePath(const std::string &file)
+    {
+        const std::unique_ptr<char, decltype(&SDL_free)> folder(SDL_GetPrefPath("ngen", "example"), &SDL_free);
+        if (!folder)
+        {
+            return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal,
+                                                   std::string("SDL_GetPrefPath failed: ") + SDL_GetError()));
+        }
+        return folder.get() + file;
+    }
+
     // Everything lives in this scope, so the scene and renderer are destroyed before the device and the device
     // before the window; the caller runs SDL_Quit after.
-    std::expected<void, ngen::Error> runScene(example::Scene &scene, const ngen::renderer::RendererConfiguration &configuration)
+    std::expected<void, ngen::Error> runScene(example::Scene &scene, const example::RunOptions &options)
     {
         auto window = ngen::platform::SdlWindow::create({kApplicationTitle, kWindowWidth, kWindowHeight, true});
         if (!window)
@@ -153,6 +167,24 @@ namespace
         ngen::rhi::DeviceDescription description;
         description.applicationName = kApplicationTitle;
         description.enableValidation = true;
+        description.messageSink = example::makeMessageSink(options.verbose);
+        description.sampleCount = options.sampleCount;
+        std::string cachePath;
+        if (!options.pipelineCacheFile.empty())
+        {
+            auto path = preferencePath(options.pipelineCacheFile);
+            if (!path)
+            {
+                return std::unexpected(std::move(path.error()));
+            }
+            cachePath = std::move(*path);
+            auto saved = example::readPipelineCacheFile(cachePath);
+            if (!saved)
+            {
+                return std::unexpected(std::move(saved.error()));
+            }
+            description.pipelineCache = std::move(*saved);
+        }
         auto device = ngen::rhi::vulkan::VulkanDevice::create(description, ngen::rhi::vulkan::WindowSupport::Expected);
         if (!device)
         {
@@ -171,7 +203,7 @@ namespace
 
         const SuspendHandlerGuard suspendGuard(**window, **device);
 
-        auto renderer = ngen::renderer::Renderer::create(**device, configuration);
+        auto renderer = ngen::renderer::Renderer::create(**device, options.renderer);
         if (!renderer)
         {
             return std::unexpected(std::move(renderer.error()));
@@ -183,13 +215,23 @@ namespace
             return std::unexpected(std::move(created.error()));
         }
 
-        return runFrameLoop(**window, **device, **renderer, scene);
+        if (auto ran = runFrameLoop(**window, **device, **renderer, scene); !ran || cachePath.empty())
+        {
+            return ran;
+        }
+        // The device is idle, and everything it made a pipeline for is still alive.
+        const auto cache = (*device)->pipelineCacheData();
+        if (!cache)
+        {
+            return std::unexpected(cache.error());
+        }
+        return example::writePipelineCacheFile(cachePath, *cache);
     }
 } // namespace
 
 namespace example
 {
-    int run(Scene &scene, const ngen::renderer::RendererConfiguration &configuration)
+    int run(Scene &scene, const RunOptions &options)
     {
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
@@ -197,7 +239,7 @@ namespace example
             return 1;
         }
 
-        const auto result = runScene(scene, configuration);
+        const auto result = runScene(scene, options);
         SDL_Quit();
 
         if (!result)

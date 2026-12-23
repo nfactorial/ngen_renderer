@@ -6,7 +6,7 @@
 
 namespace example
 {
-    // The mesh example's perspective projection for a window of `size`: vertical field of view 60 degrees, near 0.1,
-    // far 100, in Vulkan's clip space with reversed-Z and +Y up. The aspect is 1 when either dimension is 0.
+    // The mesh and materials examples' perspective projection for a window of `size`: vertical field of view 60 degrees,
+    // near 0.1, far 100, in Vulkan's clip space with reversed-Z and +Y up. The aspect is 1 when either dimension is 0.
     ngen::renderer::Matrix4 makeProjection(ngen::platform::PixelSize size);
 } // namespace example

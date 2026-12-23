@@ -18,5 +18,5 @@ int main(int /*argc*/, char * /*argv*/[])
     }
 
     example::Mesh scene(std::move(*materialBytes));
-    return example::run(scene, example::meshRendererConfiguration());
+    return example::run(scene, {.renderer = example::meshRendererConfiguration()});
 }

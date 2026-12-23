@@ -7,7 +7,9 @@
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
 
+#include <cstdint>
 #include <expected>
+#include <string>
 
 namespace example
 {
@@ -35,8 +37,21 @@ namespace example
         virtual void destroy() noexcept = 0;
     };
 
-    // Runs one example: starts SDL, creates the window, the device and the renderer with `configuration`, creates the
+    // What an example asks run for, where it differs from the defaults.
+    struct RunOptions
+    {
+        ngen::renderer::RendererConfiguration renderer;
+        // The device's samples per pixel.
+        uint32_t sampleCount = 1;
+        // A file in the examples' preference folder that the device's pipeline cache starts from, when it exists, and
+        // is saved to when the frame loop ends without an error. Empty for none.
+        std::string pipelineCacheFile;
+        // Writes the device's Info messages to stderr too.
+        bool verbose = false;
+    };
+
+    // Runs one example: starts SDL, creates the window, the device and the renderer as `options` say, creates the
     // scene, runs the frame loop until the window is closed, shuts down in reverse order and returns the exit status
     // (0, or 1 after printing a failure once).
-    [[nodiscard]] int run(Scene &scene, const ngen::renderer::RendererConfiguration &configuration = {});
+    [[nodiscard]] int run(Scene &scene, const RunOptions &options = {});
 } // namespace example
