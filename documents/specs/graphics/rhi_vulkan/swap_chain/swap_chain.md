@@ -78,3 +78,7 @@ Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth imag
   gives the window size clamped to the surface's limits.
 - A defined `currentExtent` of 640 × 480 gives 480 × 640 at `Rotate270`. With an undefined one, a
   1500 × 800 window on a surface whose maximum is 1000 × 2000 gives 800 × 1500 at `Rotate90`.
+
+## Pending changes
+
+### Multisampling and alpha-to-coverage  (in [RHI](../../rhi/rhi.md))

@@ -128,3 +128,79 @@ The plain values that say what to create, and the rules they must keep.
 - A pipeline description with a `VertexBinding` of binding 16 is `InvalidArgument` naming
   `bindings`.
 - `rotateSize({640, 480}, Rotate270)` is 480 × 640; with `Rotate180` it is 640 × 480.
+
+## Pending changes
+
+### Blend modes and shader constants  [ready]
+
+**Blocked by:** [RHI Vulkan rendering](../../rhi_vulkan/rendering/rendering.md)
+**Milestone:** [Material pipelines](../../../README.md)
+
+**Brief:** A pipeline can blend in three more ways (premultiplied, additive and multiply), and each of
+its shader entries can be given values for the shader's specialization constants, so one shader serves
+pipelines that differ in a few fixed switches. The Vulkan backend maps both.
+
+**Changes:**
+- **Replace** (Descriptions, Interface): "- `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; }`"
+  with "- `struct ShaderConstant { uint32_t id; uint32_t value; }`, comparable with `==`: a value for
+  the shader's specialization constant `id`, as its 32 bits: an unsigned integer as it is, a float
+  through `std::bit_cast`, a boolean as 0 or 1.
+  - `struct ShaderEntry { ShaderHandle shader; std::string entryPoint; std::vector<ShaderConstant> constants; }`:
+  a constant the shader declares and `constants` leaves out keeps the shader's default; one the shader
+  does not declare is ignored." (two items of the list)
+- **Replace** (Descriptions, Interface): "- `enum class BlendMode { Opaque, Alpha }`" with
+  "- `enum class BlendMode { Opaque, Alpha, Premultiplied, Additive, Multiply }`"
+- **Add** (Descriptions, Requirements, after the item beginning "The vertex and fragment `entryPoint`s"):
+  "- The ids in one `ShaderEntry`'s `constants` are unique."
+- **Add** (Descriptions, Requirements, after the item beginning "`Opaque` writes the fragment's colour"):
+  "- `Premultiplied` gives colour `src.rgb + dst.rgb × (1 − src.a)` and alpha
+  `src.a + dst.a × (1 − src.a)`. `Additive` gives colour `src.rgb + dst.rgb`, and `Multiply`
+  `src.rgb × dst.rgb`; both leave the target's alpha as it is."
+- **Add** (Descriptions, Acceptance): "- A pipeline description whose fragment entry has two constants of
+  id 1 is `InvalidArgument` naming `fragment.constants`; the same id in the vertex and in the fragment
+  entry is valid."
+- **Add** (RHI Vulkan rendering › Pipeline, Requirements, after the item beginning "`Opaque` disables
+  blending"): "- `Premultiplied`, `Additive` and `Multiply` enable blending with `ADD` and these
+  factors (source, then destination): `Premultiplied` colour and alpha `ONE`, `ONE_MINUS_SRC_ALPHA`;
+  `Additive` colour `ONE`, `ONE`, alpha `ZERO`, `ONE`; `Multiply` colour `DST_COLOR`, `ZERO`, alpha
+  `ZERO`, `ONE`. All four channels are written.
+  - Each stage's `constants` are its `VkSpecializationInfo`, one 4-byte map entry per constant; a stage
+  with none has no specialization info." (two items of the list)
+- **Add** (RHI Vulkan rendering › Pipeline, a new **Acceptance:** part after Requirements): "- Each
+  `BlendMode` maps to the factors above, and `Opaque` leaves blending off.
+  - On a real device with validation on, a pipeline of each `BlendMode`, and one whose fragment shader
+  declares a `uint`, a `float` and a `bool` specialization constant and is given all three, are created
+  with no `Warning` or `Error` message."
+
+**Read first:** `ngen_rhi/source/descriptions.cpp` (`validate(const GraphicsPipelineDescription &)`),
+`ngen_rhi_vulkan/source/pipeline.cpp` (the blend mapping, `Pipeline::variant`),
+`ngen_rhi_vulkan/tests/smoke_tests.cpp` (`EveryPipelineStateCreatesAValidPipeline`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h` `BlendMode`, `ShaderConstant`, `ShaderEntry` | modify | code |
+| `ngen_rhi/source/descriptions.cpp` `validate(const GraphicsPipelineDescription &)` | modify | code |
+| `ngen_rhi/tests/descriptions_tests.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/pipeline.h`, `pipeline.cpp` | modify | code |
+| `ngen_rhi_vulkan/tests/` (choice and smoke tests, a test shader with constants, `CMakeLists.txt`) | modify | code |
+
+**Fixed:** the public names above; `constants` is the last member of `ShaderEntry`, so
+`{shader, "vertexMain"}` still initialises one; `Alpha`'s blending is as it is, since the sprites use it.
+**Free:** where the blend mapping is declared so a test can reach it, and the tests.
+**Guardrails:**
+- The specialization data must outlive the `vkCreateGraphicsPipelines` call, and every format variant
+  of a pipeline is made with the same constants.
+- The blend mapping's switch names every mode, so a mode added later is noticed by the compiler.
+
+**Done when:**
+- *Agent-checkable:* every requirement and criterion above is covered by a test · CLAUDE.md's checks
+  pass for the machine in use, and the Android APK builds, existing tests each checking what they
+  checked.
+- *Human check:* none by eye: nothing draws with the new modes yet. The milestone's example shows them.
+
+**Delegation:** Sonnet implementer, full review: a direct mapping, but it changes the RHI's public
+descriptions.
+
+### Multisampling and alpha-to-coverage  (in [RHI](../rhi.md))

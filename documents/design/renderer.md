@@ -83,6 +83,10 @@ someone can assemble their own.
 - **2D sprites and 3D meshes** from the start, sharing stages, passes and materials.
 - **Lighting:** forward lighting first; deferred lighting later. Transparent objects use forward
   lighting on both paths.
+- **Render resolution:** a game can draw its scene below the display's resolution (at 1080p on a 4K
+  display, say) and have it upscaled, to save GPU cost on slower machines. UI is drawn at the
+  display's own resolution. Later work.
+- **Multisampling:** a sample count the game chooses, 1 by default.
 
 ## Foundations
 

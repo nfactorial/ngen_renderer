@@ -214,3 +214,54 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   4 vertices) in 3 presented frames, and sends no `Warning` or `Error` message. The shader's
   vertex stage reads the uniform buffer and the push constants, its fragment stage samples the
   texture with the sampler, and the test binds and fills all of them before the draw.
+
+## Pending changes
+
+### Draw-time pipeline report  [ready]
+
+**Blocked by:** [RHI Vulkan rendering](rendering/rendering.md)
+**Milestone:** [Material pipelines](../../README.md)
+
+**Brief:** Pipelines are made when they are created, never while drawing. The one exception is a
+swap chain whose colour format is not the one a pipeline was made for: binding it then makes a new
+variant, which can stall the frame. The device now reports that.
+
+**Changes:**
+- **Add** (Constraints, after the item beginning "`createPipeline` creates the variant"): "- A
+  `bindPipeline` that has to make a variant sends one `Warning` message:
+  `bindPipeline: made a pipeline while recording, because it was not made for the swap chain's format`.
+  The variant is kept, so each pipeline reports a format once."
+- **Replace** (RHI Vulkan rendering › Pipeline, Interface): "- `description()`, `layout()`." with
+  "- `hasVariant(VkFormat) → bool`: whether the pipeline has a variant for the colour format.
+  - `description()`, `layout()`." (two items of the list)
+- **Add** (RHI Vulkan rendering › Pipeline, Acceptance, adding the part when it has none): "- A pipeline
+  created for `B8G8R8A8_UNORM` has a variant for it and none for `R8G8B8A8_UNORM`; after `variant` of the
+  second format it has both."
+
+**Read first:** `ngen_rhi_vulkan/source/command_list.cpp` (`bindPipeline`),
+`ngen_rhi_vulkan/source/pipeline.cpp` (`Pipeline::variant`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/source/command_list.cpp` `VulkanCommandList::bindPipeline` | modify | code |
+| `ngen_rhi_vulkan/source/pipeline.h`, `pipeline.cpp` `Pipeline::hasVariant` | modify | code |
+| `ngen_rhi_vulkan/tests/smoke_tests.cpp` | modify | code |
+
+**Fixed:** the message, and its `Warning` severity.
+**Free:** private structure and the tests.
+**Guardrails:** a variant that fails to be made sends only the `Error` message it sends today, not the
+`Warning` too.
+
+**Done when:**
+- *Agent-checkable:* the `hasVariant` criterion is covered by a test on a real device · CLAUDE.md's checks
+  pass for the machine in use, existing tests each checking what they checked. The message itself has no
+  test, because no surface on the test machines changes format; the review confirms it by reading.
+- *Human check:* run `example_mesh` and resize it: nothing is printed.
+
+**Delegation:** Sonnet implementer, full review: small, on the frame path.
+
+### Multisampling and alpha-to-coverage  (in [RHI](../rhi/rhi.md))
+
+### Pipeline cache  (in [RHI](../rhi/rhi.md))

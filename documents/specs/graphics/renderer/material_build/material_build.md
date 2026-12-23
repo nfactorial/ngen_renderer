@@ -233,3 +233,7 @@ check its parameter struct and textures against it at compile time.
   struct and the layout. A material whose block
   holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
   one with a `Texture2D` array in its block.
+
+## Pending changes
+
+### Surface before shading  (in [Materials](../material/material.md))

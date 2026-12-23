@@ -162,3 +162,100 @@ model.
   declaration order: texture i and its sampler are the block's `Texture2D` and `SamplerState`
   fields, at bindings 1 + 2i and 2 + 2i when the block has values, and 2i and 1 + 2i when it has
   none.
+
+## Pending changes
+
+### Surface before shading  [ready]
+
+**Blocked by:** [Material build](../material_build/material_build.md)
+**Milestone:** [Material pipelines](../../../README.md)
+
+**Brief:** A shading model gives a point's surface, that surface's alpha, and its colour in separate
+steps, so the forward shader can act between them. It cuts away masked pixels before lighting them,
+fades transparent ones, and turns normals towards the viewer on back faces. Three specialization
+constants choose the behaviour, so one SPIR-V serves every blend mode; their defaults draw opaque.
+
+**Changes:**
+- **Replace** (Shading interfaces, Interface): "`public interface IShadingModel { associatedtype Surface; static const uint kId; static const bool kDeferrable; public float4 shade(MaterialInput input, LightSetData lights); }`:
+  `shade` gives the colour and alpha of a surface point, and `lights` is the mesh's light set, for
+  `lighting`'s `sumLights`." with "`public interface IShadingModel { associatedtype Surface; static const uint kId; static const bool kDeferrable; public Surface evaluate(MaterialInput input); public float alphaOf(Surface surface); public float3 shade(Surface surface, MaterialInput input, LightSetData lights, float opacity); }`:
+  `evaluate` gives the surface its material outputs at a point, `alphaOf` that surface's alpha, and
+  `shade` its colour. `lights` is the mesh's light set, for `lighting`'s `sumLights`. `opacity`, from 0 to
+  1, scales the light the surface scatters diffusely, and not what it reflects or emits; a model with no
+  such split scales its whole colour."
+- **Replace** (Shading interfaces, Interface): "the interpolated surface point; `worldNormal` is unit length, `worldTangent.w` is the
+  bitangent's sign." with "the interpolated surface point, on the side being drawn; `worldNormal` is unit
+  length, `worldTangent.w` is the bitangent's sign."
+- **Replace** (Unlit, Interface): "- `shade` ignores `lights` and returns `float4(color, alpha)`." with
+  "- `evaluate` returns its material's pins, `alphaOf` their `alpha`, and `shade` ignores `lights` and
+  returns `color × opacity`."
+- **Replace** (Standard, Interface): "- `shade` returns `float4(ambientLight() × albedo + sumLights(surface, worldPosition, lights) + emissive, alpha)`,"
+  with "- `evaluate` returns its material's pins, and `alphaOf` their `alpha`.
+  - `shade` returns `ambientLight() × albedo × opacity + sumLights(surface, worldPosition, lights) + emissive`,"
+  (two items of the list)
+- **Replace** (Standard, Requirements): "the diffuse colour c = albedo × (1 − metalness)." with "the diffuse
+  colour c = albedo × (1 − metalness) × opacity."
+- **Replace** (Standard, Acceptance): "- With albedo (1, 1, 1), metalness 0," with "- With opacity 1, albedo
+  (1, 1, 1), metalness 0,"
+- **Add** (Standard, Acceptance): "- The same head-on surface with opacity 0 and the light alone shades to
+  (0.01, 0.01, 0.01): the specular stays."
+- **Add** (Forward shader, Requirements, before the item beginning "`vertexMain` outputs"): "- It declares
+  three specialization constants: `alphaTest` (id 0, `uint`, default 0), `alphaCutoff` (id 1, `float`,
+  default 0.5) and `alphaFades` (id 2, `bool`, default false). `alphaTest` 0 keeps every pixel, 1 discards
+  below the cutoff, and 2 outputs coverage for alpha-to-coverage."
+- **Replace** (Forward shader, Requirements): "(the unit normal when they coincide), and returns `shade(input, lights)` of a `Model` instance."
+  with "(the unit normal when they coincide). On a back face (`SV_IsFrontFace` false) it then negates
+  `worldNormal` and all four components of `worldTangent`, which reverses the shading normal exactly. With
+  a `Model` instance it takes the surface s = `evaluate(input)` and a = `alphaOf(s)`, and:
+  - `alphaTest` 1: discards the pixel when a < `alphaCutoff`.
+  - `alphaTest` 2: takes the coverage k = `saturate((a − alphaCutoff) / max(fwidth(a), 1e-4) + 0.5)`, and
+    discards the pixel when k is 0.
+  - It returns `float4(shade(s, input, lights, o), w)`, where o is a with `alphaFades` and 1 without, and
+    w is k with `alphaTest` 2 and o otherwise. The discards come before `shade`."
+- **Add** (Forward shader, a new **Acceptance (build, a linked material):** part at the end): "- A linked
+  test material's SPIR-V declares specialization constants of ids 0, 1 and 2, with the defaults 0, 0.5
+  and false, and no other.
+  - The test material of each built-in model, and of a game model whose `alphaOf` returns 1, is valid
+  SPIR-V 1.3 for Vulkan 1.1."
+- **Replace** (Material build › ngen_compile_material, Requirements): "`camera` at set 1 binding 0, and
+  `mesh`'s push constants, `meshConstants`) must be one" with "`camera` at set 1 binding 0,
+  `mesh`'s push constants, `meshConstants`, and the forward shader's specialization constants `alphaTest`,
+  `alphaCutoff` and `alphaFades` at ids 0, 1 and 2) must be one"
+- **Add** (Material build › ngen_compile_material, Acceptance): "- A material declaring a specialization
+  constant of its own (`[[vk::constant_id(3)]] const bool extra = false;`, read in `evaluate`) fails the
+  build, and the output names `extra` and says `is bound as specializationConstant`. It leaves no SPIR-V
+  output."
+
+**Migration:** the test shading models (`test_model`, `helped_model` and the `bad_no_*` models) take the
+new members. A `bad_no_*` model still omits only the one member it is named for.
+
+**Read first:** `ngen_renderer/shaders/material/` (all five modules), `cmake/material_reflection_check.cmake`,
+`ngen_renderer/tests/mesh_push_constants.cmake` (a SPIR-V check to follow).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/shaders/material/shading.slang`, `unlit.slang`, `standard.slang`, `forward.slang` | modify | code |
+| `cmake/material_reflection_check.cmake` (ngen's own parameters) | modify | code |
+| `ngen_renderer/tests/shaders/models/*.slang` | modify | code |
+| `ngen_renderer/tests/shaders/materials/` (a material with its own constant) | create | code |
+| `ngen_renderer/tests/CMakeLists.txt`, `material_build/CMakeLists.txt`, `material_build.cmake`, a constants check script | modify | code |
+
+**Fixed:** the interface members, the constants' names, ids, types and defaults, and that a material
+module needs no edit: `IUnlitMaterial` and `IStandardMaterial` stay as they are.
+**Free:** private helpers in the shaders, and the tests.
+**Guardrails:**
+- `fwidth(a)` is taken before any discard.
+- The reflection check matches ngen's constants by name and id together, as it matches its bindings.
+- slangc 2026.17 reflects a specialization constant as a global parameter of binding kind
+  `specializationConstant`, with its id as `index`.
+
+**Done when:**
+- *Agent-checkable:* the build criteria above are covered by tests · CLAUDE.md's checks pass for the
+  machine in use, and the Android APK builds, existing tests each checking what they checked. The colours
+  a shader gives have no test here, because nothing runs a shader on the CPU; the milestone's example
+  shows them.
+- *Human check:* run `example_mesh`: the cube looks as it did.
+
+**Delegation:** deep implementer, full review: it changes the interface every shading model implements.

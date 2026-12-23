@@ -282,3 +282,25 @@ before that frame.
 - A first run whose watch drew nothing while the loop was inside `SDL_PollEvent` showed the
   triangle at its old size until the drag ended: the drag's events arrive only inside the pump.
 - macOS (Cocoa's live resize) was not run.
+
+## Blend modes in the shader: specialization constants, not separate builds
+
+**Selected:** the forward shader's alpha test, cutoff and fade are specialization constants, set when
+a material's pipeline is made. One SPIR-V serves every blend mode, and opaque pipelines are compiled
+with the discard removed.
+
+- **A build of each material per blend mode:** deemed unacceptable because the blend mode is a
+  setting of the C++ description, and the build would have to be told it a second time.
+- **The cutoff in a uniform or push constant:** deemed unacceptable because the per-mesh push
+  constants are frozen at 112 bytes, the material's block belongs to the material, and an opaque
+  shader would still hold the discard.
+- **The material premultiplying its own colours:** deemed unacceptable because forgetting it gives a
+  wrong picture with no error, and one material could not serve opaque and transparent use.
+
+D3D12 has no specialization constants, so a backend for it would compile a shader per combination.
+
+**Spike evidence (2026-12-23, slangc 2026.17, Windows):** a shading model with separate `evaluate`,
+`alphaOf` and `shade`, linked with a forward shader declaring a `bool`, a `float` and a `bool` constant,
+gives SPIR-V 1.3 that passes `spirv-val` for Vulkan 1.1 and holds all three as `OpSpecConstant`s. The
+reflection lists each as a global parameter of binding kind `specializationConstant`. It was not run on a
+GPU.

@@ -124,3 +124,7 @@ Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints
   `an unknown VkResult` for one it does not name.
 - `vulkanError(what, VkResult) → ngen::Error`: the message
   `<what> failed: <result name> (<the result's integer value>)`, with the mapped code.
+
+## Pending changes
+
+### Multisampling and alpha-to-coverage  (in [RHI](../../rhi/rhi.md))

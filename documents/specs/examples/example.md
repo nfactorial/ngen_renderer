@@ -258,3 +258,130 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Materials example  [ready]
+
+**Blocked by:** [Material store](../graphics/renderer/material_store/material_store.md) › `Material description state`, [RHI](../graphics/rhi/rhi.md) › `Pipeline cache`, [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md) › `Draw-time pipeline report`
+**Milestone:** [Material pipelines](../README.md)
+
+**Brief:** `example_materials` shows every way a material can meet what is behind it: eight tiles in front
+of a checkered wall, all made from one SPIR-V, on a device with 4 samples per pixel. It also saves the
+device's pipeline cache when it closes and starts from it the next time.
+
+**Changes:**
+- **Replace** (Goal): "`example_mesh` a lit, turning cube with the sprites over it." with "`example_mesh` a
+  lit, turning cube with the sprites over it, and `example_materials` a tile of each material blend mode."
+- **Replace** (Goal): "`triangle/`, `sprites/` and `mesh/` one executable each." with "`triangle/`,
+  `sprites/`, `mesh/` and `materials/` one executable each."
+- **Replace** (Scope, Out): "- Any rendering feature beyond the triangle, the sprites and the lit cube." with
+  "- Any rendering feature beyond the triangle, the sprites, the lit cube and the material tiles."
+- **Replace** (Constraints): "`int example::run(Scene&, const renderer::RendererConfiguration& = {})` runs one example: it
+  starts SDL, creates the window, the device and the renderer with that configuration," with
+  "`struct RunOptions { renderer::RendererConfiguration renderer; uint32_t sampleCount = 1; std::string pipelineCacheFile; bool verbose = false; }`
+  and `int example::run(Scene&, const RunOptions& = {})`, which runs one example: it starts SDL, creates the
+  window, the device (with that sample count) and the renderer with that configuration,"
+- **Replace** (Constraints): "The triangle, the sprites and the
+  mesh are the three concrete scenes." with "The triangle, the sprites, the mesh and the materials are the
+  four concrete scenes."
+- **Add** (Constraints, after the item beginning "`example_support` is a static library"): "- With a
+  `pipelineCacheFile`, `run` creates the device with the bytes of that file in SDL's preference folder
+  (`SDL_GetPrefPath("ngen", "example")`), or none when it does not exist, and writes the device's
+  `pipelineCacheData()` to it once the frame loop has ended without an error. A file that exists and cannot be read, or cannot
+  be written, is a failure as any other. With `verbose`, the device's `Info` messages are written to
+  `stderr` as `info: <message>`; its warnings and errors are written as the default sink writes them,
+  either way."
+- **Replace** (Constraints): "- The example prints nothing when all is well," with "- The example prints nothing
+  when all is well (without `verbose`),"
+- **Replace** (Constraints): "(`example_sprites` and `example_mesh` are not built for Android)" with
+  "(`example_sprites`, `example_mesh` and `example_materials` are not built for Android)"
+- **Add** (Modules and interfaces, after Mesh example): "### Materials example  (example/materials/)
+
+  `example_materials`: eight tiles in front of a checkered wall, one for each material setting to compare,
+  drawn from one quad and one SPIR-V.
+
+  **Requirements:**
+  - It runs with 4 samples per pixel, `pipelineCacheFile` `materials_pipelines.bin`, `verbose` when its one
+    argument is `--verbose`, and `defaultStages()` with Opaque's and Transparent's `depth` set.
+  - The material is `example/materials/tile_material.slang`, for the Standard model, built to
+    `shaders/tile.spv` beside the executable. Its block is
+    `TileParameters { float4 albedoAlpha; float4 roughnessMetalness; float4 pattern; }`, 48 bytes, matched by a
+    C++ struct checked against its layout header with every macro that applies. With r the distance of `uv`
+    from (0.5, 0.5): alpha is `albedoAlpha.a`, times `0.5 + 0.5 × cos(2π × pattern.x × r)` when `pattern.x` is
+    above 0; albedo is `albedoAlpha.rgb`, times 0.25 on every other square of a `pattern.y` ×
+    `pattern.y` checkerboard over `uv` when `pattern.y` is above 0. The normal is flat, with no emissive.
+  - Every tile is a unit quad in the XY plane facing +Z (tangent +X), in the materials' vertex layout with 6
+    `Uint16` indices, drawn with a uniform scale of 1.1. The camera, set on the Opaque and Transparent
+    stages, looks down −Z from (0, 0, 4) with `example_mesh`'s projection. Columns are at x = −2.1, −0.7, 0.7 and
+    2.1, and rows at y = 0.75 and −0.75, at z = 0.
+  - The wall is the same quad scaled to 7.2 × 5.4 at z = −0.5: `Opaque`, albedo (0.7, 0.7, 0.7), `pattern.y` 18.
+  - The tiles, left to right, top row first. Those marked T are in the Transparent stage, the rest in Opaque:
+
+    | Tile | Blend and state | Albedo, alpha | `pattern.x` | Turns |
+    |---|---|---|---|---|
+    | 1 | `Masked` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
+    | 2 | `Masked`, `alphaToCoverage` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
+    | 3 | `Opaque` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
+    | 4 T | `Premultiplied` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
+    | 5 T | `Additive` | (0.5, 0.2, 0.1), 1 | 0 | no |
+    | 6 T | `Multiply` | (1, 0.5, 0.2), 1 | 0 | no |
+    | 7 | `Opaque`, `CullMode::None` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
+    | 8 | `Opaque`, `CullMode::Back` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
+
+  - Every tile has the *Tunables*' tile roughness and metalness 0, and the wall roughness 1. The list's ambient
+    colour is (0.3, 0.3, 0.3), and one directional light of direction (−0.3, −0.5, −1) and the *Tunables*'
+    tile light intensity lights everything.
+
+  **Acceptance:**
+  - Started with the compiled material missing, `example_materials` prints an error naming `shaders/tile.spv`
+    and exits with status 1, printing nothing to `stdout`.
+  - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
+  - Run and closed twice with `--verbose`, the second run prints
+    `info: pipeline cache: starting from <n> bytes`, `<n>` being the size of `materials_pipelines.bin`."
+
+**Read first:** `example/mesh/` (the scene to follow), `example/support/run.cpp`, `example/CMakeLists.txt`,
+`example/tests/missing_shader.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/materials/main.cpp`, `materials.h`, `materials.cpp`, `tile_material.slang` | create | code |
+| `example/support/scene.h`, `run.cpp` `example::run`, `RunOptions` | modify | code |
+| `example/mesh/main.cpp`, `mesh.h`, `mesh.cpp` (the options; shared matrix helpers) | modify | code |
+| `example/CMakeLists.txt` | modify | config |
+| `example/readme.md` (the new target; it leaves out `example_mesh` too) | modify | code |
+
+**Fixed:** the executable's, file and option names; each new source file opens with
+`// Spec: example. Behaviour changes go through it.`; the look of the other examples.
+**Free:** where matrix helpers shared with `example_mesh` live, the scene's structure, and the tests.
+**Guardrails:**
+- The cache is read before the device is created, and written after the device is idle and before it is
+  destroyed.
+- Transparent tiles don't overlap, so their order in the list has no effect.
+
+**Tunables (added to the spec's table):**
+
+| Knob | Range | Default |
+|---|---|---|
+| Tile turn about Z (tiles 1, 2) | 0 – 1 rad/s | 0.1 |
+| Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 |
+| Tile roughness | 0 – 1 | 0.3 |
+| Tile light intensity | 0 – 10 | 2.5 |
+
+**Done when:**
+- *Agent-checkable:* the missing-material criterion is covered by a test, as `example_mesh`'s is · the
+  other examples still build and their tests pass · CLAUDE.md's checks pass for the machine in use, and the
+  Android APK builds, existing tests each checking what they checked.
+- *Human check:* run `example_materials --verbose` from its build folder, with `stderr` shown or sent to a
+  file.
+  - Tiles 1 and 2 show green rings with the wall visible between them; tile 1's edges are jagged and tile
+    2's smooth.
+  - Tile 3 is solid blue, and tile 4 the same blue with the wall showing through.
+  - Tile 5 brightens the wall, and tile 6 tints it orange without lightening it.
+  - Tile 7 is visible and lit from both sides as it turns; tile 8 vanishes while its back faces you.
+  - Close it and run it again: the second run prints that it starts from the saved cache.
+
+**Delegation:** Sonnet implementer, full review: the scene is fully stated and follows `example_mesh`;
+the look is settled by tweaks at the human check.

@@ -83,3 +83,13 @@ with, with its own copy of its shaders.
 - Primitive restart is enabled for `TriangleStrip` pipelines and disabled for list topologies:
   Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
 - Viewport and scissor are dynamic state.
+
+## Pending changes
+
+### Blend modes and shader constants  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))
+
+### Multisampling and alpha-to-coverage  (in [RHI](../../rhi/rhi.md))
+
+### Pipeline cache  (in [RHI](../../rhi/rhi.md))
+
+### Draw-time pipeline report  (in [RHI Vulkan backend](../rhi_vulkan.md))

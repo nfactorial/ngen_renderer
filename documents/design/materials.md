@@ -71,7 +71,8 @@ when it is created:
   - **opaque**
   - **masked:** alpha-tested against a cutoff that defaults to 0.5, with alpha-to-coverage as an
     explicit switch, off by default
-  - **premultiplied transparent:** alpha fades the diffuse, not the specular
+  - **premultiplied transparent:** alpha fades the diffuse, not the specular; the shading model
+    does the fading, so a material outputs plain colours
   - **additive**
   - **multiply**
 
@@ -117,13 +118,15 @@ Descriptor sets follow update frequency. The engine owns sets 0 (frame: rotation
 
 A material is compiled once for each combination of pass and vertex permutation it declares.
 
-- **Specialization constants:** a small, fixed set of global features (fog, say) are
-  specialization constants. The same SPIR-V serves them all.
+- **Specialization constants:** a small, fixed set of ngen's own switches are specialization
+  constants: how a blend mode uses alpha, and later global features (fog, say). The same SPIR-V
+  serves them all.
 - **No preprocessor switches.** Materials have no preprocessor keywords.
 - **Pipelines at creation:** every pipeline a material needs is made when the material is created,
   never when it is first drawn.
 - **Diagnostic:** a pipeline that does have to be made at draw time is reported as a diagnostic.
-- **Pipeline cache:** ngen persists the device's pipeline cache between runs.
+- **Pipeline cache:** ngen gives the game the device's pipeline cache as bytes to save, and starts
+  from them on the next run.
 - **Shared depth pipeline:** opaque materials that don't need their own depth shader share the
   engine's.
 

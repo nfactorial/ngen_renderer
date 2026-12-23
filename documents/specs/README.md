@@ -23,11 +23,6 @@ backend) and renderer.
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
 
-- Blend modes (change to `rhi-descriptions` and `rhi-vulkan`): premultiplied, additive and multiply blending, and an alpha-to-coverage switch.
-- Material description state (change to `material`): domain (surface only), masked blend with a cutoff defaulting to 0.5, depth test and write apart, shadow cast and receive, passes and vertex permutations; every pipeline is made when the material is created, and one made at draw time is reported as a diagnostic.
-- Depth pass shader (change to `material` and `renderer`): ngen's depth pass shader linked with each material, and one engine depth pipeline shared by opaque materials that need no depth shader of their own.
-- Pipeline cache (change to `rhi` and `rhi-vulkan`): the device's pipeline cache is saved and loaded between runs.
-
 ### Milestone: Material instances and parameter storage
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
@@ -60,6 +55,8 @@ Check: on a desktop development build, editing a material's source while the exa
 
 ### Later
 
+- Render targets (change to `rhi`, `rhi-descriptions`, `rhi-vulkan` and `render-graph`): colour and depth images a pass draws to and a later pass samples, each with its own size and sample count, apart from the swap chain's; pipelines get a variant for each target's format and sample count, made when the pipeline is created.
+- Upscaled rendering (change to `renderer`; needs render targets): the scene's stages draw at a render resolution below the window's, set by the game (1080p on a 4K display, say), and are upscaled into the swap chain image; the UI stage draws after that at full resolution, and multisampling applies to the smaller scene image, so neither costs what the display's size would.
 - Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
@@ -77,7 +74,11 @@ Check: on a desktop development build, editing a material's source while the exa
 - Vertex attribute offset bound (change to `rhi-descriptions`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
 - Block-less materials (change to `material-build`): the reflection check accepts a material with no `ParameterBlock` (`cmake/material_reflection_check.cmake`), though `material` says a material declares its parameters in one; reject it, or say it is allowed; from the Material layout check second opinion.
 - Light assignment (new spec, or part of `ngen_scene`): chooses each mesh's light set from the scene's lights.
+- Depth pass shader (change to `material` and `renderer`): ngen's depth pass shader linked with each material, cutting masked pixels as the forward shader does, and one engine depth pipeline shared by opaque materials that need no depth shader of their own; built with the first pass that draws depth alone, a shadow pass or a depth pre-pass.
 - Shadow pass shader (change to `material` and `renderer`): ngen's shadow pass shader linked with each material that casts shadows, once a shadow pass exists.
+- Material shadow settings (change to `material-store`): whether a material casts and receives shadows, added to `MaterialDescription` with the shadow pass, the first code to read them.
+- Material passes (change to `material-store`): the passes a material takes part in, added to `MaterialDescription` with the first pass beside the forward one; `create` then makes one pipeline for each pass.
+- Vertex permutations (change to `material-store` and `material`): the vertex kinds a material is used with (static, skinned, morphed), added to `MaterialDescription` with the first kind beside static; `create` then makes one pipeline for each.
 - Shader rebuild on import change (change to `renderer` and `example`): `ngen_compile_slang` (`cmake/shaders.cmake`) has no depfile, so a shader isn't rebuilt when a file it imports or includes changes; give it `-depfile`/`DEPFILE` as `ngen_compile_slang_module` has; decided keep by the answerer for Shared Slang module build item 2.F1.
 - Global feature constants (change to `material`): a small fixed set of global features (fog, say) as specialization constants over the same SPIR-V, once the first such feature exists.
 - Per-mesh data on Android (change to `material`): where per-mesh data lives, push constants or uniform blocks, decided by measurement on Mali and Adreno devices.
