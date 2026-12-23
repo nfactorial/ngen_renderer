@@ -427,10 +427,17 @@ namespace ngen::rhi
 
     void FakeDevice::onSuspended()
     {
-        if (attached_)
+        if (!attached_)
         {
-            suspended_ = true;
+            return;
         }
+        if (recording_)
+        {
+            // The frame being recorded still uses the swap chain; it is suspended once the frame ends.
+            suspendAfterFrame_ = true;
+            return;
+        }
+        suspended_ = true;
     }
 
     std::expected<void, ngen::Error> FakeDevice::onResumed(const ngen::platform::NativeWindow &,
@@ -439,6 +446,11 @@ namespace ngen::rhi
         if (!attached_)
         {
             return invalid("onResumed: no window is attached");
+        }
+        if (recording_)
+        {
+            report(Severity::Error, "onResumed: called while a frame is being recorded");
+            return invalid("onResumed: called while a frame is being recorded");
         }
         suspended_ = false;
         size_ = size;
@@ -495,8 +507,7 @@ namespace ngen::rhi
             if (recording_)
             {
                 commandList_->discard();
-                recording_ = false;
-                ++framesEnded_;
+                endRecording();
             }
             return std::unexpected(std::exchange(failEndFrame_, std::nullopt).value());
         }
@@ -506,8 +517,7 @@ namespace ngen::rhi
             return invalid("endFrame: no frame is being recorded");
         }
         frames_.push_back(commandList_->finish());
-        recording_ = false;
-        ++framesEnded_;
+        endRecording();
         return {};
     }
 
@@ -599,6 +609,16 @@ namespace ngen::rhi
     void FakeDevice::failNextEndFrame(ngen::Error error)
     {
         failEndFrame_ = std::move(error);
+    }
+
+    void FakeDevice::endRecording()
+    {
+        recording_ = false;
+        ++framesEnded_;
+        if (std::exchange(suspendAfterFrame_, false))
+        {
+            suspended_ = true;
+        }
     }
 
     void FakeDevice::freeFinishedResources()

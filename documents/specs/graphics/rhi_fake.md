@@ -67,6 +67,8 @@ code built on the RHI.
 - `FakeDevice` keeps every requirement of `Device` and `CommandList`, including the validation
   of descriptions, handles and call order.
 - `attachWindow` accepts any `NativeWindow`; `beginFrame` returns `nullptr` before it.
+- A suspend waiting for `endFrame` also takes effect when that `endFrame` fails through
+  `failNextEndFrame`, because the frame has ended.
 - It records only the commands actually called (no default viewport or scissor), and keeps a
   buffer's size and usage but not its contents. It keeps a texture's description but not its
   pixels, a sampler's description, and a bind group's description (so the handles it was made
@@ -100,6 +102,15 @@ code built on the RHI.
   message naming the test-only target.
 - `draw(3)` before `beginRendering` records nothing and sends one `Error` message to the sink.
 - After `onSuspended`, `beginFrame` returns `nullptr`; after `onResumed`, it returns a command list.
+- With a window of 640 × 480 attached and a frame being recorded, after `onSuspended`
+  `swapChainSize()` is still 640 × 480 and the frame's commands are still recorded. After `endFrame`
+  the frame is in `frames()`, `swapChainSize()` is `{0, 0}` and `beginFrame` returns `nullptr`. The
+  same holds after an `endFrame` failed through `failNextEndFrame`, but for the frame, which is not
+  in `frames()`.
+- `onResumed` with 320 × 200 while a frame is being recorded returns `InvalidArgument`, sends one
+  `Error` message and leaves `swapChainSize()` as it was. When `onSuspended` came earlier in that
+  frame, `beginFrame` returns `nullptr` after `endFrame`, until an `onResumed` between frames
+  succeeds.
 - `createPipeline` with an attribute naming binding 1 when only binding 0 exists returns
   `InvalidArgument`.
 - A 4 × 2 texture accepts a 32-byte `writeTexture`; 31 or 33 bytes return `InvalidArgument`.
@@ -157,67 +168,3 @@ code built on the RHI.
   `Uint16` index buffer, `drawIndexed(6)` is recorded and `drawIndexed(6, 1, 1)` and
   `drawIndexed(7)` each record nothing and send one `Error` message. A per-instance binding of
   stride 16 over a 32-byte buffer accepts `draw(3, 2)` and refuses `draw(3, 3)`.
-
-## Pending changes
-
-### Suspend and resume while recording  [ready]
-
-**Blocked by:** [RHI](rhi/rhi.md)
-
-**Brief:** `onSuspended` and `onResumed` called while a frame is being recorded follow one rule on
-every device. A suspend waits for the frame's `endFrame`, and a resume is refused as misuse. The RHI
-states the rule, and `FakeDevice` keeps it, so a test on the fake catches the misuse a GPU backend
-refuses.
-
-**Changes:**
-- **Add** (RHI › Device, Requirements, after the item beginning "After `onResized`, the next
-  `beginFrame`"): "- `onSuspended` while a frame is being recorded takes effect once `endFrame` has
-  ended that frame, so the frame's command list and the swap chain's sizes and transform stay as they
-  are until then. `onResumed` while a frame is being recorded sends an `Error` message to the sink,
-  returns `InvalidArgument` and changes nothing."
-- **Add** (FakeDevice, Requirements, after the item beginning "`attachWindow` accepts any"): "- A
-  suspend waiting for `endFrame` also takes effect when that `endFrame` fails through
-  `failNextEndFrame`, because the frame has ended."
-- **Add** (FakeDevice, Acceptance, after the item beginning "After `onSuspended`"): "- With a window
-  of 640 × 480 attached and a frame being recorded, after `onSuspended` `swapChainSize()` is still
-  640 × 480 and the frame's commands are still recorded. After `endFrame` the frame is in `frames()`,
-  `swapChainSize()` is `{0, 0}` and `beginFrame` returns `nullptr`. The same holds after an `endFrame`
-  failed through `failNextEndFrame`, but for the frame, which is not in `frames()`."
-- **Add** (FakeDevice, Acceptance, after the item above): "- `onResumed` with 320 × 200 while a frame
-  is being recorded returns `InvalidArgument`, sends one `Error` message and leaves `swapChainSize()`
-  as it was. When `onSuspended` came earlier in that frame, `beginFrame` returns `nullptr` after
-  `endFrame`, until an `onResumed` between frames succeeds."
-
-**Read first:** `ngen_rhi/source/fake_device.cpp` (`onSuspended`, `onResumed`, `endFrame`,
-`swapChainWindowSize`), `ngen_rhi_vulkan/source/device_impl.cpp` (`onSuspended`, `onResumed`,
-`endFrame`: the behaviour to match).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi/source/fake_device.cpp` `FakeDevice::onSuspended`, `onResumed`, `endFrame` | modify | code |
-| `ngen_rhi/include/ngen/rhi/fake_device.h` (the waiting suspend's state) | modify | code |
-| `ngen_rhi/include/ngen/rhi/device.h` (a comment on `onSuspended` and `onResumed` stating the rule) | modify | code |
-| `ngen_rhi/tests/fake_device_tests.cpp` | modify | code |
-
-**Fixed:**
-- `onResumed` with no window attached is checked first, and returns `InvalidArgument` with the message
-  it has. The refusal while recording has the message
-  `onResumed: called while a frame is being recorded`, the Vulkan backend's.
-- The public signatures of `Device` and `FakeDevice`.
-
-**Free:** how the waiting suspend is held, and the tests.
-
-**Guardrails:**
-- Outside a frame, `onSuspended` takes effect at once and `onResumed` works as it does.
-- An `endFrame` with no open frame suspends nothing.
-- The Vulkan backend already keeps the rule, so its code stays as it is.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · CLAUDE.md's checks
-  pass for the machine in use, and the Android APK builds, existing tests each checking what they
-  checked.
-- *Human check:* none by eye. The fake is seen only through tests, which prove it.
-
-**Delegation:** Sonnet implementer, full review: small, but it adds a rule to the RHI's contract.

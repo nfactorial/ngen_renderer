@@ -325,6 +325,103 @@ TEST_F(FakeDeviceTest, SuspendThenResumeGatesBeginFrame)
     EXPECT_EQ(device.swapChainSize(), (PixelSize{320, 200}));
 }
 
+TEST_F(FakeDeviceTest, SuspendWhileRecordingTakesEffectAtEndFrame)
+{
+    attach({640, 480});
+    device.setSurfaceTransform(SurfaceTransform::Rotate90);
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+
+    device.onSuspended();
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{480, 640}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{640, 480}));
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Rotate90);
+    commands->endRendering();
+
+    ASSERT_TRUE(device.endFrame().has_value());
+    ASSERT_EQ(device.frames().size(), 1u);
+    // The barrier, beginRendering, and the endRendering recorded after the suspend.
+    ASSERT_EQ(device.frames()[0].size(), 3u);
+    EXPECT_EQ(device.frames()[0].back(), RecordedCommand{EndRenderingCommand{}});
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device.swapChainWindowSize(), (PixelSize{0, 0}));
+    EXPECT_EQ(device.swapChainTransform(), SurfaceTransform::Identity);
+    const auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(*frame, nullptr);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, SuspendWhileRecordingTakesEffectWhenEndFrameFails)
+{
+    attach({640, 480});
+    ASSERT_NE(begin(), nullptr);
+
+    device.onSuspended();
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+
+    ASSERT_FALSE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames().empty());
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{0, 0}));
+    const auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(*frame, nullptr);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceTest, ResumeWhileRecordingIsRefusedAndChangesNothing)
+{
+    attach({640, 480});
+    ASSERT_NE(begin(), nullptr);
+
+    const auto result = device.onResumed(NativeWindow{Win32Handles{}}, PixelSize{320, 200});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_EQ(result.error().message, "onResumed: called while a frame is being recorded");
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_EQ(messages[0].text, "onResumed: called while a frame is being recorded");
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_NE(begin(), nullptr);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+}
+
+TEST_F(FakeDeviceTest, ResumeRefusedWhileRecordingLeavesTheWaitingSuspendInPlace)
+{
+    attach({640, 480});
+    ASSERT_NE(begin(), nullptr);
+    device.onSuspended();
+    EXPECT_FALSE(device.onResumed(NativeWindow{Win32Handles{}}, PixelSize{320, 200}).has_value());
+    EXPECT_EQ(errorCount(), 1u);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const auto frame = device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_EQ(*frame, nullptr);
+
+    ASSERT_TRUE(device.onResumed(NativeWindow{Win32Handles{}}, PixelSize{320, 200}).has_value());
+    ASSERT_NE(begin(), nullptr);
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{320, 200}));
+    // The suspend was used up by the first endFrame.
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{320, 200}));
+}
+
+TEST_F(FakeDeviceTest, EndFrameWithNoOpenFrameSuspendsNothing)
+{
+    attach({640, 480});
+    EXPECT_FALSE(device.endFrame().has_value());
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "lost"));
+    EXPECT_FALSE(device.endFrame().has_value());
+    EXPECT_EQ(device.swapChainSize(), (PixelSize{640, 480}));
+    EXPECT_NE(begin(), nullptr);
+}
+
 TEST_F(FakeDeviceTest, ResumeWithoutAttachedWindowIsInvalidArgument)
 {
     const auto result = device.onResumed(NativeWindow{Win32Handles{}}, PixelSize{320, 200});

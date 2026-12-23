@@ -123,6 +123,10 @@ frames that end by presenting to the swap chain.
   message to the sink and returns `InvalidArgument`.
 - After `onResized`, the next `beginFrame` presents at the new size (the resize applies there); after `onSuspended`,
   `beginFrame` returns `nullptr` until `onResumed` succeeds.
+- `onSuspended` while a frame is being recorded takes effect once `endFrame` has ended that frame, so
+  the frame's command list and the swap chain's sizes and transform stay as they are until then.
+  `onResumed` while a frame is being recorded sends an `Error` message to the sink, returns
+  `InvalidArgument` and changes nothing.
 - A destroyed resource other than a shader stays alive while a frame begun before `destroy` has not finished; it is
   freed by the first `beginFrame` (or the destructor) after that frame finishes, whether or not
   that `beginFrame` returns a command list.
@@ -200,7 +204,3 @@ The abstract recorder for one frame's commands.
   pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
   groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
   push constants.
-
-## Pending changes
-
-### Suspend and resume while recording  (in [RHI fake device](../rhi_fake.md))

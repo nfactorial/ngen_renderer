@@ -96,7 +96,9 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<void, ngen::Error> attachWindow(const ngen::platform::NativeWindow &window,
                                                                             ngen::platform::PixelSize size) = 0;
 
-        // The application forwards the window's events.
+        // The application forwards the window's events. onSuspended while a frame is being recorded takes effect
+        // once endFrame has ended that frame. onResumed while a frame is being recorded is misuse: it sends an
+        // Error message, returns InvalidArgument and changes nothing.
         virtual void onResized(ngen::platform::PixelSize size) = 0;
         virtual void onSuspended() = 0;
         [[nodiscard]] virtual std::expected<void, ngen::Error> onResumed(const ngen::platform::NativeWindow &window,

@@ -215,6 +215,8 @@ namespace ngen::rhi
 
         void report(Severity severity, std::string_view message) const;
         void freeFinishedResources();
+        // The open frame is over, failed or not; a suspend waiting for it takes effect.
+        void endRecording();
 
         MessageSink sink_;
         RetiringPool<BufferTag, FakeBuffer> buffers_;
@@ -228,6 +230,8 @@ namespace ngen::rhi
 
         bool attached_ = false;
         bool suspended_ = false;
+        // onSuspended came while recording_.
+        bool suspendAfterFrame_ = false;
         ngen::platform::PixelSize size_{0, 0};
         std::optional<ngen::platform::PixelSize> pendingSize_;
         // size_ is in window orientation; the transform swaps it for swapChainSize().
