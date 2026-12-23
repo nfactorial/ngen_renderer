@@ -156,6 +156,16 @@ namespace ngen::rhi::vulkan
         return state;
     }
 
+    VkPipelineMultisampleStateCreateInfo multisampleState(const uint32_t sampleCount, const bool alphaToCoverage)
+    {
+        VkPipelineMultisampleStateCreateInfo state{};
+        state.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        state.rasterizationSamples = static_cast<VkSampleCountFlagBits>(sampleCount);
+        // With one sample, coverage by alpha would discard fragments rather than have no effect.
+        state.alphaToCoverageEnable = alphaToCoverage && sampleCount > 1 ? VK_TRUE : VK_FALSE;
+        return state;
+    }
+
     std::expected<Pipeline, ngen::Error> Pipeline::create(
         const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
         PipelineStage vertex, PipelineStage fragment,
@@ -314,9 +324,8 @@ namespace ngen::rhi::vulkan
         rasterization.frontFace = toVulkan(description_.frontFace);
         rasterization.lineWidth = 1.0f;
 
-        VkPipelineMultisampleStateCreateInfo multisample{};
-        multisample.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        const VkPipelineMultisampleStateCreateInfo multisample =
+            multisampleState(renderPasses.sampleCount(), description_.alphaToCoverage);
 
         const VkPipelineColorBlendAttachmentState blendAttachment = toVulkan(description_.blend);
 

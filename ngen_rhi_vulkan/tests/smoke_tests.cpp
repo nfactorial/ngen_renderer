@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
+#include "render_pass_cache.h"
 #include "test_support.h"
 #include "vulkan_context.h"
 
@@ -10,6 +11,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -101,7 +103,7 @@ TEST(VulkanDeviceSmoke, MissingValidationLayerIsUnsupportedNamingTheLayer)
     // which layers this machine has, or on loader environment variables.
     constexpr const char *missingLayer = "VK_LAYER_NGEN_not_installed";
     const MessageLog log;
-    const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), missingLayer);
+    const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), 1, missingLayer);
     ASSERT_FALSE(context.has_value());
     EXPECT_EQ(context.error().code, ErrorCode::Unsupported);
     EXPECT_NE(context.error().message.find(missingLayer), std::string::npos) << context.error().message;
@@ -121,6 +123,79 @@ TEST(VulkanDeviceSmoke, WithoutValidationTheDeviceIsCreated)
     auto device =
         VulkanDevice::create(DeviceDescription{"ngen_rhi_vulkan_tests", false, log.sink()}, WindowSupport::None);
     ASSERT_TRUE(device.has_value()) << device.error().message;
+}
+
+TEST(VulkanDeviceSmoke, ASampleCountOtherThan1Or2Or4Or8IsInvalidArgumentNamingIt)
+{
+    const MessageLog log;
+    for (const uint32_t sampleCount : {0u, 3u, 5u, 16u})
+    {
+        const auto device = VulkanDevice::create(
+            DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink(), sampleCount}, WindowSupport::None);
+        ASSERT_FALSE(device.has_value()) << sampleCount;
+        EXPECT_EQ(device.error().code, ErrorCode::InvalidArgument) << sampleCount;
+        EXPECT_NE(device.error().message.find("sampleCount is " + std::to_string(sampleCount)), std::string::npos)
+            << device.error().message;
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// The device's count is the largest its GPU supports for colour and depth attachments that is not above the one
+// asked for; every Vulkan device supports 1 and 4.
+TEST(VulkanDeviceSmoke, TheSampleCountIsTheLargestSupportedNotAboveTheOneAskedFor)
+{
+    const MessageLog log;
+    VkSampleCountFlags supported = 0;
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", false, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        EXPECT_EQ((*context)->sampleCount(), 1u);
+        const VkPhysicalDeviceLimits &limits = (*context)->limits();
+        supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    }
+
+    const auto countFor = [&log](const uint32_t requested) {
+        const auto device = VulkanDevice::create(
+            DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink(), requested}, WindowSupport::None);
+        EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+        return device.has_value() ? (*device)->sampleCount() : 0;
+    };
+    EXPECT_EQ(makeDevice(log)->sampleCount(), 1u); // a description that names none
+    EXPECT_EQ(countFor(1), 1u);
+    EXPECT_EQ(countFor(2), (supported & VK_SAMPLE_COUNT_2_BIT) != 0 ? 2u : 1u);
+    EXPECT_EQ(countFor(4), 4u);
+    EXPECT_EQ(countFor(8), (supported & VK_SAMPLE_COUNT_8_BIT) != 0 ? 8u : 4u);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Every combination of load and store ops, with and without depth, makes a valid render pass at one sample and at
+// four, and a pass is made once.
+TEST(VulkanDeviceSmoke, TheRenderPassCacheMakesAValidPassForEveryCombinationOfOpsAtEachSampleCount)
+{
+    const MessageLog log;
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        const auto context =
+            VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), sampleCount);
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        RenderPassCache cache((*context)->device(), toVulkan((*context)->depthFormat()), (*context)->sampleCount());
+        EXPECT_EQ(cache.sampleCount(), sampleCount);
+
+        for (const LoadOp load : {LoadOp::Load, LoadOp::Clear, LoadOp::DontCare})
+        {
+            for (const StoreOp store : {StoreOp::Store, StoreOp::DontCare})
+            {
+                for (const std::optional<DepthOps> depth :
+                     {std::optional<DepthOps>(), std::optional<DepthOps>(DepthOps{load, store})})
+                {
+                    const auto pass = cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth);
+                    ASSERT_TRUE(pass.has_value()) << pass.error().message;
+                    EXPECT_EQ(cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth).value_or(VK_NULL_HANDLE), *pass);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(log.problems(), "");
 }
 
 TEST(VulkanDeviceSmoke, WithNoWindowBeginFrameReturnsNullptrAndThereIsNoSwapChain)

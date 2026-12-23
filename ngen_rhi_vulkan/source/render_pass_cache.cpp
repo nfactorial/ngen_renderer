@@ -3,8 +3,6 @@
 
 #include "vulkan_result.h"
 
-#include <array>
-
 namespace ngen::rhi::vulkan
 {
     namespace
@@ -27,10 +25,50 @@ namespace ngen::rhi::vulkan
         {
             return store == StoreOp::Store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
         }
+
+        // An attachment that starts and ends the pass in the layout: the images are already attachments when it
+        // begins (beginRendering moves them there), and stay ones. Load keeps their contents, and every other load op
+        // discards them.
+        VkAttachmentDescription attachment(const VkFormat format, const uint32_t sampleCount,
+                                           const VkAttachmentLoadOp load, const VkAttachmentStoreOp store,
+                                           const VkImageLayout layout)
+        {
+            VkAttachmentDescription description{};
+            description.format = format;
+            description.samples = static_cast<VkSampleCountFlagBits>(sampleCount);
+            description.loadOp = load;
+            description.storeOp = store;
+            description.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            description.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            description.initialLayout = layout;
+            description.finalLayout = layout;
+            return description;
+        }
     } // namespace
 
-    RenderPassCache::RenderPassCache(const VkDevice device, const VkFormat depthFormat)
-        : device_(device), depthFormat_(depthFormat)
+    std::vector<VkAttachmentDescription> passAttachments(const VkFormat format, const VkFormat depthFormat,
+                                                         const uint32_t sampleCount, const LoadOp load,
+                                                         const StoreOp store, const std::optional<DepthOps> depth)
+    {
+        std::vector<VkAttachmentDescription> attachments;
+        attachments.push_back(attachment(format, sampleCount, toVulkan(load), toVulkan(store),
+                                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+        if (depth.has_value())
+        {
+            // DEPTH_STENCIL_ATTACHMENT_OPTIMAL, not the depth-only layouts, which are Vulkan 1.2.
+            attachments.push_back(attachment(depthFormat, sampleCount, toVulkan(depth->load), toVulkan(depth->store),
+                                             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
+        }
+        if (sampleCount > 1)
+        {
+            attachments.push_back(attachment(format, 1, VK_ATTACHMENT_LOAD_OP_DONT_CARE, toVulkan(store),
+                                             VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+        }
+        return attachments;
+    }
+
+    RenderPassCache::RenderPassCache(const VkDevice device, const VkFormat depthFormat, const uint32_t sampleCount)
+        : device_(device), depthFormat_(depthFormat), sampleCount_(sampleCount)
     {
     }
 
@@ -54,34 +92,31 @@ namespace ngen::rhi::vulkan
             }
         }
 
-        // The images are already attachments when the pass begins (beginRendering moves them there), and stay
-        // ones: Load keeps their contents, and every other load op discards them.
-        std::array<VkAttachmentDescription, 2> attachments{};
-        attachments[0].format = format;
-        attachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
-        attachments[0].loadOp = toVulkan(load);
-        attachments[0].storeOp = toVulkan(store);
-        attachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-        attachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        const std::vector<VkAttachmentDescription> attachments =
+            passAttachments(format, depthFormat_, sampleCount_, load, store, depth);
+        const auto attachmentCount = static_cast<uint32_t>(attachments.size());
 
         VkAttachmentReference reference{};
         reference.attachment = 0;
         reference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
-        // DEPTH_STENCIL_ATTACHMENT_OPTIMAL, not the depth-only layouts, which are Vulkan 1.2.
         VkAttachmentReference depthReference{};
         depthReference.attachment = 1;
         depthReference.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+        VkAttachmentReference resolveReference{};
+        resolveReference.attachment = attachmentCount - 1;
+        resolveReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 
         VkSubpassDescription subpass{};
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &reference;
+        subpass.pResolveAttachments = sampleCount_ > 1 ? &resolveReference : nullptr;
 
         // Orders the attachments' loads after any earlier pass's writes to the same images in this frame, so a
-        // pass that follows another with no barrier between them is still ordered after it.
+        // pass that follows another with no barrier between them is still ordered after it. A resolve reads and
+        // writes as a colour attachment does, so this orders it too.
         VkSubpassDependency dependency{};
         dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
         dependency.dstSubpass = 0;
@@ -92,14 +127,6 @@ namespace ngen::rhi::vulkan
 
         if (depth.has_value())
         {
-            attachments[1].format = depthFormat_;
-            attachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
-            attachments[1].loadOp = toVulkan(depth->load);
-            attachments[1].storeOp = toVulkan(depth->store);
-            attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-            attachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-            attachments[1].initialLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-            attachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             subpass.pDepthStencilAttachment = &depthReference;
 
             constexpr VkPipelineStageFlags depthStages =
@@ -113,7 +140,7 @@ namespace ngen::rhi::vulkan
 
         VkRenderPassCreateInfo createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-        createInfo.attachmentCount = depth.has_value() ? 2 : 1;
+        createInfo.attachmentCount = attachmentCount;
         createInfo.pAttachments = attachments.data();
         createInfo.subpassCount = 1;
         createInfo.pSubpasses = &subpass;

@@ -34,8 +34,16 @@ namespace ngen::rhi::vulkan
     std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> DeviceImpl::create(const DeviceDescription &description,
                                                                                const WindowSupport windowSupport)
     {
+        constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
+        if (std::ranges::find(sampleCounts, description.sampleCount) == sampleCounts.end())
+        {
+            return invalid("DeviceDescription.sampleCount is " + std::to_string(description.sampleCount) +
+                           ", not 1, 2, 4 or 8");
+        }
+
         auto context = VulkanContext::create(description.applicationName, description.enableValidation,
-                                             windowSupport == WindowSupport::Expected, description.messageSink);
+                                             windowSupport == WindowSupport::Expected, description.messageSink,
+                                             description.sampleCount);
         if (!context)
         {
             return std::unexpected(std::move(context.error()));
@@ -55,7 +63,8 @@ namespace ngen::rhi::vulkan
 
     DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context)
         : context_(std::move(context)),
-          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()))),
+          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()),
+                                                          context_->sampleCount())),
           setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
           descriptorPools_(std::make_unique<DescriptorPools>(context_->device())),
           commandList_(std::make_unique<VulkanCommandList>(*this))
@@ -802,8 +811,8 @@ namespace ngen::rhi::vulkan
         ++framesBegun_;
         slot.frameNumber = framesBegun_;
         recording_ = true;
-        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->depthImage(), swapChain_->format(),
-                                        swapChain_->extent()});
+        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->multisampledImage(),
+                                        swapChain_->depthImage(), swapChain_->format(), swapChain_->extent()});
         return commandList_.get();
     }
 
@@ -947,6 +956,11 @@ namespace ngen::rhi::vulkan
     DepthFormat DeviceImpl::depthFormat() const
     {
         return context_->depthFormat();
+    }
+
+    uint32_t DeviceImpl::sampleCount() const
+    {
+        return context_->sampleCount();
     }
 
     void DeviceImpl::waitIdle()

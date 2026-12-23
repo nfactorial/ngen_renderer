@@ -1,5 +1,6 @@
 add_executable(ngen_rhi_vulkan_tests
     choice_tests.cpp
+    multisample_tests.cpp
     smoke_tests.cpp
     window_tests.cpp
 )
@@ -18,7 +19,7 @@ target_link_libraries(ngen_rhi_vulkan_tests PRIVATE
 
 # The tests' own Slang modules.
 set(TEST_SHADER_OUTPUTS)
-foreach(TEST_SHADER test_triangle test_textured)
+foreach(TEST_SHADER test_triangle test_textured test_coverage)
     set(TEST_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/${TEST_SHADER}.spv)
     ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${TEST_SHADER}.slang ${TEST_SHADER_OUTPUT})
     list(APPEND TEST_SHADER_OUTPUTS ${TEST_SHADER_OUTPUT})
@@ -30,6 +31,7 @@ add_dependencies(ngen_rhi_vulkan_tests ngen_rhi_vulkan_test_shaders)
 target_compile_definitions(ngen_rhi_vulkan_tests PRIVATE
     NGEN_TEST_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_triangle.spv"
     NGEN_TEST_TEXTURED_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_textured.spv"
+    NGEN_TEST_COVERAGE_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_coverage.spv"
 )
 
 include(GoogleTest)

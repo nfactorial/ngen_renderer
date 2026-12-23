@@ -28,11 +28,12 @@ namespace ngen::rhi::vulkan
     {
     public:
         // windowExpected enables the surface and swap chain extensions and requires a queue family that can
-        // present. An empty sink is replaced by makeDefaultMessageSink(). validationLayer is the layer
-        // enableValidation turns on; only tests name another (one that is not installed).
+        // present. An empty sink is replaced by makeDefaultMessageSink(). sampleCount is the samples per pixel asked
+        // for. validationLayer is the layer enableValidation turns on; only tests name another (one that is not
+        // installed).
         [[nodiscard]] static std::expected<std::unique_ptr<VulkanContext>, ngen::Error> create(
             const std::string &applicationName, bool enableValidation, bool windowExpected, MessageSink sink,
-            const char *validationLayer = kValidationLayer);
+            uint32_t sampleCount = 1, const char *validationLayer = kValidationLayer);
 
         ~VulkanContext();
         VulkanContext(const VulkanContext &) = delete;
@@ -86,6 +87,13 @@ namespace ngen::rhi::vulkan
             return depthFormat_;
         }
 
+        // The samples per pixel passes render with: the largest count not above the one asked for that colour and
+        // depth framebuffer attachments both support, fixed for the context's life.
+        [[nodiscard]] uint32_t sampleCount() const
+        {
+            return sampleCount_;
+        }
+
         // Whether PolygonMode::Line can be used.
         [[nodiscard]] bool fillModeNonSolid() const
         {
@@ -98,7 +106,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<void, ngen::Error> createInstance(const std::string &applicationName,
                                                                       bool enableValidation,
                                                                       const char *validationLayer);
-        [[nodiscard]] std::expected<void, ngen::Error> selectPhysicalDevice();
+        [[nodiscard]] std::expected<void, ngen::Error> selectPhysicalDevice(uint32_t requestedSampleCount);
         [[nodiscard]] std::expected<void, ngen::Error> createDevice();
         [[nodiscard]] std::expected<void, ngen::Error> createAllocator();
 
@@ -111,6 +119,7 @@ namespace ngen::rhi::vulkan
         bool hasPortabilitySubset_ = false;
         bool fillModeNonSolid_ = false;
         ngen::rhi::DepthFormat depthFormat_ = ngen::rhi::DepthFormat::D32Float;
+        uint32_t sampleCount_ = 1;
         uint32_t queueFamily_ = 0;
         VkDevice device_ = VK_NULL_HANDLE;
         VkQueue queue_ = VK_NULL_HANDLE;

@@ -200,6 +200,7 @@ namespace ngen::renderer::tests
         rhi::SurfaceTransform swapChainTransform() const override { return inner_.swapChainTransform(); }
         platform::PixelSize swapChainWindowSize() const override { return inner_.swapChainWindowSize(); }
         rhi::DepthFormat depthFormat() const override { return inner_.depthFormat(); }
+        uint32_t sampleCount() const override { return inner_.sampleCount(); }
         void waitIdle() override { inner_.waitIdle(); }
 
     private:

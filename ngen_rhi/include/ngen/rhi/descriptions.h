@@ -207,6 +207,9 @@ namespace ngen::rhi
         FrontFace frontFace = FrontFace::Clockwise;
         PolygonMode polygonMode = PolygonMode::Fill;
         BlendMode blend = BlendMode::Opaque;
+        // The fragment's alpha is the share of the pixel's samples it covers. No effect where the target has one
+        // sample per pixel.
+        bool alphaToCoverage = false;
         // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts
         // there are at most 12 UniformBuffer, 16 SampledTexture and 16 Sampler bindings.
         std::array<BindGroupLayout, kBindingSlotCount> groups;
@@ -324,7 +327,8 @@ namespace ngen::rhi
     // orientation and native orientation; it is its own inverse.
     [[nodiscard]] ngen::platform::PixelSize rotateSize(ngen::platform::PixelSize size, SurfaceTransform transform);
 
-    // Names this frame's swap chain image.
+    // Names this frame's swap chain image, together with the multisampled image passes render to when the device's
+    // sample count is above 1.
     struct SwapChainImage
     {
         friend bool operator==(const SwapChainImage &, const SwapChainImage &) = default;

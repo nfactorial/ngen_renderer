@@ -149,6 +149,11 @@ namespace ngen::rhi::vulkan
         return impl_->depthFormat();
     }
 
+    uint32_t VulkanDevice::sampleCount() const
+    {
+        return impl_->sampleCount();
+    }
+
     void VulkanDevice::waitIdle()
     {
         impl_->waitIdle();

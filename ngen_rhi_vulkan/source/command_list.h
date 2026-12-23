@@ -29,9 +29,9 @@ namespace ngen::rhi::vulkan
         VkAccessFlags access;
     };
 
-    // The use a barrier maps a colour image's state to. Present is PRESENT_SRC_KHR on a device that presents, and
-    // COLOR_ATTACHMENT_OPTIMAL on one that never does (PRESENT_SRC_KHR needs VK_KHR_swapchain). DepthAttachment is
-    // never a colour image's state.
+    // The use a barrier maps the swap chain image's state to. Present is PRESENT_SRC_KHR on a device that presents,
+    // and COLOR_ATTACHMENT_OPTIMAL on one that never does (PRESENT_SRC_KHR needs VK_KHR_swapchain). DepthAttachment
+    // is never the swap chain image's state.
     [[nodiscard]] ImageStateUse imageStateUse(ResourceState state, bool presents);
 
     // The use a barrier maps the depth image's state to; only Undefined and DepthAttachment are its states.
@@ -39,16 +39,22 @@ namespace ngen::rhi::vulkan
     // one depth image serves every frame in flight.
     [[nodiscard]] ImageStateUse depthImageStateUse(ResourceState state);
 
+    // The use a barrier on the swap chain image maps its state to for the multisampled colour image. Undefined's access
+    // orders a frame's first use after every earlier frame's writes, because one multisampled image serves every frame
+    // in flight. The image is never presented, so Present leaves it a colour attachment.
+    [[nodiscard]] ImageStateUse multisampledImageStateUse(ResourceState state);
+
     // The load op of the render pass beginRendering uses: a Load while the image is Undefined is DontCare,
     // because its contents are undefined; every other load op is used as requested.
     [[nodiscard]] LoadOp passLoad(LoadOp requested, ResourceState imageState);
 
     // What one frame records into: its slot's command buffer, the acquired swap chain image and the swap chain's
-    // depth image.
+    // multisampled image (null with one sample per pixel) and depth image.
     struct FrameTarget
     {
         VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
         SwapChainImageResources *image = nullptr;
+        VkImage multisampledImage = VK_NULL_HANDLE;
         VkImage depthImage = VK_NULL_HANDLE;
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkExtent2D extent{0, 0};
@@ -101,11 +107,12 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        // A barrier target's image.
+        // A barrier target's image, and the multisampled image the target also names, if any.
         struct TrackedImage
         {
             VkImage image;
             VkImageAspectFlags aspect;
+            VkImage multisampled = VK_NULL_HANDLE;
         };
 
         // The image behind a target, or none for one with no image behind it. One overload of alternativeImage per
@@ -116,8 +123,9 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] TrackedImage alternativeImage(const SwapChainDepth &) const;
         [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &) const;
 
-        // Records one vkCmdPipelineBarrier with one image barrier moving the target's image from before to after.
-        // The target is one CommandState tracks, which has accepted the transition.
+        // Records one vkCmdPipelineBarrier with one image barrier moving the target's image from before to after, and
+        // a second one when the target also names a multisampled image. The target is one CommandState tracks, which
+        // has accepted the transition.
         void transition(const Barrier &barrier);
 
         // Record the state and remember it.

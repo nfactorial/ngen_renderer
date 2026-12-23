@@ -3,6 +3,8 @@
 
 #include <ngen/rhi/descriptions.h>
 
+#include <vulkan/vulkan.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -40,4 +42,7 @@ namespace ngen::rhi::vulkan
     // optimal-tiling depth attachment; none when it supports none of them.
     [[nodiscard]] std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(
         std::span<const ngen::rhi::DepthFormat> supported);
+
+    // The largest sample count in supported that is not above requested; 1 when there is none.
+    [[nodiscard]] uint32_t chooseSampleCount(uint32_t requested, VkSampleCountFlags supported);
 } // namespace ngen::rhi::vulkan

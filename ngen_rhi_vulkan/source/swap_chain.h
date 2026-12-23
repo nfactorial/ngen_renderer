@@ -15,6 +15,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -48,15 +49,18 @@ namespace ngen::rhi::vulkan
     {
         VkImage image = VK_NULL_HANDLE;
         VkImageView view = VK_NULL_HANDLE;
-        VkFramebuffer framebuffer = VK_NULL_HANDLE;      // colour only
-        VkFramebuffer depthFramebuffer = VK_NULL_HANDLE; // colour and the swap chain's depth image
+        // Colour only, and colour with the swap chain's depth image. The colour is this image, or with more than one
+        // sample the swap chain's multisampled image, with this image last as what it is resolved into.
+        VkFramebuffer framebuffer = VK_NULL_HANDLE;
+        VkFramebuffer depthFramebuffer = VK_NULL_HANDLE;
         VkSemaphore renderFinished = VK_NULL_HANDLE;
         VkFence inFlight = VK_NULL_HANDLE; // the fence of the frame slot that last rendered this image
     };
 
     // A swap chain, its image views, two framebuffers (colour only, and colour with depth) and one render-finished
-    // semaphore per image, and the one depth image every frame uses, of the swap chain's extent. The format, extent,
-    // image count and present mode are read from the surface each time one is made.
+    // semaphore per image, and the one depth image every frame uses, of the swap chain's extent. With a context sample
+    // count above 1 the depth image has that count, and there is one multisampled colour image that every frame uses
+    // too. The format, extent, image count and present mode are read from the surface each time one is made.
     class SwapChain
     {
     public:
@@ -95,7 +99,13 @@ namespace ngen::rhi::vulkan
         // The depth image, in the context's depth format.
         [[nodiscard]] VkImage depthImage() const
         {
-            return depthImage_;
+            return depth_.image;
+        }
+
+        // The multisampled colour image, in the swap chain's format; null when the context's sample count is 1.
+        [[nodiscard]] VkImage multisampledImage() const
+        {
+            return multisampled_.image;
         }
 
         [[nodiscard]] std::vector<SwapChainImageResources> &images()
@@ -104,10 +114,23 @@ namespace ngen::rhi::vulkan
         }
 
     private:
+        // An image of the swap chain's extent that passes render to, and its view.
+        struct AttachmentImage
+        {
+            VkImage image = VK_NULL_HANDLE;
+            VmaAllocation allocation = VK_NULL_HANDLE;
+            VkImageView view = VK_NULL_HANDLE;
+        };
+
         SwapChain(VkDevice device, VmaAllocator allocator);
 
-        // Makes the depth image and its view, once the extent is known.
-        [[nodiscard]] std::expected<void, ngen::Error> createDepthImage(VkFormat depthFormat);
+        // Makes target's image and view, once the extent is known; name says which it is in an error.
+        [[nodiscard]] std::expected<void, ngen::Error> createAttachmentImage(AttachmentImage &target, VkFormat format,
+                                                                             uint32_t sampleCount,
+                                                                             VkImageUsageFlags usage,
+                                                                             VkImageAspectFlags aspect,
+                                                                             const std::string &name);
+        void destroyAttachmentImage(const AttachmentImage &target) const;
 
         VkDevice device_;
         VmaAllocator allocator_;
@@ -115,9 +138,8 @@ namespace ngen::rhi::vulkan
         VkFormat format_ = VK_FORMAT_UNDEFINED;
         VkExtent2D extent_{0, 0};
         ngen::rhi::SurfaceTransform transform_ = ngen::rhi::SurfaceTransform::Identity;
-        VkImage depthImage_ = VK_NULL_HANDLE;
-        VmaAllocation depthAllocation_ = VK_NULL_HANDLE;
-        VkImageView depthView_ = VK_NULL_HANDLE;
+        AttachmentImage depth_;
+        AttachmentImage multisampled_; // empty when the context's sample count is 1
         std::vector<SwapChainImageResources> images_;
     };
 } // namespace ngen::rhi::vulkan

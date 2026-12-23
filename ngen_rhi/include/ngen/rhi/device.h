@@ -37,6 +37,8 @@ namespace ngen::rhi
         std::string applicationName;
         bool enableValidation = false;
         MessageSink messageSink; // empty means makeDefaultMessageSink()
+        // The samples per pixel asked for when rendering to the swap chain image: 1, 2, 4 or 8.
+        uint32_t sampleCount = 1;
     };
 
     // The interface a graphics backend implements. All calls are made on the thread that created the device.
@@ -129,6 +131,13 @@ namespace ngen::rhi
         // chain exists the device owns one depth image of swapChainSize(), created, recreated and destroyed with
         // the swap chain and used by every frame.
         [[nodiscard]] virtual DepthFormat depthFormat() const = 0;
+
+        // The samples per pixel the swap chain image is rendered with, chosen when the device is created and fixed
+        // for its life: the largest count the GPU supports that is not above the one asked for. Above 1, the depth
+        // image has the same count, and the device owns one multisampled colour image of swapChainSize() beside it.
+        // A pass renders to that image, its load and store ops apply to it, and a pass that Stores also resolves it
+        // into the swap chain image when the pass ends. Commands and tracked states are the same at every count.
+        [[nodiscard]] virtual uint32_t sampleCount() const = 0;
 
         // Blocks until the GPU has finished all submitted work.
         virtual void waitIdle() = 0;

@@ -1188,6 +1188,17 @@ TEST_F(FakeDeviceTest, DepthFormatIsD32Float)
     EXPECT_EQ(device.depthFormat(), DepthFormat::D32Float);
 }
 
+TEST(FakeDevice, SampleCountIsTheDescriptionsAsGivenAnd1ByDefault)
+{
+    EXPECT_EQ(FakeDevice().sampleCount(), 1u);
+    DeviceDescription description;
+    description.sampleCount = 4;
+    EXPECT_EQ(FakeDevice(description).sampleCount(), 4u);
+    // As given: the fake neither rejects a count nor lowers it to one a GPU supports.
+    description.sampleCount = 3;
+    EXPECT_EQ(FakeDevice(description).sampleCount(), 3u);
+}
+
 TEST_F(FakeDeviceTest, BeginRenderingWithDepthRecordsTheColorBarrierThenTheDepthBarrierThenTheCommand)
 {
     attach();

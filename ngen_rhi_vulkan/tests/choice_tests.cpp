@@ -1,14 +1,18 @@
-// Spec: rhi-vulkan-context, rhi-vulkan-swap-chain. Behaviour changes go through them.
-// The backend's selection rules and barrier mapping, checked without a device.
+// Spec: rhi-vulkan-context, rhi-vulkan-swap-chain, rhi-vulkan-rendering, rhi-vulkan. Behaviour changes go through
+// them.
+// The backend's selection rules, barrier mapping, render pass attachments and pipeline multisample state, checked
+// without a device.
 #include "command_list.h"
 #include "device_selection.h"
 #include "pipeline.h"
+#include "render_pass_cache.h"
 #include "swap_chain.h"
 #include "vulkan_context.h"
 
 #include <gtest/gtest.h>
 
 #include <limits>
+#include <optional>
 #include <vector>
 
 using namespace ngen::rhi::vulkan;
@@ -268,6 +272,114 @@ TEST(DepthFormatChoice, EachDepthFormatMapsToItsVulkanFormat)
     EXPECT_EQ(toVulkan(DepthFormat::D32Float), VK_FORMAT_D32_SFLOAT);
     EXPECT_EQ(toVulkan(DepthFormat::X8D24Unorm), VK_FORMAT_X8_D24_UNORM_PACK32);
     EXPECT_EQ(toVulkan(DepthFormat::D16Unorm), VK_FORMAT_D16_UNORM);
+}
+
+TEST(SampleCountChoice, TheLargestSupportedCountNotAboveTheRequestedOneIsChosen)
+{
+    constexpr VkSampleCountFlags oneAndFour = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT;
+    EXPECT_EQ(chooseSampleCount(8, oneAndFour), 4u);
+    EXPECT_EQ(chooseSampleCount(4, oneAndFour), 4u);
+    EXPECT_EQ(chooseSampleCount(2, oneAndFour), 1u);
+    EXPECT_EQ(chooseSampleCount(1, oneAndFour), 1u);
+    EXPECT_EQ(chooseSampleCount(4, VK_SAMPLE_COUNT_8_BIT), 1u); // none supported is not above 4
+    EXPECT_EQ(chooseSampleCount(8, 0), 1u);
+}
+
+TEST(BarrierMapping, TheMultisampledImageMapsEachStateOfTheSwapChainImage)
+{
+    using ngen::rhi::ResourceState;
+    // One multisampled image serves every frame in flight, so Undefined carries the earlier frame's writes.
+    const ImageStateUse undefined = multisampledImageStateUse(ResourceState::Undefined);
+    EXPECT_EQ(undefined.layout, VK_IMAGE_LAYOUT_UNDEFINED);
+    EXPECT_EQ(undefined.stage, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+    EXPECT_EQ(undefined.access, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+
+    // It is never presented, so Present is the same use as ColorAttachment.
+    for (const ResourceState state : {ResourceState::ColorAttachment, ResourceState::Present})
+    {
+        const ImageStateUse use = multisampledImageStateUse(state);
+        EXPECT_EQ(use.layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        EXPECT_EQ(use.stage, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        EXPECT_EQ(use.access, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+}
+
+namespace
+{
+    void expectAttachment(const VkAttachmentDescription &attachment, const VkFormat format,
+                          const VkSampleCountFlagBits samples, const VkAttachmentLoadOp load,
+                          const VkAttachmentStoreOp store, const VkImageLayout layout)
+    {
+        EXPECT_EQ(attachment.flags, 0u);
+        EXPECT_EQ(attachment.format, format);
+        EXPECT_EQ(attachment.samples, samples);
+        EXPECT_EQ(attachment.loadOp, load);
+        EXPECT_EQ(attachment.storeOp, store);
+        EXPECT_EQ(attachment.stencilLoadOp, VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+        EXPECT_EQ(attachment.stencilStoreOp, VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        EXPECT_EQ(attachment.initialLayout, layout);
+        EXPECT_EQ(attachment.finalLayout, layout);
+    }
+} // namespace
+
+TEST(RenderPassAttachments, WithOneSampleTheyAreTheColorAndDepthImagesOnly)
+{
+    using ngen::rhi::LoadOp;
+    using ngen::rhi::StoreOp;
+    const auto colorOnly = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 1, LoadOp::Load,
+                                           StoreOp::Store, std::nullopt);
+    ASSERT_EQ(colorOnly.size(), 1u);
+    expectAttachment(colorOnly[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
+                     VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    const auto withDepth = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 1, LoadOp::DontCare,
+                                           StoreOp::DontCare, DepthOps{LoadOp::Clear, StoreOp::Store});
+    ASSERT_EQ(withDepth.size(), 2u);
+    expectAttachment(withDepth[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                     VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    expectAttachment(withDepth[1], VK_FORMAT_D32_SFLOAT, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR,
+                     VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+}
+
+// The pass's load op applies to the multisampled image; the resolve attachment is never loaded, and is stored when the
+// colour is.
+TEST(RenderPassAttachments, WithMoreSamplesASingleSampledResolveAttachmentIsLast)
+{
+    using ngen::rhi::LoadOp;
+    using ngen::rhi::StoreOp;
+    const auto colorOnly = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 4, LoadOp::Load,
+                                           StoreOp::Store, std::nullopt);
+    ASSERT_EQ(colorOnly.size(), 2u);
+    expectAttachment(colorOnly[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
+                     VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    expectAttachment(colorOnly[1], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                     VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    const auto withDepth = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 4, LoadOp::Clear,
+                                           StoreOp::DontCare, DepthOps{LoadOp::Load, StoreOp::Store});
+    ASSERT_EQ(withDepth.size(), 3u);
+    expectAttachment(withDepth[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR,
+                     VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    expectAttachment(withDepth[1], VK_FORMAT_D32_SFLOAT, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
+                     VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    expectAttachment(withDepth[2], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                     VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+}
+
+TEST(MultisampleState, AlphaToCoverageIsEnabledOnlyWithMoreThanOneSample)
+{
+    const VkPipelineMultisampleStateCreateInfo one = multisampleState(1, true);
+    EXPECT_EQ(one.sType, VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
+    EXPECT_EQ(one.rasterizationSamples, VK_SAMPLE_COUNT_1_BIT);
+    EXPECT_EQ(one.alphaToCoverageEnable, VK_FALSE);
+
+    const VkPipelineMultisampleStateCreateInfo four = multisampleState(4, true);
+    EXPECT_EQ(four.rasterizationSamples, VK_SAMPLE_COUNT_4_BIT);
+    EXPECT_EQ(four.alphaToCoverageEnable, VK_TRUE);
+    EXPECT_EQ(four.sampleShadingEnable, VK_FALSE);
+    EXPECT_EQ(four.pSampleMask, nullptr);
+
+    EXPECT_EQ(multisampleState(4, false).alphaToCoverageEnable, VK_FALSE);
 }
 
 TEST(BarrierMapping, TheDepthImageMapsUndefinedAndDepthAttachment)

@@ -85,7 +85,14 @@ namespace ngen::rhi::vulkan::test_support
         return loadSpirv(NGEN_TEST_TEXTURED_SHADER_PATH);
     }
 
-    // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0.
+    // The SPIR-V the build compiles from tests/shaders/test_coverage.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadCoverageShader()
+    {
+        return loadSpirv(NGEN_TEST_COVERAGE_SHADER_PATH);
+    }
+
+    // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
+    // coverage shader has the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

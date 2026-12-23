@@ -73,6 +73,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] SurfaceTransform swapChainTransform() const override;
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         [[nodiscard]] DepthFormat depthFormat() const override;
+        [[nodiscard]] uint32_t sampleCount() const override;
         void waitIdle() override;
 
     private:

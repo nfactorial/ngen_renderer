@@ -88,6 +88,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] SurfaceTransform swapChainTransform() const;
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const;
         [[nodiscard]] DepthFormat depthFormat() const;
+        [[nodiscard]] uint32_t sampleCount() const;
         void waitIdle();
 
         // For the command list.

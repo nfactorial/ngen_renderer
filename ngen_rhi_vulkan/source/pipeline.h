@@ -21,6 +21,10 @@ namespace ngen::rhi::vulkan
     [[nodiscard]] VkCompareOp toVulkan(CompareOp compare);
     [[nodiscard]] VkPipelineDepthStencilStateCreateInfo toVulkan(const DepthState &depth);
 
+    // The multisample state of a pipeline drawing with sampleCount samples per pixel. Alpha-to-coverage is enabled only
+    // when that count is above 1.
+    [[nodiscard]] VkPipelineMultisampleStateCreateInfo multisampleState(uint32_t sampleCount, bool alphaToCoverage);
+
     // A shader is its SPIR-V words; modules are made from a pipeline's own copy when it needs them.
     struct VulkanShader
     {

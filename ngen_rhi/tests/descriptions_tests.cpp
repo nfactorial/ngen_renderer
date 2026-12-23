@@ -144,6 +144,7 @@ TEST(DepthState, DefaultsMatchTheSpecAndAPipelineUsesNoDepthByDefault)
     EXPECT_FALSE(state.write);
     EXPECT_EQ(state.compare, CompareOp::Greater);
     EXPECT_EQ(GraphicsPipelineDescription{}.depth, DepthState{});
+    EXPECT_FALSE(GraphicsPipelineDescription{}.alphaToCoverage);
     EXPECT_NE((DepthState{true, true}), DepthState{});
 }
 
