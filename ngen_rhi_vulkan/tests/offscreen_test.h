@@ -5,7 +5,7 @@
 
 #include "command_list.h"
 #include "device_impl.h"
-#include "test_support.h"
+#include "message_log.h"
 
 #include <gtest/gtest.h>
 
@@ -25,6 +25,30 @@ namespace ngen::rhi::vulkan::test_support
     constexpr VkDeviceSize kByteSize = VkDeviceSize{kExtent.width} * kExtent.height * 4;
 
     using Pixel = std::array<uint8_t, 4>; // blue, green, red, alpha
+
+    struct Color
+    {
+        double red;
+        double green;
+        double blue;
+        double alpha;
+    };
+
+    // Every pixel is within `steps` 8-bit steps of the colour.
+    inline void expectColor(const std::vector<Pixel> &pixels, const Color &want, const int steps)
+    {
+        const double tolerance = steps / 255.0;
+        ASSERT_FALSE(pixels.empty());
+        for (size_t i = 0; i < pixels.size(); ++i)
+        {
+            SCOPED_TRACE(i);
+            const Pixel &pixel = pixels[i]; // blue, green, red, alpha
+            ASSERT_NEAR(pixel[2] / 255.0, want.red, tolerance);
+            ASSERT_NEAR(pixel[1] / 255.0, want.green, tolerance);
+            ASSERT_NEAR(pixel[0] / 255.0, want.blue, tolerance);
+            ASSERT_NEAR(pixel[3] / 255.0, want.alpha, tolerance);
+        }
+    }
 
     class VulkanDeviceOffscreenTest : public ::testing::Test
     {
@@ -119,6 +143,12 @@ namespace ngen::rhi::vulkan::test_support
                 device_.reset();
             }
             EXPECT_EQ(log_.problems(), "");
+        }
+
+        // The device create made, for what a test draws with besides a shader and a pipeline.
+        [[nodiscard]] DeviceImpl &device()
+        {
+            return *device_;
         }
 
         // What the device has sent to its message sink; TearDown fails on any Warning or Error left in it.

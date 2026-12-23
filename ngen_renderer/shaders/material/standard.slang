@@ -67,11 +67,20 @@ struct Standard : IShadingModel
     static const uint kId = 1;
     static const bool kDeferrable = true;
 
-    float4 shade(MaterialInput input, LightSetData lights)
+    StandardPins evaluate(MaterialInput input)
     {
         Material material;
-        const StandardPins pins = material.evaluate(input);
+        return material.evaluate(input);
+    }
 
+    float alphaOf(StandardPins pins)
+    {
+        return pins.alpha;
+    }
+
+    // Opacity scales the diffuse and ambient light only, so a transparent surface keeps its highlights.
+    float3 shade(StandardPins pins, MaterialInput input, LightSetData lights, float opacity)
+    {
         const float3 bitangent = cross(input.worldNormal, input.worldTangent.xyz) * input.worldTangent.w;
         StandardSurface surface;
         surface.normal = normalize(input.worldTangent.xyz * pins.normal.x + bitangent * pins.normal.y
@@ -80,10 +89,9 @@ struct Standard : IShadingModel
         const float roughness = clamp(pins.roughness, 0.045, 1.0);
         surface.alpha = roughness * roughness;
         surface.f0 = lerp(float3(0.04, 0.04, 0.04), pins.albedo, pins.metalness);
-        surface.diffuseColor = pins.albedo * (1.0 - pins.metalness);
+        surface.diffuseColor = pins.albedo * (1.0 - pins.metalness) * opacity;
 
-        const float3 color = ambientLight() * pins.albedo + sumLights(surface, input.worldPosition, lights) + pins.emissive;
-        return float4(color, pins.alpha);
+        return ambientLight() * pins.albedo * opacity + sumLights(surface, input.worldPosition, lights) + pins.emissive;
     }
 }
 

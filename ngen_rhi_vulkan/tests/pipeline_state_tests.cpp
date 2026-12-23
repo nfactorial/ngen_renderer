@@ -1,6 +1,7 @@
 // Spec: rhi-descriptions, rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
 // What a pipeline's specialization constants and blend mode leave in the image it draws to, and what binding one says.
 #include "offscreen_test.h"
+#include "test_support.h"
 
 #include <gtest/gtest.h>
 
@@ -12,6 +13,8 @@
 
 using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
+using test_support::Color;
+using test_support::expectColor;
 using test_support::Pixel;
 using test_support::VulkanDeviceOffscreenTest;
 
@@ -21,30 +24,6 @@ namespace
     constexpr uint32_t kShade = 0;
     constexpr uint32_t kAlpha = 1;
     constexpr uint32_t kInvert = 2;
-
-    struct Color
-    {
-        double red;
-        double green;
-        double blue;
-        double alpha;
-    };
-
-    // Every pixel is within `steps` 8-bit steps of the colour.
-    void expectColor(const std::vector<Pixel> &pixels, const Color &want, const int steps)
-    {
-        const double tolerance = steps / 255.0;
-        ASSERT_FALSE(pixels.empty());
-        for (size_t i = 0; i < pixels.size(); ++i)
-        {
-            SCOPED_TRACE(i);
-            const Pixel &pixel = pixels[i]; // blue, green, red, alpha
-            ASSERT_NEAR(pixel[2] / 255.0, want.red, tolerance);
-            ASSERT_NEAR(pixel[1] / 255.0, want.green, tolerance);
-            ASSERT_NEAR(pixel[0] / 255.0, want.blue, tolerance);
-            ASSERT_NEAR(pixel[3] / 255.0, want.alpha, tolerance);
-        }
-    }
 
     // The test pipeline of the constants shader, with no constants given.
     [[nodiscard]] GraphicsPipelineDescription constantsDescription(VulkanDeviceOffscreenTest &test)

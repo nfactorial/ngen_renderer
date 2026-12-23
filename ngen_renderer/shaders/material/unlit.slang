@@ -25,11 +25,20 @@ struct Unlit : IShadingModel
     static const uint kId = 0;
     static const bool kDeferrable = true;
 
-    float4 shade(MaterialInput input, LightSetData lights)
+    UnlitPins evaluate(MaterialInput input)
     {
         Material material;
-        const UnlitPins pins = material.evaluate(input);
-        return float4(pins.color, pins.alpha);
+        return material.evaluate(input);
+    }
+
+    float alphaOf(UnlitPins pins)
+    {
+        return pins.alpha;
+    }
+
+    float3 shade(UnlitPins pins, MaterialInput input, LightSetData lights, float opacity)
+    {
+        return pins.color * opacity;
     }
 }
 

@@ -1,6 +1,7 @@
 // Spec: rhi, rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
 // What multisampling and alpha-to-coverage leave in the image a pass renders to.
 #include "offscreen_test.h"
+#include "test_support.h"
 
 #include <gtest/gtest.h>
 

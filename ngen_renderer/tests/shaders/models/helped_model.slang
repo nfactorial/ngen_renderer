@@ -23,11 +23,20 @@ struct HelpedModel : IShadingModel
     static const uint kId = 3;
     static const bool kDeferrable = false;
 
-    float4 shade(MaterialInput input, LightSetData lights)
+    HelpedModelPins evaluate(MaterialInput input)
     {
         Material material;
-        const HelpedModelPins pins = material.evaluate(input);
-        return float4(pins.color * darkenBy(input.worldNormal.y), 1.0);
+        return material.evaluate(input);
+    }
+
+    float alphaOf(HelpedModelPins pins)
+    {
+        return 1.0;
+    }
+
+    float3 shade(HelpedModelPins pins, MaterialInput input, LightSetData lights, float opacity)
+    {
+        return pins.color * darkenBy(input.worldNormal.y) * opacity;
     }
 }
 

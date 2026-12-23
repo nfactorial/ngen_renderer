@@ -21,10 +21,20 @@ struct NoDeferrableModel : IShadingModel
     typealias Surface = NoDeferrableModelPins;
     static const uint kId = 4;
 
-    float4 shade(MaterialInput input, LightSetData lights)
+    NoDeferrableModelPins evaluate(MaterialInput input)
     {
         Material material;
-        return float4(material.evaluate(input).color, 1.0);
+        return material.evaluate(input);
+    }
+
+    float alphaOf(NoDeferrableModelPins pins)
+    {
+        return 1.0;
+    }
+
+    float3 shade(NoDeferrableModelPins pins, MaterialInput input, LightSetData lights, float opacity)
+    {
+        return pins.color * opacity;
     }
 }
 
