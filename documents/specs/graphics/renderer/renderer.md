@@ -94,11 +94,21 @@ records it and presents. It keeps no game state between frames.
   the device through a forwarding device over a `FakeDevice` that records each buffer, bind group and
   pipeline the `FakeDevice` created, and counts only those, and each destroy call, in order; a
   creation limit fails the call after that many have been created.
-- The `gpu` tests of `Renderer` and `MaterialStore` on a `VulkanDevice` destroy every device handle
-  and renderer they create before the device, whether or not an assertion fails: the fixture
-  destroys the handles a test creates when the test ends, and a renderer is a local of the test
-  body. The material shading tests draw on the backend's internal device instead, and leave their
-  handles to its destructor.
+- The `gpu` tests of `Renderer` and `MaterialStore` on a `VulkanDevice`, the material pixel tests
+  aside, destroy every device handle and renderer they create before the device, whether or not an
+  assertion fails: the fixture destroys the handles a test creates when the test ends, and a
+  renderer is a local of the test body. The material pixel tests draw on the `VulkanDevice` of the
+  Vulkan backend's offscreen test fixture: a `MaterialStore` they make is destroyed before that
+  device, and the other handles they create are left to its destructor.
+- What more than one test program needs to draw a material into an image and read it back is in one
+  library target, `ngen_renderer_test_support` (`ngen_renderer/tests/`), made only when
+  `NGEN_BUILD_TESTS` is on: making filled buffers and uniform-buffer groups, and drawing with a
+  given pipeline and material group under given lights, with the frame, pass and mesh data bound.
+  It carries the include paths and libraries its headers need, so a target that links it names no
+  other module's `tests` or `source` folder.
+- A pixel test of a material made by `MaterialStore` draws with the pipeline and group `find`
+  gives. A test of the forward shader describes its pipeline itself, because it gives the shader
+  constants no `MaterialDescription` leads to.
 
 ## Modules and interfaces
 
@@ -368,98 +378,3 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Material pixel tests on a real device  [ready]
-
-**Blocked by:** [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md), [Material store](material_store/material_store.md), [Example application](../../examples/example.md)
-**Milestone:** [Material pipelines](../../README.md)
-
-**Brief:** The tests that draw a material and read the image back do so on an `rhi::Device`, so they use
-the pipeline, parameter buffer and group `MaterialStore` itself makes. The setup two test programs hold a
-copy of moves to one test-support target, and the renderer's tests read SPIR-V files through one helper.
-Only tests and one friend declaration change; nothing a game uses does.
-
-**Changes:**
-- **Replace** (Constraints): "The material shading tests draw on the backend's internal device instead, and
-  leave their handles to its destructor." with "The material pixel tests draw on the `VulkanDevice` of the
-  Vulkan backend's offscreen test fixture: a `MaterialStore` they make is destroyed before that device, and
-  the other handles they create are left to its destructor."
-- **Add** (Constraints, at the end): "- What more than one test program needs to draw a material into an
-  image and read it back is in one library target, `ngen_renderer_test_support` (`ngen_renderer/tests/`),
-  made only when `NGEN_BUILD_TESTS` is on: making filled buffers and uniform-buffer groups, and drawing
-  with a given pipeline and material group under given lights, with the frame, pass and mesh data bound.
-  It carries the include paths and libraries its headers need, so a target that links it names no other
-  module's `tests` or `source` folder.
-  - A pixel test of a material made by `MaterialStore` draws with the pipeline and group `find` gives. A
-  test of the forward shader describes its pipeline itself, because it gives the shader constants no
-  `MaterialDescription` leads to."
-  (two items of the list)
-- **Add** (RHI Vulkan backend › Constraints, after the item beginning "`VulkanDevice` and its command list
-  are `final`"): "- `VulkanDevice` has one friend, the class `VulkanDeviceTestAccess`, which only the
-  backend's tests define. It wraps a device implementation the test made in a `VulkanDevice`, because a
-  test that renders with no window needs both: the `Device`, and the implementation to record into its
-  own image and read it back."
-- **Add** (Material store › MaterialStore, at the end): "**Acceptance (a `gpu` test that reads the image
-  back):** an `Unlit` material of colour (0.8, 0.4, 0.2), made by the store and drawn with the pipeline and
-  group `find` gives over (0.5, 0.5, 0.5, 0.2) in a `UNORM` image, leaves these within 2 of 255, with no
-  `Warning` or `Error` message:
-  - With alpha 0.25 and cutoff 0.5: `Opaque` (0.8, 0.4, 0.2, 1); `Masked` (0.5, 0.5, 0.5, 0.2);
-  `Premultiplied` (0.575, 0.475, 0.425, 0.4); `Additive` (0.7, 0.6, 0.55, 0.2); `Multiply`
-  (0.4, 0.2, 0.1, 0.2).
-  - `Masked` with alpha and cutoff both 0.25: (0.8, 0.4, 0.2, 1).
-  - On a device of 4 samples, `Masked` with `alphaToCoverage` and alpha and cutoff both 0.5 covers part of
-  each pixel: the mean red is between 0.5 and 0.8, and neither."
-- **Replace** (Example application › Constraints): "`example_materials_tests` tests the materials scene on
-  the fake device, the cache file and the messages, and, labelled `gpu`, its material's output." with
-  "`example_materials_tests` tests the materials scene on the fake device, the cache file and the messages,
-  and, labelled `gpu`, its material's output, made by a `MaterialStore` and drawn through the
-  [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`."
-
-**Read first:** `ngen_rhi_vulkan/tests/offscreen_test.h`, `ngen_rhi_vulkan/source/vulkan_device.cpp`,
-`ngen_renderer/tests/material_shading_tests.cpp`, `example/tests/tile_material_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h` (the friend declaration) | modify | code |
-| `ngen_rhi_vulkan/tests/vulkan_device_test_access.h` `VulkanDeviceTestAccess` | create | code |
-| `ngen_rhi_vulkan/tests/offscreen_test.h` `VulkanDeviceOffscreenTest` | modify | code |
-| `ngen_renderer/tests/` (the support target's files) | create | code |
-| `ngen_renderer/tests/CMakeLists.txt` | modify | code |
-| `ngen_renderer/tests/material_shading_tests.cpp` (`drawStored`, and the setup that moves out) | modify | code |
-| `ngen_renderer/tests/vulkan_renderer_tests.cpp` (`readShader` goes; its callers use `loadSpirv`) | modify | code |
-| `example/tests/tile_material_tests.cpp` `drawTile` | modify | code |
-| `example/CMakeLists.txt` (`example_materials_tests`) | modify | code |
-
-**Fixed:**
-- `VulkanDeviceTestAccess` is in namespace `ngen::rhi::vulkan` and has one function,
-  `static std::unique_ptr<VulkanDevice> wrap(std::unique_ptr<DeviceImpl>)`. The friend declaration is the
-  only edit to a public header, and `VulkanDevice` gains no other member.
-- `VulkanDeviceOffscreenTest::device()` returns `rhi::Device &`. The fixture owns the `VulkanDevice` and
-  keeps a non-owning pointer to its `DeviceImpl` for its own Vulkan work.
-- `ngen_renderer_test_support` is the target's name. `ngen_renderer_tests` and `example_materials_tests`
-  link it. `ngen_rhi_vulkan_tests` does not, because the backend is below the renderer.
-- Code pointers: `vulkan_device_test_access.h` names `rhi-vulkan`, and the support files name `renderer`.
-- Test suite names stay, because CTest labels the `gpu` tests by them.
-
-**Free:** whether the support target is header-only, its files and helpers, and how the triangle and the
-quad are given to the shared draw.
-**Guardrails:**
-- The camera block's position has w = 1, as this spec says; `material_shading_tests.cpp` leaves it 0.
-- A store local to a draw is destroyed after `render` has returned, which waits for the GPU.
-- Comments that explain the `FakeDevice` detour, at the top of a file or beside a helper, go with it.
-  `ForwardingDevice` itself stays: other tests use it.
-
-**Done when:**
-- *Agent-checkable:* every criterion above is covered by a test · CLAUDE.md's checks pass for the machine
-  in use, and the Android APK builds, existing tests each checking what they checked ·
-  `material_shading_tests.cpp` and `tile_material_tests.cpp` name neither `FakeDevice` nor
-  `ForwardingDevice` · no test defines `readShader` · `example/CMakeLists.txt` names no path in
-  `ngen_renderer/tests`, `ngen_rhi_vulkan/source` or `ngen_rhi_vulkan/tests`.
-- *Human check:* none: nothing drawn on screen changes, and the pixel tests prove the rest.
-
-**Delegation:** Sonnet implementer, full review: stated requirements, but it touches a public header and
-the build of three modules' tests.

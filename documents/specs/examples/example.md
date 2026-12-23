@@ -152,7 +152,9 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
   link SDL3 only, through `ngen::platform_sdl`.
 - `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step and the shared
   projection with GoogleTest, without SDL or a device. `example_materials_tests` tests the materials
-  scene on the fake device, the cache file and the messages, and, labelled `gpu`, its material's output.
+  scene on the fake device, the cache file and the messages, and, labelled `gpu`, its material's
+  output, made by a `MaterialStore` and drawn through the
+  [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`.
 - Shutdown runs in reverse order of creation: every handle the example creates (the
   textures and sampler, the triangle's resources, the cube's buffers and material, the tiles' buffers
   and materials), and the renderer, are destroyed before the device,
@@ -340,7 +342,3 @@ drawn from one quad and one SPIR-V.
 | Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 | 0.8 |
 | Tile roughness | 0 – 1 | 0.3 | 0.3 |
 | Tile light intensity | 0 – 10 | 2.5 | 2.5 |
-
-## Pending changes
-
-### Material pixel tests on a real device  (in [Renderer](../graphics/renderer/renderer.md))

@@ -121,6 +121,10 @@ records the command list's barriers. A device can also be created with no window
   test-only target.
 - `VulkanDevice` and its command list are `final` and derive directly from `ngen::rhi::Device`
   and `ngen::rhi::CommandList`.
+- `VulkanDevice` has one friend, the class `VulkanDeviceTestAccess`, which only the backend's tests
+  define. It wraps a device implementation the test made in a `VulkanDevice`, because a test that
+  renders with no window needs both: the `Device`, and the implementation to record into its own
+  image and read it back.
 - ngen prints nothing itself; everything is reported through the message sink or returned.
 
 ## Modules and interfaces
@@ -236,7 +240,3 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   message, before and after a resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass
   with depth; and a pass drawing a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every
   Vulkan device supports.
-
-## Pending changes
-
-### Material pixel tests on a real device  (in [Renderer](../renderer/renderer.md))

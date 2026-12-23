@@ -150,6 +150,13 @@ are a material whose block has values and two textures, at bindings 0 to 4 of se
 block has one texture and no values, at bindings 0 and 1. A material of each `MaterialBlend`, and a
 `Masked` one with `alphaToCoverage`, made on a device of 4 samples, send no `Warning` or `Error` either.
 
-## Pending changes
-
-### Material pixel tests on a real device  (in [Renderer](../renderer.md))
+**Acceptance (a `gpu` test that reads the image back):** an `Unlit` material of colour
+(0.8, 0.4, 0.2), made by the store and drawn with the pipeline and group `find` gives over
+(0.5, 0.5, 0.5, 0.2) in a `UNORM` image, leaves these within 2 of 255, with no `Warning` or `Error`
+message:
+- With alpha 0.25 and cutoff 0.5: `Opaque` (0.8, 0.4, 0.2, 1); `Masked` (0.5, 0.5, 0.5, 0.2);
+  `Premultiplied` (0.575, 0.475, 0.425, 0.4); `Additive` (0.7, 0.6, 0.55, 0.2); `Multiply`
+  (0.4, 0.2, 0.1, 0.2).
+- `Masked` with alpha and cutoff both 0.25: (0.8, 0.4, 0.2, 1).
+- On a device of 4 samples, `Masked` with `alphaToCoverage` and alpha and cutoff both 0.5 covers
+  part of each pixel: the mean red is between 0.5 and 0.8, and neither.
