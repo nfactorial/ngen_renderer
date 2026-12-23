@@ -1,4 +1,4 @@
-// Spec: renderer. Behaviour changes go through it.
+// Spec: renderer, material-store. Behaviour changes go through them.
 #include "renderer_test_fixture.h"
 
 using namespace ngen::renderer;

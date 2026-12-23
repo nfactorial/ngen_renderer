@@ -1,9 +1,9 @@
 // Spec: example. Behaviour changes go through it.
 #include "materials.h"
 
-#include "../mesh/projection.h"
 #include "../support/geometry.h"
 #include "../support/matrix.h"
+#include "../support/projection.h"
 
 #include <tile_material_layout.h>
 

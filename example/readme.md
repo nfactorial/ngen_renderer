@@ -9,8 +9,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   - `example_materials` (`materials/`): a tile of each material blend mode in front of a wall. `--verbose` shows the
     device's info messages; it saves its pipeline cache when it closes and starts from it next time. Not built for
     Android.
-  - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading, matrices and
-    the pipeline cache file).
+  - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading, matrices,
+    projection and the pipeline cache file).
     Each executable supplies a `Scene`.
 - **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's is in `shaders/`, and the mesh's and
   materials' materials are beside their examples. The build compiles them to SPIR-V with `slangc` (shipped with the

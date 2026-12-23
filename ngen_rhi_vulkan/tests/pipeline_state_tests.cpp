@@ -100,7 +100,8 @@ TEST_F(VulkanDeviceOffscreenTest, APipelineBlendsByItsBlendMode)
 }
 
 // With no swap chain the pipeline is made for B8G8R8A8_UNORM, so drawing into an image of another format stands in for
-// a swap chain whose format changed: binding it there makes a variant, once.
+// a swap chain whose format changed: binding it there makes a variant, once. The colour drawn is grey, so the
+// image's byte order doesn't matter.
 TEST_F(VulkanDeviceOffscreenTest, BindingAPipelineNotMadeForTheFramesFormatWarnsOnce)
 {
     ASSERT_NO_FATAL_FAILURE(create(1, VK_FORMAT_R8G8B8A8_UNORM));

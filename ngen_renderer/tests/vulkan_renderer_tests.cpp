@@ -1,4 +1,4 @@
-// Spec: renderer. Behaviour changes go through it.
+// Spec: renderer, material-store. Behaviour changes go through them.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item drawn through a

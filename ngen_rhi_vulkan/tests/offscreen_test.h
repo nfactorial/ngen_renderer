@@ -24,7 +24,8 @@ namespace ngen::rhi::vulkan::test_support
     constexpr VkExtent2D kExtent{16, 16};
     constexpr VkDeviceSize kByteSize = VkDeviceSize{kExtent.width} * kExtent.height * 4;
 
-    using Pixel = std::array<uint8_t, 4>; // blue, green, red, alpha
+    // Blue, green, red, alpha in kFormat; the bytes are in the image's format's order.
+    using Pixel = std::array<uint8_t, 4>;
 
     struct Color
     {
@@ -42,7 +43,8 @@ namespace ngen::rhi::vulkan::test_support
         for (size_t i = 0; i < pixels.size(); ++i)
         {
             SCOPED_TRACE(i);
-            const Pixel &pixel = pixels[i]; // blue, green, red, alpha
+            // Blue, green, red, alpha in kFormat; the bytes are in the image's format's order.
+            const Pixel &pixel = pixels[i];
             ASSERT_NEAR(pixel[2] / 255.0, want.red, tolerance);
             ASSERT_NEAR(pixel[1] / 255.0, want.green, tolerance);
             ASSERT_NEAR(pixel[0] / 255.0, want.blue, tolerance);

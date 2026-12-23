@@ -349,6 +349,15 @@ TEST_F(MaterialStoreTest, TheCutoffIsGivenToTheShaderWhateverTheBlendAndMayBeZer
         MaterialDescription description = plain();
         description.cutoff = cutoff;
         EXPECT_EQ(pipelineFor(store, description).fragment.constants, forwardConstants(0, cutoff, 0)) << cutoff;
+        for (const MaterialBlend blend : {MaterialBlend::Opaque, MaterialBlend::Masked, MaterialBlend::Premultiplied,
+                                          MaterialBlend::Additive, MaterialBlend::Multiply})
+        {
+            SCOPED_TRACE(static_cast<int>(blend));
+            description.blend = blend;
+            const std::vector<ShaderConstant> constants = pipelineFor(store, description).fragment.constants;
+            ASSERT_EQ(constants.size(), 3u);
+            EXPECT_EQ(constants[1], (ShaderConstant{1, std::bit_cast<uint32_t>(cutoff)})) << cutoff;
+        }
     }
 }
 

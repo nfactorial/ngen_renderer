@@ -1,7 +1,7 @@
 // Spec: material. Behaviour changes go through it.
 //
-// The Unlit shading model: outputs its material's colour as it is, ignoring its light set. A material for it imports `unlit` and ends with
-// `export struct Material : IUnlitMaterial = <its type>;`.
+// The Unlit shading model: outputs its material's colour, scaled by its opacity, ignoring its light set. A
+// material for it imports `unlit` and ends with `export struct Material : IUnlitMaterial = <its type>;`.
 module unlit;
 
 import shading;

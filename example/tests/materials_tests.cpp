@@ -343,6 +343,9 @@ TEST_F(MaterialsScene, BothStagesShareOneCameraAndOneDirectionalLightLightsEvery
 // The scene's clock starts somewhere inside create and is read somewhere inside draw, which bounds the elapsed time.
 TEST_F(MaterialsScene, DrawTurnsTheTilesByTheSecondsSinceCreate)
 {
+    // Starts SDL's clock well before the scene's, so a draw that counted from SDL's start would be out of bounds.
+    SDL_GetTicksNS();
+    SDL_Delay(50);
     const uint64_t beforeCreate = SDL_GetTicksNS();
     ASSERT_NO_FATAL_FAILURE(createScene());
     const uint64_t afterCreate = SDL_GetTicksNS();

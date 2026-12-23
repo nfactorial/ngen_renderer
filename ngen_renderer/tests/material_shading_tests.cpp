@@ -1,6 +1,7 @@
-// Spec: material. Behaviour changes go through it.
+// Spec: material, material-store. Behaviour changes go through them.
 // What ngen's forward shader and its built-in shading models draw, on a real Vulkan device with validation on: a triangle
-// covering a small image is drawn with a linked material and the image is read back. Labelled gpu.
+// covering a small image is drawn with a linked material and the image is read back. It also draws through the
+// pipelines MaterialStore describes for each blend. Labelled gpu.
 #include "forwarding_device.h"
 #include "offscreen_test.h"
 #include "spirv_file.h"

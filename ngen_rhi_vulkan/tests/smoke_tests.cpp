@@ -1,4 +1,4 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
 #include "device_impl.h"
@@ -25,15 +25,7 @@ using test_support::MessageLog;
 
 namespace
 {
-    std::unique_ptr<Device> makeDevice(const MessageLog &log)
-    {
-        auto device = VulkanDevice::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
-                                           WindowSupport::None);
-        EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
-        return device.has_value() ? std::move(*device) : nullptr;
-    }
-
-    // makeDevice's device, started from the bytes of an earlier one's pipeline cache.
+    // A device started from the bytes of an earlier one's pipeline cache; none when they are empty.
     std::unique_ptr<Device> makeDeviceFrom(const MessageLog &log, const std::vector<std::byte> &pipelineCache)
     {
         DeviceDescription description{"ngen_rhi_vulkan_tests", true, log.sink()};
@@ -41,6 +33,11 @@ namespace
         auto device = VulkanDevice::create(description, WindowSupport::None);
         EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
         return device.has_value() ? std::move(*device) : nullptr;
+    }
+
+    std::unique_ptr<Device> makeDevice(const MessageLog &log)
+    {
+        return makeDeviceFrom(log, {});
     }
 
     // The pipeline every pipeline cache test makes.
