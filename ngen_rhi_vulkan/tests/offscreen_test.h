@@ -56,7 +56,7 @@ namespace ngen::rhi::vulkan::test_support
     class VulkanDeviceOffscreenTest : public ::testing::Test
     {
     public:
-        // Public so that a test file's helpers can make what its tests draw with.
+        // Public so that helpers outside the fixture can make what a test draws with, and draw it.
         // A shader of the device's from SPIR-V; a null handle and a failure when it cannot be made.
         [[nodiscard]] ShaderHandle makeShader(const std::vector<std::byte> &code)
         {

@@ -26,7 +26,6 @@ namespace ngen::rhi::vulkan
     };
 
     class DeviceImpl;
-    class VulkanDeviceTestAccess;
 
     // The Vulkan implementation of Device, owning every Vulkan object it creates. The Vulkan objects live in
     // DeviceImpl, so no Vulkan type appears here.
