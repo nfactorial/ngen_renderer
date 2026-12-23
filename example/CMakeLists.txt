@@ -166,12 +166,9 @@ if (NGEN_BUILD_TESTS)
         target_include_directories(example_materials_tests PRIVATE
             materials
             ${CMAKE_CURRENT_BINARY_DIR}/example_materials_layout
-            ${PROJECT_SOURCE_DIR}/ngen_renderer/tests
-            ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/source
-            ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/tests
         )
         target_link_libraries(example_materials_tests PRIVATE
-            example_support Vulkan::Vulkan GPUOpen::VulkanMemoryAllocator GTest::gtest_main)
+            example_support ngen_renderer_test_support GTest::gtest_main)
         target_compile_definitions(example_materials_tests PRIVATE
             NGEN_TEST_TILE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_materials_shaders/tile.spv"
         )

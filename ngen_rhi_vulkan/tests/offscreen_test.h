@@ -6,6 +6,7 @@
 #include "command_list.h"
 #include "device_impl.h"
 #include "message_log.h"
+#include "vulkan_device_test_access.h"
 
 #include <gtest/gtest.h>
 
@@ -59,7 +60,7 @@ namespace ngen::rhi::vulkan::test_support
         // A shader of the device's from SPIR-V; a null handle and a failure when it cannot be made.
         [[nodiscard]] ShaderHandle makeShader(const std::vector<std::byte> &code)
         {
-            const auto shader = device_->createShader({code});
+            const auto shader = device().createShader({code});
             EXPECT_TRUE(shader.has_value()) << (shader.has_value() ? "" : shader.error().message);
             return shader.value_or(ShaderHandle{});
         }
@@ -67,96 +68,15 @@ namespace ngen::rhi::vulkan::test_support
         // A pipeline of the device's; a null handle and a failure when it cannot be made.
         [[nodiscard]] PipelineHandle makePipeline(const GraphicsPipelineDescription &description)
         {
-            const auto pipeline = device_->createPipeline(description);
+            const auto pipeline = device().createPipeline(description);
             EXPECT_TRUE(pipeline.has_value()) << (pipeline.has_value() ? "" : pipeline.error().message);
             return pipeline.value_or(PipelineHandle{});
         }
 
-    protected:
-        // Makes the device with sampleCount samples per pixel, the image of the given format that is rendered to,
-        // and a full-image triangle.
-        void create(const uint32_t sampleCount, const VkFormat format = kFormat)
-        {
-            format_ = format;
-            auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink(), sampleCount},
-                                             WindowSupport::None);
-            ASSERT_TRUE(device.has_value()) << device.error().message;
-            device_ = std::move(*device);
-            ASSERT_EQ(device_->sampleCount(), sampleCount);
-
-            ASSERT_NO_FATAL_FAILURE(
-                makeImage(target_, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
-            std::vector<VkImageView> attachments = {target_.view};
-            if (sampleCount > 1)
-            {
-                ASSERT_NO_FATAL_FAILURE(makeImage(multisampled_, sampleCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
-                attachments.insert(attachments.begin(), multisampled_.view);
-            }
-
-            const auto renderPass = device_->renderPasses().compatible(format_, false);
-            ASSERT_TRUE(renderPass.has_value()) << renderPass.error().message;
-            VkFramebufferCreateInfo framebufferInfo{};
-            framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
-            framebufferInfo.renderPass = *renderPass;
-            framebufferInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
-            framebufferInfo.pAttachments = attachments.data();
-            framebufferInfo.width = kExtent.width;
-            framebufferInfo.height = kExtent.height;
-            framebufferInfo.layers = 1;
-            ASSERT_EQ(vkCreateFramebuffer(vulkanDevice(), &framebufferInfo, nullptr, &framebuffer_), VK_SUCCESS);
-
-            VkBufferCreateInfo bufferInfo{};
-            bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-            bufferInfo.size = kByteSize;
-            bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-            VmaAllocationCreateInfo allocationInfo{};
-            allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
-            allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-            ASSERT_EQ(vmaCreateBuffer(device_->context().allocator(), &bufferInfo, &allocationInfo, &readback_,
-                                      &readbackAllocation_, &readbackInfo_),
-                      VK_SUCCESS);
-
-            VkCommandPoolCreateInfo poolInfo{};
-            poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-            poolInfo.queueFamilyIndex = device_->context().queueFamily();
-            ASSERT_EQ(vkCreateCommandPool(vulkanDevice(), &poolInfo, nullptr, &commandPool_), VK_SUCCESS);
-
-            const float positions[] = {-1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f};
-            const auto vertices = device_->createBuffer({sizeof(positions), BufferUsage::Vertex});
-            ASSERT_TRUE(vertices.has_value()) << vertices.error().message;
-            vertices_ = *vertices;
-            ASSERT_TRUE(device_->writeBuffer(vertices_, 0, std::as_bytes(std::span(positions))).has_value());
-        }
-
-        void TearDown() override
-        {
-            if (device_ != nullptr)
-            {
-                device_->waitIdle();
-                const VmaAllocator allocator = device_->context().allocator();
-                vkDestroyCommandPool(vulkanDevice(), commandPool_, nullptr);
-                vmaDestroyBuffer(allocator, readback_, readbackAllocation_);
-                vkDestroyFramebuffer(vulkanDevice(), framebuffer_, nullptr);
-                for (const Image &image : {multisampled_, target_})
-                {
-                    vkDestroyImageView(vulkanDevice(), image.view, nullptr);
-                    vmaDestroyImage(allocator, image.image, image.allocation);
-                }
-                device_.reset();
-            }
-            EXPECT_EQ(log_.problems(), "");
-        }
-
         // The device create made, for what a test draws with besides a shader and a pipeline.
-        [[nodiscard]] DeviceImpl &device()
+        [[nodiscard]] rhi::Device &device()
         {
             return *device_;
-        }
-
-        // What the device has sent to its message sink; TearDown fails on any Warning or Error left in it.
-        [[nodiscard]] const MessageLog &log() const
-        {
-            return log_;
         }
 
         // Records a frame with the backend's command list, runs it, and gives the pixels it leaves in the image.
@@ -184,7 +104,7 @@ namespace ngen::rhi::vulkan::test_support
             frame.multisampledImage = multisampled_.image;
             frame.format = format_;
             frame.extent = kExtent;
-            VulkanCommandList commands(*device_);
+            VulkanCommandList commands(*impl_);
             commands.begin(frame);
             record(commands);
             commands.finish();
@@ -219,14 +139,97 @@ namespace ngen::rhi::vulkan::test_support
             submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
             submitInfo.commandBufferCount = 1;
             submitInfo.pCommandBuffers = &commandBuffer;
-            EXPECT_EQ(vkQueueSubmit(device_->context().queue(), 1, &submitInfo, VK_NULL_HANDLE), VK_SUCCESS);
-            device_->waitIdle();
+            EXPECT_EQ(vkQueueSubmit(impl_->context().queue(), 1, &submitInfo, VK_NULL_HANDLE), VK_SUCCESS);
+            impl_->waitIdle();
 
-            EXPECT_EQ(vmaInvalidateAllocation(device_->context().allocator(), readbackAllocation_, 0, kByteSize),
+            EXPECT_EQ(vmaInvalidateAllocation(impl_->context().allocator(), readbackAllocation_, 0, kByteSize),
                       VK_SUCCESS);
             std::vector<Pixel> pixels(size_t{kExtent.width} * kExtent.height);
             std::memcpy(pixels.data(), readbackInfo_.pMappedData, kByteSize);
             return pixels;
+        }
+
+    protected:
+        // Makes the device with sampleCount samples per pixel, the image of the given format that is rendered to,
+        // and a full-image triangle.
+        void create(const uint32_t sampleCount, const VkFormat format = kFormat)
+        {
+            format_ = format;
+            auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink(), sampleCount},
+                                             WindowSupport::None);
+            ASSERT_TRUE(device.has_value()) << device.error().message;
+            impl_ = device->get();
+            device_ = VulkanDeviceTestAccess::wrap(std::move(*device));
+            ASSERT_EQ(device_->sampleCount(), sampleCount);
+
+            ASSERT_NO_FATAL_FAILURE(
+                makeImage(target_, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
+            std::vector<VkImageView> attachments = {target_.view};
+            if (sampleCount > 1)
+            {
+                ASSERT_NO_FATAL_FAILURE(makeImage(multisampled_, sampleCount, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
+                attachments.insert(attachments.begin(), multisampled_.view);
+            }
+
+            const auto renderPass = impl_->renderPasses().compatible(format_, false);
+            ASSERT_TRUE(renderPass.has_value()) << renderPass.error().message;
+            VkFramebufferCreateInfo framebufferInfo{};
+            framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+            framebufferInfo.renderPass = *renderPass;
+            framebufferInfo.attachmentCount = static_cast<uint32_t>(attachments.size());
+            framebufferInfo.pAttachments = attachments.data();
+            framebufferInfo.width = kExtent.width;
+            framebufferInfo.height = kExtent.height;
+            framebufferInfo.layers = 1;
+            ASSERT_EQ(vkCreateFramebuffer(vulkanDevice(), &framebufferInfo, nullptr, &framebuffer_), VK_SUCCESS);
+
+            VkBufferCreateInfo bufferInfo{};
+            bufferInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bufferInfo.size = kByteSize;
+            bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            VmaAllocationCreateInfo allocationInfo{};
+            allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+            allocationInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+            ASSERT_EQ(vmaCreateBuffer(impl_->context().allocator(), &bufferInfo, &allocationInfo, &readback_,
+                                      &readbackAllocation_, &readbackInfo_),
+                      VK_SUCCESS);
+
+            VkCommandPoolCreateInfo poolInfo{};
+            poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            poolInfo.queueFamilyIndex = impl_->context().queueFamily();
+            ASSERT_EQ(vkCreateCommandPool(vulkanDevice(), &poolInfo, nullptr, &commandPool_), VK_SUCCESS);
+
+            const float positions[] = {-1.0f, -1.0f, 0.0f, 3.0f, -1.0f, 0.0f, -1.0f, 3.0f, 0.0f};
+            const auto vertices = impl_->createBuffer({sizeof(positions), BufferUsage::Vertex});
+            ASSERT_TRUE(vertices.has_value()) << vertices.error().message;
+            vertices_ = *vertices;
+            ASSERT_TRUE(impl_->writeBuffer(vertices_, 0, std::as_bytes(std::span(positions))).has_value());
+        }
+
+        void TearDown() override
+        {
+            if (device_ != nullptr)
+            {
+                impl_->waitIdle();
+                const VmaAllocator allocator = impl_->context().allocator();
+                vkDestroyCommandPool(vulkanDevice(), commandPool_, nullptr);
+                vmaDestroyBuffer(allocator, readback_, readbackAllocation_);
+                vkDestroyFramebuffer(vulkanDevice(), framebuffer_, nullptr);
+                for (const Image &image : {multisampled_, target_})
+                {
+                    vkDestroyImageView(vulkanDevice(), image.view, nullptr);
+                    vmaDestroyImage(allocator, image.image, image.allocation);
+                }
+                impl_ = nullptr;
+                device_.reset();
+            }
+            EXPECT_EQ(log_.problems(), "");
+        }
+
+        // What the device has sent to its message sink; TearDown fails on any Warning or Error left in it.
+        [[nodiscard]] const MessageLog &log() const
+        {
+            return log_;
         }
 
         // A pass clearing to clearColor and drawing the full-image triangle.
@@ -266,7 +269,7 @@ namespace ngen::rhi::vulkan::test_support
 
         [[nodiscard]] VkDevice vulkanDevice() const
         {
-            return device_->context().device();
+            return impl_->context().device();
         }
 
         void makeImage(Image &image, const uint32_t sampleCount, const VkImageUsageFlags usage) const
@@ -282,7 +285,7 @@ namespace ngen::rhi::vulkan::test_support
             imageInfo.usage = usage;
             VmaAllocationCreateInfo allocationInfo{};
             allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
-            ASSERT_EQ(vmaCreateImage(device_->context().allocator(), &imageInfo, &allocationInfo, &image.image,
+            ASSERT_EQ(vmaCreateImage(impl_->context().allocator(), &imageInfo, &allocationInfo, &image.image,
                                      &image.allocation, nullptr),
                       VK_SUCCESS);
 
@@ -296,7 +299,8 @@ namespace ngen::rhi::vulkan::test_support
         }
 
         MessageLog log_;
-        std::unique_ptr<DeviceImpl> device_;
+        std::unique_ptr<VulkanDevice> device_;
+        DeviceImpl *impl_ = nullptr; // device_'s implementation, for the Vulkan work the Device does not offer
         VkFormat format_ = kFormat;
         Image target_;
         Image multisampled_;

@@ -1,15 +1,13 @@
 // Spec: material, material-store. Behaviour changes go through them.
 // What ngen's forward shader and its built-in shading models draw, on a real Vulkan device with validation on: a triangle
 // covering a small image is drawn with a linked material and the image is read back. It also draws through the
-// pipelines MaterialStore describes for each blend. Labelled gpu.
-#include "forwarding_device.h"
-#include "offscreen_test.h"
+// materials MaterialStore makes for each blend. Labelled gpu.
+#include "material_draw.h"
 #include "spirv_file.h"
 
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -24,7 +22,9 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::ForwardingDevice;
+using ngen::renderer::tests::drawMaterial;
+using ngen::renderer::tests::makeUniformGroup;
+using ngen::renderer::tests::MaterialDraw;
 using ngen::rhi::vulkan::test_support::Color;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
@@ -92,10 +92,8 @@ namespace
             ASSERT_NO_FATAL_FAILURE(create(sampleCount_));
         }
 
-        // Draws unlit_probe through the pipeline MaterialStore gives the description, whose spirv, parameters, front
-        // face and depth are set here: the offscreen pass has no depth, and the triangle turns clockwise. The store
-        // takes a Device, which the backend's internal device is not, so it makes the material on a FakeDevice of the
-        // same sample count and the pipeline it asked for is made again on the real one.
+        // Draws unlit_probe as MaterialStore makes it from the description, whose spirv, parameters, front face and
+        // depth are set here: the offscreen pass has no depth, and the triangle turns clockwise.
         [[nodiscard]] std::vector<Pixel> drawStored(MaterialDescription description, const UnlitParameters &parameters,
                                                     const std::array<float, 4> &clearColor)
         {
@@ -107,24 +105,18 @@ namespace
             description.frontFace = FrontFace::Clockwise;
             description.depth = false;
 
-            DeviceDescription fakeDescription;
-            fakeDescription.sampleCount = sampleCount_;
-            FakeDevice fake(std::move(fakeDescription));
-            ForwardingDevice forwarding(fake);
-            MaterialStore store(forwarding, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+            MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
             const auto material = store.create(description);
             EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
-            if (!forwarding.lastPipeline)
+            if (!material)
             {
                 return {};
             }
 
-            GraphicsPipelineDescription pipeline = *forwarding.lastPipeline;
-            pipeline.vertex.shader = pipeline.fragment.shader = makeShader(code);
-            const BindGroupLayout materialLayout = pipeline.groups[static_cast<size_t>(BindingSlot::Material)];
+            const MaterialBinding &binding = *store.find(*material);
             Scene scene;
             scene.clearColor = clearColor;
-            return drawBound(makePipeline(pipeline), makeGroup(materialLayout, {bytes}), scene);
+            return drawBound(binding.pipeline, binding.group, scene);
         }
 
         [[nodiscard]] std::vector<Pixel> drawUnlit(const UnlitParameters &parameters, const Scene &scene)
@@ -138,29 +130,6 @@ namespace
         }
 
     private:
-        [[nodiscard]] BufferHandle makeBuffer(const std::span<const std::byte> data, const BufferUsage usage)
-        {
-            const auto buffer = device().createBuffer({data.size(), usage});
-            EXPECT_TRUE(buffer.has_value()) << (buffer.has_value() ? "" : buffer.error().message);
-            const BufferHandle handle = buffer.value_or(BufferHandle{});
-            EXPECT_TRUE(device().writeBuffer(handle, 0, data).has_value());
-            return handle;
-        }
-
-        // A group of one uniform buffer for each block, at bindings 0, 1, ...
-        [[nodiscard]] BindGroupHandle makeGroup(const BindGroupLayout &layout,
-                                                const std::vector<std::span<const std::byte>> &blocks)
-        {
-            BindGroupDescription description{layout, {}};
-            for (uint32_t i = 0; i < blocks.size(); ++i)
-            {
-                description.entries.push_back({i, makeBuffer(blocks[i], BufferUsage::Uniform)});
-            }
-            const auto group = device().createBindGroup(description);
-            EXPECT_TRUE(group.has_value()) << (group.has_value() ? "" : group.error().message);
-            return group.value_or(BindGroupHandle{});
-        }
-
         // Draws the material's SPIR-V through a pipeline with the scene's constants.
         [[nodiscard]] std::vector<Pixel> draw(const char *const materialPath,
                                               const std::span<const std::byte> parameters, const Scene &scene)
@@ -184,56 +153,29 @@ namespace
             description.groups = {Renderer::frameGroupLayout(), Renderer::passGroupLayout(), materialLayout};
             description.pushConstantSize = 112;
             const PipelineHandle pipeline = makePipeline(description);
-            return drawBound(pipeline, makeGroup(materialLayout, {parameters}), scene);
+            return drawBound(pipeline, makeUniformGroup(device(), materialLayout, {parameters}), scene);
         }
 
         // Draws with every matrix the identity, so the triangle's positions are its clip positions.
         [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
                                                    const Scene &scene)
         {
-            const std::array<float, 4> rotation{1, 0, 0, 1};
-            const auto pool = packLightPool(scene.ambient, scene.lights);
-            EXPECT_TRUE(pool.has_value()) << (pool.has_value() ? "" : pool.error().message);
-            // The view, the projection, then a camera so far away that it is in one direction from every pixel.
-            const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            std::array<float, 36> camera{};
-            std::ranges::copy(identity, camera.begin());
-            std::ranges::copy(identity, camera.begin() + 16);
-            camera[34] = scene.back ? -1e6f : 1e6f;
-            const BindGroupHandle frameGroup =
-                makeGroup(Renderer::frameGroupLayout(),
-                          {std::as_bytes(std::span(rotation)), pool.value_or(std::vector<std::byte>(kLightPoolBytes))});
-            const BindGroupHandle cameraGroup =
-                makeGroup(Renderer::passGroupLayout(), {std::as_bytes(std::span(camera))});
-            LightSet set;
-            set.count = static_cast<uint32_t>(scene.lights.size());
-            for (uint32_t i = 0; i < set.count; ++i)
-            {
-                set.indices[i] = i;
-            }
-            const auto packedSet = packLightSet(set, scene.lights.size());
-            EXPECT_TRUE(packedSet.has_value()) << (packedSet.has_value() ? "" : packedSet.error().message);
-            std::array<std::byte, 112> mesh{};
-            std::ranges::copy(std::as_bytes(std::span(identity)), mesh.begin());
-            std::ranges::copy(packedSet.value_or(std::array<std::byte, kLightSetBytes>{}), mesh.begin() + 64);
-
             // Position, normal, tangent with its sign, then uv, which goes from 0 to 1 across and down the image.
             const std::array<float, 36> vertices{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
                                                  3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
                                                  -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
-            const BufferHandle vertexBuffer = makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex);
+            const std::array<uint16_t, 3> indices{0, 1, 2};
 
-            return render([&](CommandList &commands) {
-                commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, scene.clearColor});
-                commands.bindPipeline(pipeline);
-                commands.bindGroup(BindingSlot::Frame, frameGroup);
-                commands.bindGroup(BindingSlot::Pass, cameraGroup);
-                commands.bindGroup(BindingSlot::Material, materialGroup);
-                commands.pushConstants(mesh);
-                commands.bindVertexBuffer(0, vertexBuffer);
-                commands.draw(3);
-                commands.endRendering();
-            });
+            MaterialDraw materialDraw;
+            materialDraw.pipeline = pipeline;
+            materialDraw.materialGroup = materialGroup;
+            materialDraw.vertices = std::as_bytes(std::span(vertices));
+            materialDraw.indices = indices;
+            materialDraw.ambient = scene.ambient;
+            materialDraw.lights = scene.lights;
+            materialDraw.back = scene.back;
+            materialDraw.clearColor = scene.clearColor;
+            return drawMaterial(*this, materialDraw);
         }
 
         uint32_t sampleCount_;

@@ -1,3 +1,20 @@
+# What more than one test program needs to draw a material into an image and read it back (material_draw.h), through the
+# offscreen fixture of the Vulkan backend's tests, which uses that library's internal types. A test program that links it
+# names none of these folders itself.
+add_library(ngen_renderer_test_support INTERFACE)
+target_include_directories(ngen_renderer_test_support INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/source
+    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/tests
+)
+target_link_libraries(ngen_renderer_test_support INTERFACE
+    ngen::renderer
+    ngen::rhi_vulkan
+    Vulkan::Vulkan
+    GPUOpen::VulkanMemoryAllocator
+    GTest::gtest
+)
+
 add_executable(ngen_renderer_tests
     lighting_tests.cpp
     material_bindings_tests.cpp
@@ -18,21 +35,13 @@ add_executable(ngen_renderer_tests
 )
 
 target_link_libraries(ngen_renderer_tests PRIVATE
-    ngen::renderer
-    ngen::rhi_vulkan
+    ngen_renderer_test_support
     ngen::platform_sdl
-    Vulkan::Vulkan
-    GPUOpen::VulkanMemoryAllocator
     GTest::gtest_main
 )
 
-# The tests of internal types include them from the library's source folder. material_shading_tests.cpp draws through the
-# Vulkan backend's offscreen fixture, which uses that library's internal types.
-target_include_directories(ngen_renderer_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../source
-    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/source
-    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/tests
-)
+# The tests of internal types include them from the library's source folder.
+target_include_directories(ngen_renderer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
 
 # The gpu tests' own Slang module: a vertex shader that reads the renderer's Frame group.
 set(TEST_FRAME_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_frame.spv)

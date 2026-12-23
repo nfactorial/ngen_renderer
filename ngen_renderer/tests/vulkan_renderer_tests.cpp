@@ -5,6 +5,8 @@
 // Standard test material draws with depth, and that a material's pipeline from each test material, and of each blend on
 // a multisampled device, is accepted.
 // Labelled gpu.
+#include "spirv_file.h"
+
 #include <ngen/platform/sdl_window.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
@@ -16,8 +18,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -30,6 +30,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
 using ngen::platform::SdlWindow;
+using ngen::rhi::vulkan::test_support::loadSpirv;
 
 namespace
 {
@@ -95,13 +96,6 @@ namespace
             return handle;
         }
 
-        // The bytes of a compiled test shader, empty when the file is missing.
-        static std::vector<char> readShader(const char *const path)
-        {
-            std::ifstream file(path, std::ios::binary);
-            return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-        }
-
         std::vector<std::string> problems;
         std::unique_ptr<SdlWindow> window;
         std::unique_ptr<Device> device;
@@ -160,9 +154,8 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
 
 TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
 {
-    const std::vector<char> raw = readShader(NGEN_TEST_FRAME_SHADER_PATH);
-    ASSERT_FALSE(raw.empty()) << "the compiled frame shader is missing: " << NGEN_TEST_FRAME_SHADER_PATH;
-    const std::span<const std::byte> code = std::as_bytes(std::span(raw));
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_FRAME_SHADER_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled frame shader is missing: " << NGEN_TEST_FRAME_SHADER_PATH;
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     own(*shader);
@@ -246,10 +239,10 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     const StageId opaque = (*renderer)->stage("Opaque").value();
 
     // A Standard test material made with depth, as the Opaque stage has it.
-    const std::vector<char> raw = readShader(NGEN_TEST_STANDARD_MATERIAL_PATH);
-    ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_STANDARD_MATERIAL_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
     MaterialDescription materialDescription;
-    materialDescription.spirv = std::as_bytes(std::span(raw));
+    materialDescription.spirv = code;
     materialDescription.depth = true;
     const auto material = (*renderer)->materials().create(materialDescription);
     ASSERT_TRUE(material.has_value()) << material.error().message;
@@ -330,12 +323,12 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
         MaterialStore store(*device, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
         for (const TestMaterial &material : materials)
         {
-            const std::vector<char> raw = readShader(material.path);
-            ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << material.path;
+            const std::vector<std::byte> code = loadSpirv(material.path);
+            ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << material.path;
             for (const bool depth : {true, false})
             {
                 MaterialDescription description;
-                description.spirv = std::as_bytes(std::span(raw));
+                description.spirv = code;
                 description.parameters.assign(material.parameterBytes, std::byte{0x3f});
                 description.textures.assign(textures.begin(),
                                             textures.begin() + static_cast<std::ptrdiff_t>(material.textureCount));
@@ -351,8 +344,8 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
 TEST_F(VulkanRendererMultisampledTest, MaterialStoreCreatesAMaterialOfEachBlendWithoutAWarningOrError)
 {
     ASSERT_EQ(device->sampleCount(), 4u);
-    const std::vector<char> raw = readShader(NGEN_TEST_STANDARD_MATERIAL_PATH);
-    ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_STANDARD_MATERIAL_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
 
     struct Case
     {
@@ -375,7 +368,7 @@ TEST_F(VulkanRendererMultisampledTest, MaterialStoreCreatesAMaterialOfEachBlendW
         for (const bool depth : {true, false})
         {
             MaterialDescription description;
-            description.spirv = std::as_bytes(std::span(raw));
+            description.spirv = code;
             description.blend = current.blend;
             description.alphaToCoverage = current.alphaToCoverage;
             description.depth = depth;

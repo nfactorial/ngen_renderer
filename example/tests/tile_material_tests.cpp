@@ -1,8 +1,7 @@
 // Spec: example. Behaviour changes go through it.
 // What tile_material.slang outputs, on a real Vulkan device with validation on: a quad covering a small image, its uv
 // running over the image, is drawn with the material and read back. Labelled gpu.
-#include "forwarding_device.h"
-#include "offscreen_test.h"
+#include "material_draw.h"
 #include "spirv_file.h"
 
 #include "../support/geometry.h"
@@ -10,7 +9,6 @@
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -18,14 +16,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <numbers>
 #include <span>
 #include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::ForwardingDevice;
+using ngen::renderer::tests::drawMaterial;
+using ngen::renderer::tests::MaterialDraw;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::loadSpirv;
 using ngen::rhi::vulkan::test_support::Pixel;
@@ -51,9 +49,7 @@ namespace
             ASSERT_NO_FATAL_FAILURE(create(1));
         }
 
-        // Draws with the pipeline MaterialStore makes for the blend, with every matrix the identity and the camera far
-        // along +z. The store takes a Device, which the backend's internal device is not, so it makes the material on a
-        // FakeDevice and the pipeline it asked for is made again on the real one.
+        // Draws the material MaterialStore makes for the blend, with the camera far along +z.
         [[nodiscard]] std::vector<Pixel> drawTile(const MaterialBlend blend, const Parameters &parameters,
                                                   const std::array<float, 3> &ambient,
                                                   const std::vector<Light> &lights = {})
@@ -69,49 +65,13 @@ namespace
             // The quad turns clockwise in the image.
             description.frontFace = FrontFace::Clockwise;
             description.depth = false;
-            FakeDevice fake;
-            ForwardingDevice forwarding(fake);
-            MaterialStore store(forwarding, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+            MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
             const auto material = store.create(description);
             EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
-            if (!forwarding.lastPipeline)
+            if (!material)
             {
                 return {};
             }
-
-            GraphicsPipelineDescription pipelineDescription = *forwarding.lastPipeline;
-            pipelineDescription.vertex.shader = pipelineDescription.fragment.shader = makeShader(code);
-            const PipelineHandle pipeline = makePipeline(pipelineDescription);
-
-            const std::array<float, 4> rotation{1, 0, 0, 1};
-            const auto pool = packLightPool(ambient, lights);
-            EXPECT_TRUE(pool.has_value());
-            std::array<float, 36> camera{};
-            for (const size_t diagonal : {0u, 5u, 10u, 15u})
-            {
-                camera[diagonal] = camera[16 + diagonal] = 1;
-            }
-            camera[34] = 1e6f;
-            camera[35] = 1;
-
-            const BindGroupHandle frameGroup = makeGroup(Renderer::frameGroupLayout(),
-                                                         {std::as_bytes(std::span(rotation)), std::span(*pool)});
-            const BindGroupHandle passGroup =
-                makeGroup(Renderer::passGroupLayout(), {std::as_bytes(std::span(camera))});
-            const BindGroupHandle materialGroup =
-                makeGroup(pipelineDescription.groups[static_cast<size_t>(BindingSlot::Material)], {block});
-
-            // The world doubles the unit quad to cover clip space, so pixel (x, y) is at uv ((x + 0.5) / width,
-            // (y + 0.5) / height); the light set after it names the lights.
-            std::array<std::byte, 112> pushConstants{};
-            const std::array<float, 16> world{2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-            std::memcpy(pushConstants.data(), world.data(), sizeof(world));
-            LightSet set;
-            set.count = static_cast<uint32_t>(lights.size());
-            const auto packed = packLightSet(set, lights.size());
-            EXPECT_TRUE(packed.has_value());
-            static_assert(sizeof(*packed) == 48);
-            std::memcpy(pushConstants.data() + sizeof(world), &*packed, sizeof(*packed));
 
             const std::array<example::Vertex, 4> quad = {{
                 {{-0.5f, -0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {0, 0}},
@@ -120,45 +80,19 @@ namespace
                 {{-0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {0, 1}},
             }};
             const std::array<uint16_t, 6> indices = {0, 1, 2, 0, 2, 3};
-            const BufferHandle vertices = makeBuffer(std::as_bytes(std::span(quad)), BufferUsage::Vertex);
-            const BufferHandle indexBuffer = makeBuffer(std::as_bytes(std::span(indices)), BufferUsage::Index);
 
-            return render([&](CommandList &commands) {
-                commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0, 0, 0, 0}});
-                commands.bindPipeline(pipeline);
-                commands.bindGroup(BindingSlot::Frame, frameGroup);
-                commands.bindGroup(BindingSlot::Pass, passGroup);
-                commands.bindGroup(BindingSlot::Material, materialGroup);
-                commands.pushConstants(pushConstants);
-                commands.bindVertexBuffer(0, vertices);
-                commands.bindIndexBuffer(indexBuffer, IndexType::Uint16);
-                commands.drawIndexed(6);
-                commands.endRendering();
-            });
-        }
-
-    private:
-        [[nodiscard]] BufferHandle makeBuffer(const std::span<const std::byte> data, const BufferUsage usage)
-        {
-            const auto buffer = device().createBuffer({data.size(), usage});
-            EXPECT_TRUE(buffer.has_value()) << (buffer.has_value() ? "" : buffer.error().message);
-            const BufferHandle handle = buffer.value_or(BufferHandle{});
-            EXPECT_TRUE(device().writeBuffer(handle, 0, data).has_value());
-            return handle;
-        }
-
-        // A group of one uniform buffer for each block, at bindings 0, 1, ...
-        [[nodiscard]] BindGroupHandle makeGroup(const BindGroupLayout &layout,
-                                                const std::vector<std::span<const std::byte>> &blocks)
-        {
-            BindGroupDescription description{layout, {}};
-            for (uint32_t i = 0; i < blocks.size(); ++i)
-            {
-                description.entries.push_back({i, makeBuffer(blocks[i], BufferUsage::Uniform)});
-            }
-            const auto group = device().createBindGroup(description);
-            EXPECT_TRUE(group.has_value()) << (group.has_value() ? "" : group.error().message);
-            return group.value_or(BindGroupHandle{});
+            const MaterialBinding &binding = *store.find(*material);
+            MaterialDraw draw;
+            draw.pipeline = binding.pipeline;
+            draw.materialGroup = binding.group;
+            draw.vertices = std::as_bytes(std::span(quad));
+            draw.indices = indices;
+            // The world doubles the unit quad to cover clip space, so pixel (x, y) is at uv ((x + 0.5) / width,
+            // (y + 0.5) / height).
+            draw.world[0] = draw.world[5] = 2;
+            draw.ambient = ambient;
+            draw.lights = lights;
+            return drawMaterial(*this, draw);
         }
     };
 

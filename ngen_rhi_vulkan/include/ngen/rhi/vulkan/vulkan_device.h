@@ -26,6 +26,7 @@ namespace ngen::rhi::vulkan
     };
 
     class DeviceImpl;
+    class VulkanDeviceTestAccess;
 
     // The Vulkan implementation of Device, owning every Vulkan object it creates. The Vulkan objects live in
     // DeviceImpl, so no Vulkan type appears here.
@@ -79,6 +80,9 @@ namespace ngen::rhi::vulkan
         void waitIdle() override;
 
     private:
+        // The backend's tests wrap an implementation they made, to render into their own image and read it back.
+        friend class VulkanDeviceTestAccess;
+
         explicit VulkanDevice(std::unique_ptr<DeviceImpl> impl);
 
         std::unique_ptr<DeviceImpl> impl_;
