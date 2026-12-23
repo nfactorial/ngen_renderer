@@ -83,6 +83,9 @@ namespace ngen::rhi::vulkan
         Pipeline &operator=(const Pipeline &) = delete;
         ~Pipeline();
 
+        // Whether the pipeline has a variant for the colour format.
+        [[nodiscard]] bool hasVariant(VkFormat format) const;
+
         // The variant for the colour format, created when the pipeline has none for it yet.
         [[nodiscard]] std::expected<VkPipeline, ngen::Error> variant(RenderPassCache &renderPasses, VkFormat format);
 
@@ -106,6 +109,8 @@ namespace ngen::rhi::vulkan
         Pipeline(VkDevice device, GraphicsPipelineDescription description, PipelineStage vertex,
                  PipelineStage fragment, VkPipelineCache cache);
         void release();
+        // The variant made for the colour format; null when there is none.
+        [[nodiscard]] const Variant *findVariant(VkFormat format) const;
 
         VkDevice device_ = VK_NULL_HANDLE;
         GraphicsPipelineDescription description_;

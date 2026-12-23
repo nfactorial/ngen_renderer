@@ -1,5 +1,5 @@
-// Spec: rhi-descriptions, rhi-vulkan-rendering. Behaviour changes go through them.
-// What a pipeline's specialization constants and blend mode leave in the image it draws to.
+// Spec: rhi-descriptions, rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
+// What a pipeline's specialization constants and blend mode leave in the image it draws to, and what binding one says.
 #include "offscreen_test.h"
 
 #include <gtest/gtest.h>
@@ -118,4 +118,22 @@ TEST_F(VulkanDeviceOffscreenTest, APipelineBlendsByItsBlendMode)
             render([&](CommandList &commands) { drawOver(commands, pipeline, {0.5f, 0.5f, 0.5f, 0.5f}); });
         expectColor(pixels, current.want, 2);
     }
+}
+
+// With no swap chain the pipeline is made for B8G8R8A8_UNORM, so drawing into an image of another format stands in for
+// a swap chain whose format changed: binding it there makes a variant, once.
+TEST_F(VulkanDeviceOffscreenTest, BindingAPipelineNotMadeForTheFramesFormatWarnsOnce)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1, VK_FORMAT_R8G8B8A8_UNORM));
+    const PipelineHandle pipeline = makePipeline(constantsDescription(*this));
+    EXPECT_EQ(log().problems(), "");
+    const auto draw = [&](CommandList &commands) { drawOverBlack(commands, pipeline); };
+
+    expectColor(render(draw), {0.25, 0.25, 0.25, 1.0}, 1);
+    EXPECT_EQ(log().problems(), "[warning] bindPipeline: made a pipeline while recording, because it was not made for "
+                                "the swap chain's format\n");
+    log().clear();
+
+    expectColor(render(draw), {0.25, 0.25, 0.25, 1.0}, 1);
+    EXPECT_EQ(log().problems(), "");
 }

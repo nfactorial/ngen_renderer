@@ -297,12 +297,19 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
             return;
         }
-        // A swap chain recreation may have changed the format; the variant for it is made on first use.
+        // A swap chain recreation may have changed the format; the variant for it is made on first use, which can
+        // stall the frame, so it is reported.
+        const bool makesVariant = !target->hasVariant(target_.format);
         const auto variant = target->variant(device_.renderPasses(), target_.format);
         if (!variant)
         {
             device_.report(Severity::Error, "bindPipeline: " + variant.error().message);
             return;
+        }
+        if (makesVariant)
+        {
+            device_.report(Severity::Warning, "bindPipeline: made a pipeline while recording, because it was not made "
+                                              "for the swap chain's format");
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
         if (!passes(state_.bindings().bindPipeline(target->description())))

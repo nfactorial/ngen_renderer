@@ -4,6 +4,7 @@
 #include "bind_group.h"
 #include "vulkan_result.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <utility>
@@ -282,14 +283,22 @@ namespace ngen::rhi::vulkan
         }
     }
 
+    const Pipeline::Variant *Pipeline::findVariant(const VkFormat format) const
+    {
+        const auto found = std::ranges::find(variants_, format, &Variant::format);
+        return found != variants_.end() ? &*found : nullptr;
+    }
+
+    bool Pipeline::hasVariant(const VkFormat format) const
+    {
+        return findVariant(format) != nullptr;
+    }
+
     std::expected<VkPipeline, ngen::Error> Pipeline::variant(RenderPassCache &renderPasses, const VkFormat format)
     {
-        for (const Variant &variant : variants_)
+        if (const Variant *const existing = findVariant(format); existing != nullptr)
         {
-            if (variant.format == format)
-            {
-                return variant.pipeline;
-            }
+            return existing->pipeline;
         }
 
         // A pipeline that uses depth is made against a pass with depth, and one that does not against a pass

@@ -47,10 +47,11 @@ namespace ngen::rhi::vulkan::test_support
         }
 
     protected:
-        // Makes the device with sampleCount samples per pixel, the image that is rendered to, and a full-image
-        // triangle.
-        void create(const uint32_t sampleCount)
+        // Makes the device with sampleCount samples per pixel, the image of the given format that is rendered to,
+        // and a full-image triangle.
+        void create(const uint32_t sampleCount, const VkFormat format = kFormat)
         {
+            format_ = format;
             auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink(), sampleCount},
                                              WindowSupport::None);
             ASSERT_TRUE(device.has_value()) << device.error().message;
@@ -66,7 +67,7 @@ namespace ngen::rhi::vulkan::test_support
                 attachments.insert(attachments.begin(), multisampled_.view);
             }
 
-            const auto renderPass = device_->renderPasses().compatible(kFormat, false);
+            const auto renderPass = device_->renderPasses().compatible(format_, false);
             ASSERT_TRUE(renderPass.has_value()) << renderPass.error().message;
             VkFramebufferCreateInfo framebufferInfo{};
             framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -120,6 +121,12 @@ namespace ngen::rhi::vulkan::test_support
             EXPECT_EQ(log_.problems(), "");
         }
 
+        // What the device has sent to its message sink; TearDown fails on any Warning or Error left in it.
+        [[nodiscard]] const MessageLog &log() const
+        {
+            return log_;
+        }
+
         // Records a frame with the backend's command list, runs it, and gives the pixels it leaves in the image.
         template <typename Record>
         [[nodiscard]] std::vector<Pixel> render(const Record &record)
@@ -143,7 +150,7 @@ namespace ngen::rhi::vulkan::test_support
             frame.commandBuffer = commandBuffer;
             frame.image = &image;
             frame.multisampledImage = multisampled_.image;
-            frame.format = kFormat;
+            frame.format = format_;
             frame.extent = kExtent;
             VulkanCommandList commands(*device_);
             commands.begin(frame);
@@ -235,7 +242,7 @@ namespace ngen::rhi::vulkan::test_support
             VkImageCreateInfo imageInfo{};
             imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
             imageInfo.imageType = VK_IMAGE_TYPE_2D;
-            imageInfo.format = kFormat;
+            imageInfo.format = format_;
             imageInfo.extent = {kExtent.width, kExtent.height, 1};
             imageInfo.mipLevels = 1;
             imageInfo.arrayLayers = 1;
@@ -251,13 +258,14 @@ namespace ngen::rhi::vulkan::test_support
             viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             viewInfo.image = image.image;
             viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            viewInfo.format = kFormat;
+            viewInfo.format = format_;
             viewInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             ASSERT_EQ(vkCreateImageView(vulkanDevice(), &viewInfo, nullptr, &image.view), VK_SUCCESS);
         }
 
         MessageLog log_;
         std::unique_ptr<DeviceImpl> device_;
+        VkFormat format_ = kFormat;
         Image target_;
         Image multisampled_;
         VkFramebuffer framebuffer_ = VK_NULL_HANDLE;

@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
+#include "device_impl.h"
 #include "render_pass_cache.h"
 #include "test_support.h"
 #include "vulkan_context.h"
@@ -94,6 +95,34 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
         device->destroy(*pipeline);
         device->destroy(*shader);
         device->destroy(*buffer);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline created for B8G8R8A8_UNORM, as one is with no swap chain, has a variant for it and none for
+// R8G8B8A8_UNORM; after variant of the second format it has both.
+TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const auto shader = (*device)->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
+        ASSERT_TRUE(handle.has_value()) << handle.error().message;
+        Pipeline *const pipeline = (*device)->findPipeline(*handle);
+        ASSERT_NE(pipeline, nullptr);
+
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
+        EXPECT_FALSE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
+        const auto variant = pipeline->variant((*device)->renderPasses(), VK_FORMAT_R8G8B8A8_UNORM);
+        ASSERT_TRUE(variant.has_value()) << variant.error().message;
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
     }
     EXPECT_EQ(log.problems(), "");
 }
