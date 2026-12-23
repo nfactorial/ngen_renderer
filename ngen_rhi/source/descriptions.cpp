@@ -151,6 +151,21 @@ namespace ngen::rhi
             return BindingKind::Sampler;
         }
 
+        std::expected<void, ngen::Error> validateConstantIds(const ShaderEntry &entry, const std::string &field)
+        {
+            std::set<uint32_t> ids;
+            for (size_t i = 0; i < entry.constants.size(); ++i)
+            {
+                const uint32_t id = entry.constants[i].id;
+                if (!ids.insert(id).second)
+                {
+                    return invalid(field + ".constants[" + std::to_string(i) + "].id " + std::to_string(id) +
+                                   " is used more than once");
+                }
+            }
+            return {};
+        }
+
         std::expected<void, ngen::Error> validateBindingNumbers(const BindGroupLayout &layout, const std::string &field)
         {
             std::set<uint32_t> numbers;
@@ -235,6 +250,14 @@ namespace ngen::rhi
         if (description.fragment.entryPoint.empty())
         {
             return invalid("GraphicsPipelineDescription.fragment.entryPoint must not be empty");
+        }
+        if (auto valid = validateConstantIds(description.vertex, "GraphicsPipelineDescription.vertex"); !valid)
+        {
+            return valid;
+        }
+        if (auto valid = validateConstantIds(description.fragment, "GraphicsPipelineDescription.fragment"); !valid)
+        {
+            return valid;
         }
 
         std::set<uint32_t> bindings;

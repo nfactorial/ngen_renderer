@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -383,6 +384,62 @@ TEST(VulkanDeviceSmoke, EveryPipelineStateCreatesAValidPipeline)
         {
             EXPECT_EQ(lines.error().code, ErrorCode::Unsupported) << lines.error().message;
         }
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline of each BlendMode is created with no Warning or Error.
+TEST(VulkanDeviceSmoke, APipelineOfEachBlendModeIsCreatedWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        for (const BlendMode blend : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Premultiplied,
+                                      BlendMode::Additive, BlendMode::Multiply})
+        {
+            description.blend = blend;
+            const auto pipeline = device->createPipeline(description);
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            device->destroy(*pipeline);
+        }
+        device->destroy(*shader);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline whose fragment shader declares a uint, a float and a bool specialization constant and is
+// given all three is created with no Warning or Error. So is one given only some, or one the shader does not declare.
+TEST(VulkanDeviceSmoke, APipelineWithSpecializationConstantsIsCreatedWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadConstantsShader();
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_CONSTANTS_SHADER_PATH;
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        const std::vector<std::vector<ShaderConstant>> given = {
+            {{0, 3}, {1, std::bit_cast<uint32_t>(0.5f)}, {2, 1}},
+            {{1, std::bit_cast<uint32_t>(0.25f)}},
+            {{0, 2}, {99, 1}},
+        };
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        for (const std::vector<ShaderConstant> &constants : given)
+        {
+            description.fragment.constants = constants;
+            const auto pipeline = device->createPipeline(description);
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            device->destroy(*pipeline);
+        }
+        device->destroy(*shader);
     }
     EXPECT_EQ(log.problems(), "");
 }

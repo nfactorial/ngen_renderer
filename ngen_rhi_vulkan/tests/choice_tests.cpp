@@ -11,6 +11,9 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <cstddef>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <vector>
@@ -405,6 +408,75 @@ TEST(RenderPassChoice, ALoadDepthPassWhileTheDepthImageIsUndefinedUsesTheDontCar
     EXPECT_EQ(passLoad(LoadOp::Load, ResourceState::Undefined), LoadOp::DontCare);
     EXPECT_EQ(passLoad(LoadOp::Load, ResourceState::DepthAttachment), LoadOp::Load);
     EXPECT_EQ(passLoad(LoadOp::Clear, ResourceState::DepthAttachment), LoadOp::Clear);
+}
+
+TEST(BlendModeMapping, EachModeMapsToItsFactorsAndOpaqueLeavesBlendingOff)
+{
+    using ngen::rhi::BlendMode;
+    constexpr VkColorComponentFlags allChannels =
+        VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+
+    const VkPipelineColorBlendAttachmentState opaque = toVulkan(BlendMode::Opaque);
+    EXPECT_EQ(opaque.blendEnable, static_cast<VkBool32>(VK_FALSE));
+    EXPECT_EQ(opaque.colorWriteMask, allChannels);
+
+    struct Expected
+    {
+        BlendMode mode;
+        VkBlendFactor srcColor;
+        VkBlendFactor dstColor;
+        VkBlendFactor srcAlpha;
+        VkBlendFactor dstAlpha;
+    };
+    const Expected expected[] = {
+        {BlendMode::Alpha, VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA},
+        {BlendMode::Premultiplied, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+         VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA},
+        {BlendMode::Additive, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE},
+        {BlendMode::Multiply, VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ZERO,
+         VK_BLEND_FACTOR_ONE},
+    };
+    for (const Expected &want : expected)
+    {
+        SCOPED_TRACE(static_cast<int>(want.mode));
+        const VkPipelineColorBlendAttachmentState state = toVulkan(want.mode);
+        EXPECT_EQ(state.blendEnable, static_cast<VkBool32>(VK_TRUE));
+        EXPECT_EQ(state.srcColorBlendFactor, want.srcColor);
+        EXPECT_EQ(state.dstColorBlendFactor, want.dstColor);
+        EXPECT_EQ(state.colorBlendOp, VK_BLEND_OP_ADD);
+        EXPECT_EQ(state.srcAlphaBlendFactor, want.srcAlpha);
+        EXPECT_EQ(state.dstAlphaBlendFactor, want.dstAlpha);
+        EXPECT_EQ(state.alphaBlendOp, VK_BLEND_OP_ADD);
+        EXPECT_EQ(state.colorWriteMask, allChannels);
+    }
+}
+
+TEST(SpecializationMapping, EachConstantHasAFourByteMapEntryReadingItsValue)
+{
+    const std::vector<ngen::rhi::ShaderConstant> constants = {
+        {7, 3u}, {2, std::bit_cast<uint32_t>(0.25f)}, {5, 1u}};
+    const Specialization specialization(constants);
+
+    const VkSpecializationInfo *const info = specialization.info();
+    ASSERT_NE(info, nullptr);
+    ASSERT_EQ(info->mapEntryCount, 3u);
+    for (uint32_t i = 0; i < info->mapEntryCount; ++i)
+    {
+        SCOPED_TRACE(i);
+        const VkSpecializationMapEntry &entry = info->pMapEntries[i];
+        EXPECT_EQ(entry.constantID, constants[i].id);
+        EXPECT_EQ(entry.size, 4u);
+        ASSERT_LE(entry.offset + entry.size, info->dataSize);
+        uint32_t value = 0;
+        std::memcpy(&value, static_cast<const std::byte *>(info->pData) + entry.offset, sizeof(value));
+        EXPECT_EQ(value, constants[i].value);
+    }
+}
+
+TEST(SpecializationMapping, WithNoConstantsThereIsNoSpecializationInfo)
+{
+    EXPECT_EQ(Specialization({}).info(), nullptr);
 }
 
 TEST(DepthStateMapping, EachCompareOpMapsToItsVulkanOp)

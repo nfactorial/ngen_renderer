@@ -90,10 +90,23 @@ namespace ngen::rhi
         bool perInstance = false;
     };
 
+    // A value for the shader's specialization constant `id`, as its 32 bits: an unsigned integer as it is, a float
+    // through std::bit_cast, a boolean as 0 or 1.
+    struct ShaderConstant
+    {
+        uint32_t id;
+        uint32_t value;
+
+        friend bool operator==(const ShaderConstant &, const ShaderConstant &) = default;
+    };
+
+    // A constant the shader declares and `constants` leaves out keeps the shader's default; one the shader does not
+    // declare is ignored. Ids are unique.
     struct ShaderEntry
     {
         ShaderHandle shader;
         std::string entryPoint;
+        std::vector<ShaderConstant> constants = {};
     };
 
     enum class Topology
@@ -123,11 +136,16 @@ namespace ngen::rhi
     };
 
     // Opaque writes the fragment's colour as it is. Alpha is straight alpha blending: colour is
-    // src.rgb * src.a + dst.rgb * (1 - src.a), alpha is src.a + dst.a * (1 - src.a).
+    // src.rgb * src.a + dst.rgb * (1 - src.a). Premultiplied colour is src.rgb + dst.rgb * (1 - src.a). Both give
+    // alpha src.a + dst.a * (1 - src.a). Additive colour is src.rgb + dst.rgb and Multiply colour is
+    // src.rgb * dst.rgb; both leave the target's alpha as it is.
     enum class BlendMode
     {
         Opaque,
         Alpha,
+        Premultiplied,
+        Additive,
+        Multiply,
     };
 
     // The three bind group slots, ordered by how often their groups change. A slot's value indexes

@@ -5,6 +5,7 @@
 #include "vulkan_result.h"
 
 #include <array>
+#include <cstddef>
 #include <utility>
 
 namespace ngen::rhi::vulkan
@@ -61,26 +62,6 @@ namespace ngen::rhi::vulkan
         VkPolygonMode toVulkan(const PolygonMode mode)
         {
             return mode == PolygonMode::Fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE;
-        }
-
-        // Opaque leaves blending off. Alpha is straight alpha: the colour is weighted by source alpha, and the
-        // alpha channel accumulates coverage.
-        VkPipelineColorBlendAttachmentState toVulkan(const BlendMode mode)
-        {
-            VkPipelineColorBlendAttachmentState state{};
-            state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
-                                   VK_COLOR_COMPONENT_A_BIT;
-            if (mode == BlendMode::Alpha)
-            {
-                state.blendEnable = VK_TRUE;
-                state.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
-                state.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-                state.colorBlendOp = VK_BLEND_OP_ADD;
-                state.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-                state.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-                state.alphaBlendOp = VK_BLEND_OP_ADD;
-            }
-            return state;
         }
 
         // A shader module that lives only while a variant is being created.
@@ -154,6 +135,60 @@ namespace ngen::rhi::vulkan
         state.depthWriteEnable = depth.write ? VK_TRUE : VK_FALSE;
         state.depthCompareOp = toVulkan(depth.compare);
         return state;
+    }
+
+    VkPipelineColorBlendAttachmentState toVulkan(const BlendMode mode)
+    {
+        VkPipelineColorBlendAttachmentState state{};
+        state.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                               VK_COLOR_COMPONENT_A_BIT;
+        state.colorBlendOp = VK_BLEND_OP_ADD;
+        state.alphaBlendOp = VK_BLEND_OP_ADD;
+
+        const auto blend = [&state](const VkBlendFactor srcColor, const VkBlendFactor dstColor,
+                                    const VkBlendFactor srcAlpha, const VkBlendFactor dstAlpha) {
+            state.blendEnable = VK_TRUE;
+            state.srcColorBlendFactor = srcColor;
+            state.dstColorBlendFactor = dstColor;
+            state.srcAlphaBlendFactor = srcAlpha;
+            state.dstAlphaBlendFactor = dstAlpha;
+        };
+        switch (mode)
+        {
+        case BlendMode::Opaque:
+            break;
+        case BlendMode::Alpha:
+            // Straight alpha: the colour is weighted by source alpha, and the alpha channel accumulates coverage.
+            blend(VK_BLEND_FACTOR_SRC_ALPHA, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+                  VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+            break;
+        case BlendMode::Premultiplied:
+            blend(VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_FACTOR_ONE,
+                  VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
+            break;
+        case BlendMode::Additive:
+            blend(VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE);
+            break;
+        case BlendMode::Multiply:
+            blend(VK_BLEND_FACTOR_DST_COLOR, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ZERO, VK_BLEND_FACTOR_ONE);
+            break;
+        }
+        return state;
+    }
+
+    Specialization::Specialization(const std::span<const ShaderConstant> constants)
+    {
+        entries_.reserve(constants.size());
+        for (size_t i = 0; i < constants.size(); ++i)
+        {
+            const size_t offset = i * sizeof(ShaderConstant) + offsetof(ShaderConstant, value);
+            entries_.push_back(VkSpecializationMapEntry{constants[i].id, static_cast<uint32_t>(offset),
+                                                        sizeof(ShaderConstant::value)});
+        }
+        info_.mapEntryCount = static_cast<uint32_t>(entries_.size());
+        info_.pMapEntries = entries_.data();
+        info_.dataSize = constants.size_bytes();
+        info_.pData = constants.data();
     }
 
     VkPipelineMultisampleStateCreateInfo multisampleState(const uint32_t sampleCount, const bool alphaToCoverage)
@@ -276,15 +311,21 @@ namespace ngen::rhi::vulkan
             return std::unexpected(vulkanError("vkCreateShaderModule (fragment)", fragmentModule.result()));
         }
 
+        // The constants are the description's, which the pipeline keeps, so every variant is made with the same ones.
+        const Specialization vertexConstants(description_.vertex.constants);
+        const Specialization fragmentConstants(description_.fragment.constants);
+
         std::array<VkPipelineShaderStageCreateInfo, 2> stages{};
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = vertexModule.get();
         stages[0].pName = vertex_.entryPoint.c_str();
+        stages[0].pSpecializationInfo = vertexConstants.info();
         stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fragmentModule.get();
         stages[1].pName = fragment_.entryPoint.c_str();
+        stages[1].pSpecializationInfo = fragmentConstants.info();
 
         std::vector<VkVertexInputBindingDescription> bindings;
         for (const VertexBinding &binding : description_.bindings)

@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,29 @@ namespace ngen::rhi::vulkan
     // as given, the compare op mapped one to one.
     [[nodiscard]] VkCompareOp toVulkan(CompareOp compare);
     [[nodiscard]] VkPipelineDepthStencilStateCreateInfo toVulkan(const DepthState &depth);
+
+    // The colour attachment's blend state for a blend mode. Every mode writes all four channels.
+    [[nodiscard]] VkPipelineColorBlendAttachmentState toVulkan(BlendMode mode);
+
+    // One stage's specialization constants as Vulkan takes them: one 4-byte map entry per constant, over the constants
+    // themselves, which must outlive this. Neither copied nor moved, because the info points into this object.
+    class Specialization
+    {
+    public:
+        explicit Specialization(std::span<const ShaderConstant> constants);
+        Specialization(const Specialization &) = delete;
+        Specialization &operator=(const Specialization &) = delete;
+
+        // Null when there are no constants.
+        [[nodiscard]] const VkSpecializationInfo *info() const
+        {
+            return entries_.empty() ? nullptr : &info_;
+        }
+
+    private:
+        std::vector<VkSpecializationMapEntry> entries_;
+        VkSpecializationInfo info_{};
+    };
 
     // The multisample state of a pipeline drawing with sampleCount samples per pixel. Alpha-to-coverage is enabled only
     // when that count is above 1.
