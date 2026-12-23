@@ -204,7 +204,7 @@ namespace ngen::rhi::vulkan
 
     std::expected<Pipeline, ngen::Error> Pipeline::create(
         const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
-        PipelineStage vertex, PipelineStage fragment,
+        VulkanShader vertex, VulkanShader fragment,
         const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, const VkPipelineCache cache,
         const VkFormat initialFormat)
     {
@@ -233,8 +233,8 @@ namespace ngen::rhi::vulkan
         return pipeline;
     }
 
-    Pipeline::Pipeline(const VkDevice device, GraphicsPipelineDescription description, PipelineStage vertex,
-                       PipelineStage fragment, const VkPipelineCache cache)
+    Pipeline::Pipeline(const VkDevice device, GraphicsPipelineDescription description, VulkanShader vertex,
+                       VulkanShader fragment, const VkPipelineCache cache)
         : device_(device), description_(std::move(description)), vertex_(std::move(vertex)),
           fragment_(std::move(fragment)), cache_(cache)
     {
@@ -320,7 +320,8 @@ namespace ngen::rhi::vulkan
             return std::unexpected(vulkanError("vkCreateShaderModule (fragment)", fragmentModule.result()));
         }
 
-        // The constants are the description's, which the pipeline keeps, so every variant is made with the same ones.
+        // The entry points and constants are the description's, which the pipeline keeps, so every variant is made with
+        // the same ones.
         const Specialization vertexConstants(description_.vertex.constants);
         const Specialization fragmentConstants(description_.fragment.constants);
 
@@ -328,12 +329,12 @@ namespace ngen::rhi::vulkan
         stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
         stages[0].module = vertexModule.get();
-        stages[0].pName = vertex_.entryPoint.c_str();
+        stages[0].pName = description_.vertex.entryPoint.c_str();
         stages[0].pSpecializationInfo = vertexConstants.info();
         stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
         stages[1].module = fragmentModule.get();
-        stages[1].pName = fragment_.entryPoint.c_str();
+        stages[1].pName = description_.fragment.entryPoint.c_str();
         stages[1].pSpecializationInfo = fragmentConstants.info();
 
         std::vector<VkVertexInputBindingDescription> bindings;

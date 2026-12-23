@@ -227,7 +227,7 @@ TEST_F(VulkanDevicePipelineCacheTest, APipelineIsMadeWithTheCacheAndItsBytesStar
     const std::vector<std::byte> empty = cache.data().value();
     auto pipeline = Pipeline::create(context_->device(), renderPasses,
                                      test_support::testPipelineDescription(ShaderHandle{}),
-                                     PipelineStage{code, "vertexMain"}, PipelineStage{code, "fragmentMain"}, layouts,
+                                     VulkanShader{code}, VulkanShader{code}, layouts,
                                      cache.get(), VK_FORMAT_B8G8R8A8_UNORM);
     ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
     const std::vector<std::byte> filled = cache.data().value();

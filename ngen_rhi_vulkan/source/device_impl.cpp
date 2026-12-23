@@ -285,10 +285,8 @@ namespace ngen::rhi::vulkan
         }
 
         const VkFormat format = swapChain_ != nullptr ? swapChain_->format() : kDefaultColorFormat;
-        auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description,
-                                         PipelineStage{vertex->code, description.vertex.entryPoint},
-                                         PipelineStage{fragment->code, description.fragment.entryPoint}, setLayouts,
-                                         pipelineCache_.get(), format);
+        auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description, *vertex, *fragment,
+                                         setLayouts, pipelineCache_.get(), format);
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
