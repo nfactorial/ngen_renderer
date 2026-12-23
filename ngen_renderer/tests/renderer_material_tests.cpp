@@ -73,6 +73,27 @@ TEST_F(RendererTest, MaterialsAreMadeOnTheRenderersDeviceWithTheFrameAndPassLayo
     EXPECT_EQ(constRenderer.materials().size(), 1u);
 }
 
+TEST_F(RendererTest, RenderMakesNoPipelineForAMaterialBeyondTheOneCreateMade)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, opaqueDepth());
+    ASSERT_TRUE(created.has_value());
+    Renderer &target = **created;
+    MaterialDescription description;
+    description.spirv = kBytecode;
+    description.blend = MaterialBlend::Premultiplied;
+    const MaterialHandle m = target.materials().create(description).value();
+    const size_t made = forwarding.createdPipelines.size();
+
+    RenderList list;
+    list.setCamera(target.stage("Opaque").value(), camera());
+    list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
+    ASSERT_TRUE(target.render(list).has_value());
+
+    EXPECT_EQ(forwarding.createdPipelines.size(), made);
+    EXPECT_EQ(pipelinesBoundIn(onlyFrame()), std::vector<PipelineHandle>{target.materials().find(m)->pipeline});
+}
+
 TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFinished)
 {
     const size_t shaders = device.liveShaders();

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -28,6 +29,27 @@ namespace ngen::renderer
     // RHI's limit.
     constexpr uint32_t kMaxMaterialTextures = 16;
 
+    // What a material describes; a surface is the only domain.
+    enum class MaterialDomain
+    {
+        Surface,
+    };
+
+    // How a surface meets what is behind it.
+    enum class MaterialBlend
+    {
+        // Ignores alpha.
+        Opaque,
+        // Draws only where alpha reaches the cutoff.
+        Masked,
+        // Transparent: alpha fades the diffuse light and what is behind, not the highlights.
+        Premultiplied,
+        // Adds the colour to what is behind, its diffuse light faded by alpha.
+        Additive,
+        // Multiplies what is behind by the colour, ignoring alpha.
+        Multiply,
+    };
+
     // How a surface renders: the one entry point for configuring it, so later settings are added as fields whose
     // defaults keep existing materials as they are.
     //
@@ -43,11 +65,22 @@ namespace ngen::renderer
         // The bytes of the material's parameter block.
         std::vector<std::byte> parameters;
         std::vector<MaterialTexture> textures;
-        rhi::BlendMode blend = rhi::BlendMode::Opaque;
+        MaterialDomain domain = MaterialDomain::Surface;
+        MaterialBlend blend = MaterialBlend::Opaque;
+        // Masked's cutoff, finite and from 0 to 1.
+        float cutoff = 0.5f;
+        // Smooths a Masked material's edges on a device with several samples per pixel. Set only with Masked.
+        bool alphaToCoverage = false;
+        // CullMode::None makes a two-sided material, whose back faces are lit with their normals reversed.
         rhi::CullMode cull = rhi::CullMode::Back;
         rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise;
-        // The pipeline tests and writes depth (DepthState{true, true, Greater}), for a stage with depth.
+        // The material is drawn in a stage with depth. Without it depthTest and depthWrite have no effect.
         bool depth = true;
+        // In a stage with depth, hides the material behind nearer surfaces.
+        bool depthTest = true;
+        // In a stage with depth, makes the material hide what is drawn later behind it. Unset, Opaque and Masked write
+        // and the others do not.
+        std::optional<bool> depthWrite;
     };
 
     // What a draw with the material binds. `group` is null for a material with no parameters and no textures.

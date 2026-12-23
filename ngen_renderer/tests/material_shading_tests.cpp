@@ -1,11 +1,14 @@
 // Spec: material. Behaviour changes go through it.
 // What ngen's forward shader and its built-in shading models draw, on a real Vulkan device with validation on: a triangle
 // covering a small image is drawn with a linked material and the image is read back. Labelled gpu.
+#include "forwarding_device.h"
 #include "offscreen_test.h"
 #include "spirv_file.h"
 
 #include <ngen/renderer/lighting.h>
+#include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
+#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -20,6 +23,7 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
+using ngen::renderer::tests::ForwardingDevice;
 using ngen::rhi::vulkan::test_support::Color;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
@@ -60,6 +64,7 @@ namespace
         std::vector<Light> lights;
         // Draws the triangle's back, seen by a camera on its other side.
         bool back = false;
+        std::array<float, 4> clearColor = kClearColor;
     };
 
     [[nodiscard]] ShaderConstant floatConstant(const uint32_t id, const float value)
@@ -79,9 +84,46 @@ namespace
     class VulkanRendererShadingTest : public VulkanDeviceOffscreenTest
     {
     protected:
+        explicit VulkanRendererShadingTest(const uint32_t sampleCount = 1) : sampleCount_(sampleCount) {}
+
         void SetUp() override
         {
-            ASSERT_NO_FATAL_FAILURE(create(1));
+            ASSERT_NO_FATAL_FAILURE(create(sampleCount_));
+        }
+
+        // Draws unlit_probe through the pipeline MaterialStore gives the description, whose spirv, parameters, front
+        // face and depth are set here: the offscreen pass has no depth, and the triangle turns clockwise. The store
+        // takes a Device, which the backend's internal device is not, so it makes the material on a FakeDevice of the
+        // same sample count and the pipeline it asked for is made again on the real one.
+        [[nodiscard]] std::vector<Pixel> drawStored(MaterialDescription description, const UnlitParameters &parameters,
+                                                    const std::array<float, 4> &clearColor)
+        {
+            const std::vector<std::byte> code = loadSpirv(NGEN_TEST_UNLIT_PROBE_PATH);
+            EXPECT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_UNLIT_PROBE_PATH;
+            const std::span<const std::byte> bytes = std::as_bytes(std::span(&parameters, 1));
+            description.spirv = code;
+            description.parameters.assign(bytes.begin(), bytes.end());
+            description.frontFace = FrontFace::Clockwise;
+            description.depth = false;
+
+            DeviceDescription fakeDescription;
+            fakeDescription.sampleCount = sampleCount_;
+            FakeDevice fake(std::move(fakeDescription));
+            ForwardingDevice forwarding(fake);
+            MaterialStore store(forwarding, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+            const auto material = store.create(description);
+            EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
+            if (!forwarding.lastPipeline)
+            {
+                return {};
+            }
+
+            GraphicsPipelineDescription pipeline = *forwarding.lastPipeline;
+            pipeline.vertex.shader = pipeline.fragment.shader = makeShader(code);
+            const BindGroupLayout materialLayout = pipeline.groups[static_cast<size_t>(BindingSlot::Material)];
+            Scene scene;
+            scene.clearColor = clearColor;
+            return drawBound(makePipeline(pipeline), makeGroup(materialLayout, {bytes}), scene);
         }
 
         [[nodiscard]] std::vector<Pixel> drawUnlit(const UnlitParameters &parameters, const Scene &scene)
@@ -118,7 +160,7 @@ namespace
             return group.value_or(BindGroupHandle{});
         }
 
-        // Draws with every matrix the identity, so the triangle's positions are its clip positions.
+        // Draws the material's SPIR-V through a pipeline with the scene's constants.
         [[nodiscard]] std::vector<Pixel> draw(const char *const materialPath,
                                               const std::span<const std::byte> parameters, const Scene &scene)
         {
@@ -141,7 +183,13 @@ namespace
             description.groups = {Renderer::frameGroupLayout(), Renderer::passGroupLayout(), materialLayout};
             description.pushConstantSize = 112;
             const PipelineHandle pipeline = makePipeline(description);
+            return drawBound(pipeline, makeGroup(materialLayout, {parameters}), scene);
+        }
 
+        // Draws with every matrix the identity, so the triangle's positions are its clip positions.
+        [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
+                                                   const Scene &scene)
+        {
             const std::array<float, 4> rotation{1, 0, 0, 1};
             const auto pool = packLightPool(scene.ambient, scene.lights);
             EXPECT_TRUE(pool.has_value()) << (pool.has_value() ? "" : pool.error().message);
@@ -156,8 +204,6 @@ namespace
                           {std::as_bytes(std::span(rotation)), pool.value_or(std::vector<std::byte>(kLightPoolBytes))});
             const BindGroupHandle cameraGroup =
                 makeGroup(Renderer::passGroupLayout(), {std::as_bytes(std::span(camera))});
-            const BindGroupHandle materialGroup = makeGroup(materialLayout, {parameters});
-
             LightSet set;
             set.count = static_cast<uint32_t>(scene.lights.size());
             for (uint32_t i = 0; i < set.count; ++i)
@@ -177,7 +223,7 @@ namespace
             const BufferHandle vertexBuffer = makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex);
 
             return render([&](CommandList &commands) {
-                commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, kClearColor});
+                commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, scene.clearColor});
                 commands.bindPipeline(pipeline);
                 commands.bindGroup(BindingSlot::Frame, frameGroup);
                 commands.bindGroup(BindingSlot::Pass, cameraGroup);
@@ -188,6 +234,14 @@ namespace
                 commands.endRendering();
             });
         }
+
+        uint32_t sampleCount_;
+    };
+
+    class VulkanRendererMultisampledShadingTest : public VulkanRendererShadingTest
+    {
+    protected:
+        VulkanRendererMultisampledShadingTest() : VulkanRendererShadingTest(4) {}
     };
 } // namespace
 
@@ -346,4 +400,53 @@ TEST_F(VulkanRendererShadingTest, OnABackFaceTheShadingNormalIsExactlyReversed)
     againstNormal.back = true;
     expectColor(drawStandard(parameters, alongNormal), dark, 1);
     expectColor(drawStandard(parameters, againstNormal), bright, 1);
+}
+
+// Over a grey, so that what a blend does with what is behind shows in every channel.
+TEST_F(VulkanRendererShadingTest, AStoredMaterialMeetsWhatIsBehindItAsItsBlendSays)
+{
+    constexpr std::array<float, 4> kGrey{0.5f, 0.5f, 0.5f, 0.2f};
+    constexpr Color kGreyColor{0.5, 0.5, 0.5, 0.2};
+    struct Case
+    {
+        const char *name;
+        MaterialBlend blend;
+        float alpha;
+        float cutoff;
+        Color want;
+    };
+    const std::array<Case, 7> cases{{
+        {"Opaque ignores alpha", MaterialBlend::Opaque, 0.25f, 0.5f, {0.8, 0.4, 0.2, 1.0}},
+        {"Masked at the cutoff", MaterialBlend::Masked, 0.25f, 0.25f, {0.8, 0.4, 0.2, 1.0}},
+        {"Masked below the cutoff", MaterialBlend::Masked, 0.25f, 0.5f, kGreyColor},
+        {"Premultiplied", MaterialBlend::Premultiplied, 0.25f, 0.5f, {0.575, 0.475, 0.425, 0.4}},
+        {"Additive", MaterialBlend::Additive, 0.25f, 0.5f, {0.7, 0.6, 0.55, 0.2}},
+        {"Multiply", MaterialBlend::Multiply, 0.25f, 0.5f, {0.4, 0.2, 0.1, 0.2}},
+        {"Multiply with no alpha", MaterialBlend::Multiply, 0.0f, 0.5f, {0.4, 0.2, 0.1, 0.2}},
+    }};
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        MaterialDescription description;
+        description.blend = current.blend;
+        description.cutoff = current.cutoff;
+        expectColor(drawStored(description, {{0.8f, 0.4f, 0.2f, current.alpha}}, kGrey), current.want, 2);
+    }
+}
+
+// An even alpha at the cutoff covers half of each pixel's samples, so the red resolved is between the grey's 0.5 and the
+// surface's 0.8. Which samples are covered is the GPU's to choose, so the mean is allowed a sample either way.
+TEST_F(VulkanRendererMultisampledShadingTest, AStoredMaskedMaterialWithAlphaToCoverageCoversPartOfEachPixel)
+{
+    constexpr std::array<float, 4> kGrey{0.5f, 0.5f, 0.5f, 0.2f};
+    const UnlitParameters parameters{{0.8f, 0.4f, 0.2f, 0.5f}};
+    MaterialDescription description;
+    description.blend = MaterialBlend::Masked;
+    expectColor(drawStored(description, parameters, kGrey), {0.8, 0.4, 0.2, 1.0}, 1);
+
+    description.alphaToCoverage = true;
+    const std::vector<Pixel> pixels = drawStored(description, parameters, kGrey);
+    ASSERT_FALSE(pixels.empty());
+    EXPECT_GT(meanRed(pixels), 0.55);
+    EXPECT_LT(meanRed(pixels), 0.75);
 }

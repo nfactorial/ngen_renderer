@@ -2,7 +2,8 @@
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item drawn through a
-// Standard test material draws with depth, and that a material's pipeline from each test material is accepted.
+// Standard test material draws with depth, and that a material's pipeline from each test material, and of each blend on
+// a multisampled device, is accepted.
 // Labelled gpu.
 #include <ngen/platform/sdl_window.h>
 #include <ngen/renderer/material.h>
@@ -39,6 +40,8 @@ namespace
     class VulkanRendererTest : public ::testing::Test
     {
     protected:
+        explicit VulkanRendererTest(const uint32_t sampleCount = 1) : sampleCount_(sampleCount) {}
+
         void SetUp() override
         {
             ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
@@ -53,7 +56,8 @@ namespace
                                               {
                                                   problems.emplace_back(text);
                                               }
-                                          }};
+                                          },
+                                          sampleCount_};
             auto createdDevice = VulkanDevice::create(std::move(description), WindowSupport::Expected);
             ASSERT_TRUE(createdDevice.has_value()) << createdDevice.error().message;
             device = std::move(*createdDevice);
@@ -106,8 +110,15 @@ namespace
         using OwnedHandle =
             std::variant<BufferHandle, ShaderHandle, PipelineHandle, TextureHandle, SamplerHandle>;
 
+        uint32_t sampleCount_;
         bool sdlStarted_ = false;
         std::vector<OwnedHandle> owned_;
+    };
+
+    class VulkanRendererMultisampledTest : public VulkanRendererTest
+    {
+    protected:
+        VulkanRendererMultisampledTest() : VulkanRendererTest(4) {}
     };
 } // namespace
 
@@ -335,4 +346,42 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
         }
         EXPECT_EQ(store.size(), 2 * materials.size());
     }
+}
+
+TEST_F(VulkanRendererMultisampledTest, MaterialStoreCreatesAMaterialOfEachBlendWithoutAWarningOrError)
+{
+    ASSERT_EQ(device->sampleCount(), 4u);
+    const std::vector<char> raw = readShader(NGEN_TEST_STANDARD_MATERIAL_PATH);
+    ASSERT_FALSE(raw.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
+
+    struct Case
+    {
+        const char *name;
+        MaterialBlend blend;
+        bool alphaToCoverage;
+    };
+    const std::array<Case, 6> cases{{
+        {"Opaque", MaterialBlend::Opaque, false},
+        {"Masked", MaterialBlend::Masked, false},
+        {"Masked with alphaToCoverage", MaterialBlend::Masked, true},
+        {"Premultiplied", MaterialBlend::Premultiplied, false},
+        {"Additive", MaterialBlend::Additive, false},
+        {"Multiply", MaterialBlend::Multiply, false},
+    }};
+
+    MaterialStore store(*device, Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+    for (const Case &current : cases)
+    {
+        for (const bool depth : {true, false})
+        {
+            MaterialDescription description;
+            description.spirv = std::as_bytes(std::span(raw));
+            description.blend = current.blend;
+            description.alphaToCoverage = current.alphaToCoverage;
+            description.depth = depth;
+            const auto created = store.create(description);
+            ASSERT_TRUE(created.has_value()) << current.name << ": " << created.error().message;
+        }
+    }
+    EXPECT_EQ(store.size(), 2 * cases.size());
 }
