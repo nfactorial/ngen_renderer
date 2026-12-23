@@ -340,3 +340,7 @@ drawn from one quad and one SPIR-V.
 | Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 | 0.8 |
 | Tile roughness | 0 – 1 | 0.3 | 0.3 |
 | Tile light intensity | 0 – 10 | 2.5 | 2.5 |
+
+## Pending changes
+
+### Material pixel tests on a real device  (in [Renderer](../graphics/renderer/renderer.md))

@@ -149,3 +149,7 @@ test material, with `depth` true and false, sends no `Warning` or `Error` to the
 are a material whose block has values and two textures, at bindings 0 to 4 of set 2, and one whose
 block has one texture and no values, at bindings 0 and 1. A material of each `MaterialBlend`, and a
 `Masked` one with `alphaToCoverage`, made on a device of 4 samples, send no `Warning` or `Error` either.
+
+## Pending changes
+
+### Material pixel tests on a real device  (in [Renderer](../renderer.md))

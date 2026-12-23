@@ -23,9 +23,6 @@ backend) and renderer.
 
 Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
 
-- Offscreen tests on an RHI device (change to `rhi-vulkan`, `renderer`, `material-store` and `example`): the offscreen test fixture gives tests an `rhi::Device`, so pixel tests draw with `MaterialStore`'s own pipeline, buffer and group; the setup `material_shading_tests.cpp` and `tile_material_tests.cpp` both hold moves to one shared test-support target, and `loadSpirv` replaces `readShader` in `vulkan_renderer_tests.cpp`; how the fixture gives the device (a forwarding test adapter, or access to `VulkanDevice`'s implementation) is still to be chosen; decided plan into this milestone by the user for Material pipelines items 6.F1, 7.T1 and 5.F1.
-- One copy of a stage's entry point (change to `rhi-vulkan-rendering`): `PipelineStage` drops its entry point, and `Pipeline` reads it from the description it keeps, as it does the shader constants; decided plan into this milestone by the user for Material pipelines item 3.F1.
-
 ### Milestone: Material instances and parameter storage
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.

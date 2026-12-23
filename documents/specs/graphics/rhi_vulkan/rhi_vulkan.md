@@ -236,3 +236,7 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   message, before and after a resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass
   with depth; and a pass drawing a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every
   Vulkan device supports.
+
+## Pending changes
+
+### Material pixel tests on a real device  (in [Renderer](../renderer/renderer.md))

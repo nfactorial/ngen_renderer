@@ -141,3 +141,42 @@ that can be checked before a driver sees them.
   a different reason each, when one byte of the driver data is changed, when its last byte is missing,
   and when the device ID differs.
 - 3 bytes are refused.
+
+## Pending changes
+
+### One copy of a stage's entry point  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material pipelines](../../../README.md)
+
+**Brief:** A `Pipeline` keeps its description, which names each stage's entry point, and a second copy of
+those names beside each stage's SPIR-V. It keeps only the description's, and reads them from there as it
+does the shader constants.
+
+**Changes:**
+- **Replace** (Pipeline, Interface): "A stage is its SPIR-V words and entry point." with "A stage is its
+  SPIR-V words; its entry point and constants are the description's."
+
+**Read first:** `ngen_rhi_vulkan/source/pipeline.h`, `Pipeline::variant` in `ngen_rhi_vulkan/source/pipeline.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/source/pipeline.h` `PipelineStage`, `Pipeline` | modify | code |
+| `ngen_rhi_vulkan/source/pipeline.cpp` `Pipeline::variant` | modify | code |
+| `ngen_rhi_vulkan/source/device_impl.cpp` `DeviceImpl::createPipeline` | modify | code |
+| `ngen_rhi_vulkan/tests/pipeline_cache_tests.cpp` (its `Pipeline::create` call) | modify | code |
+
+**Fixed:** the order of `Pipeline::create`'s parameters, and that the pipeline keeps its own copy of the
+SPIR-V, so destroying a shader handle never affects it.
+**Free:** whether `PipelineStage` stays, holding the words alone, or gives way to `VulkanShader`, which
+then has the same content.
+
+**Done when:**
+- *Agent-checkable:* CLAUDE.md's checks pass for the machine in use, and the Android APK builds, existing
+  tests each checking what they checked; those that draw prove the entry points are found ·
+  `entryPoint` does not appear in `pipeline.h`.
+- *Human check:* none: nothing drawn changes.
+
+**Delegation:** Sonnet implementer, light review: an internal type with two callers, and no behaviour changes.
