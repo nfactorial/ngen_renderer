@@ -43,6 +43,9 @@ code built on the RHI.
 - `const std::vector<std::vector<RecordedCommand>> &frames() const`: the commands of each frame
   ended so far, in order.
 - `depthFormat()` is `D32Float`.
+- `sampleCount()` is the description's `sampleCount`, as given.
+- `pipelineCacheData()` returns the description's `pipelineCache`, as given; the fake compiles nothing,
+  so it sends no message about it.
 - Recorded commands `BeginRenderingCommand { ColorTarget target; std::optional<DepthTarget> depth; }`,
   `BindIndexBufferCommand { BufferHandle buffer; IndexType type; uint64_t offset; }`,
   `DrawIndexedCommand { uint32_t indexCount; uint32_t instanceCount; uint32_t firstIndex; int32_t vertexOffset; uint32_t firstInstance; }`,
@@ -168,9 +171,3 @@ code built on the RHI.
   `Uint16` index buffer, `drawIndexed(6)` is recorded and `drawIndexed(6, 1, 1)` and
   `drawIndexed(7)` each record nothing and send one `Error` message. A per-instance binding of
   stride 16 over a 32-byte buffer accepts `draw(3, 2)` and refuses `draw(3, 3)`.
-
-## Pending changes
-
-### Multisampling and alpha-to-coverage  (in [RHI](rhi/rhi.md))
-
-### Pipeline cache  (in [RHI](rhi/rhi.md))

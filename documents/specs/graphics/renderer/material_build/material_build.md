@@ -96,19 +96,21 @@ Builds a material and its shading model into one SPIR-V at build time.
   the link.
 - The link also writes the program's reflection (`-reflection-json <output>.json`), and the rule
   then checks it with a CMake script (`cmake -P`): every global parameter other than ngen's own
-  (`frame` at set 0 binding 0, `lightPool` at set 0 binding 1, `camera` at set 1 binding 0, and
-  `mesh`'s push constants, `meshConstants`) must be one `ParameterBlock` at set 2. Any other
+  (`frame` at set 0 binding 0, `lightPool` at set 0 binding 1, `camera` at set 1 binding 0,
+  `mesh`'s push constants, `meshConstants`, and the forward shader's specialization constants `alphaTest`,
+  `alphaCutoff` and `alphaFades` at ids 0, 1 and 2) must be one `ParameterBlock` at set 2. Any other
   parameter, a loose resource in any set or a second block, fails the build with a message naming
   the output, the parameter and where it is: `ngen_compile_material: <output name>: '<parameter>'
   <where>; a material's resources belong in its ParameterBlock at set 2`, where `<where>` is `is
   at set <s> binding <b>` for a loose resource, `is a loose value` for a loose value,
   `is a ParameterBlock at set <s>` for a block, `is a push constant` for a push
   constant, and `is bound as <kind>` for a binding of any other kind. The check identifies ngen's
-  parameters by name and binding together, so a material resource placed at an engine binding
-  still fails. It reads a parameter's set and binding from slangc 2026.17's reflection: a
+  parameters by name and binding together (a specialization constant's binding being its id), so
+  a material resource placed at an engine binding still fails. It reads a parameter's set and binding from slangc 2026.17's reflection: a
   `ParameterBlock`'s binding is kind `subElementRegisterSpace` with its set as the index, a loose
   resource's is `descriptorTableSlot` with its binding as the index and its set as `space` (absent
-  for set 0), and a push constant has its own kind. It reports the first violation only, and the first `ParameterBlock` it meets is the
+  for set 0), and a push constant and a specialization constant each have their own kind, the
+  latter with its id as the index. It reports the first violation only, and the first `ParameterBlock` it meets is the
   material's, so a second one fails even at set 2. A parameter bound as uniform data, or one with
   several bindings and no descriptor slot among them, is a loose value. A failing check, or an error in the check itself, leaves no SPIR-V output, so the
   next build runs the rule again. The check runs inside the link's rule, so it runs for every
@@ -179,6 +181,9 @@ Builds a material and its shading model into one SPIR-V at build time.
   outside its block), whose message ends `'tint' is a loose value; a material's resources belong
   in its ParameterBlock at set 2`. Each leaves no SPIR-V output. The project's own test
   materials and the example's pass the check.
+- A material declaring a specialization constant of its own (`[[vk::constant_id(3)]] const bool extra = false;`,
+  read in `evaluate`) fails the build, and the output names `extra` and says
+  `is bound as specializationConstant`. It leaves no SPIR-V output.
 
 ### Material binding numbers  (ngen_renderer/include/ngen/renderer/material_bindings.h)
 
@@ -233,7 +238,3 @@ check its parameter struct and textures against it at compile time.
   struct and the layout. A material whose block
   holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
   one with a `Texture2D` array in its block.
-
-## Pending changes
-
-### Surface before shading  (in [Materials](../material/material.md))

@@ -12,6 +12,27 @@
 
 namespace ngen::rhi::vulkan
 {
+    namespace
+    {
+        VkImageMemoryBarrier imageBarrier(const VkImage image, const VkImageAspectFlags aspect,
+                                          const ImageStateUse &from, const ImageStateUse &to)
+        {
+            VkImageMemoryBarrier barrier{};
+            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            barrier.srcAccessMask = from.access;
+            barrier.dstAccessMask = to.access;
+            barrier.oldLayout = from.layout;
+            barrier.newLayout = to.layout;
+            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = image;
+            barrier.subresourceRange.aspectMask = aspect;
+            barrier.subresourceRange.levelCount = 1;
+            barrier.subresourceRange.layerCount = 1;
+            return barrier;
+        }
+    } // namespace
+
     ImageStateUse imageStateUse(const ResourceState state, const bool presents)
     {
         switch (state)
@@ -47,6 +68,17 @@ namespace ngen::rhi::vulkan
                              VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT};
     }
 
+    ImageStateUse multisampledImageStateUse(const ResourceState state)
+    {
+        if (state == ResourceState::Undefined)
+        {
+            return ImageStateUse{VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+        }
+        return ImageStateUse{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
+    }
+
     LoadOp passLoad(const LoadOp requested, const ResourceState imageState)
     {
         // While the image is Undefined its contents are undefined, so loading them is the same as not caring
@@ -74,7 +106,7 @@ namespace ngen::rhi::vulkan
 
     VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &) const
     {
-        return TrackedImage{target_.image->image, VK_IMAGE_ASPECT_COLOR_BIT};
+        return TrackedImage{target_.image->image, VK_IMAGE_ASPECT_COLOR_BIT, target_.multisampledImage};
     }
 
     VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainDepth &) const
@@ -99,19 +131,21 @@ namespace ngen::rhi::vulkan
         const ImageStateUse from = useOf(barrier.before);
         const ImageStateUse to = useOf(barrier.after);
 
-        VkImageMemoryBarrier imageBarrier{};
-        imageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        imageBarrier.srcAccessMask = from.access;
-        imageBarrier.dstAccessMask = to.access;
-        imageBarrier.oldLayout = from.layout;
-        imageBarrier.newLayout = to.layout;
-        imageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        imageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        imageBarrier.image = image.image;
-        imageBarrier.subresourceRange.aspectMask = image.aspect;
-        imageBarrier.subresourceRange.levelCount = 1;
-        imageBarrier.subresourceRange.layerCount = 1;
-        vkCmdPipelineBarrier(target_.commandBuffer, from.stage, to.stage, 0, 0, nullptr, 0, nullptr, 1, &imageBarrier);
+        std::array<VkImageMemoryBarrier, 2> imageBarriers = {imageBarrier(image.image, image.aspect, from, to)};
+        uint32_t imageBarrierCount = 1;
+        VkPipelineStageFlags fromStages = from.stage;
+        VkPipelineStageFlags toStages = to.stage;
+        if (image.multisampled != VK_NULL_HANDLE)
+        {
+            const ImageStateUse multisampledFrom = multisampledImageStateUse(barrier.before);
+            const ImageStateUse multisampledTo = multisampledImageStateUse(barrier.after);
+            imageBarriers[imageBarrierCount++] =
+                imageBarrier(image.multisampled, image.aspect, multisampledFrom, multisampledTo);
+            fromStages |= multisampledFrom.stage;
+            toStages |= multisampledTo.stage;
+        }
+        vkCmdPipelineBarrier(target_.commandBuffer, fromStages, toStages, 0, 0, nullptr, 0, nullptr, imageBarrierCount,
+                             imageBarriers.data());
         ++pipelineBarrierCount_;
     }
 
@@ -199,6 +233,7 @@ namespace ngen::rhi::vulkan
         }
         state_.beginRendering(*pass, depth != nullptr);
 
+        // Indexed by attachment: colour, then depth. The image a multisampled pass resolves into is never cleared.
         std::array<VkClearValue, 2> clears{};
         std::ranges::copy(target.clearColor, clears[0].color.float32);
         if (depth != nullptr)
@@ -262,12 +297,19 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
             return;
         }
-        // A swap chain recreation may have changed the format; the variant for it is made on first use.
+        // A swap chain recreation may have changed the format; the variant for it is made on first use, which can
+        // stall the frame, so it is reported.
+        const bool makesVariant = !target->hasVariant(target_.format);
         const auto variant = target->variant(device_.renderPasses(), target_.format);
         if (!variant)
         {
             device_.report(Severity::Error, "bindPipeline: " + variant.error().message);
             return;
+        }
+        if (makesVariant)
+        {
+            device_.report(Severity::Warning, "bindPipeline: made a pipeline while recording, because it was not made "
+                                              "for the swap chain's format");
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
         if (!passes(state_.bindings().bindPipeline(target->description())))

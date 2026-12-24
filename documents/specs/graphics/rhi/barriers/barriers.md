@@ -35,7 +35,8 @@ What a barrier is and the rules it keeps, independent of how a backend records i
 **Interface:**
 - `enum class ResourceState { Undefined, ColorAttachment, DepthAttachment, ShaderRead, Present }`: how a
   resource is used. `Undefined` means its contents may be discarded.
-- `struct SwapChainImage {}`: names this frame's swap chain image, comparable with `==`.
+- `struct SwapChainImage {}`: names this frame's swap chain image, together with the multisampled
+  image passes render to when the device's sample count is above 1, comparable with `==`.
 - `struct SwapChainDepth {}`: names the swap chain's depth image, comparable with `==`.
 - `struct TestImage { uint32_t id; }`: a test-only target, comparable with `==`, for code that
   only computes barriers. Shaders may read it.

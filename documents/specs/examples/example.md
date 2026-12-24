@@ -9,22 +9,24 @@
 
 The examples are ngen's visual checks: small executables, each a window that draws one scene
 through ngen and keeps drawing it as the window is resized, minimised and restored.
-`example_triangle` draws a vertex-coloured triangle, `example_sprites` textured sprites, and
-`example_mesh` a lit, turning cube with the sprites over it.
+`example_triangle` draws a vertex-coloured triangle, `example_sprites` textured sprites,
+`example_mesh` a lit, turning cube with the sprites over it, and `example_materials` a tile of each
+material blend mode.
 Each is a composition root: it creates the SDL window, the Vulkan device and the renderer through
 `example_support`, and ties them to its scene. The code is `example/`: `support/` holds the shared
-library, `triangle/`, `sprites/` and `mesh/` one executable each.
+library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
 
 ## Scope
 
 **In:**
-- The shared start-up, frame loop and shutdown, and each example's scene: the triangle's and the
-  sprites' resources and draw items.
+- The shared start-up, frame loop, saved pipeline cache and shutdown, and each example's scene: its
+  resources and draw items.
 - Forwarding the window's events to the device.
 
 **Out (non-goals):**
 - Input beyond closing the window.
-- Any rendering feature beyond the triangle, the sprites and the lit cube. Loading images from files.
+- Any rendering feature beyond the triangle, the sprites, the lit cube and the material tiles. Loading
+  images from files.
 
 ## Constraints and key decisions
 
@@ -39,10 +41,19 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
     device, because the scene is owned by the caller and its destructor runs too late; the
     destructor calls it as well.
 
-  `int example::run(Scene&, const renderer::RendererConfiguration& = {})` runs one example: it
-  starts SDL, creates the window, the device and the renderer with that configuration, calls `create`, runs the frame loop, shuts down, and returns the exit status. Each
-  executable's `main` makes its scene and returns `run(scene)`. The triangle, the sprites and the
-  mesh are the three concrete scenes.
+  `struct RunOptions { renderer::RendererConfiguration renderer; uint32_t sampleCount = 1; std::string pipelineCacheFile; bool verbose = false; }`
+  and `int example::run(Scene&, const RunOptions& = {})`, which runs one example: it starts SDL, creates
+  the window, the device (with that sample count) and the renderer with that configuration, calls
+  `create`, runs the frame loop, shuts down, and returns the exit status. Each executable's `main` makes
+  its scene and returns what `run` returns for it, with options where they differ from the defaults. The
+  triangle, the sprites, the mesh and the materials are the four concrete scenes.
+- With a `pipelineCacheFile`, `run` creates the device with the bytes of that file in SDL's preference
+  folder (`SDL_GetPrefPath("ngen", "example")`), or none when there is no file there (a path SDL can get
+  no information on counts as none), and writes the device's `pipelineCacheData()` to it once the frame
+  loop has ended without an error. A failed `SDL_GetPrefPath` is a start-up failure. A file that exists
+  and cannot be read, or cannot be written, is a failure as any other. With `verbose`, the device's `Info`
+  messages are written to `stderr` as `info: <message>`; its warnings and errors are written as the
+  default sink writes them, either way.
 - The example uses `ngen::platform::SdlWindow`, `ngen::rhi::vulkan::VulkanDevice` with
   validation on, and `ngen::renderer::Renderer`, with the default configuration
   except where an example below says otherwise. It creates its
@@ -92,8 +103,8 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   sprites scene, then the material, then the two buffers.
 - The camera is set on the Opaque stage each frame. Its `view` is the translation (0, 0, −3)
   (elements 12, 13, 14), so it sits at (0, 0, 3) looking down −Z with +Y up. Its `projection`
-  is a perspective of vertical field of view 60° (f = 1 / tan(30°)), near n = 0.1 and far
-  F = 100, with aspect = width / height of the size `draw` is given (1 when either is 0):
+  is the shared projection, `makeProjection` (*Example support*): a perspective of vertical field of
+  view 60° (f = 1 / tan(30°)), near n = 0.1 and far F = 100, with aspect = width / height of the size `draw` is given (1 when either is 0):
   element 0 is f / aspect, 5 is −f, 10 is n / (F − n), 11 is −1, 14 is n·F / (F − n), and the
   rest 0. A point at view depth −n then has depth 1 and one at −F depth 0. The −f at element 5
   is what puts +Y up in Vulkan's y-down clip space, and the cube's winding is correct only
@@ -109,10 +120,11 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
 - The triangle's compiled shader is read by `example_triangle`'s `main` with `example_support`'s
   `loadShader` (`SDL_LoadFile`, which on Android reads the APK's assets) before it calls `run`,
   so a missing shader is reported before SDL is started. `example_sprites` reads no file.
-- The example prints nothing when all is well, and exits with status 0 when the window is
+- The example prints nothing when all is well (without `verbose`), and exits with status 0 when the window is
   closed. Any failure, at start-up or after it (starting SDL, fetching the window's handles,
-  creating the renderer, the renderer having no Opaque or UI stage, creating the triangle, sprite
-  or cube resources or the cube's material, `onResumed` or `render` returning an error), is printed once to `stderr`;
+  creating the renderer, the renderer lacking a stage the scene draws in, creating the triangle,
+  sprite, cube or tile resources or materials, reading or writing the pipeline cache file, `onResumed`
+  or `render` returning an error), is printed once to `stderr`;
   the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
   On Windows it is written to `stderr` and, when the process has no standard error handle
@@ -138,18 +150,22 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
   whether it ended by closing or by an error.
 - Beyond the ngen modules (`ngen::platform_sdl` among them), the examples and `example_support`
   link SDL3 only, through `ngen::platform_sdl`.
-- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step and the mesh's
-  projection with GoogleTest, without SDL or a device.
+- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step and the shared
+  projection with GoogleTest, without SDL or a device. `example_materials_tests` tests the materials
+  scene on the fake device, the cache file and the messages, and, labelled `gpu`, its material's
+  output, made by a `MaterialStore` and drawn through the
+  [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`.
 - Shutdown runs in reverse order of creation: every handle the example creates (the
-  textures and sampler, the triangle's resources, the cube's buffers and material), and the renderer, are destroyed before the device,
+  textures and sampler, the triangle's resources, the cube's buffers and material, the tiles' buffers
+  and materials), and the renderer, are destroyed before the device,
   the device before the window, and the window before `SDL_Quit`.
 - On Android `example_triangle` is built as the shared library `libmain.so`, the only example the
-  APK packages (`example_sprites` and `example_mesh` are not built for Android), entered through SDL's `SDL_main`
+  APK packages (`example_sprites`, `example_mesh` and `example_materials` are not built for Android), entered through SDL's `SDL_main`
   (`SDL_MAIN_HANDLED` is defined only on platforms other than Android and Windows), and hosted by
   `org.ngen.example.ExampleActivity`, a subclass of SDL's `SDLActivity` whose `getLibraries()`
   returns only `main`, because SDL is linked statically into it. `main` is declared
-  `int main(int argc, char *argv[])` on every platform, its arguments unused, because SDL's
-  Android entry point is `SDL_main(int, char *[])`.
+  `int main(int argc, char *argv[])` on every platform, because SDL's Android entry point is
+  `SDL_main(int, char *[])`; only `example_materials` reads its arguments.
 - On Windows every example is a `WIN32_EXECUTABLE`, entered through SDL's `SDL_main`, so it opens
   no console.
 - The copy of each compiled shader beside the executable (or into `NGEN_ANDROID_ASSETS_DIR/shaders/`)
@@ -192,7 +208,8 @@ library, `triangle/`, `sprites/` and `mesh/` one executable each.
 ### Example support  (example/support/)
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
-reports failures, loads shaders, and shuts down in reverse order; defines `Scene`.
+reports failures, loads shaders, saves and loads the pipeline cache, and shuts down in reverse order;
+defines `Scene`, and holds the geometry, matrix and projection helpers the examples share.
 
 **Interface:**
 - `enum class FrameStep { Continue, Wait, Fail }` and
@@ -201,10 +218,25 @@ reports failures, loads shaders, and shuts down in reverse order; defines `Scene
   `Continue`; `Skipped` and a `SurfaceLost` error are `Wait`; any other error is `Fail`. The frame
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
+- `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
+  perspective projection the mesh and materials examples share, as *Constraints* gives it for the mesh
+  example's camera.
+- `multiply(a, b)` (b applied first), `translation`, `scaling`, `rotationX`, `rotationY` and `rotationZ`,
+  in `example/support/matrix.h`: `renderer::Matrix4` transforms, angles in radians, counter-clockwise seen
+  from the axis's positive end.
+- `Vertex`, the materials' vertex layout, and `createFilledBuffer(device, usage, data)`, in
+  `example/support/geometry.h`: a buffer of that usage holding `data`; on failure nothing is left on the
+  device.
+- `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
+- `readPipelineCacheFile(path)` and `writePipelineCacheFile(path, data)`, in
+  `example/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
+  naming the path, when it cannot be read or written.
 
 **Acceptance:**
 - `frameStep` of `Presented` is `Continue`; of `Skipped` is `Wait`; of a `SurfaceLost` error is
   `Wait`; of a `DeviceLost` or `Internal` error is `Fail`.
+- The projection for a size of 1280 × 720 has element 0 equal to f / (16 / 9) and element 5 equal
+  to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
 
 ### Triangle example  (example/triangle/)
 
@@ -247,8 +279,56 @@ compiled into `example_mesh` too.
 - Started with the compiled material missing, `example_mesh` prints an error naming
   `shaders/mesh.spv` and exits with status 1, printing nothing to `stdout`.
 - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
-- The projection for a size of 1280 × 720 has element 0 equal to f / (16 / 9) and element 5 equal
-  to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
+
+### Materials example  (example/materials/)
+
+`example_materials`: eight tiles in front of a checkered wall, one for each material setting to compare,
+drawn from one quad and one SPIR-V.
+
+**Requirements:**
+- It runs with 4 samples per pixel, `pipelineCacheFile` `materials_pipelines.bin`, `defaultStages()` with
+  Opaque's and Transparent's `depth` set, and `verbose` exactly when its one argument is `--verbose`; any
+  other arguments are ignored.
+- The material is `example/materials/tile_material.slang`, for the Standard model, built to
+  `shaders/tile.spv` beside the executable and read by `main` with `loadShader` before it calls `run`.
+  Its block is `TileParameters { float4 albedoAlpha; float4 roughnessMetalness; float4 pattern; }`, 48
+  bytes, matched by a C++ struct checked against its layout header with `NGEN_CHECK_MATERIAL_SIZE` and,
+  for each field, `NGEN_CHECK_MATERIAL_FIELD`. With r the distance of `uv` from (0.5, 0.5): alpha is
+  `albedoAlpha.a`, times `0.5 + 0.5 × cos(2π × pattern.x × r)` when `pattern.x` is above 0; albedo is
+  `albedoAlpha.rgb`, and when `pattern.y` is above 0, times 0.25 on the squares of a `pattern.y` ×
+  `pattern.y` checkerboard over `uv` whose column plus row is odd. The normal is flat, with no emissive.
+- Every tile is a unit quad in the XY plane facing +Z (tangent +X), in the materials' vertex layout with 6
+  `Uint16` indices, `uv` (0, 0) at its bottom-left and v running up, drawn with a uniform scale of 1.1.
+  The camera, set on the Opaque and Transparent stages, looks down −Z from (0, 0, 4) with the shared
+  projection, `makeProjection` (*Example support*). Columns are at x = −2.1, −0.7, 0.7 and 2.1, and rows
+  at y = 0.75 and −0.75, at z = 0.
+- The wall is the same quad scaled to 7.2 × 5.4 at z = −0.5: `Opaque`, albedo (0.7, 0.7, 0.7), alpha 1,
+  `pattern.y` 18.
+- The tiles, left to right, top row first. Those marked T are in the Transparent stage, the rest in Opaque:
+
+  | Tile | Blend and state | Albedo, alpha | `pattern.x` | Turns |
+  |---|---|---|---|---|
+  | 1 | `Masked` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
+  | 2 | `Masked`, `alphaToCoverage` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
+  | 3 | `Opaque` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
+  | 4 T | `Premultiplied` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
+  | 5 T | `Additive` | (0.5, 0.2, 0.1), 1 | 0 | no |
+  | 6 T | `Multiply` | (1, 0.5, 0.2), 1 | 0 | no |
+  | 7 | `Opaque`, `CullMode::None` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
+  | 8 | `Opaque`, `CullMode::Back` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
+
+- A turning tile turns counter-clockwise, seen from the axis's positive end, at its *Tunables* speed, by
+  the seconds since the scene's `create`, read when the frame is drawn.
+- Every tile has the *Tunables*' tile roughness and metalness 0, and the wall roughness 1 and metalness 0.
+  The list's ambient colour is (0.3, 0.3, 0.3), and one white directional light of direction
+  (−0.3, −0.5, −1) and the *Tunables*' tile light intensity lights everything.
+
+**Acceptance:**
+- Started with the compiled material missing, `example_materials` prints an error naming `shaders/tile.spv`
+  and exits with status 1, printing nothing to `stdout`.
+- Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
+- Run and closed twice with `--verbose`, the second run prints
+  `info: pipeline cache: starting from <n> bytes`, `<n>` being the size of `materials_pipelines.bin`.
 
 ## Tunables
 
@@ -258,130 +338,7 @@ compiled into `example_mesh` too.
 | Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Materials example  [ready]
-
-**Blocked by:** [Material store](../graphics/renderer/material_store/material_store.md) › `Material description state`, [RHI](../graphics/rhi/rhi.md) › `Pipeline cache`, [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md) › `Draw-time pipeline report`
-**Milestone:** [Material pipelines](../README.md)
-
-**Brief:** `example_materials` shows every way a material can meet what is behind it: eight tiles in front
-of a checkered wall, all made from one SPIR-V, on a device with 4 samples per pixel. It also saves the
-device's pipeline cache when it closes and starts from it the next time.
-
-**Changes:**
-- **Replace** (Goal): "`example_mesh` a lit, turning cube with the sprites over it." with "`example_mesh` a
-  lit, turning cube with the sprites over it, and `example_materials` a tile of each material blend mode."
-- **Replace** (Goal): "`triangle/`, `sprites/` and `mesh/` one executable each." with "`triangle/`,
-  `sprites/`, `mesh/` and `materials/` one executable each."
-- **Replace** (Scope, Out): "- Any rendering feature beyond the triangle, the sprites and the lit cube." with
-  "- Any rendering feature beyond the triangle, the sprites, the lit cube and the material tiles."
-- **Replace** (Constraints): "`int example::run(Scene&, const renderer::RendererConfiguration& = {})` runs one example: it
-  starts SDL, creates the window, the device and the renderer with that configuration," with
-  "`struct RunOptions { renderer::RendererConfiguration renderer; uint32_t sampleCount = 1; std::string pipelineCacheFile; bool verbose = false; }`
-  and `int example::run(Scene&, const RunOptions& = {})`, which runs one example: it starts SDL, creates the
-  window, the device (with that sample count) and the renderer with that configuration,"
-- **Replace** (Constraints): "The triangle, the sprites and the
-  mesh are the three concrete scenes." with "The triangle, the sprites, the mesh and the materials are the
-  four concrete scenes."
-- **Add** (Constraints, after the item beginning "`example_support` is a static library"): "- With a
-  `pipelineCacheFile`, `run` creates the device with the bytes of that file in SDL's preference folder
-  (`SDL_GetPrefPath("ngen", "example")`), or none when it does not exist, and writes the device's
-  `pipelineCacheData()` to it once the frame loop has ended without an error. A file that exists and cannot be read, or cannot
-  be written, is a failure as any other. With `verbose`, the device's `Info` messages are written to
-  `stderr` as `info: <message>`; its warnings and errors are written as the default sink writes them,
-  either way."
-- **Replace** (Constraints): "- The example prints nothing when all is well," with "- The example prints nothing
-  when all is well (without `verbose`),"
-- **Replace** (Constraints): "(`example_sprites` and `example_mesh` are not built for Android)" with
-  "(`example_sprites`, `example_mesh` and `example_materials` are not built for Android)"
-- **Add** (Modules and interfaces, after Mesh example): "### Materials example  (example/materials/)
-
-  `example_materials`: eight tiles in front of a checkered wall, one for each material setting to compare,
-  drawn from one quad and one SPIR-V.
-
-  **Requirements:**
-  - It runs with 4 samples per pixel, `pipelineCacheFile` `materials_pipelines.bin`, `verbose` when its one
-    argument is `--verbose`, and `defaultStages()` with Opaque's and Transparent's `depth` set.
-  - The material is `example/materials/tile_material.slang`, for the Standard model, built to
-    `shaders/tile.spv` beside the executable. Its block is
-    `TileParameters { float4 albedoAlpha; float4 roughnessMetalness; float4 pattern; }`, 48 bytes, matched by a
-    C++ struct checked against its layout header with every macro that applies. With r the distance of `uv`
-    from (0.5, 0.5): alpha is `albedoAlpha.a`, times `0.5 + 0.5 × cos(2π × pattern.x × r)` when `pattern.x` is
-    above 0; albedo is `albedoAlpha.rgb`, times 0.25 on every other square of a `pattern.y` ×
-    `pattern.y` checkerboard over `uv` when `pattern.y` is above 0. The normal is flat, with no emissive.
-  - Every tile is a unit quad in the XY plane facing +Z (tangent +X), in the materials' vertex layout with 6
-    `Uint16` indices, drawn with a uniform scale of 1.1. The camera, set on the Opaque and Transparent
-    stages, looks down −Z from (0, 0, 4) with `example_mesh`'s projection. Columns are at x = −2.1, −0.7, 0.7 and
-    2.1, and rows at y = 0.75 and −0.75, at z = 0.
-  - The wall is the same quad scaled to 7.2 × 5.4 at z = −0.5: `Opaque`, albedo (0.7, 0.7, 0.7), `pattern.y` 18.
-  - The tiles, left to right, top row first. Those marked T are in the Transparent stage, the rest in Opaque:
-
-    | Tile | Blend and state | Albedo, alpha | `pattern.x` | Turns |
-    |---|---|---|---|---|
-    | 1 | `Masked` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
-    | 2 | `Masked`, `alphaToCoverage` | (0.2, 0.7, 0.3), 1 | 6 | about Z |
-    | 3 | `Opaque` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
-    | 4 T | `Premultiplied` | (0.2, 0.4, 0.9), 0.4 | 0 | no |
-    | 5 T | `Additive` | (0.5, 0.2, 0.1), 1 | 0 | no |
-    | 6 T | `Multiply` | (1, 0.5, 0.2), 1 | 0 | no |
-    | 7 | `Opaque`, `CullMode::None` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
-    | 8 | `Opaque`, `CullMode::Back` | (0.9, 0.6, 0.1), 1 | 0 | about Y |
-
-  - Every tile has the *Tunables*' tile roughness and metalness 0, and the wall roughness 1. The list's ambient
-    colour is (0.3, 0.3, 0.3), and one directional light of direction (−0.3, −0.5, −1) and the *Tunables*'
-    tile light intensity lights everything.
-
-  **Acceptance:**
-  - Started with the compiled material missing, `example_materials` prints an error naming `shaders/tile.spv`
-    and exits with status 1, printing nothing to `stdout`.
-  - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
-  - Run and closed twice with `--verbose`, the second run prints
-    `info: pipeline cache: starting from <n> bytes`, `<n>` being the size of `materials_pipelines.bin`."
-
-**Read first:** `example/mesh/` (the scene to follow), `example/support/run.cpp`, `example/CMakeLists.txt`,
-`example/tests/missing_shader.cmake`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/materials/main.cpp`, `materials.h`, `materials.cpp`, `tile_material.slang` | create | code |
-| `example/support/scene.h`, `run.cpp` `example::run`, `RunOptions` | modify | code |
-| `example/mesh/main.cpp`, `mesh.h`, `mesh.cpp` (the options; shared matrix helpers) | modify | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md` (the new target; it leaves out `example_mesh` too) | modify | code |
-
-**Fixed:** the executable's, file and option names; each new source file opens with
-`// Spec: example. Behaviour changes go through it.`; the look of the other examples.
-**Free:** where matrix helpers shared with `example_mesh` live, the scene's structure, and the tests.
-**Guardrails:**
-- The cache is read before the device is created, and written after the device is idle and before it is
-  destroyed.
-- Transparent tiles don't overlap, so their order in the list has no effect.
-
-**Tunables (added to the spec's table):**
-
-| Knob | Range | Default |
-|---|---|---|
-| Tile turn about Z (tiles 1, 2) | 0 – 1 rad/s | 0.1 |
-| Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 |
-| Tile roughness | 0 – 1 | 0.3 |
-| Tile light intensity | 0 – 10 | 2.5 |
-
-**Done when:**
-- *Agent-checkable:* the missing-material criterion is covered by a test, as `example_mesh`'s is · the
-  other examples still build and their tests pass · CLAUDE.md's checks pass for the machine in use, and the
-  Android APK builds, existing tests each checking what they checked.
-- *Human check:* run `example_materials --verbose` from its build folder, with `stderr` shown or sent to a
-  file.
-  - Tiles 1 and 2 show green rings with the wall visible between them; tile 1's edges are jagged and tile
-    2's smooth.
-  - Tile 3 is solid blue, and tile 4 the same blue with the wall showing through.
-  - Tile 5 brightens the wall, and tile 6 tints it orange without lightening it.
-  - Tile 7 is visible and lit from both sides as it turns; tile 8 vanishes while its back faces you.
-  - Close it and run it again: the second run prints that it starts from the saved cache.
-
-**Delegation:** Sonnet implementer, full review: the scene is fully stated and follows `example_mesh`;
-the look is settled by tweaks at the human check.
+| Tile turn about Z (tiles 1, 2) | 0 – 1 rad/s | 0.1 | 0.1 |
+| Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 | 0.8 |
+| Tile roughness | 0 – 1 | 0.3 | 0.3 |
+| Tile light intensity | 0 – 10 | 2.5 | 2.5 |

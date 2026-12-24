@@ -1,7 +1,11 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 // Real Vulkan with validation on and WindowSupport::Expected, presenting to a real SDL window.
 #include "command_list.h"
+#include "render_pass_cache.h"
+#include "surface.h"
+#include "swap_chain.h"
 #include "test_support.h"
+#include "vulkan_context.h"
 
 #include <ngen/platform/sdl_window.h>
 #include <ngen/rhi/fake_device.h>
@@ -9,9 +13,12 @@
 
 #include <gtest/gtest.h>
 
+#include <vk_mem_alloc.h>
+
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
@@ -33,6 +40,11 @@ namespace
     class VulkanDeviceWindowTest : public ::testing::Test
     {
     protected:
+        // sampleCount is the device's; the tests that say nothing of it use one sample.
+        explicit VulkanDeviceWindowTest(const uint32_t sampleCount = 1) : sampleCount_(sampleCount)
+        {
+        }
+
         void SetUp() override
         {
             ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
@@ -40,8 +52,8 @@ namespace
             ASSERT_TRUE(window.has_value()) << window.error().message;
             window_ = std::move(*window);
 
-            auto device = VulkanDevice::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink()},
-                                               WindowSupport::Expected);
+            auto device = VulkanDevice::create(
+                DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink(), sampleCount_}, WindowSupport::Expected);
             ASSERT_TRUE(device.has_value()) << device.error().message;
             device_ = std::move(*device);
 
@@ -140,6 +152,25 @@ namespace
                              static_cast<uint32_t>(std::lround(static_cast<float>(height) * density))};
         }
 
+        // Resizes the window and forwards the event to the device, which applies it at the next beginFrame.
+        void resizeWindow(const int width, const int height) const
+        {
+            ASSERT_TRUE(SDL_SetWindowSize(window_->sdlWindow(), width, height)) << SDL_GetError();
+            (void)SDL_SyncWindow(window_->sdlWindow());
+            bool resized = false;
+            for (const WindowEvent &event : pumpEvents())
+            {
+                if (event.kind == WindowEvent::Kind::Resized)
+                {
+                    device_->onResized(event.size);
+                    resized = true;
+                }
+            }
+            ASSERT_TRUE(resized) << "SDL delivered no resize event";
+            ASSERT_EQ(window_->pixelSize(), pixelsFor(width, height));
+        }
+
+        const uint32_t sampleCount_;
         MessageLog log_;
         std::unique_ptr<SdlWindow> window_;
         std::unique_ptr<Device> device_;
@@ -154,19 +185,7 @@ TEST_F(VulkanDeviceWindowTest, PresentsAcrossAResizeAndASuspension)
 {
     ASSERT_TRUE(presentFrames(3, pixelsFor(640, 480)));
 
-    ASSERT_TRUE(SDL_SetWindowSize(window_->sdlWindow(), 800, 600)) << SDL_GetError();
-    (void)SDL_SyncWindow(window_->sdlWindow());
-    bool resized = false;
-    for (const WindowEvent &event : pumpEvents())
-    {
-        if (event.kind == WindowEvent::Kind::Resized)
-        {
-            device_->onResized(event.size);
-            resized = true;
-        }
-    }
-    ASSERT_TRUE(resized) << "SDL delivered no resize event";
-    ASSERT_EQ(window_->pixelSize(), pixelsFor(800, 600));
+    ASSERT_NO_FATAL_FAILURE(resizeWindow(800, 600));
     ASSERT_TRUE(presentFrames(3, pixelsFor(800, 600)));
 
     device_->onSuspended();
@@ -663,15 +682,7 @@ TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCl
     }
     EXPECT_TRUE(log_.messages().empty()) << log_.problems();
 
-    ASSERT_TRUE(SDL_SetWindowSize(window_->sdlWindow(), 800, 600)) << SDL_GetError();
-    (void)SDL_SyncWindow(window_->sdlWindow());
-    for (const WindowEvent &event : pumpEvents())
-    {
-        if (event.kind == WindowEvent::Kind::Resized)
-        {
-            device_->onResized(event.size);
-        }
-    }
+    ASSERT_NO_FATAL_FAILURE(resizeWindow(800, 600));
     drawFrame(*far, *near);
     EXPECT_EQ(device_->swapChainSize(), pixelsFor(800, 600));
     drawFrame(*near, *far);
@@ -1236,6 +1247,181 @@ TEST_F(VulkanDeviceTexturedTest, GroupsCreatedAndDestroyedWhileRecordingAreUsedS
 
     ASSERT_TRUE(presentFrames(3));
     device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+namespace
+{
+    // The window test's device with four samples per pixel.
+    class VulkanDeviceMultisampleWindowTest : public VulkanDeviceWindowTest
+    {
+    protected:
+        VulkanDeviceMultisampleWindowTest() : VulkanDeviceWindowTest(4)
+        {
+        }
+
+        // The test pipeline's description with the coverage shader, which gives alpha 0.5.
+        [[nodiscard]] PipelineHandle makePipeline(const bool alphaToCoverage, const DepthState &depth) const
+        {
+            const auto shader = device_->createShader({test_support::loadCoverageShader()});
+            EXPECT_TRUE(shader.has_value()) << "the coverage shader: " << NGEN_TEST_COVERAGE_SHADER_PATH;
+            GraphicsPipelineDescription description =
+                test_support::testPipelineDescription(shader.value_or(ShaderHandle{}));
+            description.alphaToCoverage = alphaToCoverage;
+            description.depth = depth;
+            const auto pipeline = device_->createPipeline(description);
+            EXPECT_TRUE(pipeline.has_value()) << (pipeline.has_value() ? "" : pipeline.error().message);
+            return pipeline.value_or(PipelineHandle{});
+        }
+
+        // Presents 3 frames recorded by record, resizes the window, and presents 3 more. Each frame records `barriers`
+        // pipeline barriers, as it does with one sample.
+        template <typename Record>
+        void presentAcrossAResize(const uint32_t barriers, const Record &record)
+        {
+            const auto presentThree = [&](const PixelSize size) {
+                for (int i = 0; i < 3; ++i)
+                {
+                    (void)pumpEvents();
+                    const auto frame = device_->beginFrame();
+                    ASSERT_TRUE(frame.has_value()) << frame.error().message;
+                    ASSERT_NE(*frame, nullptr);
+                    EXPECT_EQ(device_->swapChainSize(), size);
+                    record(**frame);
+                    const auto ended = device_->endFrame();
+                    ASSERT_TRUE(ended.has_value()) << ended.error().message;
+                    EXPECT_EQ(static_cast<const VulkanCommandList &>(**frame).pipelineBarrierCount(), barriers);
+                }
+            };
+            ASSERT_NO_FATAL_FAILURE(presentThree(pixelsFor(640, 480)));
+            ASSERT_NO_FATAL_FAILURE(resizeWindow(800, 600));
+            ASSERT_NO_FATAL_FAILURE(presentThree(pixelsFor(800, 600)));
+
+            device_.reset();
+            EXPECT_EQ(log_.problems(), "");
+        }
+    };
+} // namespace
+
+// Acceptance (window test): on a device created with sampleCount 4, a Clear pass presents 3 frames with no Warning or
+// Error, before and after a resize.
+TEST_F(VulkanDeviceMultisampleWindowTest, AClearPassPresentsCleanlyAcrossAResize)
+{
+    EXPECT_EQ(device_->sampleCount(), 4u);
+    presentAcrossAResize(2, [this](CommandList &commands) {
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        commands.bindPipeline(pipeline_);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+    });
+}
+
+// Acceptance (window test): so does a Clear pass with depth followed by a Load pass with depth. Validation checks the
+// framebuffers, clear values and depth image match the multisampled passes.
+TEST_F(VulkanDeviceMultisampleWindowTest, AClearPassThenALoadPassWithDepthPresentCleanlyAcrossAResize)
+{
+    const PipelineHandle depthPipeline = makePipeline(false, DepthState{true, true, CompareOp::GreaterOrEqual});
+    // The colour image's move, the depth image's, and endFrame's.
+    presentAcrossAResize(3, [this, depthPipeline](CommandList &commands) {
+        for (const LoadOp load : {LoadOp::Clear, LoadOp::Load})
+        {
+            const DepthTarget depth{load, StoreOp::Store, 0.0f};
+            commands.beginRendering(ColorTarget{load, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}}, &depth);
+            commands.bindPipeline(depthPipeline);
+            commands.bindVertexBuffer(0, buffer_);
+            commands.draw(3);
+            commands.endRendering();
+        }
+    });
+}
+
+// Acceptance (window test): so does a pass drawing a pipeline with alphaToCoverage.
+TEST_F(VulkanDeviceMultisampleWindowTest, AnAlphaToCoveragePipelinePresentsCleanlyAcrossAResize)
+{
+    const PipelineHandle coverage = makePipeline(true, DepthState{});
+    presentAcrossAResize(2, [this, coverage](CommandList &commands) {
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {0.1f, 0.2f, 0.3f, 1.0f}});
+        commands.bindPipeline(coverage);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+    });
+}
+
+// The barrier target SwapChainImage names both images: explicit barriers, including one to Present and back, and
+// frames with no pass move both, and are accepted and counted as with one sample.
+TEST_F(VulkanDeviceMultisampleWindowTest, ExplicitBarriersAndFramesWithNoPassMoveBothImagesCleanly)
+{
+    constexpr int kFrames = 6;
+    for (int i = 0; i < kFrames; ++i)
+    {
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        const auto &recorded = static_cast<const VulkanCommandList &>(commands);
+        if (i % 2 == 0)
+        {
+            commands.barrier(swapChainBarrier(ResourceState::Undefined, ResourceState::ColorAttachment));
+            commands.beginRendering(ColorTarget{});
+            commands.endRendering();
+            commands.barrier(swapChainBarrier(ResourceState::ColorAttachment, ResourceState::Present));
+            commands.barrier(swapChainBarrier(ResourceState::Present, ResourceState::ColorAttachment));
+            commands.beginRendering(ColorTarget{LoadOp::Load, StoreOp::Store});
+            commands.bindPipeline(pipeline_);
+            commands.bindVertexBuffer(0, buffer_);
+            commands.draw(3);
+            commands.endRendering();
+        }
+        ASSERT_TRUE(device_->endFrame().has_value());
+        EXPECT_EQ(recorded.pipelineBarrierCount(), i % 2 == 0 ? 4u : 1u);
+    }
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// The swap chain's multisampled image exists only with a context sample count above 1, and like the depth image is in
+// device-local memory from the context's allocator.
+TEST_F(VulkanDeviceWindowTest, ASwapChainHasAMultisampledImageOnlyWithMoreThanOneSample)
+{
+    // The window is given to one swap chain at a time.
+    device_.reset();
+    const auto handles = window_->nativeWindow();
+    ASSERT_TRUE(handles.has_value()) << handles.error().message;
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, true, log_.sink(), sampleCount);
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        ASSERT_EQ((*context)->sampleCount(), sampleCount);
+        RenderPassCache passes((*context)->device(), toVulkan((*context)->depthFormat()), (*context)->sampleCount());
+        const auto surface = createSurface((*context)->instance(), *handles);
+        ASSERT_TRUE(surface.has_value()) << surface.error().message;
+        {
+            const auto swapChain = SwapChain::create(**context, passes, *surface, window_->pixelSize(), nullptr);
+            EXPECT_TRUE(swapChain.has_value() && *swapChain != nullptr);
+            if (swapChain.has_value() && *swapChain != nullptr)
+            {
+                EXPECT_EQ((*swapChain)->multisampledImage() != VK_NULL_HANDLE, sampleCount > 1);
+                EXPECT_NE((*swapChain)->depthImage(), VkImage{VK_NULL_HANDLE});
+
+                // Nothing else has allocated from this context: the depth image, and the multisampled one.
+                const VmaAllocator allocator = (*context)->allocator();
+                VmaTotalStatistics stats{};
+                vmaCalculateStatistics(allocator, &stats);
+                EXPECT_EQ(stats.total.statistics.allocationCount, sampleCount > 1 ? 2u : 1u);
+                for (uint32_t type = 0; type < VK_MAX_MEMORY_TYPES; ++type)
+                {
+                    if (stats.memoryType[type].statistics.allocationCount > 0)
+                    {
+                        VkMemoryPropertyFlags properties = 0;
+                        vmaGetMemoryTypeProperties(allocator, type, &properties);
+                        EXPECT_NE(properties & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0u) << "memory type " << type;
+                    }
+                }
+            }
+        }
+        vkDestroySurfaceKHR((*context)->instance(), *surface, nullptr);
+    }
     EXPECT_EQ(log_.problems(), "");
 }
 

@@ -1,6 +1,7 @@
 // Spec: material-store. Behaviour changes go through it.
 #include <ngen/renderer/material.h>
 
+#include <bit>
 #include <string>
 #include <utility>
 
@@ -17,6 +18,51 @@ namespace ngen::renderer
         // The forward shader's vertex layout: one interleaved binding 0 of position, normal, tangent (with the
         // bitangent's sign in w) and uv.
         constexpr uint32_t kVertexStride = 48;
+
+        // The forward shader's specialization constant ids.
+        constexpr uint32_t kAlphaTestConstant = 0;
+        constexpr uint32_t kAlphaCutoffConstant = 1;
+        constexpr uint32_t kAlphaFadesConstant = 2;
+
+        // The forward shader's alphaTest values: keep every pixel, discard those below the cutoff, or output coverage
+        // for alpha-to-coverage.
+        constexpr uint32_t kAlphaTestOff = 0;
+        constexpr uint32_t kAlphaTestDiscard = 1;
+        constexpr uint32_t kAlphaTestCoverage = 2;
+
+        // What a material's blend mode decides of its pipeline; the defaults are Opaque's.
+        struct BlendState
+        {
+            rhi::BlendMode blend = rhi::BlendMode::Opaque;
+            uint32_t alphaTest = kAlphaTestOff;
+            bool alphaFades = false;
+            // Whether depth is written when the description leaves depthWrite unset.
+            bool writesDepth = true;
+        };
+
+        BlendState blendState(const MaterialDescription &description, const uint32_t sampleCount)
+        {
+            BlendState state;
+            switch (description.blend)
+            {
+            case MaterialBlend::Opaque:
+                break;
+            case MaterialBlend::Masked:
+                state.alphaTest =
+                    description.alphaToCoverage && sampleCount > 1 ? kAlphaTestCoverage : kAlphaTestDiscard;
+                break;
+            case MaterialBlend::Premultiplied:
+                state = {rhi::BlendMode::Premultiplied, kAlphaTestOff, true, false};
+                break;
+            case MaterialBlend::Additive:
+                state = {rhi::BlendMode::Additive, kAlphaTestOff, true, false};
+                break;
+            case MaterialBlend::Multiply:
+                state = {rhi::BlendMode::Multiply, kAlphaTestOff, false, false};
+                break;
+            }
+            return state;
+        }
 
         std::unexpected<ngen::Error> invalid(std::string message)
         {
@@ -41,6 +87,15 @@ namespace ngen::renderer
                                " entries, above kMaxMaterialTextures (" + std::to_string(kMaxMaterialTextures) +
                                ")");
             }
+            // Written so that NaN, which compares false with everything, is refused.
+            if (!(description.cutoff >= 0.0f && description.cutoff <= 1.0f))
+            {
+                return invalid("create: cutoff is " + std::to_string(description.cutoff) + ", not from 0 to 1");
+            }
+            if (description.alphaToCoverage && description.blend != MaterialBlend::Masked)
+            {
+                return invalid("create: alphaToCoverage is set for a blend other than Masked");
+            }
             return {};
         }
 
@@ -48,11 +103,17 @@ namespace ngen::renderer
                                                              const MaterialDescription &description,
                                                              const rhi::BindGroupLayout &frameLayout,
                                                              const rhi::BindGroupLayout &passLayout,
-                                                             const rhi::BindGroupLayout &materialLayout)
+                                                             const rhi::BindGroupLayout &materialLayout,
+                                                             const uint32_t sampleCount)
         {
+            const BlendState state = blendState(description, sampleCount);
             rhi::GraphicsPipelineDescription pipeline;
             pipeline.vertex = {shader, "vertexMain"};
-            pipeline.fragment = {shader, "fragmentMain"};
+            pipeline.fragment = {shader,
+                                 "fragmentMain",
+                                 {{kAlphaTestConstant, state.alphaTest},
+                                  {kAlphaCutoffConstant, std::bit_cast<uint32_t>(description.cutoff)},
+                                  {kAlphaFadesConstant, state.alphaFades ? 1u : 0u}}};
             pipeline.bindings = {{0, kVertexStride}};
             pipeline.attributes = {
                 {0, 0, rhi::Format::R32G32B32Float, 0},     // position
@@ -63,14 +124,17 @@ namespace ngen::renderer
             pipeline.topology = rhi::Topology::TriangleList;
             pipeline.cull = description.cull;
             pipeline.frontFace = description.frontFace;
-            pipeline.blend = description.blend;
+            pipeline.blend = state.blend;
+            pipeline.alphaToCoverage = state.alphaTest == kAlphaTestCoverage;
             pipeline.groups[static_cast<size_t>(rhi::BindingSlot::Frame)] = frameLayout;
             pipeline.groups[static_cast<size_t>(rhi::BindingSlot::Pass)] = passLayout;
             pipeline.groups[static_cast<size_t>(rhi::BindingSlot::Material)] = materialLayout;
             pipeline.pushConstantSize = kPushConstantSize;
             if (description.depth)
             {
-                pipeline.depth = {true, true, rhi::CompareOp::Greater};
+                // A pipeline in a pass with depth must use depth, so one that isn't to be hidden passes every test.
+                pipeline.depth = {true, description.depthWrite.value_or(state.writesDepth),
+                                  description.depthTest ? rhi::CompareOp::Greater : rhi::CompareOp::Always};
             }
             return pipeline;
         }
@@ -162,8 +226,8 @@ namespace ngen::renderer
         material.shader = *shader;
 
         const rhi::BindGroupLayout layout = groupLayout(description);
-        auto pipeline =
-            device_->createPipeline(pipelineDescription(*shader, description, frameLayout_, passLayout_, layout));
+        auto pipeline = device_->createPipeline(pipelineDescription(*shader, description, frameLayout_, passLayout_,
+                                                                    layout, device_->sampleCount()));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));

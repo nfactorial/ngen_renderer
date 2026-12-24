@@ -252,7 +252,8 @@ namespace ngen::rhi
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
-        : sink_(std::move(description.messageSink)), commandList_(std::make_unique<FakeCommandList>(*this))
+        : sink_(std::move(description.messageSink)), sampleCount_(description.sampleCount),
+          pipelineCache_(std::move(description.pipelineCache)), commandList_(std::make_unique<FakeCommandList>(*this))
     {
         if (!sink_)
         {
@@ -549,6 +550,16 @@ namespace ngen::rhi
     DepthFormat FakeDevice::depthFormat() const
     {
         return DepthFormat::D32Float;
+    }
+
+    uint32_t FakeDevice::sampleCount() const
+    {
+        return sampleCount_;
+    }
+
+    std::expected<std::vector<std::byte>, ngen::Error> FakeDevice::pipelineCacheData() const
+    {
+        return pipelineCache_;
     }
 
     void FakeDevice::setSurfaceTransform(const SurfaceTransform transform)

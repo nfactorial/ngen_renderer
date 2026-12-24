@@ -149,6 +149,16 @@ namespace ngen::rhi::vulkan
         return impl_->depthFormat();
     }
 
+    uint32_t VulkanDevice::sampleCount() const
+    {
+        return impl_->sampleCount();
+    }
+
+    std::expected<std::vector<std::byte>, ngen::Error> VulkanDevice::pipelineCacheData() const
+    {
+        return impl_->pipelineCacheData();
+    }
+
     void VulkanDevice::waitIdle()
     {
         impl_->waitIdle();

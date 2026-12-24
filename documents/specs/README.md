@@ -15,7 +15,7 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle, textured sprites and a lit, turning cube drawn through ngen, the visual checks.
+- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning cube and a scene of every kind of material drawn through ngen, the visual checks.
 
 ## Not yet planned
 

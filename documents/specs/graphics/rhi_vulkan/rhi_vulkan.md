@@ -80,6 +80,13 @@ records the command list's barriers. A device can also be created with no window
 - `createPipeline` creates the variant for the swap chain's current format, or for
   `B8G8R8A8_UNORM` when there is no swap chain; after a recreation changes the format, binding a
   pipeline creates the new format's variant if it has none, and its handle stays valid.
+- A `bindPipeline` that has to make a variant sends one `Warning` message:
+  `bindPipeline: made a pipeline while recording, because it was not made for the swap chain's format`.
+  The variant is kept, so each pipeline reports a format once. It is sent as soon as the variant is made,
+  so a bind then refused for its depth use sends the `Warning` and then that `Error`; one whose variant
+  cannot be made sends only the `Error`.
+- The device owns one `PipelineCache`, made from the description's `pipelineCache`; every pipeline it
+  makes uses it, and `pipelineCacheData()` returns its `data()`.
 - A buffer with `BufferUsage::Index` is created with `VK_BUFFER_USAGE_INDEX_BUFFER_BIT`.
   `bindIndexBuffer` is `vkCmdBindIndexBuffer` with `VK_INDEX_TYPE_UINT16` or
   `VK_INDEX_TYPE_UINT32`, and `drawIndexed` is `vkCmdDrawIndexed`.
@@ -93,8 +100,8 @@ records the command list's barriers. A device can also be created with no window
 - A pass uses the cached render pass for the swap chain's format and its ops. The image's
   layout changes only through barriers: those `barrier` records, the one `beginRendering` makes
   for itself, and `endFrame`'s transition.
-- Each barrier is one `vkCmdPipelineBarrier` with one image barrier, mapping each state to a
-  layout, a stage and an access mask: `Undefined` → `UNDEFINED`, `COLOR_ATTACHMENT_OUTPUT`,
+- Each barrier is one `vkCmdPipelineBarrier` with one image barrier (and, as below, a second for the
+  multisampled colour image), mapping each state to a layout, a stage and an access mask: `Undefined` → `UNDEFINED`, `COLOR_ATTACHMENT_OUTPUT`,
   none; `ColorAttachment` → `COLOR_ATTACHMENT_OPTIMAL`, `COLOR_ATTACHMENT_OUTPUT`, colour
   attachment read and write; `ShaderRead` → `SHADER_READ_ONLY_OPTIMAL`, `FRAGMENT_SHADER`,
   shader read; `Present` → `PRESENT_SRC_KHR` (`COLOR_ATTACHMENT_OPTIMAL` on a
@@ -105,10 +112,19 @@ records the command list's barriers. A device can also be created with no window
   `EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS`, depth-attachment read and write, with aspect
   `DEPTH`. `Undefined`'s stage and access order a frame's first depth use after every earlier
   frame's depth writes, because one depth image serves every frame in flight.
+- With more than one sample, a transition of the swap chain image carries a second image barrier in the
+  same call, for the multisampled colour image. There `Undefined` maps to `UNDEFINED`,
+  `COLOR_ATTACHMENT_OUTPUT`, colour attachment write, because one multisampled image serves every frame
+  in flight; `ColorAttachment` and `Present` both map to `COLOR_ATTACHMENT_OPTIMAL`,
+  `COLOR_ATTACHMENT_OUTPUT`, colour attachment read and write, because it is never presented.
 - A `barrier` on a `TestImage` records nothing and sends an `Error` message naming the
   test-only target.
 - `VulkanDevice` and its command list are `final` and derive directly from `ngen::rhi::Device`
   and `ngen::rhi::CommandList`.
+- `VulkanDevice` has one friend, the class `VulkanDeviceTestAccess`, which only the backend's tests
+  define. It wraps a device implementation the test made in a `VulkanDevice`, because a test that
+  renders with no window needs both: the `Device`, and the implementation to record into its own
+  image and read it back.
 - ngen prints nothing itself; everything is reported through the message sink or returned.
 
 ## Modules and interfaces
@@ -129,6 +145,8 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - `create` returns the context's creation errors: a missing validation layer, no suitable
   physical device, no surface extension when a window is expected, and no supported depth
   format.
+- `create` with a `sampleCount` other than 1, 2, 4 or 8 returns `InvalidArgument` naming it, checked
+  before anything is created.
 - `createShader` with bytecode that is not SPIR-V (a size not a multiple of 4, or no SPIR-V
   magic number) returns `InvalidArgument`. Destroying a shader frees it at once.
 - A pipeline with `PolygonMode::Line` returns `Unsupported` on a device without
@@ -167,7 +185,7 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
 - The destructor waits for the GPU, then destroys the command list, the swap chain and
   surface, and the frame slots; the members that own the rest (the resource pools with their
   retired resources, the uploader, the descriptor pools, the set-layout and render-pass caches,
-  and the context) are declared in the order they are created, so they release them in reverse
+  the pipeline cache and the context) are declared in the order they are created, so they release them in reverse
   order of creation. No validation message is sent.
 
 **Acceptance (smoke test, real Vulkan, validation on, `WindowSupport::None`):**
@@ -180,6 +198,10 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   device, sends no `Warning` or `Error` message to the sink; a 63-byte `writeTexture` returns
   `InvalidArgument`.
 - `attachWindow` returns `Unsupported`.
+- After creating a pipeline, `pipelineCacheData()` is not empty. A second device created with those bytes
+  sends one `Info` message beginning `pipeline cache: starting from`, and creates the same pipeline with no
+  `Warning` or `Error` message. With the last byte changed, a device is still created, and sends one `Info`
+  message beginning `pipeline cache: starting empty`.
 
 **Acceptance (window test, real Vulkan, validation on, `WindowSupport::Expected`):**
 - With a real `ngen::platform::SdlWindow` of 640 × 480 attached, the device presents 3 frames
@@ -214,54 +236,7 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   4 vertices) in 3 presented frames, and sends no `Warning` or `Error` message. The shader's
   vertex stage reads the uniform buffer and the push constants, its fragment stage samples the
   texture with the sampler, and the test binds and fills all of them before the draw.
-
-## Pending changes
-
-### Draw-time pipeline report  [ready]
-
-**Blocked by:** [RHI Vulkan rendering](rendering/rendering.md)
-**Milestone:** [Material pipelines](../../README.md)
-
-**Brief:** Pipelines are made when they are created, never while drawing. The one exception is a
-swap chain whose colour format is not the one a pipeline was made for: binding it then makes a new
-variant, which can stall the frame. The device now reports that.
-
-**Changes:**
-- **Add** (Constraints, after the item beginning "`createPipeline` creates the variant"): "- A
-  `bindPipeline` that has to make a variant sends one `Warning` message:
-  `bindPipeline: made a pipeline while recording, because it was not made for the swap chain's format`.
-  The variant is kept, so each pipeline reports a format once."
-- **Replace** (RHI Vulkan rendering › Pipeline, Interface): "- `description()`, `layout()`." with
-  "- `hasVariant(VkFormat) → bool`: whether the pipeline has a variant for the colour format.
-  - `description()`, `layout()`." (two items of the list)
-- **Add** (RHI Vulkan rendering › Pipeline, Acceptance, adding the part when it has none): "- A pipeline
-  created for `B8G8R8A8_UNORM` has a variant for it and none for `R8G8B8A8_UNORM`; after `variant` of the
-  second format it has both."
-
-**Read first:** `ngen_rhi_vulkan/source/command_list.cpp` (`bindPipeline`),
-`ngen_rhi_vulkan/source/pipeline.cpp` (`Pipeline::variant`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi_vulkan/source/command_list.cpp` `VulkanCommandList::bindPipeline` | modify | code |
-| `ngen_rhi_vulkan/source/pipeline.h`, `pipeline.cpp` `Pipeline::hasVariant` | modify | code |
-| `ngen_rhi_vulkan/tests/smoke_tests.cpp` | modify | code |
-
-**Fixed:** the message, and its `Warning` severity.
-**Free:** private structure and the tests.
-**Guardrails:** a variant that fails to be made sends only the `Error` message it sends today, not the
-`Warning` too.
-
-**Done when:**
-- *Agent-checkable:* the `hasVariant` criterion is covered by a test on a real device · CLAUDE.md's checks
-  pass for the machine in use, existing tests each checking what they checked. The message itself has no
-  test, because no surface on the test machines changes format; the review confirms it by reading.
-- *Human check:* run `example_mesh` and resize it: nothing is printed.
-
-**Delegation:** Sonnet implementer, full review: small, on the frame path.
-
-### Multisampling and alpha-to-coverage  (in [RHI](../rhi/rhi.md))
-
-### Pipeline cache  (in [RHI](../rhi/rhi.md))
+- On a device created with `sampleCount` 4, each of these presents 3 frames with no `Warning` or `Error`
+  message, before and after a resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass
+  with depth; and a pass drawing a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every
+  Vulkan device supports.

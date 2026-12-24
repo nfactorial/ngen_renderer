@@ -23,11 +23,20 @@ struct TestModel : IShadingModel
     static const uint kId = 2;
     static const bool kDeferrable = false;
 
-    float4 shade(MaterialInput input, LightSetData lights)
+    TestModelPins evaluate(MaterialInput input)
     {
         Material material;
-        const TestModelPins pins = material.evaluate(input);
-        return float4(pins.color * (0.75 + 0.25 * input.worldNormal.y), 1.0);
+        return material.evaluate(input);
+    }
+
+    float alphaOf(TestModelPins pins)
+    {
+        return 1.0;
+    }
+
+    float3 shade(TestModelPins pins, MaterialInput input, LightSetData lights, float opacity)
+    {
+        return pins.color * (0.75 + 0.25 * input.worldNormal.y) * opacity;
     }
 }
 

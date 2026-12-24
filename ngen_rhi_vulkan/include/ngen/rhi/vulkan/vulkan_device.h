@@ -13,6 +13,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -73,9 +74,14 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] SurfaceTransform swapChainTransform() const override;
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         [[nodiscard]] DepthFormat depthFormat() const override;
+        [[nodiscard]] uint32_t sampleCount() const override;
+        [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override;
         void waitIdle() override;
 
     private:
+        // The backend's tests wrap an implementation they made, to render into their own image and read it back.
+        friend class VulkanDeviceTestAccess;
+
         explicit VulkanDevice(std::unique_ptr<DeviceImpl> impl);
 
         std::unique_ptr<DeviceImpl> impl_;

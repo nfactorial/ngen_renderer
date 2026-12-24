@@ -1,78 +1,18 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include "message_log.h"
+#include "spirv_file.h"
+
 #include <ngen/rhi/descriptions.h>
-#include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
 #include <cstddef>
-#include <fstream>
-#include <iterator>
-#include <memory>
-#include <string>
-#include <string_view>
+#include <cstdint>
 #include <vector>
 
 namespace ngen::rhi::vulkan::test_support
 {
-    struct LoggedMessage
-    {
-        Severity severity;
-        std::string text;
-    };
-
-    // Collects what a device sends to its message sink. The sink shares the log, so it may outlive this object.
-    class MessageLog
-    {
-    public:
-        [[nodiscard]] MessageSink sink() const
-        {
-            return [messages = messages_](const Severity severity, const std::string_view text) {
-                messages->push_back(LoggedMessage{severity, std::string(text)});
-            };
-        }
-
-        [[nodiscard]] const std::vector<LoggedMessage> &messages() const
-        {
-            return *messages_;
-        }
-
-        // The Warning and Error messages, one per line, for a failure message; empty when there are none.
-        [[nodiscard]] std::string problems() const
-        {
-            std::string text;
-            for (const LoggedMessage &message : *messages_)
-            {
-                if (message.severity != Severity::Info)
-                {
-                    text += (message.severity == Severity::Error ? "[error] " : "[warning] ") + message.text + "\n";
-                }
-            }
-            return text;
-        }
-
-        void clear() const
-        {
-            messages_->clear();
-        }
-
-    private:
-        std::shared_ptr<std::vector<LoggedMessage>> messages_ = std::make_shared<std::vector<LoggedMessage>>();
-    };
-
-    // The SPIR-V the build compiled to path; empty if the file is missing.
-    inline std::vector<std::byte> loadSpirv(const char *const path)
-    {
-        std::ifstream file(path, std::ios::binary);
-        const std::vector<char> bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-        std::vector<std::byte> code(bytes.size());
-        for (size_t i = 0; i < bytes.size(); ++i)
-        {
-            code[i] = static_cast<std::byte>(bytes[i]);
-        }
-        return code;
-    }
-
     // The SPIR-V the build compiles from tests/shaders/test_triangle.slang; empty if the file is missing.
     inline std::vector<std::byte> loadTestShader()
     {
@@ -85,7 +25,20 @@ namespace ngen::rhi::vulkan::test_support
         return loadSpirv(NGEN_TEST_TEXTURED_SHADER_PATH);
     }
 
-    // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0.
+    // The SPIR-V the build compiles from tests/shaders/test_coverage.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadCoverageShader()
+    {
+        return loadSpirv(NGEN_TEST_COVERAGE_SHADER_PATH);
+    }
+
+    // The SPIR-V the build compiles from tests/shaders/test_constants.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadConstantsShader()
+    {
+        return loadSpirv(NGEN_TEST_CONSTANTS_SHADER_PATH);
+    }
+
+    // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
+    // coverage and constants shaders have the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

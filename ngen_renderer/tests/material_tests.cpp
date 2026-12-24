@@ -8,11 +8,14 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -61,12 +64,19 @@ namespace
         friend bool operator==(const LiveCounts &, const LiveCounts &) = default;
     };
 
+    // The forward shader's fragment constants: alphaTest, alphaCutoff and alphaFades, at ids 0, 1 and 2.
+    std::vector<ShaderConstant> forwardConstants(const uint32_t alphaTest, const float cutoff, const uint32_t fades)
+    {
+        return {{0, alphaTest}, {1, std::bit_cast<uint32_t>(cutoff)}, {2, fades}};
+    }
+
     class MaterialStoreTest : public ::testing::Test
     {
     protected:
-        MaterialStoreTest()
-            : device([this] {
+        explicit MaterialStoreTest(const uint32_t sampleCount = 1)
+            : device([this, sampleCount] {
                   DeviceDescription description;
+                  description.sampleCount = sampleCount;
                   description.messageSink = [this](const Severity severity, const std::string_view text) {
                       if (severity != Severity::Info)
                       {
@@ -117,9 +127,24 @@ namespace
             return description;
         }
 
+        // The pipeline the store makes for the description.
+        GraphicsPipelineDescription pipelineFor(MaterialStore &store, const MaterialDescription &description)
+        {
+            const auto created = store.create(description);
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            EXPECT_TRUE(forwarding.lastPipeline.has_value());
+            return forwarding.lastPipeline.value_or(GraphicsPipelineDescription{});
+        }
+
         std::vector<std::string> problems;
         FakeDevice device;
         ForwardingDevice forwarding;
+    };
+
+    class MultisampledMaterialStoreTest : public MaterialStoreTest
+    {
+    protected:
+        MultisampledMaterialStoreTest() : MaterialStoreTest(4) {}
     };
 } // namespace
 
@@ -167,6 +192,9 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineB
     EXPECT_EQ(pipeline.cull, CullMode::Back);
     EXPECT_EQ(pipeline.frontFace, FrontFace::CounterClockwise);
     EXPECT_EQ(pipeline.blend, BlendMode::Opaque);
+    EXPECT_FALSE(pipeline.alphaToCoverage);
+    EXPECT_TRUE(pipeline.vertex.constants.empty());
+    EXPECT_EQ(pipeline.fragment.constants, forwardConstants(0, 0.5f, 0)); // the shader's defaults
     const BindGroupLayout materialLayout{
         {{0, BindingKind::UniformBuffer}, {1, BindingKind::SampledTexture}, {2, BindingKind::Sampler}}};
     EXPECT_EQ(pipeline.groups[static_cast<size_t>(BindingSlot::Frame)], Renderer::frameGroupLayout());
@@ -247,23 +275,150 @@ TEST_F(MaterialStoreTest, CreateWithTexturesAndNoParametersMakesAGroupOfTheTextu
     EXPECT_EQ(store.find(*created)->group, forwarding.createdBindGroups[0]);
 }
 
-TEST_F(MaterialStoreTest, PipelineTakesTheDescriptionsCullFrontFaceBlendAndDepth)
+TEST(MaterialDescriptionTest, DefaultsToAnOpaqueBackCulledSurfaceWithDepthTested)
+{
+    const MaterialDescription description;
+    EXPECT_EQ(description.domain, MaterialDomain::Surface);
+    EXPECT_EQ(description.blend, MaterialBlend::Opaque);
+    EXPECT_EQ(description.cutoff, 0.5f);
+    EXPECT_FALSE(description.alphaToCoverage);
+    EXPECT_EQ(description.cull, CullMode::Back);
+    EXPECT_EQ(description.frontFace, FrontFace::CounterClockwise);
+    EXPECT_TRUE(description.depth);
+    EXPECT_TRUE(description.depthTest);
+    EXPECT_EQ(description.depthWrite, std::nullopt);
+}
+
+TEST_F(MultisampledMaterialStoreTest, PipelinesBlendConstantsCoverageAndDepthWriteFollowTheMaterialsBlend)
+{
+    struct Case
+    {
+        const char *name;
+        MaterialBlend blend;
+        bool alphaToCoverage;
+        float cutoff;
+        BlendMode wantBlend;
+        std::vector<ShaderConstant> wantConstants;
+        bool wantAlphaToCoverage;
+        bool wantDepthWrite;
+    };
+    const std::array<Case, 6> cases{{
+        {"Opaque", MaterialBlend::Opaque, false, 0.5f, BlendMode::Opaque, forwardConstants(0, 0.5f, 0), false, true},
+        {"Masked", MaterialBlend::Masked, false, 0.5f, BlendMode::Opaque, forwardConstants(1, 0.5f, 0), false, true},
+        {"Masked with alphaToCoverage", MaterialBlend::Masked, true, 0.25f, BlendMode::Opaque,
+         forwardConstants(2, 0.25f, 0), true, true},
+        {"Premultiplied", MaterialBlend::Premultiplied, false, 0.5f, BlendMode::Premultiplied,
+         forwardConstants(0, 0.5f, 1), false, false},
+        {"Additive", MaterialBlend::Additive, false, 0.5f, BlendMode::Additive, forwardConstants(0, 0.5f, 1), false,
+         false},
+        {"Multiply", MaterialBlend::Multiply, false, 0.5f, BlendMode::Multiply, forwardConstants(0, 0.5f, 0), false,
+         false},
+    }};
+    MaterialStore store = makeStore();
+    for (const Case &c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        MaterialDescription description = plain();
+        description.blend = c.blend;
+        description.alphaToCoverage = c.alphaToCoverage;
+        description.cutoff = c.cutoff;
+        const GraphicsPipelineDescription pipeline = pipelineFor(store, description);
+        EXPECT_EQ(pipeline.blend, c.wantBlend);
+        EXPECT_EQ(pipeline.fragment.constants, c.wantConstants);
+        EXPECT_EQ(pipeline.alphaToCoverage, c.wantAlphaToCoverage);
+        EXPECT_EQ(pipeline.depth, (DepthState{true, c.wantDepthWrite, CompareOp::Greater}));
+    }
+}
+
+TEST_F(MaterialStoreTest, OnOneSampleAMaskedMaterialWithAlphaToCoverageDiscardsInstead)
+{
+    MaterialStore store = makeStore();
+    MaterialDescription description = plain();
+    description.blend = MaterialBlend::Masked;
+    description.alphaToCoverage = true;
+    const GraphicsPipelineDescription pipeline = pipelineFor(store, description);
+    EXPECT_EQ(pipeline.fragment.constants, forwardConstants(1, 0.5f, 0));
+    EXPECT_FALSE(pipeline.alphaToCoverage);
+}
+
+TEST_F(MaterialStoreTest, TheCutoffIsGivenToTheShaderWhateverTheBlendAndMayBeZeroOrOne)
+{
+    MaterialStore store = makeStore();
+    for (const float cutoff : {0.0f, 1.0f})
+    {
+        MaterialDescription description = plain();
+        description.cutoff = cutoff;
+        EXPECT_EQ(pipelineFor(store, description).fragment.constants, forwardConstants(0, cutoff, 0)) << cutoff;
+        for (const MaterialBlend blend : {MaterialBlend::Opaque, MaterialBlend::Masked, MaterialBlend::Premultiplied,
+                                          MaterialBlend::Additive, MaterialBlend::Multiply})
+        {
+            SCOPED_TRACE(static_cast<int>(blend));
+            description.blend = blend;
+            const std::vector<ShaderConstant> constants = pipelineFor(store, description).fragment.constants;
+            ASSERT_EQ(constants.size(), 3u);
+            EXPECT_EQ(constants[1], (ShaderConstant{1, std::bit_cast<uint32_t>(cutoff)})) << cutoff;
+        }
+    }
+}
+
+TEST_F(MaterialStoreTest, WithDepthTheStateFollowsDepthTestAndDepthWrite)
+{
+    struct Case
+    {
+        const char *name;
+        MaterialBlend blend;
+        bool depthTest;
+        std::optional<bool> depthWrite;
+        DepthState want;
+    };
+    const std::array<Case, 4> cases{{
+        {"untested Opaque", MaterialBlend::Opaque, false, std::nullopt, {true, true, CompareOp::Always}},
+        {"writing Premultiplied", MaterialBlend::Premultiplied, true, true, {true, true, CompareOp::Greater}},
+        {"Opaque that does not write", MaterialBlend::Opaque, true, false, {true, false, CompareOp::Greater}},
+        {"untested Additive", MaterialBlend::Additive, false, std::nullopt, {true, false, CompareOp::Always}},
+    }};
+    MaterialStore store = makeStore();
+    for (const Case &c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        MaterialDescription description = plain();
+        description.blend = c.blend;
+        description.depthTest = c.depthTest;
+        description.depthWrite = c.depthWrite;
+        EXPECT_EQ(pipelineFor(store, description).depth, c.want);
+    }
+}
+
+TEST_F(MaterialStoreTest, WithoutDepthDepthTestAndDepthWriteChangeNothing)
+{
+    MaterialStore store = makeStore();
+    for (const bool depthTest : {true, false})
+    {
+        for (const std::optional<bool> depthWrite : {std::optional<bool>{}, std::optional<bool>{true},
+                                                     std::optional<bool>{false}})
+        {
+            MaterialDescription description = plain();
+            description.depth = false;
+            description.depthTest = depthTest;
+            description.depthWrite = depthWrite;
+            EXPECT_EQ(pipelineFor(store, description).depth, DepthState{});
+        }
+    }
+}
+
+TEST_F(MaterialStoreTest, PipelineTakesTheDescriptionsCullAndFrontFace)
 {
     MaterialStore store = makeStore();
 
     MaterialDescription description = plain();
-    description.depth = false;
-    description.blend = BlendMode::Alpha;
     description.cull = CullMode::Front;
     description.frontFace = FrontFace::Clockwise;
-    ASSERT_TRUE(store.create(description).has_value());
+    const GraphicsPipelineDescription front = pipelineFor(store, description);
+    EXPECT_EQ(front.cull, CullMode::Front);
+    EXPECT_EQ(front.frontFace, FrontFace::Clockwise);
 
-    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 1u);
-    const GraphicsPipelineDescription &pipeline = forwarding.pipelineDescriptions[0];
-    EXPECT_EQ(pipeline.depth, DepthState{});
-    EXPECT_EQ(pipeline.blend, BlendMode::Alpha);
-    EXPECT_EQ(pipeline.cull, CullMode::Front);
-    EXPECT_EQ(pipeline.frontFace, FrontFace::Clockwise);
+    description.cull = CullMode::None; // two-sided
+    EXPECT_EQ(pipelineFor(store, description).cull, CullMode::None);
 }
 
 TEST_F(MaterialStoreTest, CreateRejectsABadDescriptionNamingTheFieldAndCreatesNothing)
@@ -288,6 +443,18 @@ TEST_F(MaterialStoreTest, CreateRejectsABadDescriptionNamingTheFieldAndCreatesNo
     cases.back().description.parameters = counting(16400);
     cases.push_back({"17 textures", plain(), "textures"});
     cases.back().description.textures.assign(17, MaterialTexture{t, s});
+    for (const float cutoff : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()})
+    {
+        cases.push_back({"a cutoff outside 0 to 1", plain(), "cutoff"});
+        cases.back().description.cutoff = cutoff;
+    }
+    for (const MaterialBlend blend : {MaterialBlend::Opaque, MaterialBlend::Premultiplied, MaterialBlend::Additive,
+                                      MaterialBlend::Multiply})
+    {
+        cases.push_back({"alphaToCoverage without Masked", plain(), "alphaToCoverage"});
+        cases.back().description.blend = blend;
+        cases.back().description.alphaToCoverage = true;
+    }
 
     MaterialStore store = makeStore();
     const LiveCounts before = live();

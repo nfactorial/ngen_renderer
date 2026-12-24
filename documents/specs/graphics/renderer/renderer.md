@@ -90,12 +90,25 @@ records it and presents. It keeps no game state between frames.
   configuration and stages, draw items, sprites, the frame group, the device resources, the frame
   steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
   file.
-- The renderer's tests reach the device through a forwarding device over a `FakeDevice` that
-  records each buffer, bind group and pipeline the `FakeDevice` created, and counts only those, and
-  each destroy call, in order; a creation limit fails the call after that many have been created.
-- The renderer's `gpu` tests destroy every device handle and renderer they create before the
-  device, whether or not an assertion fails: the fixture destroys the handles a test creates when
-  the test ends, and a renderer is a local of the test body.
+- Where a test of `Renderer` or `MaterialStore` needs to see or fail the device's calls, it reaches
+  the device through a forwarding device over a `FakeDevice` that records each buffer, bind group and
+  pipeline the `FakeDevice` created, and counts only those, and each destroy call, in order; a
+  creation limit fails the call after that many have been created.
+- The `gpu` tests of `Renderer` and `MaterialStore` on a `VulkanDevice`, the material pixel tests
+  aside, destroy every device handle and renderer they create before the device, whether or not an
+  assertion fails: the fixture destroys the handles a test creates when the test ends, and a
+  renderer is a local of the test body. The material pixel tests draw on the `VulkanDevice` of the
+  Vulkan backend's offscreen test fixture: a `MaterialStore` they make is destroyed before that
+  device, and the other handles they create are left to its destructor.
+- What more than one test program needs to draw a material into an image and read it back is in one
+  library target, `ngen_renderer_test_support` (`ngen_renderer/tests/`), made only when
+  `NGEN_BUILD_TESTS` is on: making filled buffers and uniform-buffer groups, and drawing with a
+  given pipeline and material group under given lights, with the frame, pass and mesh data bound.
+  It carries the include paths and libraries its headers need, so a target that links it names no
+  other module's `tests` or `source` folder.
+- A pixel test of a material made by `MaterialStore` draws with the pipeline and group `find`
+  gives. A test of the forward shader describes its pipeline itself, because it gives the shader
+  constants no `MaterialDescription` leads to.
 
 ## Modules and interfaces
 

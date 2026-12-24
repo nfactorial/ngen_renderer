@@ -105,7 +105,7 @@ namespace ngen::rhi::vulkan
 
     std::expected<std::unique_ptr<VulkanContext>, ngen::Error> VulkanContext::create(
         const std::string &applicationName, const bool enableValidation, const bool windowExpected, MessageSink sink,
-        const char *const validationLayer)
+        const uint32_t sampleCount, const char *const validationLayer)
     {
         // Validation is checked before anything is created, so a missing layer is reported as such.
         if (enableValidation && !hasLayer(validationLayer))
@@ -119,7 +119,7 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(created.error()));
         }
-        if (auto selected = context->selectPhysicalDevice(); !selected)
+        if (auto selected = context->selectPhysicalDevice(sampleCount); !selected)
         {
             return std::unexpected(std::move(selected.error()));
         }
@@ -263,7 +263,7 @@ namespace ngen::rhi::vulkan
         return {};
     }
 
-    std::expected<void, ngen::Error> VulkanContext::selectPhysicalDevice()
+    std::expected<void, ngen::Error> VulkanContext::selectPhysicalDevice(const uint32_t requestedSampleCount)
     {
         uint32_t count = 0;
         if (const VkResult result = vkEnumeratePhysicalDevices(instance_, &count, nullptr); result != VK_SUCCESS)
@@ -334,6 +334,9 @@ namespace ngen::rhi::vulkan
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
         limits_ = properties.limits;
+        // A pass's colour and depth attachments have the same count.
+        sampleCount_ = chooseSampleCount(requestedSampleCount,
+                                         limits_.framebufferColorSampleCounts & limits_.framebufferDepthSampleCounts);
 
         std::vector<DepthFormat> supportedDepth;
         for (const DepthFormat format : {DepthFormat::D32Float, DepthFormat::X8D24Unorm, DepthFormat::D16Unorm})

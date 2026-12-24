@@ -1,6 +1,8 @@
-// Spec: rhi-vulkan. Behaviour changes go through it.
+// Spec: rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
+#include "device_impl.h"
+#include "render_pass_cache.h"
 #include "test_support.h"
 #include "vulkan_context.h"
 
@@ -8,8 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,12 +25,43 @@ using test_support::MessageLog;
 
 namespace
 {
-    std::unique_ptr<Device> makeDevice(const MessageLog &log)
+    // A device started from the bytes of an earlier one's pipeline cache; none when they are empty.
+    std::unique_ptr<Device> makeDeviceFrom(const MessageLog &log, const std::vector<std::byte> &pipelineCache)
     {
-        auto device = VulkanDevice::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
-                                           WindowSupport::None);
+        DeviceDescription description{"ngen_rhi_vulkan_tests", true, log.sink()};
+        description.pipelineCache = pipelineCache;
+        auto device = VulkanDevice::create(description, WindowSupport::None);
         EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
         return device.has_value() ? std::move(*device) : nullptr;
+    }
+
+    std::unique_ptr<Device> makeDevice(const MessageLog &log)
+    {
+        return makeDeviceFrom(log, {});
+    }
+
+    // The pipeline every pipeline cache test makes.
+    void createTestPipeline(Device &device)
+    {
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        const auto shader = device.createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        const auto pipeline = device.createPipeline(test_support::testPipelineDescription(*shader));
+        ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+    }
+
+    // What pipelineCacheData gives after a device given no bytes has made the test pipeline.
+    std::vector<std::byte> savedPipelineCache()
+    {
+        const MessageLog log;
+        std::vector<std::byte> saved;
+        if (const auto device = makeDevice(log); device != nullptr)
+        {
+            createTestPipeline(*device);
+            saved = device->pipelineCacheData().value();
+        }
+        EXPECT_TRUE(log.messages().empty()) << "a device given no pipeline cache said: " << log.messages()[0].text;
+        return saved;
     }
 } // namespace
 
@@ -57,6 +92,34 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
         device->destroy(*pipeline);
         device->destroy(*shader);
         device->destroy(*buffer);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline created for B8G8R8A8_UNORM, as one is with no swap chain, has a variant for it and none for
+// R8G8B8A8_UNORM; after variant of the second format it has both.
+TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const auto shader = (*device)->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
+        ASSERT_TRUE(handle.has_value()) << handle.error().message;
+        Pipeline *const pipeline = (*device)->findPipeline(*handle);
+        ASSERT_NE(pipeline, nullptr);
+
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
+        EXPECT_FALSE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
+        const auto variant = pipeline->variant((*device)->renderPasses(), VK_FORMAT_R8G8B8A8_UNORM);
+        ASSERT_TRUE(variant.has_value()) << variant.error().message;
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
+        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
     }
     EXPECT_EQ(log.problems(), "");
 }
@@ -101,7 +164,7 @@ TEST(VulkanDeviceSmoke, MissingValidationLayerIsUnsupportedNamingTheLayer)
     // which layers this machine has, or on loader environment variables.
     constexpr const char *missingLayer = "VK_LAYER_NGEN_not_installed";
     const MessageLog log;
-    const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), missingLayer);
+    const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), 1, missingLayer);
     ASSERT_FALSE(context.has_value());
     EXPECT_EQ(context.error().code, ErrorCode::Unsupported);
     EXPECT_NE(context.error().message.find(missingLayer), std::string::npos) << context.error().message;
@@ -121,6 +184,79 @@ TEST(VulkanDeviceSmoke, WithoutValidationTheDeviceIsCreated)
     auto device =
         VulkanDevice::create(DeviceDescription{"ngen_rhi_vulkan_tests", false, log.sink()}, WindowSupport::None);
     ASSERT_TRUE(device.has_value()) << device.error().message;
+}
+
+TEST(VulkanDeviceSmoke, ASampleCountOtherThan1Or2Or4Or8IsInvalidArgumentNamingIt)
+{
+    const MessageLog log;
+    for (const uint32_t sampleCount : {0u, 3u, 5u, 16u})
+    {
+        const auto device = VulkanDevice::create(
+            DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink(), sampleCount}, WindowSupport::None);
+        ASSERT_FALSE(device.has_value()) << sampleCount;
+        EXPECT_EQ(device.error().code, ErrorCode::InvalidArgument) << sampleCount;
+        EXPECT_NE(device.error().message.find("sampleCount is " + std::to_string(sampleCount)), std::string::npos)
+            << device.error().message;
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// The device's count is the largest its GPU supports for colour and depth attachments that is not above the one
+// asked for; every Vulkan device supports 1 and 4.
+TEST(VulkanDeviceSmoke, TheSampleCountIsTheLargestSupportedNotAboveTheOneAskedFor)
+{
+    const MessageLog log;
+    VkSampleCountFlags supported = 0;
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", false, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        EXPECT_EQ((*context)->sampleCount(), 1u);
+        const VkPhysicalDeviceLimits &limits = (*context)->limits();
+        supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    }
+
+    const auto countFor = [&log](const uint32_t requested) {
+        const auto device = VulkanDevice::create(
+            DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink(), requested}, WindowSupport::None);
+        EXPECT_TRUE(device.has_value()) << (device.has_value() ? "" : device.error().message);
+        return device.has_value() ? (*device)->sampleCount() : 0;
+    };
+    EXPECT_EQ(makeDevice(log)->sampleCount(), 1u); // a description that names none
+    EXPECT_EQ(countFor(1), 1u);
+    EXPECT_EQ(countFor(2), (supported & VK_SAMPLE_COUNT_2_BIT) != 0 ? 2u : 1u);
+    EXPECT_EQ(countFor(4), 4u);
+    EXPECT_EQ(countFor(8), (supported & VK_SAMPLE_COUNT_8_BIT) != 0 ? 8u : 4u);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Every combination of load and store ops, with and without depth, makes a valid render pass at one sample and at
+// four, and a pass is made once.
+TEST(VulkanDeviceSmoke, TheRenderPassCacheMakesAValidPassForEveryCombinationOfOpsAtEachSampleCount)
+{
+    const MessageLog log;
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        const auto context =
+            VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), sampleCount);
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        RenderPassCache cache((*context)->device(), toVulkan((*context)->depthFormat()), (*context)->sampleCount());
+        EXPECT_EQ(cache.sampleCount(), sampleCount);
+
+        for (const LoadOp load : {LoadOp::Load, LoadOp::Clear, LoadOp::DontCare})
+        {
+            for (const StoreOp store : {StoreOp::Store, StoreOp::DontCare})
+            {
+                for (const std::optional<DepthOps> depth :
+                     {std::optional<DepthOps>(), std::optional<DepthOps>(DepthOps{load, store})})
+                {
+                    const auto pass = cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth);
+                    ASSERT_TRUE(pass.has_value()) << pass.error().message;
+                    EXPECT_EQ(cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth).value_or(VK_NULL_HANDLE), *pass);
+                }
+            }
+        }
+    }
+    EXPECT_EQ(log.problems(), "");
 }
 
 TEST(VulkanDeviceSmoke, WithNoWindowBeginFrameReturnsNullptrAndThereIsNoSwapChain)
@@ -274,6 +410,62 @@ TEST(VulkanDeviceSmoke, EveryPipelineStateCreatesAValidPipeline)
         {
             EXPECT_EQ(lines.error().code, ErrorCode::Unsupported) << lines.error().message;
         }
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline of each BlendMode is created with no Warning or Error.
+TEST(VulkanDeviceSmoke, APipelineOfEachBlendModeIsCreatedWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadTestShader();
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        for (const BlendMode blend : {BlendMode::Opaque, BlendMode::Alpha, BlendMode::Premultiplied,
+                                      BlendMode::Additive, BlendMode::Multiply})
+        {
+            description.blend = blend;
+            const auto pipeline = device->createPipeline(description);
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            device->destroy(*pipeline);
+        }
+        device->destroy(*shader);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline whose fragment shader declares a uint, a float and a bool specialization constant and is
+// given all three is created with no Warning or Error. So is one given only some, or one the shader does not declare.
+TEST(VulkanDeviceSmoke, APipelineWithSpecializationConstantsIsCreatedWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadConstantsShader();
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_CONSTANTS_SHADER_PATH;
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        const std::vector<std::vector<ShaderConstant>> given = {
+            {{0, 3}, {1, std::bit_cast<uint32_t>(0.5f)}, {2, 1}},
+            {{1, std::bit_cast<uint32_t>(0.25f)}},
+            {{0, 2}, {99, 1}},
+        };
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        for (const std::vector<ShaderConstant> &constants : given)
+        {
+            description.fragment.constants = constants;
+            const auto pipeline = device->createPipeline(description);
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            device->destroy(*pipeline);
+        }
+        device->destroy(*shader);
     }
     EXPECT_EQ(log.problems(), "");
 }
@@ -528,4 +720,63 @@ TEST(VulkanDeviceSmoke, TheSetLayoutCacheMakesOneSetLayoutPerDistinctLayout)
         EXPECT_EQ(cache.get(BindGroupLayout{}).value_or(VK_NULL_HANDLE), *empty);
     }
     EXPECT_EQ(log.problems(), "");
+}
+
+// The driver adds what it compiles to the device's cache, so its bytes grow when a pipeline is made.
+TEST(VulkanDeviceSmoke, PipelinesAreMadeWithTheDevicesPipelineCache)
+{
+    const MessageLog log;
+    const auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const std::vector<std::byte> empty = device->pipelineCacheData().value();
+    ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    EXPECT_GT(device->pipelineCacheData().value().size(), empty.size());
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: after creating a pipeline, pipelineCacheData() is not empty; a second device created with those bytes
+// says it starts from them in one Info message, and creates the same pipeline with no Warning or Error.
+TEST(VulkanDeviceSmoke, ADeviceGivenAnEarlierDevicesPipelineCacheStartsFromIt)
+{
+    const std::vector<std::byte> saved = savedPipelineCache();
+    ASSERT_FALSE(saved.empty());
+
+    const MessageLog log;
+    {
+        const auto device = makeDeviceFrom(log, saved);
+        ASSERT_NE(device, nullptr);
+        ASSERT_EQ(log.messages().size(), 1u);
+        EXPECT_EQ(log.messages()[0].severity, Severity::Info);
+        EXPECT_EQ(log.messages()[0].text,
+                  "pipeline cache: starting from " + std::to_string(saved.size()) + " bytes");
+        ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    }
+    EXPECT_EQ(log.messages().size(), 1u) << log.problems();
+}
+
+// Acceptance: with the last byte changed, a device is still created, and says it starts empty in one Info message.
+TEST(VulkanDeviceSmoke, ADeviceGivenADamagedPipelineCacheStartsEmptyAndSaysWhy)
+{
+    std::vector<std::byte> saved = savedPipelineCache();
+    ASSERT_FALSE(saved.empty());
+    saved.back() ^= std::byte{1};
+
+    const MessageLog log;
+    {
+        const auto device = makeDeviceFrom(log, saved);
+        ASSERT_NE(device, nullptr);
+        ASSERT_EQ(log.messages().size(), 1u);
+        EXPECT_EQ(log.messages()[0].severity, Severity::Info);
+        const std::string prefix = "pipeline cache: starting empty, because ";
+        EXPECT_TRUE(log.messages()[0].text.starts_with(prefix)) << log.messages()[0].text;
+        EXPECT_GT(log.messages()[0].text.size(), prefix.size());
+
+        // Its cache is as empty as that of a device given none.
+        const MessageLog emptyLog;
+        const auto emptyDevice = makeDevice(emptyLog);
+        ASSERT_NE(emptyDevice, nullptr);
+        EXPECT_EQ(device->pipelineCacheData().value().size(), emptyDevice->pipelineCacheData().value().size());
+        ASSERT_NO_FATAL_FAILURE(createTestPipeline(*device));
+    }
+    EXPECT_EQ(log.messages().size(), 1u) << log.problems();
 }

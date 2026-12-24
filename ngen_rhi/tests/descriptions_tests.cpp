@@ -95,6 +95,32 @@ TEST(GraphicsPipelineDescription, EmptyEntryPointsAreInvalid)
     EXPECT_TRUE(validate(validPipeline()).has_value());
 }
 
+TEST(GraphicsPipelineDescription, RepeatedConstantIdInOneEntryIsInvalidNamingThatEntrysConstants)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.fragment.constants = {{1, 0}, {1, 7}};
+    expectInvalidNaming(validate(description), "fragment.constants");
+
+    description.fragment.constants.clear();
+    description.vertex.constants = {{4, 0}, {2, 0}, {4, 0}};
+    expectInvalidNaming(validate(description), "vertex.constants");
+}
+
+TEST(GraphicsPipelineDescription, TheSameConstantIdInTheVertexAndFragmentEntriesIsValid)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.vertex.constants = {{1, 0}, {2, 0}};
+    description.fragment.constants = {{1, 1}, {2, 0}};
+    EXPECT_TRUE(validate(description).has_value());
+}
+
+TEST(ShaderConstant, ComparesByIdAndValue)
+{
+    EXPECT_EQ((ShaderConstant{1, 2}), (ShaderConstant{1, 2}));
+    EXPECT_NE((ShaderConstant{1, 2}), (ShaderConstant{3, 2}));
+    EXPECT_NE((ShaderConstant{1, 2}), (ShaderConstant{1, 3}));
+}
+
 TEST(GraphicsPipelineDescription, AttributeNamingMissingBindingIsInvalid)
 {
     GraphicsPipelineDescription description = validPipeline();
@@ -144,6 +170,7 @@ TEST(DepthState, DefaultsMatchTheSpecAndAPipelineUsesNoDepthByDefault)
     EXPECT_FALSE(state.write);
     EXPECT_EQ(state.compare, CompareOp::Greater);
     EXPECT_EQ(GraphicsPipelineDescription{}.depth, DepthState{});
+    EXPECT_FALSE(GraphicsPipelineDescription{}.alphaToCoverage);
     EXPECT_NE((DepthState{true, true}), DepthState{});
 }
 

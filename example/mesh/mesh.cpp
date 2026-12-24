@@ -1,7 +1,9 @@
 // Spec: example. Behaviour changes go through it.
 #include "mesh.h"
 
-#include "projection.h"
+#include "../support/geometry.h"
+#include "../support/matrix.h"
+#include "../support/projection.h"
 
 #include <mesh_material_layout.h>
 
@@ -11,25 +13,14 @@
 #include <SDL3/SDL.h>
 
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <span>
 #include <utility>
 
 namespace
 {
+    using example::Vertex;
     using ngen::renderer::Matrix4;
-
-    // The materials' vertex layout: position, normal, tangent (w = 1) and uv, stride 48.
-    struct Vertex
-    {
-        float position[3];
-        float normal[3];
-        float tangent[4];
-        float uv[2];
-    };
-
-    static_assert(sizeof(Vertex) == 48);
 
     constexpr uint32_t kVertexCount = 24;
     constexpr uint32_t kIndexCount = 36;
@@ -119,39 +110,6 @@ namespace
         return indices;
     }
 
-    // Column-major: the element in row r, column c is at c * 4 + r.
-    Matrix4 multiply(const Matrix4 &a, const Matrix4 &b)
-    {
-        Matrix4 result{};
-        for (size_t column = 0; column < 4; ++column)
-        {
-            for (size_t row = 0; row < 4; ++row)
-            {
-                float sum = 0;
-                for (size_t k = 0; k < 4; ++k)
-                {
-                    sum += a[k * 4 + row] * b[column * 4 + k];
-                }
-                result[column * 4 + row] = sum;
-            }
-        }
-        return result;
-    }
-
-    Matrix4 rotationX(const float angle)
-    {
-        const float c = std::cos(angle);
-        const float s = std::sin(angle);
-        return {1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1};
-    }
-
-    Matrix4 rotationY(const float angle)
-    {
-        const float c = std::cos(angle);
-        const float s = std::sin(angle);
-        return {c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1};
-    }
-
     // The camera sits at (0, 0, 3) looking down -Z with +Y up.
     constexpr Matrix4 kView = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -3, 1};
 
@@ -203,28 +161,20 @@ namespace example
         opaque_ = *opaque;
 
         const auto vertices = makeVertices();
-        auto vertexBuffer = device.createBuffer({sizeof(vertices), BufferUsage::Vertex});
+        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
         if (!vertexBuffer)
         {
             return std::unexpected(std::move(vertexBuffer.error()));
         }
         vertexBuffer_ = *vertexBuffer;
-        if (auto written = device.writeBuffer(vertexBuffer_, 0, std::as_bytes(std::span(vertices))); !written)
-        {
-            return std::unexpected(std::move(written.error()));
-        }
 
         const auto indices = makeIndices();
-        auto indexBuffer = device.createBuffer({sizeof(indices), BufferUsage::Index});
+        auto indexBuffer = createFilledBuffer(device, BufferUsage::Index, std::as_bytes(std::span(indices)));
         if (!indexBuffer)
         {
             return std::unexpected(std::move(indexBuffer.error()));
         }
         indexBuffer_ = *indexBuffer;
-        if (auto written = device.writeBuffer(indexBuffer_, 0, std::as_bytes(std::span(indices))); !written)
-        {
-            return std::unexpected(std::move(written.error()));
-        }
 
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;

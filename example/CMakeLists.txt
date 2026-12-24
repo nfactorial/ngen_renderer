@@ -3,9 +3,11 @@ add_library(example_frame_step STATIC support/frame_step.cpp)
 target_include_directories(example_frame_step PUBLIC support)
 target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 
-# example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading and
-# shutdown, shared by every example. Each example executable supplies only its scene.
-add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp)
+# example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading,
+# shutdown, the saved pipeline cache, and the geometry, matrix and projection helpers, shared by the examples. Each
+# example executable supplies only its scene.
+add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
+    support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
@@ -98,24 +100,28 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites and mesh examples are not built for Android: the APK packages the triangle only.
+# The sprites, mesh and materials examples are not built for Android: the APK packages the triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
 
     # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
-    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp mesh/projection.cpp sprites/sprites.cpp)
+    add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
     example_configure(example_mesh)
     example_add_material(example_mesh mesh mesh/mesh_material.slang)
+
+    add_executable(example_materials materials/main.cpp materials/materials.cpp)
+    example_configure(example_materials)
+    example_add_material(example_materials tile materials/tile_material.slang)
 endif()
 
-# With the compiled shader (the triangle's) or material (the mesh's) missing, the example reports it and exits with
-# status 1, printing nothing to stdout.
+# With the compiled shader (the triangle's) or material (the mesh's or the materials') missing, the example reports it
+# and exits with status 1, printing nothing to stdout.
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
-    add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp mesh/projection.cpp)
-    target_include_directories(example_support_tests PRIVATE mesh)
+    add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp
+        support/projection.cpp)
     target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)
@@ -143,5 +149,36 @@ if (NGEN_BUILD_TESTS)
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_material_cwd
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
         )
+        add_test(NAME example_materials_missing_material
+            COMMAND ${CMAKE_COMMAND}
+                -DEXAMPLE=$<TARGET_FILE:example_materials>
+                -DMISSING_FILE=shaders/tile.spv
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_tile_material_cwd
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
+        )
+
+        # The materials example's scene on the fake device, what run is given (the message sink and the cache file),
+        # and, on a real device and labelled gpu, what its material outputs.
+        add_executable(example_materials_tests tests/materials_tests.cpp tests/tile_material_tests.cpp
+            materials/materials.cpp)
+        # The material and its layout header are example_materials' build outputs.
+        add_dependencies(example_materials_tests example_materials)
+        target_include_directories(example_materials_tests PRIVATE
+            materials
+            ${CMAKE_CURRENT_BINARY_DIR}/example_materials_layout
+        )
+        target_link_libraries(example_materials_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        target_compile_definitions(example_materials_tests PRIVATE
+            NGEN_TEST_TILE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_materials_shaders/tile.spv"
+        )
+        if (WIN32)
+            add_custom_command(TARGET example_materials_tests POST_BUILD
+                COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:example_materials_tests>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:example_materials_tests>;$<TARGET_FILE_DIR:example_materials_tests>>"
+                COMMAND_EXPAND_LISTS
+            )
+        endif()
+        gtest_discover_tests(example_materials_tests TEST_FILTER "TileMaterial*" PROPERTIES LABELS gpu)
+        gtest_discover_tests(example_materials_tests TEST_FILTER "-TileMaterial*")
     endif()
 endif()

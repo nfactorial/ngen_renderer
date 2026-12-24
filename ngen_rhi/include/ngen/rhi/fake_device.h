@@ -171,6 +171,10 @@ namespace ngen::rhi
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const override;
         // D32Float.
         [[nodiscard]] DepthFormat depthFormat() const override;
+        // The description's sampleCount, as given.
+        [[nodiscard]] uint32_t sampleCount() const override;
+        // The description's pipelineCache, as given. The fake compiles nothing, so it sends no message about it.
+        [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override;
         void waitIdle() override;
 
         // The transform the fake surface reports, Identity until called. Takes effect at the next beginFrame,
@@ -219,6 +223,8 @@ namespace ngen::rhi
         void endRecording();
 
         MessageSink sink_;
+        uint32_t sampleCount_;
+        std::vector<std::byte> pipelineCache_;
         RetiringPool<BufferTag, FakeBuffer> buffers_;
         RetiringPool<ShaderTag, FakeShader> shaders_;
         RetiringPool<PipelineTag, GraphicsPipelineDescription> pipelines_;

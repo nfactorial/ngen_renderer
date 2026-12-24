@@ -8,7 +8,8 @@
 ## Goal
 
 One Vulkan swap chain for a surface, with what goes with each of its images (a view, the
-framebuffers and a render-finished semaphore) and the one depth image every frame uses. Its
+framebuffers and a render-finished semaphore), the one depth image every frame uses and, with more
+than one sample per pixel, the one multisampled colour image. Its
 format, present mode, transform, extent, image count and composite alpha are chosen from what the
 surface offers each time one is made, by pure functions that are tested without a GPU.
 
@@ -17,7 +18,8 @@ surface offers each time one is made, by pure functions that are tested without 
 **In:**
 - The swap chain choices, and making a swap chain from the surface and the window size,
   replacing an old one.
-- Image views, framebuffers, render-finished semaphores and the depth image.
+- Image views, framebuffers, render-finished semaphores, the depth image and the multisampled
+  colour image.
 
 **Out (non-goals):**
 - When a swap chain is made, recreated or destroyed, and acquiring and presenting.
@@ -32,7 +34,8 @@ surface offers each time one is made, by pure functions that are tested without 
 
 ### SwapChain  (ngen_rhi_vulkan/source/swap_chain.h)
 
-Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth image.
+Owns a `VkSwapchainKHR`, the resources of each of its images, its depth image and its
+multisampled colour image.
 
 **Interface:**
 - `chooseSurfaceFormat(formats)`, `choosePresentMode(modes)`,
@@ -42,7 +45,7 @@ Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth imag
   makes a swap chain passing `old` as `oldSwapchain`; the caller has waited for the GPU to finish
   with `old` and destroys it afterwards, whether or not this succeeds. An empty pointer (no
   error) when the surface's extent is 0 in either dimension.
-- `handle()`, `format()`, `extent()` (native orientation), `transform()`, `depthImage()`, and
+- `handle()`, `format()`, `extent()` (native orientation), `transform()`, `depthImage()`, `multisampledImage()`, and
   each image's view, colour-only framebuffer, colour-and-depth framebuffer, render-finished
   semaphore and the fence of the frame that last rendered it.
 
@@ -69,6 +72,11 @@ Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth imag
 - The depth image is a device-local VMA image in the context's depth format, with
   `DEPTH_STENCIL_ATTACHMENT` usage and a depth-aspect view, made at the swap chain's extent and
   destroyed with it.
+- With a context sample count above 1, the depth image has that count, and the swap chain owns one
+  multisampled colour image of its format and extent: device-local, from VMA, with `COLOR_ATTACHMENT`
+  usage and a view, made and destroyed with it. Each framebuffer's attachments are then the multisampled
+  image, the depth image when it has depth, and the swap chain image last. `multisampledImage()` gives
+  the image, null with one sample.
 
 **Acceptance:**
 - Offered `B8G8R8A8_UNORM` with sRGB non-linear among others, that is chosen; offered neither, the
@@ -78,7 +86,3 @@ Owns a `VkSwapchainKHR`, the resources of each of its images, and its depth imag
   gives the window size clamped to the surface's limits.
 - A defined `currentExtent` of 640 × 480 gives 480 × 640 at `Rotate270`. With an undefined one, a
   1500 × 800 window on a surface whose maximum is 1000 × 2000 gives 800 × 1500 at `Rotate90`.
-
-## Pending changes
-
-### Multisampling and alpha-to-coverage  (in [RHI](../../rhi/rhi.md))

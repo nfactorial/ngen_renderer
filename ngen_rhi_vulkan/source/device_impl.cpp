@@ -34,14 +34,28 @@ namespace ngen::rhi::vulkan
     std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> DeviceImpl::create(const DeviceDescription &description,
                                                                                const WindowSupport windowSupport)
     {
+        constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
+        if (std::ranges::find(sampleCounts, description.sampleCount) == sampleCounts.end())
+        {
+            return invalid("DeviceDescription.sampleCount is " + std::to_string(description.sampleCount) +
+                           ", not 1, 2, 4 or 8");
+        }
+
         auto context = VulkanContext::create(description.applicationName, description.enableValidation,
-                                             windowSupport == WindowSupport::Expected, description.messageSink);
+                                             windowSupport == WindowSupport::Expected, description.messageSink,
+                                             description.sampleCount);
         if (!context)
         {
             return std::unexpected(std::move(context.error()));
         }
 
-        std::unique_ptr<DeviceImpl> device(new DeviceImpl(std::move(*context)));
+        auto pipelineCache = PipelineCache::create(**context, description.pipelineCache);
+        if (!pipelineCache)
+        {
+            return std::unexpected(std::move(pipelineCache.error()));
+        }
+
+        std::unique_ptr<DeviceImpl> device(new DeviceImpl(std::move(*context), std::move(*pipelineCache)));
         if (auto created = device->createFrameSlots(); !created)
         {
             return std::unexpected(std::move(created.error()));
@@ -53,9 +67,10 @@ namespace ngen::rhi::vulkan
         return device;
     }
 
-    DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context)
-        : context_(std::move(context)),
-          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()))),
+    DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context, PipelineCache pipelineCache)
+        : context_(std::move(context)), pipelineCache_(std::move(pipelineCache)),
+          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()),
+                                                          context_->sampleCount())),
           setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
           descriptorPools_(std::make_unique<DescriptorPools>(context_->device())),
           commandList_(std::make_unique<VulkanCommandList>(*this))
@@ -270,10 +285,8 @@ namespace ngen::rhi::vulkan
         }
 
         const VkFormat format = swapChain_ != nullptr ? swapChain_->format() : kDefaultColorFormat;
-        auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description,
-                                         PipelineStage{vertex->code, description.vertex.entryPoint},
-                                         PipelineStage{fragment->code, description.fragment.entryPoint}, setLayouts,
-                                         format);
+        auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description, *vertex, *fragment,
+                                         setLayouts, pipelineCache_.get(), format);
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
@@ -802,8 +815,8 @@ namespace ngen::rhi::vulkan
         ++framesBegun_;
         slot.frameNumber = framesBegun_;
         recording_ = true;
-        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->depthImage(), swapChain_->format(),
-                                        swapChain_->extent()});
+        commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->multisampledImage(),
+                                        swapChain_->depthImage(), swapChain_->format(), swapChain_->extent()});
         return commandList_.get();
     }
 
@@ -947,6 +960,16 @@ namespace ngen::rhi::vulkan
     DepthFormat DeviceImpl::depthFormat() const
     {
         return context_->depthFormat();
+    }
+
+    uint32_t DeviceImpl::sampleCount() const
+    {
+        return context_->sampleCount();
+    }
+
+    std::expected<std::vector<std::byte>, ngen::Error> DeviceImpl::pipelineCacheData() const
+    {
+        return pipelineCache_.data();
     }
 
     void DeviceImpl::waitIdle()

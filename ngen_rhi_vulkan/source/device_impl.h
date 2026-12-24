@@ -5,6 +5,7 @@
 #include "buffer.h"
 #include "command_list.h"
 #include "pipeline.h"
+#include "pipeline_cache.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
 #include "texture.h"
@@ -29,6 +30,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -88,6 +90,8 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] SurfaceTransform swapChainTransform() const;
         [[nodiscard]] ngen::platform::PixelSize swapChainWindowSize() const;
         [[nodiscard]] DepthFormat depthFormat() const;
+        [[nodiscard]] uint32_t sampleCount() const;
+        [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const;
         void waitIdle();
 
         // For the command list.
@@ -102,7 +106,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] bool isLive(SamplerHandle sampler) const override;
 
     private:
-        explicit DeviceImpl(std::unique_ptr<VulkanContext> context);
+        DeviceImpl(std::unique_ptr<VulkanContext> context, PipelineCache pipelineCache);
 
         [[nodiscard]] std::expected<void, ngen::Error> createFrameSlots();
         [[nodiscard]] std::expected<void, ngen::Error> createUploader();
@@ -150,10 +154,11 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::unexpected<ngen::Error> abandonAcquiredImage(FrameSlot &slot, ngen::Error error);
 
         // Declared in order of creation: members are destroyed in reverse, so each owner is released before what it
-        // needs (the context last; the bind groups before the descriptor pools). The destructor body releases the
-        // raw surface and frame slots, the swap chain before its surface, and commandList_ first (declared last
-        // though created in the constructor).
+        // needs (the context last; the bind groups before the descriptor pools; the pipelines before their cache). The
+        // destructor body releases the raw surface and frame slots, the swap chain before its surface, and commandList_
+        // first (declared last though created in the constructor).
         std::unique_ptr<VulkanContext> context_;
+        PipelineCache pipelineCache_; // every pipeline is made with it
         std::unique_ptr<RenderPassCache> renderPasses_;
         std::unique_ptr<SetLayoutCache> setLayouts_;
         std::unique_ptr<DescriptorPools> descriptorPools_;

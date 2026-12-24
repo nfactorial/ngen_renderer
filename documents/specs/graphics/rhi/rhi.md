@@ -58,8 +58,11 @@ frames that end by presenting to the swap chain.
 **Interface:**
 - `enum class Severity { Info, Warning, Error }`
 - `using MessageSink = std::function<void(Severity, std::string_view)>`
-- `struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; }`:
+- `struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; uint32_t sampleCount = 1; }`:
+  `sampleCount` is the samples per pixel asked for when rendering to the swap chain image, 1, 2, 4 or 8;
   an empty `messageSink` means the default (warnings and errors to `stderr`, info dropped).
+- `DeviceDescription` also has `std::vector<std::byte> pipelineCache`: what an earlier device's
+  `pipelineCacheData()` returned, or empty to start with an empty cache.
 - `MessageSink makeDefaultMessageSink()`: that default sink.
 - `class Device` (abstract):
   - `std::expected<BufferHandle, ngen::Error> createBuffer(const BufferDescription&)`
@@ -102,6 +105,12 @@ frames that end by presenting to the swap chain.
     `Rotate90` or `Rotate270`, else equal to it; `{0, 0}` with no swap chain.
   - `DepthFormat depthFormat() const`: the format of the depth image, chosen when the device is
     created and fixed for its life.
+  - `uint32_t sampleCount() const`: the samples per pixel the swap chain image is rendered with, chosen when the
+    device is created and fixed for its life: the largest count the GPU supports that is not above the one
+    asked for.
+  - `std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const`: the device's pipeline
+    cache, for a later device's `DeviceDescription`. The bytes are opaque, and are used only by a device
+    on the same GPU and driver.
   - `void waitIdle()`: blocks until the GPU has finished all submitted work.
   - `virtual ~Device()`: waits for the GPU, then frees every resource still alive. A `Device` is
     not copyable.
@@ -135,6 +144,14 @@ frames that end by presenting to the swap chain.
   that frame.
 - While a swap chain exists, the device owns one depth image of `swapChainSize()`, created,
   recreated and destroyed with the swap chain. It is the only depth image, used by every frame.
+- With a `sampleCount()` above 1, the device also owns one multisampled colour image of the swap chain's
+  size, and its depth image has the same sample count. A pass renders to the multisampled image; its load
+  and store ops apply to that image, and a pass whose `store` is `Store` also resolves it into the swap
+  chain image when the pass ends. The barrier target `SwapChainImage` names the two together, so commands
+  and tracked states are the same at every sample count.
+- A device given `pipelineCache` bytes it cannot use is created with an empty cache, and sends one `Info`
+  message saying why. A device that uses them sends one `Info` message giving their size. One given none
+  sends neither.
 
 ### CommandList  (ngen_rhi/include/ngen/rhi/command_list.h)
 
@@ -204,212 +221,3 @@ The abstract recorder for one frame's commands.
   pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
   groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
   push constants.
-
-## Pending changes
-
-### Multisampling and alpha-to-coverage  [ready]
-
-**Blocked by:** [RHI descriptions](descriptions/descriptions.md), [RHI fake device](../rhi_fake.md), [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md), [RHI Vulkan context](../rhi_vulkan/context/context.md), [RHI Vulkan swap chain](../rhi_vulkan/swap_chain/swap_chain.md), [RHI Vulkan rendering](../rhi_vulkan/rendering/rendering.md)
-**Milestone:** [Material pipelines](../../README.md)
-
-**Brief:** A device can render with several samples per pixel. The count is asked for when the device
-is created, 1 by default, and applies to everything drawn to the swap chain image. The backend owns the multisampled
-images and resolves each pass into the swap chain image, so code that records passes, barriers and
-load ops stays as it is. A pipeline can turn its fragment's alpha into sample coverage.
-
-**Changes:**
-- **Replace** (Device, Interface): "`struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; }`:"
-  with "`struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; uint32_t sampleCount = 1; }`:
-  `sampleCount` is the samples per pixel asked for when rendering to the swap chain image, 1, 2, 4 or 8;"
-- **Add** (Device, Interface, after the item beginning "`DepthFormat depthFormat() const`"):
-  "- `uint32_t sampleCount() const`: the samples per pixel the swap chain image is rendered with, chosen when the
-  device is created and fixed for its life: the largest count the GPU supports that is not above the one
-  asked for."
-- **Add** (Device, Requirements, after the item beginning "While a swap chain exists, the device owns one
-  depth image"): "- With a `sampleCount()` above 1, the device also owns one multisampled colour image of
-  the swap chain's size, and its depth image has the same sample count. A pass renders to the
-  multisampled image; its load and store ops apply to that image, and a pass whose `store` is `Store`
-  also resolves it into the swap chain image when the pass ends. The barrier target `SwapChainImage`
-  names the two together, so commands and tracked states are the same at every sample count."
-- **Replace** (RHI descriptions › Descriptions, Interface): "BlendMode blend = Opaque; std::array<BindGroupLayout, kBindingSlotCount> groups;"
-  with "BlendMode blend = Opaque; bool alphaToCoverage = false; std::array<BindGroupLayout, kBindingSlotCount> groups;"
-- **Add** (RHI descriptions › Descriptions, Requirements, after the item beginning "`Opaque` writes the
-  fragment's colour"): "- With `alphaToCoverage`, the fragment's alpha is the share of the pixel's samples
-  it covers. Where the target has one sample per pixel it has no effect."
-- **Add** (RHI fake device › FakeDevice, Interface, after the item "`depthFormat()` is `D32Float`."):
-  "- `sampleCount()` is the description's `sampleCount`, as given."
-- **Replace** (RHI Vulkan context › VulkanContext, Interface): "`static create(applicationName, enableValidation, windowExpected, MessageSink, validationLayer = VK_LAYER_KHRONOS_validation)"
-  with "`static create(applicationName, enableValidation, windowExpected, MessageSink, sampleCount = 1, validationLayer = VK_LAYER_KHRONOS_validation)"
-- **Replace** (RHI Vulkan context › VulkanContext, Interface): "limits, whether a window is expected, the depth format and whether"
-  with "limits, whether a window is expected, the depth format, the sample count and whether"
-- **Add** (RHI Vulkan context › Constraints, after the item beginning "The depth format is the first of"):
-  "- The sample count is the largest that is not above the one asked for and is in both
-  `framebufferColorSampleCounts` and `framebufferDepthSampleCounts`, fixed for the context's life."
-- **Add** (RHI Vulkan context › Device selection, Interface): "- `chooseSampleCount(requested, supported) → uint32_t`:
-  the largest count in `supported` (a `VkSampleCountFlags`) that is not above `requested`; 1 when there is
-  none."
-- **Add** (RHI Vulkan context › Device selection, Acceptance): "- With 1 and 4 supported, 8 and 4 choose 4,
-  and 2 and 1 choose 1."
-- **Add** (RHI Vulkan swap chain › SwapChain, Requirements, at the end): "- With a context sample count above
-  1, the depth image has that count, and the swap chain owns one multisampled colour image of its format
-  and extent: device-local, from VMA, with `COLOR_ATTACHMENT` usage and a view, made and destroyed with
-  it. Each framebuffer's attachments are then the multisampled image, the depth image when it has depth,
-  and the swap chain image last. `multisampledImage()` gives the image, null with one sample."
-- **Replace** (RHI Vulkan rendering › RenderPassCache, Interface): "- `RenderPassCache(VkDevice, VkFormat depthFormat)`"
-  with "- `RenderPassCache(VkDevice, VkFormat depthFormat, uint32_t sampleCount)`, and `sampleCount()`: the
-  samples of every pass it makes."
-- **Add** (RHI Vulkan rendering › RenderPassCache, Requirements, at the end): "- With a sample count above 1,
-  the colour and depth attachments have that count, and the subpass resolves the colour into a last,
-  single-sampled attachment of the same format, whose load op is `DONT_CARE`, whose store op is the
-  pass's colour store op, and whose layout is `COLOR_ATTACHMENT_OPTIMAL` throughout."
-- **Add** (RHI Vulkan rendering › Pipeline, Requirements, after the item beginning "`DepthState` maps to"):
-  "- Each variant has the cache's sample count. `alphaToCoverage` enables alpha-to-coverage when that count
-  is above 1, and is left off otherwise."
-- **Add** (RHI Vulkan backend › VulkanDevice, Requirements, after the item beginning "`create` returns the
-  context's creation errors"): "- `create` with a `sampleCount` other than 1, 2, 4 or 8 returns
-  `InvalidArgument` naming it."
-- **Add** (RHI Vulkan backend › Constraints, after the item beginning "Each barrier is one
-  `vkCmdPipelineBarrier`"): "- With more than one sample, a transition of the swap chain image carries a
-  second image barrier in the same call, for the multisampled colour image. There `Undefined` maps to
-  `UNDEFINED`, `COLOR_ATTACHMENT_OUTPUT`, colour attachment write, because one multisampled image serves
-  every frame in flight; `ColorAttachment` and `Present` both map to `COLOR_ATTACHMENT_OPTIMAL`,
-  `COLOR_ATTACHMENT_OUTPUT`, colour attachment read and write, because it is never presented."
-- **Add** (RHI Vulkan backend › VulkanDevice, window-test Acceptance, at the end): "- On a device created with
-  `sampleCount` 4, each of these presents 3 frames with no `Warning` or `Error` message, before and after a
-  resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass with depth; and a pass drawing
-  a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every Vulkan device supports."
-
-**Read first:** `ngen_rhi_vulkan/source/render_pass_cache.cpp`, `swap_chain.cpp` (`create`,
-`createDepthImage`), `command_list.cpp` (`transition`, `beginRendering`), `pipeline.cpp`
-(`Pipeline::variant`), `vulkan_context.cpp` (`selectPhysicalDevice`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi/include/ngen/rhi/device.h` `DeviceDescription`, `Device::sampleCount` | modify | code |
-| `ngen_rhi/include/ngen/rhi/descriptions.h` `GraphicsPipelineDescription` | modify | code |
-| `ngen_rhi/include/ngen/rhi/fake_device.h`, `ngen_rhi/source/fake_device.cpp`, `ngen_rhi/tests/fake_device_tests.cpp` | modify | code |
-| `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`, `source/vulkan_device.cpp`, `source/device_impl.h`, `source/device_impl.cpp` | modify | code |
-| `ngen_rhi_vulkan/source/vulkan_context.*`, `device_selection.*`, `render_pass_cache.*`, `swap_chain.*`, `command_list.*`, `pipeline.*` | modify | code |
-| `ngen_rhi_vulkan/tests/` (choice, smoke and window tests) | modify | code |
-| `ngen_renderer/tests/forwarding_device.h` `ForwardingDevice` (forwards `sampleCount`) | modify | code |
-
-**Fixed:** the public names above.
-**Free:** private helpers, how the multisampled image reaches the command list, and the tests.
-**Guardrails:**
-- With one sample, the render passes, framebuffers, images and barriers are exactly those made without
-  this change.
-- A `Load` pass loads the multisampled image, never the resolved one.
-- Clear values are indexed by attachment: colour 0, depth 1, and none for the resolve attachment.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · CLAUDE.md's checks
-  pass for the machine in use, and the Android APK builds, existing tests each checking what they
-  checked.
-- *Human check:* run `example_mesh`, `example_sprites` and `example_triangle`: each looks as it did,
-  since they use one sample. The milestone's example shows multisampling itself.
-
-**Delegation:** deep implementer, full review: it crosses every part of the Vulkan backend, and
-synchronisation mistakes there show only on some GPUs.
-
-### Pipeline cache  [ready]
-
-**Blocked by:** [RHI fake device](../rhi_fake.md), [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md), [RHI Vulkan rendering](../rhi_vulkan/rendering/rendering.md)
-**Milestone:** [Material pipelines](../../README.md)
-
-**Brief:** A device can start from the pipelines an earlier run compiled. It gives its pipeline cache as
-bytes, and takes such bytes when it is created. The application saves and loads them, because ngen
-reads and writes no file. Bytes from another GPU, another driver or a damaged file are never an error:
-the device starts with an empty cache and says so.
-
-**Changes:**
-- **Add** (Device, Interface, after the item beginning "`struct DeviceDescription {`"):
-  "- `DeviceDescription` also has `std::vector<std::byte> pipelineCache`: what an earlier device's
-  `pipelineCacheData()` returned, or empty to start with an empty cache."
-- **Add** (Device, Interface, before the item beginning "`void waitIdle()`"):
-  "- `std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const`: the device's pipeline
-  cache, for a later device's `DeviceDescription`. The bytes are opaque, and are used only by a device
-  on the same GPU and driver."
-- **Add** (Device, Requirements, at the end): "- A device given `pipelineCache` bytes it cannot use is
-  created with an empty cache, and sends one `Info` message saying why. A device that uses them sends one
-  `Info` message giving their size. One given none sends neither."
-- **Add** (RHI fake device › FakeDevice, Interface, after the item "`depthFormat()` is `D32Float`."):
-  "- `pipelineCacheData()` returns the description's `pipelineCache`, as given; the fake compiles nothing,
-  so it sends no message about it."
-- **Add** (RHI Vulkan rendering › Modules and interfaces, a new module after Pipeline):
-  "### PipelineCache  (ngen_rhi_vulkan/source/pipeline_cache.h)
-
-  Owns the one `VkPipelineCache` every pipeline of a device is made with, and turns it to and from bytes
-  that can be checked before a driver sees them.
-
-  **Interface:**
-  - `static create(const VulkanContext&, std::span<const std::byte> saved) → std::expected<PipelineCache, ngen::Error>`:
-    starts from `saved` when it is usable, else empty.
-  - `get()`: the `VkPipelineCache`.
-  - `data() → std::expected<std::vector<std::byte>, ngen::Error>`: the cache packed as below.
-  - `packPipelineCache(driverData) → std::vector<std::byte>` and
-    `unpackPipelineCache(saved, const VkPhysicalDeviceProperties&) → std::expected<std::span<const std::byte>, std::string>`:
-    the driver's bytes with ngen's header, and the driver's bytes out of them or why they cannot be used.
-
-  **Requirements:**
-  - Packed bytes are a header (a 4-byte magic number, a 4-byte format version, the driver data's size as
-    8 bytes and its 64-bit FNV-1a hash), then the driver data, because Vulkan requires initial data to be
-    exactly what a driver returned.
-  - `unpackPipelineCache` refuses bytes that are shorter than the header; whose magic number, version, size
-    or hash does not match; or whose driver data does not begin with a `VkPipelineCacheHeaderVersionOne`
-    of this GPU's vendor ID, device ID and pipeline cache UUID.
-  - The messages are `pipeline cache: starting from <n> bytes`, `<n>` being the size of `saved`, and
-    `pipeline cache: starting empty, because <why>`.
-
-  **Acceptance:**
-  - Driver data with a matching Vulkan header, packed then unpacked, is the same bytes. It is refused, with
-    a different reason each, when one byte of the driver data is changed, when its last byte is missing,
-    and when the device ID differs.
-  - 3 bytes are refused."
-- **Replace** (RHI Vulkan rendering › Pipeline, Interface): "three set layouts, initialFormat) →" with
-  "three set layouts, VkPipelineCache, initialFormat) →"
-- **Add** (RHI Vulkan rendering › Pipeline, Requirements, at the end): "- Every variant is made with the
-  `VkPipelineCache` given to `create`, which outlives the pipeline."
-- **Add** (RHI Vulkan backend › Constraints, after the item beginning "`createPipeline` creates the variant"):
-  "- The device owns one `PipelineCache`, made from the description's `pipelineCache`; every pipeline it
-  makes uses it, and `pipelineCacheData()` returns its `data()`."
-- **Add** (RHI Vulkan backend › VulkanDevice, smoke-test Acceptance, at the end): "- After creating a pipeline,
-  `pipelineCacheData()` is not empty. A second device created with those bytes sends one `Info` message
-  beginning `pipeline cache: starting from`, and creates the same pipeline with no `Warning` or `Error`
-  message. With the last byte changed, a device is still created, and sends one `Info` message beginning
-  `pipeline cache: starting empty`."
-
-**Read first:** `ngen_rhi_vulkan/source/pipeline.cpp` (`Pipeline::create`, `variant`),
-`ngen_rhi_vulkan/source/device_impl.h` (the member order), `ngen_rhi/include/ngen/rhi/device.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi/include/ngen/rhi/device.h` `DeviceDescription`, `Device::pipelineCacheData` | modify | code |
-| `ngen_rhi/include/ngen/rhi/fake_device.h`, `ngen_rhi/source/fake_device.cpp`, `ngen_rhi/tests/fake_device_tests.cpp` | modify | code |
-| `ngen_rhi_vulkan/source/pipeline_cache.h`, `pipeline_cache.cpp` | create | code |
-| `ngen_rhi_vulkan/source/pipeline.*`, `device_impl.*`, `vulkan_device.cpp`, `include/ngen/rhi/vulkan/vulkan_device.h` | modify | code |
-| `ngen_rhi_vulkan/CMakeLists.txt` | modify | config |
-| `ngen_rhi_vulkan/tests/` | modify | code |
-| `ngen_renderer/tests/forwarding_device.h` `ForwardingDevice` (forwards `pipelineCacheData`) | modify | code |
-
-**Fixed:** the public names and messages above; `PipelineCache` is move-only and frees its
-`VkPipelineCache`; `pipeline_cache.h` and `.cpp` open with
-`// Spec: rhi-vulkan-rendering. Behaviour changes go through it.`
-**Free:** the magic number, the byte packing, private helpers and the tests.
-**Guardrails:**
-- The cache is declared in `DeviceImpl` before the pipelines, so it is destroyed after them.
-- A failure of `vkCreatePipelineCache` itself is an error `create` returns; only unusable bytes start
-  empty.
-- `Info` messages reach a game's own sink; the default sink drops them, so nothing is printed.
-
-**Done when:**
-- *Agent-checkable:* every requirement and criterion above is covered by a test · CLAUDE.md's checks
-  pass for the machine in use, and the Android APK builds, existing tests each checking what they
-  checked.
-- *Human check:* none by eye. The milestone's example saves the cache and reports starting from it.
-
-**Delegation:** deep implementer, full review: it adds to the RHI's contract and hands outside bytes to
-the driver.

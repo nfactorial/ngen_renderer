@@ -1,8 +1,6 @@
 // Spec: rhi-vulkan-context. Behaviour changes go through it.
 #include "device_selection.h"
 
-#include <vulkan/vulkan.h>
-
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -91,5 +89,18 @@ namespace ngen::rhi::vulkan
             }
         }
         return std::nullopt;
+    }
+
+    uint32_t chooseSampleCount(const uint32_t requested, const VkSampleCountFlags supported)
+    {
+        // Each VkSampleCountFlagBits value is the count it stands for.
+        for (uint32_t count = VK_SAMPLE_COUNT_64_BIT; count > 1; count /= 2)
+        {
+            if (count <= requested && (supported & count) != 0)
+            {
+                return count;
+            }
+        }
+        return 1;
     }
 } // namespace ngen::rhi::vulkan

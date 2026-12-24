@@ -14,6 +14,8 @@
 # - resource_set: a material resource or value outside its one ParameterBlock at set 2 fails the build with a message
 #   naming the parameter and where it is, and leaves no SPIR-V; materials with a block of values and textures, and of
 #   one texture alone, pass.
+# - constant: a material declaring a specialization constant of its own fails the build with a message naming it, and leaves
+#   no SPIR-V, whether or not it takes the id or the name of one of ngen's.
 # - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
@@ -141,11 +143,17 @@ elseif (CHECK STREQUAL "resource_set")
     expectFailure(bad_push_constant "'extraConstants' is a push constant")
     # The output is named, and a failed check leaves nothing, so the next build runs the rule and fails again.
     expectFailure(bad_texture_set0 "ngen_compile_material: bad_texture_set0\\.spv: ")
+elseif (CHECK STREQUAL "constant")
+    set(isConstant "is bound as specializationConstant")
+    expectFailure(bad_constant "ngen_compile_material: bad_constant\\.spv: 'extra' ${isConstant}")
+    # ngen's constants are known by name and id together, so neither alone passes.
+    expectFailure(bad_constant_id "'extra' ${isConstant}")
+    expectFailure(bad_constant_name "'alphaFades' ${isConstant}")
 elseif (CHECK STREQUAL "model_members")
     # slangc names the missing member in its error.
-    expectFailure(bad_no_surface "Surface")
-    expectFailure(bad_no_id "kId")
-    expectFailure(bad_no_deferrable "kDeferrable")
+    expectFailure(bad_no_surface "required interface member 'Surface'")
+    expectFailure(bad_no_id "required interface member 'kId'")
+    expectFailure(bad_no_deferrable "required interface member 'kDeferrable'")
 else()
     message(FATAL_ERROR "Unknown CHECK '${CHECK}'")
 endif()

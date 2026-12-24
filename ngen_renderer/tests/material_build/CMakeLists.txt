@@ -29,6 +29,10 @@ addMaterial(unlit_texture_only materials/unlit_texture_only.slang unlit)
 foreach (name IN ITEMS texture_set0 loose_texture second_block loose_value loose_struct push_constant)
     addMaterial(bad_${name} materials/bad_${name}.slang unlit)
 endforeach()
+# Materials with a specialization constant of their own, each of which must fail the build.
+foreach (name IN ITEMS constant constant_id constant_name)
+    addMaterial(bad_${name} materials/bad_${name}.slang unlit)
+endforeach()
 addMaterial(no_export materials/no_export.slang unlit)
 # Only the model_path check gives BAD_MODEL, and its configure must fail on it.
 if (DEFINED BAD_MODEL)

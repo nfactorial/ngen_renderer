@@ -13,19 +13,22 @@ cmake_minimum_required(VERSION 3.24)
 
 # ngen's own parameters, each identified by name, binding kind, set and binding together, so a material resource
 # placed at an engine binding still fails. The entries are name|kind|set|binding (set and binding are empty for the push
-# constants, which have neither).
+# constants, which have neither; a specialization constant has no set, and its binding is its id).
 set(engineParameters
     "frame|descriptorTableSlot|0|0"
     "lightPool|descriptorTableSlot|0|1"
     "camera|descriptorTableSlot|1|0"
-    "meshConstants|pushConstantBuffer||")
+    "meshConstants|pushConstantBuffer||"
+    "alphaTest|specializationConstant||0"
+    "alphaCutoff|specializationConstant||1"
+    "alphaFades|specializationConstant||2")
 
 file(RENAME "${SPIRV}" "${SPIRV}.checking")
 file(READ "${REFLECTION}" reflection)
 string(JSON parameterCount LENGTH "${reflection}" parameters)
 
-# Sets bindingKind, set and index from one binding object. slangc leaves "space" out for set 0, and a block's binding
-# index is its set.
+# Sets bindingKind, set and index from one binding object. slangc leaves "space" out for set 0, a block's binding
+# index is its set, and a specialization constant's is its id.
 function(readBinding binding)
     string(JSON kind GET "${binding}" kind)
     set(set 0)
@@ -37,6 +40,9 @@ function(readBinding binding)
         if (NOT noSpace)
             set(set ${space})
         endif()
+        string(JSON index GET "${binding}" index)
+    elseif (kind STREQUAL "specializationConstant")
+        set(set "")
         string(JSON index GET "${binding}" index)
     endif()
     set(bindingKind ${kind} PARENT_SCOPE)

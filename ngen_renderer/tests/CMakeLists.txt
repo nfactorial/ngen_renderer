@@ -1,6 +1,24 @@
+# What more than one test program needs to draw a material into an image and read it back (material_draw.h), through the
+# offscreen fixture of the Vulkan backend's tests, which uses that library's internal types. A test program that links it
+# names none of these folders itself.
+add_library(ngen_renderer_test_support INTERFACE)
+target_include_directories(ngen_renderer_test_support INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/source
+    ${PROJECT_SOURCE_DIR}/ngen_rhi_vulkan/tests
+)
+target_link_libraries(ngen_renderer_test_support INTERFACE
+    ngen::renderer
+    ngen::rhi_vulkan
+    Vulkan::Vulkan
+    GPUOpen::VulkanMemoryAllocator
+    GTest::gtest
+)
+
 add_executable(ngen_renderer_tests
     lighting_tests.cpp
     material_bindings_tests.cpp
+    material_shading_tests.cpp
     material_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
@@ -17,8 +35,7 @@ add_executable(ngen_renderer_tests
 )
 
 target_link_libraries(ngen_renderer_tests PRIVATE
-    ngen::renderer
-    ngen::rhi_vulkan
+    ngen_renderer_test_support
     ngen::platform_sdl
     GTest::gtest_main
 )
@@ -36,7 +53,7 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
 )
 
 # The test materials, built through ngen_compile_material: for each built-in model, for a test-only model given by
-# path, and for the helper and texture cases.
+# path, for the helper and texture cases, and for the gpu shading tests, whose probes' pins are their parameters.
 set(TEST_MATERIAL_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/shaders/materials)
 set(TEST_UNLIT_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_textured.spv)
 set(TEST_STANDARD_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_plain.spv)
@@ -52,15 +69,22 @@ ngen_compile_material(shaders/materials/helped_model_material.slang MODEL shader
                       OUTPUT ${TEST_HELPED_MODEL_MATERIAL})
 set(TEST_TEXTURE_ONLY_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_texture_only.spv)
 ngen_compile_material(shaders/materials/unlit_texture_only.slang MODEL unlit OUTPUT ${TEST_TEXTURE_ONLY_MATERIAL})
+set(TEST_UNLIT_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_probe.spv)
+ngen_compile_material(shaders/materials/unlit_probe.slang MODEL unlit OUTPUT ${TEST_UNLIT_PROBE_MATERIAL})
+set(TEST_STANDARD_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_probe.spv)
+ngen_compile_material(shaders/materials/standard_probe.slang MODEL standard OUTPUT ${TEST_STANDARD_PROBE_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
-            ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL})
+            ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL} ${TEST_UNLIT_PROBE_MATERIAL}
+            ${TEST_STANDARD_PROBE_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
     NGEN_TEST_STANDARD_MATERIAL_PATH="${TEST_STANDARD_MATERIAL}"
     NGEN_TEST_MODEL_MATERIAL_PATH="${TEST_MODEL_MATERIAL}"
     NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
+    NGEN_TEST_UNLIT_PROBE_PATH="${TEST_UNLIT_PROBE_MATERIAL}"
+    NGEN_TEST_STANDARD_PROBE_PATH="${TEST_STANDARD_PROBE_MATERIAL}"
 )
 
 include(GoogleTest)
@@ -92,6 +116,17 @@ add_test(NAME MaterialBuild.LinkedMaterialsDeclareOnePushConstantBlockOfMeshData
             "-DSPIRVS=${TEST_UNLIT_MATERIAL};${TEST_STANDARD_MATERIAL};${TEST_MODEL_MATERIAL};${TEST_HELPERS_MATERIAL};${TEST_HELPED_MODEL_MATERIAL}"
             -DSHADER_DIR=${PROJECT_SOURCE_DIR}/ngen_renderer/shaders/material
             -P ${CMAKE_CURRENT_SOURCE_DIR}/mesh_push_constants.cmake)
+
+# Each linked test material declares the forward shader's three specialization constants, with their defaults, and no
+# other.
+add_test(NAME MaterialBuild.LinkedMaterialsDeclareOnlyTheForwardShadersSpecializationConstants
+    COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE}
+            "-DSPIRVS=${TEST_UNLIT_MATERIAL};${TEST_STANDARD_MATERIAL};${TEST_MODEL_MATERIAL};${TEST_HELPERS_MATERIAL};${TEST_HELPED_MODEL_MATERIAL}"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/forward_constants.cmake)
+# A pixel that is cut away is discarded after its alpha's fwidth is taken and before it is lit.
+add_test(NAME MaterialBuild.LinkedMaterialDiscardsAfterTheFwidthAndBeforeLighting
+    COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${TEST_STANDARD_PROBE_MATERIAL}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/forward_discards.cmake)
 
 # Each shading model's kId and kDeferrable, read through the `Model` type a link resolves, as forward.slang sees it: a
 # probe shader that writes them is linked with each model and its test material, and the check reads the SPIR-V.
@@ -140,7 +175,8 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
                        "model_path;ModelNamingNoBuiltInModelOrFileStopsConfigure"
                        "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
-                       "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild")
+                       "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild"
+                       "constant;MaterialWithASpecializationConstantOfItsOwnFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}
