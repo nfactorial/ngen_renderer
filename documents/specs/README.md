@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Material pipelines
-
-Check: the example draws masked (with and without alpha-to-coverage), premultiplied transparent, additive, multiply and two-sided materials, and a second run starts from the pipeline cache the first saved.
-
 ### Milestone: Material instances and parameter storage
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
