@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -101,9 +102,9 @@ namespace ngen::renderer
         // camera block.
         MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout);
 
-        // Each material's Resources destroys it, so the store needs no destructor of its own. A moved-from store holds
-        // no device and no materials: only destroying it or assigning to it is valid (create would dereference a
-        // null device).
+        // A moved-from store holds no device and no materials: its size() is 0 and its find() null, and otherwise it
+        // may only be destroyed or assigned to.
+        ~MaterialStore();
         MaterialStore(const MaterialStore &) = delete;
         MaterialStore &operator=(const MaterialStore &) = delete;
         MaterialStore(MaterialStore &&other) noexcept;
@@ -115,8 +116,8 @@ namespace ngen::renderer
         // of the material live.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
-        // Destroys the material's bind group, buffer, pipeline and shader; the device frees them once the frames
-        // using them have finished. A null or stale handle is ignored.
+        // Destroys the material's bind group, then its pipeline, its buffer and its shader; the device frees them once
+        // the frames using them have finished. A null or stale handle is ignored.
         void destroy(MaterialHandle material);
 
         // Null for a null or stale handle.
@@ -131,32 +132,9 @@ namespace ngen::renderer
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:
-        // One material's resources on the device, destroyed with it. Null handles are ignored by the device, so a
-        // material still being created destroys only what it has.
-        class Resources
-        {
-        public:
-            explicit Resources(rhi::Device &device);
-            ~Resources();
-            Resources(const Resources &) = delete;
-            Resources &operator=(const Resources &) = delete;
-            Resources(Resources &&other) noexcept;
-            Resources &operator=(Resources &&other) noexcept;
+        // Holds the device, the layouts and the materials.
+        struct Impl;
 
-            rhi::ShaderHandle shader;
-            rhi::BufferHandle parameters;
-            MaterialBinding binding;
-
-        private:
-            // Destroys the group, buffer, pipeline and shader, leaving the object empty.
-            void release();
-
-            rhi::Device *device_;
-        };
-
-        rhi::Device *device_;
-        rhi::BindGroupLayout frameLayout_;
-        rhi::BindGroupLayout passLayout_;
-        rhi::HandlePool<MaterialTag, Resources> materials_;
+        std::unique_ptr<Impl> impl_;
     };
 } // namespace ngen::renderer

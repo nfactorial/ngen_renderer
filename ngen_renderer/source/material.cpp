@@ -1,6 +1,8 @@
 // Spec: material-store. Behaviour changes go through it.
 #include <ngen/renderer/material.h>
 
+#include "device_resources.h"
+
 #include <bit>
 #include <string>
 #include <utility>
@@ -140,73 +142,35 @@ namespace ngen::renderer
         }
     } // namespace
 
-    MaterialStore::Resources::Resources(rhi::Device &device) : device_(&device)
+    struct MaterialStore::Impl
     {
-    }
-
-    MaterialStore::Resources::~Resources()
-    {
-        release();
-    }
-
-    MaterialStore::Resources::Resources(Resources &&other) noexcept
-        : shader(std::exchange(other.shader, {})),
-          parameters(std::exchange(other.parameters, {})),
-          binding(std::exchange(other.binding, {})),
-          device_(std::exchange(other.device_, nullptr))
-    {
-    }
-
-    MaterialStore::Resources &MaterialStore::Resources::operator=(Resources &&other) noexcept
-    {
-        if (this != &other)
+        // One material: its handles on the device, destroyed with it, and those a draw binds.
+        struct Material
         {
-            release();
-            shader = std::exchange(other.shader, {});
-            parameters = std::exchange(other.parameters, {});
-            binding = std::exchange(other.binding, {});
-            device_ = std::exchange(other.device_, nullptr);
-        }
-        return *this;
-    }
+            DeviceResources resources;
+            MaterialBinding binding;
+        };
 
-    void MaterialStore::Resources::release()
-    {
-        if (device_ != nullptr)
+        Impl(rhi::Device &owner, rhi::BindGroupLayout frame, rhi::BindGroupLayout pass)
+            : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass))
         {
-            device_->destroy(binding.group);
-            device_->destroy(parameters);
-            device_->destroy(binding.pipeline);
-            device_->destroy(shader);
-            device_ = nullptr;
         }
-    }
+
+        rhi::Device &device;
+        rhi::BindGroupLayout frameLayout;
+        rhi::BindGroupLayout passLayout;
+        rhi::HandlePool<MaterialTag, Material> materials;
+    };
 
     MaterialStore::MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout,
                                  rhi::BindGroupLayout passLayout)
-        : device_(&device), frameLayout_(std::move(frameLayout)), passLayout_(std::move(passLayout))
+        : impl_(std::make_unique<Impl>(device, std::move(frameLayout), std::move(passLayout)))
     {
     }
 
-    MaterialStore::MaterialStore(MaterialStore &&other) noexcept
-        : device_(std::exchange(other.device_, nullptr)),
-          frameLayout_(std::exchange(other.frameLayout_, {})),
-          passLayout_(std::exchange(other.passLayout_, {})),
-          materials_(std::exchange(other.materials_, {}))
-    {
-    }
-
-    MaterialStore &MaterialStore::operator=(MaterialStore &&other) noexcept
-    {
-        if (this != &other)
-        {
-            device_ = std::exchange(other.device_, nullptr);
-            frameLayout_ = std::exchange(other.frameLayout_, {});
-            passLayout_ = std::exchange(other.passLayout_, {});
-            materials_ = std::exchange(other.materials_, {});
-        }
-        return *this;
-    }
+    MaterialStore::~MaterialStore() = default;
+    MaterialStore::MaterialStore(MaterialStore &&other) noexcept = default;
+    MaterialStore &MaterialStore::operator=(MaterialStore &&other) noexcept = default;
 
     std::expected<MaterialHandle, ngen::Error> MaterialStore::create(const MaterialDescription &description)
     {
@@ -215,36 +179,42 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // From here the material owns what it creates, so an early return destroys it.
-        Resources material(*device_);
+        // The material owns what it creates, so an early return destroys it; room is reserved before each handle is
+        // created so recording it cannot fail and leak it.
+        rhi::Device &device = impl_->device;
+        Impl::Material material{DeviceResources(device), {}};
+        material.resources.reserve({.buffers = 1, .groups = 1, .pipelines = 1, .shaders = 1});
 
-        auto shader = device_->createShader(rhi::ShaderDescription{description.spirv});
+        auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
         if (!shader)
         {
             return std::unexpected(std::move(shader.error()));
         }
-        material.shader = *shader;
+        material.resources.add(*shader);
 
         const rhi::BindGroupLayout layout = groupLayout(description);
-        auto pipeline = device_->createPipeline(pipelineDescription(*shader, description, frameLayout_, passLayout_,
-                                                                    layout, device_->sampleCount()));
+        auto pipeline = device.createPipeline(pipelineDescription(*shader, description, impl_->frameLayout,
+                                                                  impl_->passLayout, layout, device.sampleCount()));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
+        material.resources.add(*pipeline);
         material.binding.pipeline = *pipeline;
 
+        rhi::BufferHandle parameters;
         const bool hasParameters = !description.parameters.empty();
         if (hasParameters)
         {
-            auto buffer = device_->createBuffer(
+            auto buffer = device.createBuffer(
                 rhi::BufferDescription{description.parameters.size(), rhi::BufferUsage::Uniform});
             if (!buffer)
             {
                 return std::unexpected(std::move(buffer.error()));
             }
-            material.parameters = *buffer;
-            if (auto written = device_->writeBuffer(*buffer, 0, description.parameters); !written)
+            material.resources.add(*buffer);
+            parameters = *buffer;
+            if (auto written = device.writeBuffer(*buffer, 0, description.parameters); !written)
             {
                 return std::unexpected(std::move(written.error()));
             }
@@ -254,41 +224,42 @@ namespace ngen::renderer
         {
             rhi::BindGroupDescription group;
             group.layout = layout;
-            if (!material.parameters.isNull())
+            if (hasParameters)
             {
-                group.entries.push_back({0, material.parameters});
+                group.entries.push_back({0, parameters});
             }
             for (uint32_t i = 0; i < description.textures.size(); ++i)
             {
                 group.entries.push_back({materialTextureBinding(i, hasParameters), description.textures[i].texture});
                 group.entries.push_back({materialSamplerBinding(i, hasParameters), description.textures[i].sampler});
             }
-            auto created = device_->createBindGroup(group);
+            auto created = device.createBindGroup(group);
             if (!created)
             {
                 return std::unexpected(std::move(created.error()));
             }
+            material.resources.add(*created);
             material.binding.group = *created;
         }
 
-        return materials_.insert(std::move(material));
+        return impl_->materials.insert(std::move(material));
     }
 
     void MaterialStore::destroy(const MaterialHandle material)
     {
-        // Removing the material from the pool destroys its Resources, and so its resources on the device.
-        materials_.remove(material);
+        // Removing the material from the pool destroys its DeviceResources, and so its handles on the device.
+        impl_->materials.remove(material);
     }
 
     const MaterialBinding *MaterialStore::find(const MaterialHandle material) const
     {
-        const Resources *const resources = materials_.get(material);
-        return resources != nullptr ? &resources->binding : nullptr;
+        const Impl::Material *const found = impl_ != nullptr ? impl_->materials.get(material) : nullptr;
+        return found != nullptr ? &found->binding : nullptr;
     }
 
     size_t MaterialStore::size() const
     {
-        return materials_.size();
+        return impl_ != nullptr ? impl_->materials.size() : 0;
     }
 
     rhi::BindGroupLayout MaterialStore::groupLayout(const MaterialDescription &description)

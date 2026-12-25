@@ -28,6 +28,7 @@ using namespace ngen::rhi;
 using ngen::platform::NativeWindow;
 using ngen::platform::PixelSize;
 using ngen::platform::Win32Handles;
+using ngen::renderer::tests::Destroyed;
 using ngen::renderer::tests::ForwardingDevice;
 
 namespace
@@ -635,6 +636,20 @@ TEST_F(MaterialStoreTest, DestroyFreesTheMaterialOnceItsFramesFinishAndIgnoresIt
     EXPECT_EQ(store.size(), 0u);
 }
 
+TEST_F(MaterialStoreTest, DestroyingAMaterialDestroysItsGroupThenPipelineThenBufferThenShader)
+{
+    MaterialStore store = makeStore();
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    const MaterialHandle material = store.create(description).value();
+    forwarding.destroyed.clear();
+
+    store.destroy(material);
+
+    EXPECT_EQ(forwarding.destroyed, (std::vector<Destroyed>{Destroyed::BindGroup, Destroyed::Pipeline,
+                                                            Destroyed::Buffer, Destroyed::Shader}));
+}
+
 TEST_F(MaterialStoreTest, FindReturnsNullForANullHandle)
 {
     MaterialStore store = makeStore();
@@ -674,6 +689,28 @@ TEST_F(MaterialStoreTest, AMovedStoreOwnsTheMaterialsAndTheSourceIsEmpty)
         EXPECT_EQ(source.find(material), nullptr);
         EXPECT_EQ(moved.size(), 1u);
         EXPECT_NE(moved.find(material), nullptr);
+    }
+    finishFrames();
+    EXPECT_EQ(live(), before);
+}
+
+TEST_F(MaterialStoreTest, MoveAssigningAStoreDestroysWhatItHeldAndEmptiesTheSource)
+{
+    runFrame();
+    const LiveCounts before = live();
+    {
+        MaterialStore target = makeStore();
+        ASSERT_TRUE(target.create(plain()).has_value());
+        MaterialStore source = makeStore();
+        const MaterialHandle material = source.create(plain()).value();
+
+        target = std::move(source);
+        EXPECT_EQ(source.size(), 0u);
+        EXPECT_EQ(source.find(material), nullptr);
+        EXPECT_EQ(target.size(), 1u);
+        EXPECT_NE(target.find(material), nullptr);
+        finishFrames();
+        EXPECT_EQ(live(), (LiveCounts{before.shaders + 1, before.pipelines + 1, before.buffers, before.groups}));
     }
     finishFrames();
     EXPECT_EQ(live(), before);
