@@ -247,9 +247,11 @@ can tell when a range it stopped using is free to write again.
   lacks `BufferUsage::Uniform`, or a `BufferRange`'s `offset` is not a multiple of `bufferOffsetAlignment()` or the
   range ends past its buffer's end, computed so an overflow counts as past the end."
 - **Add** (Device, Requirements, at the end): "- `framesFinished()` never counts the frame being recorded or one the
-  GPU may still be executing. It is brought up to date by each `beginFrame` and `waitIdle` at least, and between
-  them may be behind the GPU. After `waitIdle` it counts every frame that has ended. A frame whose `endFrame` failed
-  counts as finished once the frames before it are."
+  GPU may still be executing, and it never decreases. It is brought up to date by each `beginFrame` and `waitIdle` at
+  least, and between them may be behind the GPU. When `beginFrame` returns a command list it is at least `framesBegun()`
+  − `kMaxFramesInFlight`, and after `waitIdle` on a device that is not lost it counts every frame that has ended. A frame
+  whose `endFrame` failed is counted like any other: once the GPU has finished whatever of it was submitted, and every
+  frame before it."
 - **Add** (RHI descriptions › Descriptions, Interface, before `BindGroupEntry`): "- `struct BufferRange { BufferHandle
   buffer; uint64_t offset = 0; uint64_t size = 0; }`, comparable with `==`: `size` bytes of a buffer from `offset`.
   - `using BoundResource = std::variant<BufferHandle, BufferRange, TextureHandle, SamplerHandle>`: what a bind group
@@ -271,10 +273,13 @@ can tell when a range it stopped using is free to write again.
 - **Add** (RHI fake device › FakeDevice, Acceptance):
   "- `framesBegun()` and `framesFinished()` are 0 and 0 on a new device; 1 and 0 after a frame has ended; 1 and 1 after
   `completeFrames()`; and 2 and 1 while a second frame is recorded, before and after a `waitIdle()`.
+  - With two frames ended and neither completed, a third `beginFrame` leaves them at 3 and 1. After a first frame whose
+  `endFrame` failed they are 1 and 0, and after `completeFrames()` 1 and 1.
   - With a 1024-byte `Uniform` buffer b and layout `{0: UniformBuffer}`, `createBindGroup` accepts `{b, 256, 16}` and
   `{b, 768, 256}`, and returns `InvalidArgument` naming binding 0 for `{b, 16, 16}`, `{b, 768, 257}`, `{b, 1024, 16}`,
-  `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A group over a range of b is refused by `bindGroup` once b is destroyed."
-  (two items of the list)
+  `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A 16-byte range of a buffer made with only `BufferUsage::Vertex` is refused
+  likewise. A group over a range of b is refused by `bindGroup` once b is destroyed."
+  (three items of the list)
 - **Replace** (RHI Vulkan backend › Constraints): "A uniform buffer entry covers the whole buffer, so `createBindGroup`
   returns `InvalidArgument` naming the binding for a buffer larger than the device's `maxUniformBufferRange`." with "A
   uniform buffer entry's descriptor covers its range, or the whole buffer for a `BufferHandle`; `createBindGroup`
@@ -285,6 +290,15 @@ can tell when a range it stopped using is free to write again.
 - **Add** (RHI Vulkan backend › VulkanDevice, Acceptance, a `gpu` test that reads the image back): "- Two bind groups
   over two ranges of one uniform buffer, each range holding its own colour, drawn side by side, give each half of the
   image its range's colour within 2 of 255, with no `Warning` or `Error` message."
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance, the smoke test):
+  "- `bufferOffsetAlignment()` is a power of two and at most 256. `createBindGroup` returns `InvalidArgument` naming the
+  binding for a range of a `Uniform` buffer at offset 1, for one ending past the buffer's end, and for a range of a buffer
+  made with only `BufferUsage::Vertex`.
+  - Of a `Uniform` buffer larger than `maxUniformBufferRange`, a 16-byte range is accepted and the whole buffer is refused.
+  This is skipped on a device whose limit is too large to make such a buffer for a test." (two items of the list)
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance, the window test): "- While frame n is recorded, `framesBegun()` is
+  n and `framesFinished()` is n − 1 or n − 2; after a `waitIdle()` in that frame, and after a `writeTexture` in it, it is
+  n − 1. After `endFrame` and a `waitIdle()` both are n."
 
 **Read first:** `ngen_rhi/include/ngen/rhi/device.h`, `ngen_rhi/source/descriptions.cpp`,
 `ngen_rhi/include/ngen/rhi/binding_state.h`, `ngen_rhi/include/ngen/rhi/retiring_pool.h`, `ngen_rhi/source/fake_device.cpp`,
@@ -303,6 +317,7 @@ can tell when a range it stopped using is free to write again.
 | `ngen_rhi_vulkan/source/device_impl.{h,cpp}` | modify | code |
 | `ngen_renderer/tests/forwarding_device.h` (forwards the three new members) | modify | code |
 | tests in `ngen_rhi/tests/` and `ngen_rhi_vulkan/tests/` | modify | code |
+| `ngen_rhi_vulkan/tests/shaders/` (a test shader drawing a uniform buffer's colour), `ngen_rhi_vulkan/tests/CMakeLists.txt` | create, modify | code |
 
 **Fixed:** the names, types and member order above. An entry written as `{0, bufferHandle}` still compiles and
 still means the whole buffer.
@@ -310,6 +325,12 @@ still means the whole buffer.
 **Guardrails:**
 - `framesFinished()` answers from what the device last learned and makes no graphics API call.
 - The mark `destroy` gives a retired resource and `framesBegun()` are the same count.
+- On Vulkan, `waitIdle` and `writeTexture` may run while a frame is recorded, and leave no slot executing: the frame being
+  recorded is still unfinished.
+- A `beginFrame` that fails after acquiring an image submits its slot again while the slot still holds the number of an
+  earlier, finished frame: `framesFinished()` keeps its value.
+- Usage is checked for a `BufferRange` as for a `BufferHandle`, and the size limit applies to the bytes the descriptor
+  covers, so a small range of a large buffer passes.
 
 **Done when:**
 - *Agent-checkable:* every criterion above is covered by a test · CLAUDE.md's checks pass for the machine in
