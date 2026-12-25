@@ -4,16 +4,17 @@
 # - matches: structs agreeing with the layouts compile with every macro, and the header gives the layout's values.
 # - rewrite: the header is written again, with the new layout, when the material changes and its SPIR-V is linked again.
 # - mismatches: a struct with its fields swapped, one with an extra field that changes its size, a texture checked at the
-#   wrong index, and a field or texture the material lacks each fail the build, the compiler output naming the field or
-#   texture.
-# - unsupported: a block holding a StructuredBuffer, an array of textures, a Texture2DArray, or a struct with a texture
-#   in it fails the build naming the field, and leaves no SPIR-V.
+#   wrong index, one checked with the wrong kind, count or dimension, and a field or texture the material lacks each fail
+#   the build, the compiler output naming the field or texture.
+# - unsupported: a block holding something ngen cannot bind (block_failures.cmake) fails the build naming the field, and
+#   leaves no SPIR-V.
 # - usage: LAYOUT_HEADER without LAYOUT_NAMESPACE, and the reverse, each stop configure with the function's usage.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (CXX_COMPILER included) -P material_layout.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(testShaders "${SOURCE_ROOT}/ngen_renderer/tests/shaders")
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/block_failures.cmake")
 
 set(PROJECT_DIRECTORY "${SOURCE_ROOT}/ngen_renderer/tests/material_layout")
 set(PROJECT_ARGUMENTS -DNGEN_ROOT=${SOURCE_ROOT} -DTEST_SHADERS=${testShaders} -DSLANGC_EXECUTABLE=${SLANGC})
@@ -49,16 +50,55 @@ if (CHECK STREQUAL "matches")
     expectBuilt(textured_matches)
     expectBuilt(pair_matches)
     expectBuilt(texture_only_matches)
+    expectBuilt(every_kind_matches)
+    # Resources that are not a Texture2D or a SamplerState, and structs of values alone, are described too.
+    foreach (name IN ITEMS values buffer array texture_array)
+        expectBuilt(${name})
+    endforeach()
+    function(expectLines file)
+        file(READ "${WORK_DIR}/build/layouts/${file}.h" header)
+        foreach (expected IN LISTS ARGN)
+            string(FIND "${header}" "${expected}" position)
+            if (position EQUAL -1)
+                message(FATAL_ERROR "${file}.h does not hold '${expected}':\n${header}")
+            endif()
+        endforeach()
+    endfunction()
+    set(kind "ngen::rhi::BindingKind::")
+    set(dimension "ngen::rhi::TextureDimension::")
+    set(binding 1)
+    foreach (entry IN ITEMS "line|SampledTexture|1|Texture1D" "lines|SampledTexture|1|Texture1DArray"
+             "flat|SampledTexture|1|Texture2D" "layers|SampledTexture|1|Texture2DArray"
+             "volume|SampledTexture|1|Texture3D" "sky|SampledTexture|1|TextureCube"
+             "skies|SampledTexture|1|TextureCubeArray" "smooth|Sampler|1|Texture2D" "items|StorageBuffer|1|Texture2D"
+             "bytes|StorageBuffer|1|Texture2D" "texels|TexelBuffer|1|Texture2D" "set|SampledTexture|4|Texture2D"
+             "samplers|Sampler|2|Texture2D")
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 field)
+        list(GET entry 1 entryKind)
+        list(GET entry 2 count)
+        list(GET entry 3 entryDimension)
+        expectLines(every_kind
+            "LayoutBinding ${field}{${binding}, ${kind}${entryKind}, ${count}, ${dimension}${entryDimension}};")
+        math(EXPR binding "${binding} + 1")
+    endforeach()
+    # A struct of values is one value field, an empty one holds nothing, and neither takes a resource's binding.
+    expectLines(values "MaterialField style{0, " "MaterialField styles{"
+                "LayoutBinding baseTexture{1, ${kind}SampledTexture, 1, ${dimension}Texture2D};")
+    file(READ "${WORK_DIR}/build/layouts/values.h" header)
+    if (header MATCHES " nothing")
+        message(FATAL_ERROR "values.h describes the empty struct:\n${header}")
+    endif()
     # The header is written beside the SPIR-V's rule, and says what the reflection gave.
     file(READ "${WORK_DIR}/build/layouts/textured.h" header)
     foreach (expected IN ITEMS
              "namespace textured_layout"
              "kParameterSize = 16;"
              "MaterialField tint{0, 16};"
-             "MaterialResource baseTexture{1, ngen::rhi::BindingKind::SampledTexture};"
-             "MaterialResource baseSampler{2, ngen::rhi::BindingKind::Sampler};"
-             "MaterialResource maskTexture{3, ngen::rhi::BindingKind::SampledTexture};"
-             "MaterialResource maskSampler{4, ngen::rhi::BindingKind::Sampler};")
+             "LayoutBinding baseTexture{1, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D};"
+             "LayoutBinding baseSampler{2, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D};"
+             "LayoutBinding maskTexture{3, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D};"
+             "LayoutBinding maskSampler{4, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D};")
         string(FIND "${header}" "${expected}" position)
         if (position EQUAL -1)
             message(FATAL_ERROR "The header does not hold '${expected}':\n${header}")
@@ -77,7 +117,7 @@ elseif (CHECK STREQUAL "rewrite")
     file(WRITE "${material}" "${source}")
     expectBuilt(textured)
     file(READ "${WORK_DIR}/build/layouts/textured.h" after)
-    foreach (expected IN ITEMS "kParameterSize = 32;" "MaterialField extra{16, 16};" "MaterialResource maskSampler{4,")
+    foreach (expected IN ITEMS "kParameterSize = 32;" "MaterialField extra{16, 16};" "LayoutBinding maskSampler{4,")
         string(FIND "${after}" "${expected}" position)
         if (position EQUAL -1)
             message(FATAL_ERROR "The header was not written again with '${expected}':\n${after}")
@@ -86,19 +126,14 @@ elseif (CHECK STREQUAL "rewrite")
 elseif (CHECK STREQUAL "mismatches")
     expectFailure(pair_swapped "NGEN_CHECK_MATERIAL_FIELD: Parameters::albedo differs from pair_layout::fields::albedo")
     expectFailure(textured_extra_field "NGEN_CHECK_MATERIAL_SIZE: sizeof\\(Parameters\\) differs from textured_layout")
-    expectFailure(textured_wrong_index "baseTexture and baseSampler in textured_layout are not texture 1")
+    expectFailure(textured_wrong_index "baseTexture in textured_layout is not resource 2")
     expectFailure(textured_unknown_field "glow")
     expectFailure(textured_unknown_texture "glowTexture")
+    expectFailure(every_kind_wrong_kind "items in every_kind_layout is not resource 8")
+    expectFailure(every_kind_wrong_count "set in every_kind_layout is not resource 11")
+    expectFailure(every_kind_wrong_dimension "skies in every_kind_layout is not resource 6")
 elseif (CHECK STREQUAL "unsupported")
-    expectFailure(bad_buffer "bad_buffer\\.spv: 'items' is a structuredBuffer resource")
-    expectFailure(bad_array "bad_array\\.spv: 'textures' is an array of resources")
-    expectFailure(bad_texture_array "bad_texture_array\\.spv: 'layers' is a texture2D array resource")
-    expectFailure(bad_struct "bad_struct\\.spv: 'inner' is a struct holding resources")
-    foreach (name IN ITEMS bad_buffer bad_array bad_texture_array bad_struct)
-        if (EXISTS "${WORK_DIR}/build/${name}.spv")
-            message(FATAL_ERROR "Building ${name} failed but left ${name}.spv")
-        endif()
-    endforeach()
+    expectBlockFailures()
 else()
     message(FATAL_ERROR "Unknown CHECK '${CHECK}'")
 endif()

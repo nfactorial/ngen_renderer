@@ -79,7 +79,7 @@ set(NGEN_REFLECTION_CHECK ${NGEN_REFLECTION_CHECK} CACHE INTERNAL "Checks a link
 # Material fails at the link. A material and a game model may import helper modules from the material's folder and the
 # model's folder; the link compiles them from source. The link also writes the program's reflection, and
 # material_reflection_check.cmake fails the build, leaving no SPIR-V, unless the material's resources are its one
-# ParameterBlock at set 2. A material importing another model links with that model, found
+# ParameterBlock at set 2, holding only values, resources shaders read and fixed-size arrays of these. A material importing another model links with that model, found
 # on the import path, in place of the one MODEL names. With LAYOUT_HEADER the same script then writes that C++ header, in
 # namespace <name>, of the material's layout (ngen/renderer/material_layout.h checks a game's structs against it); it is
 # an output of the link's rule, and a relative path is from the current binary folder.

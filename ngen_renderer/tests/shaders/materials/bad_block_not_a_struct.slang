@@ -1,22 +1,16 @@
 // Spec: material-build. Behaviour changes go through it.
-// A test material whose block holds an array of textures, which LAYOUT_HEADER cannot describe.
+// A test material whose block is a buffer shaders write, with no struct.
 import shading;
 import unlit;
 
-struct Parameters
-{
-    Texture2D<float4> textures[2];
-    SamplerState sampler0;
-}
-
-[[vk::binding(0, 2)]] ParameterBlock<Parameters> parameters;
+[[vk::binding(0, 2)]] ParameterBlock<RWStructuredBuffer<float4>> parameters;
 
 struct LayoutMaterial : IUnlitMaterial
 {
     UnlitPins evaluate(MaterialInput input)
     {
         UnlitPins pins;
-        pins.color = parameters.textures[0].Load(int3(0, 0, 0)).rgb;
+        pins.color = float3(1.0);
         pins.alpha = 1.0;
         return pins;
     }

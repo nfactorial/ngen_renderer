@@ -16,6 +16,8 @@
 #   one texture alone, pass.
 # - constant: a material declaring a specialization constant of its own fails the build with a message naming it, and leaves
 #   no SPIR-V, whether or not it takes the id or the name of one of ngen's.
+# - block: a material whose block holds only what ngen can bind builds, and one holding something it cannot
+#   (block_failures.cmake) fails the build naming the field, and leaves no SPIR-V, with no layout header asked for.
 # - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (its project enables no language, so CXX_COMPILER is not given) -P material_build.cmake
@@ -28,6 +30,7 @@ file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_rende
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/block_failures.cmake")
 set(PROJECT_DIRECTORY "${SOURCE_ROOT}/ngen_renderer/tests/material_build")
 set(PROJECT_ARGUMENTS -DNGEN_COPY=${copy} -DTEST_SHADERS=${shaders} -DSLANGC_EXECUTABLE=${SLANGC})
 # Each target built through expectBuilt and expectFailure writes <target>.spv.
@@ -149,6 +152,11 @@ elseif (CHECK STREQUAL "constant")
     # ngen's constants are known by name and id together, so neither alone passes.
     expectFailure(bad_constant_id "'extra' ${isConstant}")
     expectFailure(bad_constant_name "'alphaFades' ${isConstant}")
+elseif (CHECK STREQUAL "block")
+    foreach (name IN ITEMS every_kind values buffer array texture_array)
+        expectBuilt(layout_${name})
+    endforeach()
+    expectBlockFailures()
 elseif (CHECK STREQUAL "model_members")
     # slangc names the missing member in its error.
     expectFailure(bad_no_surface "required interface member 'Surface'")

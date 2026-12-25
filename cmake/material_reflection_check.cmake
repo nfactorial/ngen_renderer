@@ -7,9 +7,12 @@ cmake_minimum_required(VERSION 3.24)
 # SPIRV is moved aside while the check runs and back only when it passes, so a failing check, or a script error, leaves
 # no SPIR-V and the next build runs the rule again; a failure stops with a message naming the parameter.
 #
-# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name>, the check passing, the script also writes the C++ header of the
-# material's layout from the same reflection: the block's value size, each value field's offset and size, and each
-# texture or sampler's binding. A block it cannot describe fails like a failed check, leaving no SPIR-V.
+# The check then goes through the block's fields: each must be a value or a resource shaders only read and ngen can bind (a
+# texture, a sampler, a structured, byte-address or texel buffer, or a fixed-size one-dimensional array of one of these).
+#
+# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name>, the checks passing, the script also writes the C++ header of
+# the material's layout from the same reflection: the block's value size, each value field's offset and size, and each
+# resource field's binding, kind, count and dimension.
 
 # ngen's own parameters, each identified by name, binding kind, set and binding together, so a material resource
 # placed at an engine binding still fails. The entries are name|kind|set|binding (set and binding are empty for the push
@@ -120,14 +123,129 @@ if (problem)
         "ngen_compile_material: ${OUTPUT_NAME}: ${problem}; a material's resources belong in its ParameterBlock at set 2")
 endif()
 
+# Judges one resource field of the block from its reflected type, setting problem when ngen cannot bind it, and otherwise
+# resourceKind, count (an array's size, or 1) and dimension (a texture's; Texture2D for every other kind).
+function(judgeResource type)
+    set(problem)
+    set(resourceKind)
+    set(count 1)
+    set(dimension Texture2D)
+    string(JSON typeKind GET "${type}" kind)
+    if (typeKind STREQUAL "array")
+        string(JSON count GET "${type}" elementCount)
+        string(JSON type GET "${type}" elementType)
+        string(JSON typeKind GET "${type}" kind)
+        if (count EQUAL 0)
+            set(problem "is an unbounded array")
+        elseif (typeKind STREQUAL "array")
+            set(problem "is an array of arrays")
+        endif()
+    endif()
+
+    if (problem)
+    elseif (typeKind STREQUAL "samplerState")
+        set(resourceKind Sampler)
+    elseif (typeKind STREQUAL "struct")
+        set(problem "is a struct holding resources")
+    elseif (typeKind STREQUAL "resource")
+        string(JSON shape GET "${type}" baseShape)
+        string(JSON access ERROR_VARIABLE noAccess GET "${type}" access)
+        # A texture's other modifiers, each a key reflection adds to its shape.
+        set(modifiers "")
+        foreach (modifier IN ITEMS array multisample feedback combined)
+            string(JSON ignored ERROR_VARIABLE noModifier GET "${type}" ${modifier})
+            if (NOT noModifier)
+                string(APPEND modifiers " ${modifier}")
+            endif()
+        endforeach()
+
+        if (NOT noAccess)
+            set(problem "is a ${access} ${shape} resource, which shaders can write")
+        elseif (shape MATCHES "^texture(1D|2D|3D|Cube)$" AND (modifiers STREQUAL "" OR modifiers STREQUAL " array"))
+            set(resourceKind SampledTexture)
+            set(dimension "Texture${CMAKE_MATCH_1}")
+            if (modifiers STREQUAL " array")
+                string(APPEND dimension Array)
+            endif()
+        elseif (shape MATCHES "^(structuredBuffer|byteAddressBuffer)$" AND modifiers STREQUAL "")
+            set(resourceKind StorageBuffer)
+        elseif (shape STREQUAL "textureBuffer" AND modifiers STREQUAL "")
+            # A Buffer; a TextureBuffer has a type kind of its own.
+            set(resourceKind TexelBuffer)
+        else()
+            set(problem "is a ${shape}${modifiers}")
+        endif()
+    else()
+        set(problem "is a ${typeKind}")
+    endif()
+
+    set(problem "${problem}" PARENT_SCOPE)
+    set(resourceKind "${resourceKind}" PARENT_SCOPE)
+    set(count ${count} PARENT_SCOPE)
+    set(dimension ${dimension} PARENT_SCOPE)
+endfunction()
+
+set(fieldLines)
+set(resourceLines)
+if (materialBlock)
+    string(JSON element GET "${materialBlock}" type elementType)
+    string(JSON elementKind GET "${element}" kind)
+    if (elementKind STREQUAL "struct")
+        string(JSON fields GET "${element}" fields)
+    else()
+        # A block of something other than a struct is judged as one field, named as the block is.
+        string(JSON field GET "${materialBlock}" type elementVarLayout)
+        string(JSON name GET "${materialBlock}" name)
+        string(JSON field SET "${field}" name "\"${name}\"")
+        set(fields "[${field}]")
+    endif()
+
+    string(JSON fieldCount LENGTH "${fields}")
+    if (fieldCount GREATER 0)
+        math(EXPR lastField "${fieldCount} - 1")
+        foreach (i RANGE ${lastField})
+            string(JSON field GET "${fields}" ${i})
+            string(JSON fieldName GET "${field}" name)
+            # A value is bound as uniform data, or, holding nothing (an empty struct), not at all. A field of a value and a
+            # resource (a struct) has a "bindings" array in place of its "binding".
+            string(JSON fieldBinding ERROR_VARIABLE noFieldBinding GET "${field}" binding)
+            string(JSON fieldBindings ERROR_VARIABLE noFieldBindings GET "${field}" bindings)
+            if (noFieldBinding AND noFieldBindings)
+                continue()
+            endif()
+            set(fieldBindingKind)
+            if (NOT noFieldBinding)
+                string(JSON fieldBindingKind GET "${fieldBinding}" kind)
+            endif()
+
+            if (fieldBindingKind STREQUAL "uniform")
+                string(JSON offset GET "${fieldBinding}" offset)
+                string(JSON size GET "${fieldBinding}" size)
+                string(APPEND fieldLines
+                    "        inline constexpr ngen::renderer::MaterialField ${fieldName}{${offset}, ${size}};\n")
+                continue()
+            endif()
+
+            string(JSON fieldType GET "${field}" type)
+            judgeResource("${fieldType}")
+            if (problem)
+                file(REMOVE "${SPIRV}.checking")
+                message(FATAL_ERROR
+                    "ngen_compile_material: ${OUTPUT_NAME}: '${fieldName}' ${problem}; a material's block holds values, "
+                    "textures, samplers, read-only buffers and fixed-size arrays of these")
+            endif()
+            string(JSON resourceBinding GET "${fieldBinding}" index)
+            string(APPEND resourceLines
+                "        inline constexpr ngen::rhi::LayoutBinding ${fieldName}{${resourceBinding}, "
+                "ngen::rhi::BindingKind::${resourceKind}, ${count}, ngen::rhi::TextureDimension::${dimension}};\n")
+        endforeach()
+    endif()
+endif()
+
 if (LAYOUT_HEADER)
     # The block's value size is the uniform entry of its element type's sizes, absent when it has no values.
     set(parameterSize 0)
-    set(fieldLines)
-    set(resourceLines)
-    set(layoutProblem)
     if (materialBlock)
-        string(JSON element GET "${materialBlock}" type elementType)
         string(JSON sizeCount LENGTH "${element}" sizes)
         if (sizeCount GREATER 0)
             math(EXPR lastSize "${sizeCount} - 1")
@@ -138,74 +256,8 @@ if (LAYOUT_HEADER)
                 endif()
             endforeach()
         endif()
-
-        string(JSON fieldCount LENGTH "${element}" fields)
-        if (fieldCount GREATER 0)
-            math(EXPR lastField "${fieldCount} - 1")
-            foreach (i RANGE ${lastField})
-                string(JSON field GET "${element}" fields ${i})
-                string(JSON fieldName GET "${field}" name)
-                string(JSON fieldType GET "${field}" type kind)
-                # A field of a value and a resource (a struct) has no "binding", only a "bindings" array.
-                string(JSON fieldBinding ERROR_VARIABLE noFieldBinding GET "${field}" binding)
-                set(fieldBindingKind)
-                if (NOT noFieldBinding)
-                    string(JSON fieldBindingKind GET "${fieldBinding}" kind)
-                endif()
-
-                if (fieldBindingKind STREQUAL "uniform")
-                    string(JSON offset GET "${fieldBinding}" offset)
-                    string(JSON size GET "${fieldBinding}" size)
-                    string(APPEND fieldLines
-                        "        inline constexpr ngen::renderer::MaterialField ${fieldName}{${offset}, ${size}};\n")
-                    continue()
-                endif()
-
-                set(resourceKind)
-                if (fieldType STREQUAL "samplerState")
-                    set(resourceKind Sampler)
-                elseif (fieldType STREQUAL "resource")
-                    # Texture2D is a texture2D with none of the keys that make it another texture type.
-                    string(JSON shape GET "${field}" type baseShape)
-                    set(textureKind "${shape}")
-                    foreach (modifier IN ITEMS access array multisample feedback combined)
-                        string(JSON modifierValue ERROR_VARIABLE noModifier GET "${field}" type ${modifier})
-                        if (NOT noModifier)
-                            if (modifier STREQUAL "access")
-                                set(textureKind "${modifierValue} ${textureKind}")
-                            else()
-                                set(textureKind "${textureKind} ${modifier}")
-                            endif()
-                        endif()
-                    endforeach()
-                    if (textureKind STREQUAL shape AND shape STREQUAL "texture2D")
-                        set(resourceKind SampledTexture)
-                    else()
-                        set(layoutProblem "'${fieldName}' is a ${textureKind} resource")
-                    endif()
-                elseif (fieldType STREQUAL "array")
-                    set(layoutProblem "'${fieldName}' is an array of resources")
-                elseif (fieldType STREQUAL "struct")
-                    set(layoutProblem "'${fieldName}' is a struct holding resources")
-                else()
-                    set(layoutProblem "'${fieldName}' is a ${fieldType}")
-                endif()
-                if (layoutProblem)
-                    break()
-                endif()
-                string(JSON resourceBinding GET "${fieldBinding}" index)
-                string(APPEND resourceLines "        inline constexpr ngen::renderer::MaterialResource ${fieldName}"
-                       "{${resourceBinding}, ngen::rhi::BindingKind::${resourceKind}};\n")
-            endforeach()
-        endif()
     endif()
 
-    if (layoutProblem)
-        file(REMOVE "${SPIRV}.checking")
-        message(FATAL_ERROR
-            "ngen_compile_material: ${OUTPUT_NAME}: ${layoutProblem}; LAYOUT_HEADER describes only value fields, "
-            "Texture2D and SamplerState fields in a material's block")
-    endif()
     file(WRITE "${LAYOUT_HEADER}"
 "// Generated by ngen_compile_material from ${OUTPUT_NAME}'s reflection; do not edit.
 #pragma once

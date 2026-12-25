@@ -177,7 +177,8 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
                        "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
                        "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild"
-                       "constant;MaterialWithASpecializationConstantOfItsOwnFailsTheBuild")
+                       "constant;MaterialWithASpecializationConstantOfItsOwnFailsTheBuild"
+                       "block;MaterialBlockHoldingWhatNgenCannotBindFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}

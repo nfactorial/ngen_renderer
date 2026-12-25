@@ -17,3 +17,11 @@ TEST(MaterialBindingsTest, TextureAndSamplerBindingsStartAtOneWithParametersAndA
     EXPECT_EQ(materialTextureBinding(3, false), 6u);
     EXPECT_EQ(materialSamplerBinding(3, false), 7u);
 }
+
+TEST(MaterialBindingsTest, ResourceFieldBindingsStartAtOneWithParametersAndAtZeroWithout)
+{
+    EXPECT_EQ(materialResourceBinding(0, true), 1u);
+    EXPECT_EQ(materialResourceBinding(5, true), 6u);
+    EXPECT_EQ(materialResourceBinding(0, false), 0u);
+    EXPECT_EQ(materialResourceBinding(5, false), 5u);
+}
