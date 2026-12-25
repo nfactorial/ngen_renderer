@@ -996,6 +996,62 @@ TEST_F(VulkanDeviceWindowTest, WriteTextureWhileRecordingSucceedsAndTheFramePres
     EXPECT_EQ(log_.problems(), "");
 }
 
+// Acceptance (window test): while frame n is recorded framesBegun() is n and framesFinished() n - 1 or n - 2; after a
+// waitIdle() or a writeTexture in the frame it is n - 1; after endFrame and a waitIdle() both are n.
+TEST_F(VulkanDeviceWindowTest, FramesBegunAndFinishedCountTheFramesTheGpuIsDoneWith)
+{
+    const auto texture = device_->createTexture({4, 4});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::vector<std::byte> pixels(64, std::byte{0x40});
+
+    const auto record = [this] {
+        (void)pumpEvents();
+        const auto frame = device_->beginFrame();
+        ASSERT_TRUE(frame.has_value() && *frame != nullptr);
+        CommandList &commands = **frame;
+        commands.beginRendering(ColorTarget{});
+        commands.bindPipeline(pipeline_);
+        commands.bindVertexBuffer(0, buffer_);
+        commands.draw(3);
+        commands.endRendering();
+    };
+    const auto expectCountsWhileRecording = [this](const uint64_t n) {
+        EXPECT_EQ(device_->framesBegun(), n);
+        const uint64_t finished = device_->framesFinished();
+        EXPECT_TRUE(finished + 1 == n || finished + 2 == n)
+            << "frame " << n << ", finished " << finished;
+    };
+
+    uint64_t n = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_NO_FATAL_FAILURE(record());
+        expectCountsWhileRecording(++n);
+        ASSERT_TRUE(device_->endFrame().has_value());
+    }
+
+    ASSERT_NO_FATAL_FAILURE(record());
+    expectCountsWhileRecording(++n);
+    device_->waitIdle();
+    EXPECT_EQ(device_->framesBegun(), n);
+    EXPECT_EQ(device_->framesFinished(), n - 1);
+    ASSERT_TRUE(device_->endFrame().has_value());
+
+    ASSERT_NO_FATAL_FAILURE(record());
+    expectCountsWhileRecording(++n);
+    const auto written = device_->writeTexture(*texture, pixels);
+    ASSERT_TRUE(written.has_value()) << written.error().message;
+    EXPECT_EQ(device_->framesBegun(), n);
+    EXPECT_EQ(device_->framesFinished(), n - 1);
+    ASSERT_TRUE(device_->endFrame().has_value());
+
+    device_->waitIdle();
+    EXPECT_EQ(device_->framesBegun(), n);
+    EXPECT_EQ(device_->framesFinished(), n);
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
 namespace
 {
     // The window test's device with the textured shader's pipeline, a quad's vertex buffer, and the Frame group (a

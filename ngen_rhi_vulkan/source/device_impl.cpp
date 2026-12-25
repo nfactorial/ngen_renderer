@@ -360,8 +360,9 @@ namespace ngen::rhi::vulkan
         writes.reserve(description.entries.size());
         for (const BindGroupEntry &entry : description.entries)
         {
-            auto write = std::visit([this, &entry](const auto handle) { return descriptorWrite(entry.binding, handle); },
-                                    entry.resource);
+            auto write = std::visit(
+                [this, &entry](const auto &resource) { return descriptorWrite(entry.binding, resource); },
+                entry.resource);
             if (!write)
             {
                 return std::unexpected(std::move(write.error()));
@@ -386,8 +387,16 @@ namespace ngen::rhi::vulkan
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
                                                                             const BufferHandle buffer) const
     {
-        const std::string field = "BindGroupDescription.entries: binding " + std::to_string(binding);
+        // A null or stale handle is reported by the range's check, whatever its size.
         const Buffer *const target = buffers_.get(buffer);
+        return descriptorWrite(binding, BufferRange{buffer, 0, target != nullptr ? target->size() : 0});
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+                                                                            const BufferRange &range) const
+    {
+        const std::string field = "BindGroupDescription.entries: binding " + std::to_string(binding);
+        const Buffer *const target = buffers_.get(range.buffer);
         if (target == nullptr)
         {
             return invalid(field + " names a null or stale BufferHandle");
@@ -396,17 +405,21 @@ namespace ngen::rhi::vulkan
         {
             return invalid(field + " is a buffer not created with BufferUsage::Uniform");
         }
-        // The descriptor covers the whole buffer, which a uniform buffer descriptor's range limits.
-        if (target->size() > context_->limits().maxUniformBufferRange)
+        if (auto inside = validate(range, binding, target->size(), bufferOffsetAlignment()); !inside)
         {
-            return invalid(field + " is a buffer of " + std::to_string(target->size()) +
+            return std::unexpected(std::move(inside.error()));
+        }
+        // The limit is on what the descriptor covers, not on the buffer it lies in.
+        if (range.size > context_->limits().maxUniformBufferRange)
+        {
+            return invalid(field + " binds " + std::to_string(range.size) +
                            " bytes, past the device's maxUniformBufferRange of " +
                            std::to_string(context_->limits().maxUniformBufferRange));
         }
         DescriptorWrite write;
         write.binding = binding;
         write.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        write.buffer = VkDescriptorBufferInfo{target->handle(), 0, VK_WHOLE_SIZE};
+        write.buffer = VkDescriptorBufferInfo{target->handle(), range.offset, range.size};
         return write;
     }
 
@@ -503,6 +516,8 @@ namespace ngen::rhi::vulkan
         {
             slot.executing = false;
         }
+        // Every frame but one being recorded has been submitted, so has finished.
+        framesFinished_ = recording_ ? framesBegun_ - 1 : framesBegun_;
         return {};
     }
 
@@ -528,11 +543,13 @@ namespace ngen::rhi::vulkan
             }
             finishedThrough = std::min(finishedThrough, slot.frameNumber - 1);
         }
-        bindGroups_.freeFinished(finishedThrough);
-        pipelines_.freeFinished(finishedThrough);
-        buffers_.freeFinished(finishedThrough);
-        textures_.freeFinished(finishedThrough);
-        samplers_.freeFinished(finishedThrough);
+        // A slot submitted again after a failed beginFrame holds the number of a frame already seen to finish.
+        framesFinished_ = std::max(framesFinished_, finishedThrough);
+        bindGroups_.freeFinished(framesFinished_);
+        pipelines_.freeFinished(framesFinished_);
+        buffers_.freeFinished(framesFinished_);
+        textures_.freeFinished(framesFinished_);
+        samplers_.freeFinished(framesFinished_);
     }
 
     std::expected<VkSurfaceKHR, ngen::Error> DeviceImpl::createPresentableSurface(
@@ -754,6 +771,8 @@ namespace ngen::rhi::vulkan
             return frameFailure(vulkanError("vkWaitForFences", result));
         }
         slot.executing = false;
+        // The slot's frame, and so every one before it, has finished.
+        framesFinished_ = std::max(framesFinished_, slot.frameNumber);
 
         // An out-of-date swap chain is recreated and the acquire tried once more; a suboptimal one still
         // renders this frame.
@@ -975,5 +994,24 @@ namespace ngen::rhi::vulkan
     void DeviceImpl::waitIdle()
     {
         (void)waitForGpu();
+    }
+
+    uint32_t DeviceImpl::bufferOffsetAlignment() const
+    {
+        // Each limit is a power of two, so the largest is a multiple of all three.
+        const VkPhysicalDeviceLimits &limits = context_->limits();
+        return static_cast<uint32_t>(std::max({limits.minUniformBufferOffsetAlignment,
+                                               limits.minStorageBufferOffsetAlignment,
+                                               limits.minTexelBufferOffsetAlignment}));
+    }
+
+    uint64_t DeviceImpl::framesBegun() const
+    {
+        return framesBegun_;
+    }
+
+    uint64_t DeviceImpl::framesFinished() const
+    {
+        return framesFinished_;
     }
 } // namespace ngen::rhi::vulkan

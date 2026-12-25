@@ -473,6 +473,39 @@ TEST(BindGroupDescription, AnEntryOfTheWrongKindIsInvalidNamingTheBinding)
     expectInvalidNaming(validate(description), "binding 0");
 }
 
+TEST(BindGroupDescription, ABufferRangeFillsAUniformBufferBindingAndNoOther)
+{
+    const BufferRange range{BufferHandle{0, 1}, 256, 16};
+    EXPECT_TRUE(validate(BindGroupDescription{layoutOf(BindingKind::UniformBuffer, 1), {{0, range}}}).has_value());
+    expectInvalidNaming(validate(BindGroupDescription{layoutOf(BindingKind::SampledTexture, 1), {{0, range}}}),
+                        "binding 0");
+    expectInvalidNaming(validate(BindGroupDescription{layoutOf(BindingKind::Sampler, 1), {{0, range}}}), "binding 0");
+}
+
+TEST(BindGroupDescription, ABufferRangeOfSize0IsInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{layoutOf(BindingKind::UniformBuffer, 1, 3),
+                                           {{3, BufferRange{BufferHandle{0, 1}, 0, 0}}}};
+    expectInvalidNaming(validate(description), "binding 3");
+}
+
+TEST(BufferRange, DefaultsToNoBytesAtOffset0AndComparesByValue)
+{
+    EXPECT_EQ(BufferRange{}.offset, 0u);
+    EXPECT_EQ(BufferRange{}.size, 0u);
+    const BufferRange range{BufferHandle{0, 1}, 256, 16};
+    EXPECT_EQ(range, (BufferRange{BufferHandle{0, 1}, 256, 16}));
+    EXPECT_NE(range, (BufferRange{BufferHandle{1, 1}, 256, 16}));
+    EXPECT_NE(range, (BufferRange{BufferHandle{0, 1}, 0, 16}));
+    EXPECT_NE(range, (BufferRange{BufferHandle{0, 1}, 256, 32}));
+}
+
+TEST(BindGroupEntry, ABufferHandleIsHeldAsTheWholeBuffer)
+{
+    const BindGroupEntry entry{0, BufferHandle{0, 1}};
+    EXPECT_TRUE(std::holds_alternative<BufferHandle>(entry.resource));
+}
+
 TEST(BindGroupDescription, ALayoutBindingWithNoEntryIsInvalidNamingTheBinding)
 {
     const BindGroupDescription description{textureAndSampler(), {{0, TextureHandle{0, 1}}}};

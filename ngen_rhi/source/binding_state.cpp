@@ -36,11 +36,24 @@ namespace ngen::rhi
             const uint64_t start = offset + lastStart;
             return extent <= kMax - start && start + extent <= size;
         }
+
+        // The handle a bind group entry's resource names.
+        template <typename Tag>
+        Handle<Tag> namedHandle(const Handle<Tag> handle)
+        {
+            return handle;
+        }
+
+        BufferHandle namedHandle(const BufferRange &range)
+        {
+            return range.buffer;
+        }
     } // namespace
 
     bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry)
     {
-        return std::visit([&resources](const auto handle) { return resources.isLive(handle); }, entry.resource);
+        return std::visit([&resources](const auto &resource) { return resources.isLive(namedHandle(resource)); },
+                          entry.resource);
     }
 
     void BindingState::beginFrame()

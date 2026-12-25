@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <expected>
@@ -663,8 +664,59 @@ TEST(VulkanDeviceSmoke, InvalidBindGroupsAreInvalidArgumentNamingTheBinding)
     EXPECT_EQ(log.problems(), "");
 }
 
-// The descriptor covers the whole buffer, so a buffer larger than a uniform buffer descriptor may cover is rejected
-// rather than left for validation to report.
+// bufferOffsetAlignment() is the largest of the three offset alignment limits, so a power of two of at most 256, and a
+// range that breaks it, ends past its buffer or lies in a buffer without BufferUsage::Uniform is refused.
+TEST(VulkanDeviceSmoke, ABufferRangeMustBeAlignedInsideItsBufferAndOfAUniformBuffer)
+{
+    const MessageLog log;
+    VkPhysicalDeviceLimits limits{};
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", false, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        limits = (*context)->limits();
+    }
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+
+    const uint32_t alignment = device->bufferOffsetAlignment();
+    EXPECT_TRUE(std::has_single_bit(alignment)) << alignment;
+    EXPECT_LE(alignment, 256u);
+    EXPECT_EQ(alignment, std::max({limits.minUniformBufferOffsetAlignment, limits.minStorageBufferOffsetAlignment,
+                                   limits.minTexelBufferOffsetAlignment}));
+
+    const auto buffer = device->createBuffer({1024, BufferUsage::Uniform}).value();
+    const auto create = [&](const BufferRange &range) {
+        return device->createBindGroup(BindGroupDescription{test_support::texturedFrameLayout(), {{0, range}}});
+    };
+    const auto expectRefused = [&](const BufferRange &range) {
+        const auto group = create(range);
+        ASSERT_FALSE(group.has_value()) << range.offset << ", " << range.size;
+        EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+    };
+    EXPECT_TRUE(create({buffer, alignment, 16}).has_value());
+    expectRefused({buffer, 1, 16});
+    expectRefused({buffer, 0, 1025});
+    expectRefused({buffer, 1024 - alignment, uint64_t{alignment} + 1});
+    expectRefused({device->createBuffer({1024, BufferUsage::Vertex}).value(), 0, 16});
+    EXPECT_EQ(log.problems(), "");
+}
+
+// A device with no window begins no frame.
+TEST(VulkanDeviceSmoke, ADeviceThatHasBegunNoFrameCountsNone)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    EXPECT_EQ(device->beginFrame().value_or(nullptr), nullptr);
+    device->waitIdle();
+    EXPECT_EQ(device->framesBegun(), 0u);
+    EXPECT_EQ(device->framesFinished(), 0u);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// A BufferHandle's descriptor covers the whole buffer, so a buffer larger than a uniform buffer descriptor may cover is
+// rejected rather than left for validation to report; a range of it that fits is accepted.
 TEST(VulkanDeviceSmoke, AUniformBufferPastMaxUniformBufferRangeIsInvalidArgumentNamingTheBinding)
 {
     const MessageLog log;
@@ -691,6 +743,15 @@ TEST(VulkanDeviceSmoke, AUniformBufferPastMaxUniformBufferRangeIsInvalidArgument
     ASSERT_FALSE(group.has_value());
     EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
     EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+
+    const auto small = device->createBindGroup(
+        BindGroupDescription{test_support::texturedFrameLayout(), {{0, BufferRange{tooLarge, 0, 16}}}});
+    EXPECT_TRUE(small.has_value()) << (small.has_value() ? "" : small.error().message);
+    const auto wide = device->createBindGroup(BindGroupDescription{
+        test_support::texturedFrameLayout(), {{0, BufferRange{tooLarge, 0, uint64_t{maxRange} + 4}}}});
+    ASSERT_FALSE(wide.has_value());
+    EXPECT_EQ(wide.error().code, ErrorCode::InvalidArgument);
+    EXPECT_NE(wide.error().message.find("binding 0"), std::string::npos) << wide.error().message;
     EXPECT_EQ(log.problems(), "");
 }
 

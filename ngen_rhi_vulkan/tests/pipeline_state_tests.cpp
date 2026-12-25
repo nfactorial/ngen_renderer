@@ -99,6 +99,55 @@ TEST_F(VulkanDeviceOffscreenTest, APipelineBlendsByItsBlendMode)
     }
 }
 
+// Two groups over two ranges of one buffer, each drawn into its own half of the image.
+TEST_F(VulkanDeviceOffscreenTest, EachBindGroupOverARangeOfABufferReadsThatRange)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const std::vector<std::byte> code = test_support::loadUniformColorShader();
+    ASSERT_FALSE(code.empty()) << "the uniform colour shader: " << NGEN_TEST_UNIFORM_COLOR_SHADER_PATH;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+    const BindGroupLayout layout = test_support::texturedFrameLayout();
+    description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;
+    const PipelineHandle pipeline = makePipeline(description);
+
+    const std::array<float, 4> leftColor = {0.75f, 0.25f, 0.0f, 1.0f};
+    const std::array<float, 4> rightColor = {0.0f, 0.5f, 1.0f, 1.0f};
+    const uint64_t second = device().bufferOffsetAlignment();
+    const BufferHandle colors = device().createBuffer({second + sizeof(rightColor), BufferUsage::Uniform}).value();
+    ASSERT_TRUE(device().writeBuffer(colors, 0, std::as_bytes(std::span(leftColor))).has_value());
+    ASSERT_TRUE(device().writeBuffer(colors, second, std::as_bytes(std::span(rightColor))).has_value());
+    const auto group = [&](const uint64_t offset) {
+        return device()
+            .createBindGroup(BindGroupDescription{layout, {{0, BufferRange{colors, offset, sizeof(leftColor)}}}})
+            .value();
+    };
+    const BindGroupHandle left = group(0);
+    const BindGroupHandle right = group(second);
+
+    constexpr uint32_t kHalf = test_support::kExtent.width / 2;
+    const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+        commands.beginRendering(ColorTarget{});
+        commands.bindPipeline(pipeline);
+        commands.bindVertexBuffer(0, fullImageVertices());
+        commands.setScissor(0, 0, kHalf, test_support::kExtent.height);
+        commands.bindGroup(BindingSlot::Frame, left);
+        commands.draw(3);
+        commands.setScissor(kHalf, 0, kHalf, test_support::kExtent.height);
+        commands.bindGroup(BindingSlot::Frame, right);
+        commands.draw(3);
+        commands.endRendering();
+    });
+
+    std::vector<Pixel> leftPixels;
+    std::vector<Pixel> rightPixels;
+    for (size_t i = 0; i < pixels.size(); ++i)
+    {
+        (i % test_support::kExtent.width < kHalf ? leftPixels : rightPixels).push_back(pixels[i]);
+    }
+    expectColor(leftPixels, {0.75, 0.25, 0.0, 1.0}, 2);
+    expectColor(rightPixels, {0.0, 0.5, 1.0, 1.0}, 2);
+}
+
 // With no swap chain the pipeline is made for B8G8R8A8_UNORM, so drawing into an image of another format stands in for
 // a swap chain whose format changed: binding it there makes a variant, once. The colour drawn is grey, so the
 // image's byte order doesn't matter.

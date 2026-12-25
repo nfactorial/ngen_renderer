@@ -21,7 +21,7 @@ target_link_libraries(ngen_rhi_vulkan_tests PRIVATE
 
 # The tests' own Slang modules.
 set(TEST_SHADER_OUTPUTS)
-foreach(TEST_SHADER test_triangle test_textured test_coverage test_constants)
+foreach(TEST_SHADER test_triangle test_textured test_coverage test_constants test_uniform_color)
     set(TEST_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/${TEST_SHADER}.spv)
     ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${TEST_SHADER}.slang ${TEST_SHADER_OUTPUT})
     list(APPEND TEST_SHADER_OUTPUTS ${TEST_SHADER_OUTPUT})
@@ -35,6 +35,7 @@ target_compile_definitions(ngen_rhi_vulkan_tests PRIVATE
     NGEN_TEST_TEXTURED_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_textured.spv"
     NGEN_TEST_COVERAGE_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_coverage.spv"
     NGEN_TEST_CONSTANTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_constants.spv"
+    NGEN_TEST_UNIFORM_COLOR_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_uniform_color.spv"
 )
 
 include(GoogleTest)

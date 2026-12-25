@@ -119,13 +119,13 @@ namespace ngen::rhi
             return "Sampler";
         }
 
-        // The handle type a binding of the kind takes.
-        std::string_view handleName(const BindingKind kind)
+        // The resource types a binding of the kind takes.
+        std::string_view takenName(const BindingKind kind)
         {
             switch (kind)
             {
             case BindingKind::UniformBuffer:
-                return "BufferHandle";
+                return "BufferHandle or BufferRange";
             case BindingKind::SampledTexture:
                 return "TextureHandle";
             case BindingKind::Sampler:
@@ -141,6 +141,11 @@ namespace ngen::rhi
             return BindingKind::UniformBuffer;
         }
 
+        BindingKind alternativeKind(const BufferRange &)
+        {
+            return BindingKind::UniformBuffer;
+        }
+
         BindingKind alternativeKind(const TextureHandle &)
         {
             return BindingKind::SampledTexture;
@@ -149,6 +154,27 @@ namespace ngen::rhi
         BindingKind alternativeKind(const SamplerHandle &)
         {
             return BindingKind::Sampler;
+        }
+
+        // The resource's type name, one overload per alternative as alternativeKind has.
+        std::string_view resourceName(const BufferHandle &)
+        {
+            return "BufferHandle";
+        }
+
+        std::string_view resourceName(const BufferRange &)
+        {
+            return "BufferRange";
+        }
+
+        std::string_view resourceName(const TextureHandle &)
+        {
+            return "TextureHandle";
+        }
+
+        std::string_view resourceName(const SamplerHandle &)
+        {
+            return "SamplerHandle";
         }
 
         std::expected<void, ngen::Error> validateConstantIds(const ShaderEntry &entry, const std::string &field)
@@ -372,8 +398,14 @@ namespace ngen::rhi
             if (given != binding->kind)
             {
                 return invalid(prefix + " is " + std::string(name(binding->kind)) + ", which takes a " +
-                               std::string(handleName(binding->kind)) + ", but the entry gives a " +
-                               std::string(handleName(given)));
+                               std::string(takenName(binding->kind)) + ", but the entry gives a " +
+                               std::string(std::visit([](const auto &resource) { return resourceName(resource); },
+                                                      entry.resource)));
+            }
+            if (const BufferRange *const range = std::get_if<BufferRange>(&entry.resource);
+                range != nullptr && range->size == 0)
+            {
+                return invalid(prefix + " has a BufferRange whose size is 0");
             }
         }
         for (const LayoutBinding &binding : layout.bindings)
@@ -383,6 +415,23 @@ namespace ngen::rhi
                 return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
                                " has no entry");
             }
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> validate(const BufferRange &range, const uint32_t binding,
+                                              const uint64_t bufferSize, const uint32_t alignment)
+    {
+        const std::string prefix = "BindGroupDescription.entries: binding " + std::to_string(binding);
+        if (range.offset % alignment != 0)
+        {
+            return invalid(prefix + " has a BufferRange offset of " + std::to_string(range.offset) +
+                           ", not a multiple of bufferOffsetAlignment() (" + std::to_string(alignment) + ")");
+        }
+        if (range.offset > bufferSize || range.size > bufferSize - range.offset)
+        {
+            return invalid(prefix + " has a BufferRange that ends past the end of its buffer of " +
+                           std::to_string(bufferSize) + " bytes");
         }
         return {};
     }

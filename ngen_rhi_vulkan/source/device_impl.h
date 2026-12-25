@@ -93,6 +93,9 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] uint32_t sampleCount() const;
         [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const;
         void waitIdle();
+        [[nodiscard]] uint32_t bufferOffsetAlignment() const;
+        [[nodiscard]] uint64_t framesBegun() const;
+        [[nodiscard]] uint64_t framesFinished() const;
 
         // For the command list.
         void report(Severity severity, std::string_view message) const;
@@ -113,10 +116,12 @@ namespace ngen::rhi::vulkan
         void destroyFrameSlots();
 
         // The descriptor for a bind group entry's resource; InvalidArgument naming the binding when the handle is
-        // null or stale, or the buffer cannot be a uniform buffer. One overload per alternative of
-        // BindGroupEntry::resource.
+        // null or stale, or the buffer or the range of it cannot be bound as a uniform buffer. One overload per
+        // alternative of BoundResource; a BufferHandle is the range that covers its buffer.
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
                                                                                   BufferHandle buffer) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+                                                                                  const BufferRange &range) const;
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
                                                                                   TextureHandle texture) const;
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
@@ -187,5 +192,7 @@ namespace ngen::rhi::vulkan
         uint32_t slotIndex_ = 0;
         uint32_t imageIndex_ = 0;
         uint64_t framesBegun_ = 0;
+        // The frames, counted from the first, last seen to have finished on the GPU; never decreases.
+        uint64_t framesFinished_ = 0;
     };
 } // namespace ngen::rhi::vulkan

@@ -232,6 +232,12 @@ namespace ngen::rhi::vulkan::test_support
             return log_;
         }
 
+        // The full-image triangle's three float3 positions, for a test that records its own pass.
+        [[nodiscard]] BufferHandle fullImageVertices() const
+        {
+            return vertices_;
+        }
+
         // A pass clearing to clearColor and drawing the full-image triangle.
         void drawOver(CommandList &commands, const PipelineHandle pipeline,
                       const std::array<float, 4> &clearColor) const

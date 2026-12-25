@@ -206,6 +206,9 @@ namespace ngen::renderer::tests
             return inner_.pipelineCacheData();
         }
         void waitIdle() override { inner_.waitIdle(); }
+        uint32_t bufferOffsetAlignment() const override { return inner_.bufferOffsetAlignment(); }
+        uint64_t framesBegun() const override { return inner_.framesBegun(); }
+        uint64_t framesFinished() const override { return inner_.framesFinished(); }
 
     private:
         rhi::FakeDevice &inner_;

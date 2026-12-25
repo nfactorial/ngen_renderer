@@ -2567,3 +2567,118 @@ TEST_F(FakeDeviceDrawRangeTest, APerInstanceBindingIsCheckedAgainstTheInstanceCo
     ASSERT_EQ(sent.size(), 1u);
     EXPECT_EQ(sent[0].severity, Severity::Error);
 }
+
+// Frame counts and buffer ranges
+
+TEST_F(FakeDeviceTest, FramesBegunAndFinishedFollowTheFramesAndCompletion)
+{
+    EXPECT_EQ(device.framesBegun(), 0u);
+    EXPECT_EQ(device.framesFinished(), 0u);
+    EXPECT_EQ(device.beginFrame().value_or(nullptr), nullptr); // no window: no frame begins
+    EXPECT_EQ(device.framesBegun(), 0u);
+
+    attach();
+    ASSERT_NE(begin(), nullptr);
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_EQ(device.framesBegun(), 1u);
+    EXPECT_EQ(device.framesFinished(), 0u);
+    device.completeFrames();
+    EXPECT_EQ(device.framesBegun(), 1u);
+    EXPECT_EQ(device.framesFinished(), 1u);
+
+    ASSERT_NE(begin(), nullptr);
+    EXPECT_EQ(device.framesBegun(), 2u);
+    EXPECT_EQ(device.framesFinished(), 1u);
+    device.waitIdle();
+    EXPECT_EQ(device.framesBegun(), 2u);
+    EXPECT_EQ(device.framesFinished(), 1u);
+}
+
+TEST_F(FakeDeviceTest, AThirdFrameWithNeitherEarlierOneCompletedFinishesTheOldest)
+{
+    attach();
+    for (int i = 0; i < 2; ++i)
+    {
+        ASSERT_NE(begin(), nullptr);
+        ASSERT_TRUE(device.endFrame().has_value());
+    }
+    ASSERT_NE(begin(), nullptr);
+    EXPECT_EQ(device.framesBegun(), 3u);
+    EXPECT_EQ(device.framesFinished(), 1u);
+}
+
+TEST_F(FakeDeviceTest, AFrameWhoseEndFrameFailedIsCountedLikeAnyOther)
+{
+    attach();
+    device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::DeviceLost, "for the test"));
+    ASSERT_NE(begin(), nullptr);
+    ASSERT_FALSE(device.endFrame().has_value());
+    EXPECT_EQ(device.framesBegun(), 1u);
+    EXPECT_EQ(device.framesFinished(), 0u);
+    device.completeFrames();
+    EXPECT_EQ(device.framesFinished(), 1u);
+}
+
+TEST_F(FakeDeviceTest, ABufferRangeInABindGroupMustBeAlignedAndInsideItsBuffer)
+{
+    EXPECT_EQ(device.bufferOffsetAlignment(), 256u);
+    const BindGroupLayout layout{{{0, BindingKind::UniformBuffer}}};
+    const BufferHandle buffer = makeBuffer(1024, BufferUsage::Uniform);
+    const auto create = [&](const BufferRange &range) {
+        return device.createBindGroup(BindGroupDescription{layout, {{0, range}}});
+    };
+
+    EXPECT_TRUE(create({buffer, 256, 16}).has_value());
+    EXPECT_TRUE(create({buffer, 768, 256}).has_value());
+
+    const std::array<BufferRange, 5> refused = {{{buffer, 16, 16},
+                                                 {buffer, 768, 257},
+                                                 {buffer, 1024, 16},
+                                                 {buffer, std::numeric_limits<uint64_t>::max() - 255, 512},
+                                                 {buffer, 256, 0}}};
+    for (const BufferRange &range : refused)
+    {
+        SCOPED_TRACE(std::to_string(range.offset) + ", " + std::to_string(range.size));
+        const auto group = create(range);
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+    }
+
+    const auto vertexOnly = create({makeBuffer(1024, BufferUsage::Vertex), 0, 16});
+    ASSERT_FALSE(vertexOnly.has_value());
+    EXPECT_EQ(vertexOnly.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(vertexOnly.error().message.find("binding 0"), std::string::npos) << vertexOnly.error().message;
+    EXPECT_EQ(device.liveBindGroups(), 2u);
+}
+
+TEST_F(FakeDeviceTest, AGroupOverARangeOfADestroyedBufferIsRefusedByBindGroup)
+{
+    attach();
+    const BindGroupLayout layout{{{0, BindingKind::UniformBuffer}}};
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    description.groups[0] = layout;
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_TRUE(pipeline.has_value());
+    const BufferHandle buffer = makeBuffer(1024, BufferUsage::Uniform);
+    const auto group = device.createBindGroup(BindGroupDescription{layout, {{0, BufferRange{buffer, 256, 16}}}});
+    ASSERT_TRUE(group.has_value());
+    device.destroy(buffer);
+
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(*pipeline);
+    EXPECT_EQ(errorCount(), 0u);
+    commands->bindGroup(BindingSlot::Frame, *group);
+    ASSERT_EQ(errorCount(), 1u);
+    EXPECT_NE(messages.back().text.find("destroyed"), std::string::npos) << messages.back().text;
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+    for (const RecordedCommand &command : device.frames().back())
+    {
+        EXPECT_FALSE(std::holds_alternative<BindGroupCommand>(command));
+    }
+}

@@ -37,8 +37,14 @@ namespace ngen::rhi::vulkan::test_support
         return loadSpirv(NGEN_TEST_CONSTANTS_SHADER_PATH);
     }
 
+    // The SPIR-V the build compiles from tests/shaders/test_uniform_color.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadUniformColorShader()
+    {
+        return loadSpirv(NGEN_TEST_UNIFORM_COLOR_SHADER_PATH);
+    }
+
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
-    // coverage and constants shaders have the same inputs.
+    // coverage, constants and uniform colour shaders have the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

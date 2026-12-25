@@ -163,4 +163,19 @@ namespace ngen::rhi::vulkan
     {
         impl_->waitIdle();
     }
+
+    uint32_t VulkanDevice::bufferOffsetAlignment() const
+    {
+        return impl_->bufferOffsetAlignment();
+    }
+
+    uint64_t VulkanDevice::framesBegun() const
+    {
+        return impl_->framesBegun();
+    }
+
+    uint64_t VulkanDevice::framesFinished() const
+    {
+        return impl_->framesFinished();
+    }
 } // namespace ngen::rhi::vulkan

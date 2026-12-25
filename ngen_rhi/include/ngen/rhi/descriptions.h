@@ -271,12 +271,25 @@ namespace ngen::rhi
         AddressMode addressV = AddressMode::ClampToEdge;
     };
 
-    // One resource of a bind group: a BufferHandle for a UniformBuffer binding, a TextureHandle for SampledTexture,
-    // a SamplerHandle for Sampler.
+    // `size` bytes of a buffer from `offset`.
+    struct BufferRange
+    {
+        BufferHandle buffer;
+        uint64_t offset = 0;
+        uint64_t size = 0;
+
+        friend bool operator==(const BufferRange &, const BufferRange &) = default;
+    };
+
+    // What a bind group entry binds; a BufferHandle is the whole buffer.
+    using BoundResource = std::variant<BufferHandle, BufferRange, TextureHandle, SamplerHandle>;
+
+    // One resource of a bind group: a BufferHandle or a BufferRange for a UniformBuffer binding, a TextureHandle for
+    // SampledTexture, a SamplerHandle for Sampler.
     struct BindGroupEntry
     {
         uint32_t binding;
-        std::variant<BufferHandle, TextureHandle, SamplerHandle> resource;
+        BoundResource resource;
     };
 
     // An immutable set of resources matching one slot's layout: exactly one entry for each layout binding.
@@ -390,8 +403,14 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
     // clearDepth is finite and from 0 to 1.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const DepthTarget &target);
-    // Whether the entries' handles are live, and a uniform buffer's usage, are the device's to check.
+    // Whether the entries' handles are live, a buffer's usage, and where a range lies in its buffer, are the device's
+    // to check.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
+    // Where the range a bind group entry gives at `binding` lies in its buffer of bufferSize bytes: its offset is a
+    // multiple of alignment (the device's bufferOffsetAlignment(), above 0) and it ends within the buffer, where
+    // overflow counts as past the end. For a device to call once it has found the buffer.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferRange &range, uint32_t binding,
+                                                            uint64_t bufferSize, uint32_t alignment);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
     // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or

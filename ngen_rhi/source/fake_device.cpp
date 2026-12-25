@@ -249,6 +249,8 @@ namespace ngen::rhi
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
         }
+
+        constexpr uint32_t kBufferOffsetAlignment = 256;
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
@@ -365,10 +367,24 @@ namespace ngen::rhi
             {
                 return invalid(binding + " names a null or stale handle");
             }
-            if (const BufferHandle *buffer = std::get_if<BufferHandle>(&entry.resource);
-                buffer != nullptr && (buffers_.get(*buffer)->usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
+            const BufferRange *const range = std::get_if<BufferRange>(&entry.resource);
+            const BufferHandle *const buffer =
+                range != nullptr ? &range->buffer : std::get_if<BufferHandle>(&entry.resource);
+            if (buffer == nullptr)
+            {
+                continue;
+            }
+            const FakeBuffer &target = *buffers_.get(*buffer);
+            if ((target.usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
             {
                 return invalid(binding + " is a buffer not created with BufferUsage::Uniform");
+            }
+            if (range != nullptr)
+            {
+                if (auto inside = validate(*range, entry.binding, target.size, kBufferOffsetAlignment); !inside)
+                {
+                    return std::unexpected(std::move(inside.error()));
+                }
             }
         }
         return bindGroups_.insert(description);
@@ -570,6 +586,21 @@ namespace ngen::rhi
     void FakeDevice::waitIdle()
     {
         completeFrames();
+    }
+
+    uint32_t FakeDevice::bufferOffsetAlignment() const
+    {
+        return kBufferOffsetAlignment;
+    }
+
+    uint64_t FakeDevice::framesBegun() const
+    {
+        return framesBegun_;
+    }
+
+    uint64_t FakeDevice::framesFinished() const
+    {
+        return framesFinished_;
     }
 
     const std::vector<std::vector<RecordedCommand>> &FakeDevice::frames() const

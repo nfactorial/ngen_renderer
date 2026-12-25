@@ -84,9 +84,10 @@ namespace ngen::rhi
             const SamplerDescription &description) = 0;
 
         // An immutable group of the given resources, keeping their handles. InvalidArgument naming the binding when
-        // an entry names a null or stale handle, or a UniformBuffer entry's buffer lacks BufferUsage::Uniform. May
-        // be called while a frame is being recorded, and the group bound later in that frame. Destroying one of its
-        // resources leaves the group alive, but binding it afterwards is misuse.
+        // an entry names a null or stale handle, a UniformBuffer entry's buffer lacks BufferUsage::Uniform, or a
+        // BufferRange's offset is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's end.
+        // May be called while a frame is being recorded, and the group bound later in that frame. Destroying one of
+        // its resources leaves the group alive, but binding it afterwards is misuse.
         [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description) = 0;
 
@@ -150,5 +151,21 @@ namespace ngen::rhi
 
         // Blocks until the GPU has finished all submitted work.
         virtual void waitIdle() = 0;
+
+        // What a BufferRange's offset is a multiple of: a power of two, at most 256, fixed for the device's life, and
+        // the same for every kind of binding.
+        [[nodiscard]] virtual uint32_t bufferOffsetAlignment() const = 0;
+
+        // How many beginFrame calls have returned a command list.
+        [[nodiscard]] virtual uint64_t framesBegun() const = 0;
+
+        // How many of those frames, counted from the first, the device knows the GPU has finished: a buffer range
+        // last used while framesBegun() was n has no reader left once this is at least n. It never counts the frame
+        // being recorded or one the GPU may still be executing, and never decreases. It is brought up to date by each
+        // beginFrame and waitIdle at least, and between them may be behind the GPU. When beginFrame returns a command
+        // list it is at least framesBegun() - kMaxFramesInFlight, and after waitIdle on a device that is not lost it
+        // counts every frame that has ended. A frame whose endFrame failed is counted like any other: once the GPU has
+        // finished whatever of it was submitted, and every frame before it.
+        [[nodiscard]] virtual uint64_t framesFinished() const = 0;
     };
 } // namespace ngen::rhi
