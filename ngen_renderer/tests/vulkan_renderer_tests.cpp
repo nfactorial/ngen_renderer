@@ -290,7 +290,8 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
 TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDepthWithoutAWarningOrError)
 {
     const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-    std::vector<MaterialTexture> textures;
+    // Two texture and sampler pairs, each texture ahead of its sampler.
+    std::vector<MaterialResource> resources;
     for (int i = 0; i < 2; ++i)
     {
         const auto texture = device->createTexture(TextureDescription{1, 1});
@@ -300,10 +301,11 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
         const auto sampler = device->createSampler(SamplerDescription{});
         ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
         own(*sampler);
-        textures.push_back({*texture, *sampler});
+        resources.push_back({{*texture}});
+        resources.push_back({{*sampler}});
     }
 
-    // Each test material's parameter block and textures, as its module declares them: unlit_textured's block has
+    // Each test material's parameter block and texture pairs, as its module declares them: unlit_textured's block has
     // values and two textures, at bindings 0 to 4 of set 2, and unlit_texture_only's has one texture and no values, at
     // bindings 0 and 1.
     struct TestMaterial
@@ -330,8 +332,8 @@ TEST_F(VulkanRendererTest, MaterialStoreCreatesEachTestMaterialWithAndWithoutDep
                 MaterialDescription description;
                 description.spirv = code;
                 description.parameters.assign(material.parameterBytes, std::byte{0x3f});
-                description.textures.assign(textures.begin(),
-                                            textures.begin() + static_cast<std::ptrdiff_t>(material.textureCount));
+                description.resources.assign(
+                    resources.begin(), resources.begin() + static_cast<std::ptrdiff_t>(2 * material.textureCount));
                 description.depth = depth;
                 const auto created = store.create(description);
                 ASSERT_TRUE(created.has_value()) << material.path << ": " << created.error().message;

@@ -6,8 +6,8 @@
 // the view, the projection, then the camera's world position; the mesh's world matrix and light set are read through
 // `mesh`'s meshData(). A material declares its own parameters, values and resources alike, as one
 // ParameterBlock at set 2: Slang puts the values, when it has any, at binding 0 and the resources after them in
-// declaration order, texture i at 1 + 2i with values and 2i without, and its sampler
-// one more. Matrices are column-major, so mul(M, p) transforms a column vector.
+// declaration order, one binding for each field, an array included: field i at 1 + i with values and i without.
+// Matrices are column-major, so mul(M, p) transforms a column vector.
 //
 // How a pixel uses its alpha is set by three specialization constants, so one SPIR-V serves every blend mode; their
 // defaults draw opaque. material_reflection_check.cmake knows them by name and id.

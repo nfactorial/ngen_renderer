@@ -19,16 +19,14 @@ namespace ngen::renderer
 {
     using MaterialHandle = rhi::Handle<struct MaterialTag>;
 
-    struct MaterialTexture
+    // What one resource field of the material's block holds: one element for a field that is not an array. A
+    // BufferHandle or BufferRange is a StorageBuffer, and every other resource is the kind of its name.
+    struct MaterialResource
     {
-        rhi::TextureHandle texture;
-        rhi::SamplerHandle sampler;
+        std::vector<rhi::BoundResource> elements;
+        // The field's dimension, for textures.
+        rhi::TextureDimension dimension = rhi::TextureDimension::Texture2D;
     };
-
-    // The most textures a material has: the RHI allows 16 SampledTexture and 16 Sampler bindings across a pipeline,
-    // and the Frame and Pass groups hold none. Raising it for devices with more is a change to this constant and the
-    // RHI's limit.
-    constexpr uint32_t kMaxMaterialTextures = 16;
 
     // What a material describes; a surface is the only domain.
     enum class MaterialDomain
@@ -56,16 +54,21 @@ namespace ngen::renderer
     //
     // The description and its spirv agree, as the caller's contract the store cannot check: `parameters` are byte
     // for byte the material's parameter block; the material's ParameterBlock has values exactly when `parameters`
-    // is not empty; its resources are texture and sampler pairs, texture i the 2i-th resource and its sampler the
-    // next; and it declares no other bound resource. ngen_compile_material checks that the material's resources are
-    // in set 2; the store cannot check the rest.
+    // is not empty; `resources` has one entry for each of the block's resource fields, in declaration order, with the
+    // field's kind, array size and dimension; a texel buffer's format gives the type the field reads; and it declares
+    // no other bound resource. ngen_compile_material checks that the material's resources are in set 2; the store
+    // cannot check the rest.
+    //
+    // How many resources of each kind a material may have is the RHI's limit across a pipeline, less what the Frame
+    // and Pass groups hold, and is checked by the device.
     struct MaterialDescription
     {
         // ngen_compile_material's output, copied by create.
         std::span<const std::byte> spirv;
         // The bytes of the material's parameter block.
         std::vector<std::byte> parameters;
-        std::vector<MaterialTexture> textures;
+        // The block's resource fields, in declaration order.
+        std::vector<MaterialResource> resources;
         MaterialDomain domain = MaterialDomain::Surface;
         MaterialBlend blend = MaterialBlend::Opaque;
         // Masked's cutoff, finite and from 0 to 1.
@@ -84,14 +87,14 @@ namespace ngen::renderer
         std::optional<bool> depthWrite;
     };
 
-    // An instance's own values and textures, given in full, as MaterialDescription's are.
+    // An instance's own values and resources, given in full, as MaterialDescription's are.
     struct MaterialInstanceDescription
     {
         std::vector<std::byte> parameters;
-        std::vector<MaterialTexture> textures;
+        std::vector<MaterialResource> resources;
     };
 
-    // What a draw with the material binds. `group` is null for a material with no parameters and no textures.
+    // What a draw with the material binds. `group` is null for a material with no parameters and no resources.
     struct MaterialBinding
     {
         rhi::PipelineHandle pipeline;
@@ -125,11 +128,12 @@ namespace ngen::renderer
         // of the material live, a page of the parameter storage aside.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
-        // Makes a material that shares `base`'s shader and pipeline, with its own parameter values and textures: blend,
-        // culling, depth and the rest are its base's. `base` may itself be an instance, and the handle is used as one
-        // from create is. InvalidArgument naming `base` when it is not live, or `parameters` or `textures` when their
-        // size differs from base's, creating nothing; a step that fails returns the device's error, as create does,
-        // and leaves `base` as it was.
+        // Makes a material that shares `base`'s shader and pipeline, with its own parameter values and resources:
+        // blend, culling, depth and the rest are its base's. `base` may itself be an instance, and the handle is used
+        // as one from create is. InvalidArgument naming `base` when it is not live, `parameters` when their size
+        // differs from base's, or `resources` when an entry would fail create's checks or they give another group
+        // layout than base's, creating nothing; a step that fails returns the device's error, as create does, and
+        // leaves `base` as it was.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> createInstance(
             MaterialHandle base, const MaterialInstanceDescription &description);
 
@@ -144,9 +148,9 @@ namespace ngen::renderer
         // The number of live materials.
         [[nodiscard]] size_t size() const;
 
-        // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for texture i
-        // materialTextureBinding(i, hasParameters): SampledTexture and materialSamplerBinding(i, hasParameters):
-        // Sampler, in that order, `hasParameters` being `parameters` not empty.
+        // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for resources[i] a binding
+        // at materialResourceBinding(i, hasParameters) of its elements' kind, their number and its dimension,
+        // `hasParameters` being `parameters` not empty. The description has passed create's checks.
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:

@@ -49,6 +49,24 @@ namespace
         return bytes;
     }
 
+    // A texture and its sampler, as the two resource fields they are.
+    std::vector<MaterialResource> pair(const TextureHandle texture, const SamplerHandle sampler)
+    {
+        return {{{texture}}, {{sampler}}};
+    }
+
+    // `count` texture and sampler pairs, each texture ahead of its sampler.
+    std::vector<MaterialResource> pairs(const size_t count, const TextureHandle texture, const SamplerHandle sampler)
+    {
+        std::vector<MaterialResource> resources;
+        for (size_t i = 0; i < count; ++i)
+        {
+            resources.push_back({{texture}});
+            resources.push_back({{sampler}});
+        }
+        return resources;
+    }
+
     bool mentions(const ngen::Error &error, const std::string &text)
     {
         return error.message.find(text) != std::string::npos;
@@ -170,7 +188,7 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineP
 
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const auto created = store.create(description);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
@@ -257,7 +275,7 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineP
     EXPECT_EQ(forwarding.bufferWriteOffsets[1], 256u);
 }
 
-TEST_F(MaterialStoreTest, CreateWithNoParametersOrTexturesMakesNoBufferOrGroup)
+TEST_F(MaterialStoreTest, CreateWithNoParametersOrResourcesMakesNoBufferOrGroup)
 {
     MaterialStore store = makeStore();
     const LiveCounts before = live();
@@ -284,7 +302,7 @@ TEST_F(MaterialStoreTest, CreateWithTexturesAndNoParametersMakesAGroupOfTheTextu
     MaterialStore store = makeStore();
 
     MaterialDescription description = plain();
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const auto created = store.create(description);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
@@ -466,8 +484,14 @@ TEST_F(MaterialStoreTest, CreateRejectsABadDescriptionNamingTheFieldAndCreatesNo
     cases.back().description.parameters = counting(12);
     cases.push_back({"16400 parameter bytes", plain(), "parameters"});
     cases.back().description.parameters = counting(16400);
-    cases.push_back({"17 textures", plain(), "textures"});
-    cases.back().description.textures.assign(17, MaterialTexture{t, s});
+    cases.push_back({"a resource with no elements", plain(), "create: resources[0] has no elements"});
+    cases.back().description.resources = {MaterialResource{}};
+    cases.push_back({"a resource mixing a texture and a sampler", plain(), "create: resources[0]"});
+    cases.back().description.resources = {{{t, s}}};
+    cases.push_back({"a sampler with a dimension", plain(), "create: resources[0]"});
+    cases.back().description.resources = {{{s}, TextureDimension::Texture3D}};
+    cases.push_back({"a third resource with no elements", plain(), "create: resources[2] has no elements"});
+    cases.back().description.resources = {{{t}}, {{s}}, {}};
     for (const float cutoff : {-0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN()})
     {
         cases.push_back({"a cutoff outside 0 to 1", plain(), "cutoff"});
@@ -497,7 +521,7 @@ TEST_F(MaterialStoreTest, CreateRejectsABadDescriptionNamingTheFieldAndCreatesNo
     EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
 }
 
-TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTextures)
+TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTexturesAndSamplers)
 {
     const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
     const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
@@ -509,7 +533,7 @@ TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTexture
 
     MaterialDescription sixteen = plain();
     sixteen.parameters = counting(16);
-    sixteen.textures.assign(16, MaterialTexture{t, s});
+    sixteen.resources = pairs(16, t, s);
     const auto created = store.create(sixteen);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
@@ -521,20 +545,110 @@ TEST_F(MaterialStoreTest, CreateAcceptsTheLargestParameterBlockAndSixteenTexture
     EXPECT_EQ(store.size(), 2u);
 
     MaterialDescription noValues = plain();
-    noValues.textures.assign(16, MaterialTexture{t, s});
+    noValues.resources = pairs(16, t, s);
     ASSERT_TRUE(store.create(noValues).has_value());
     const BindGroupLayout &noValuesLayout =
         forwarding.pipelineDescriptions.back().groups[static_cast<size_t>(BindingSlot::Material)];
     ASSERT_EQ(noValuesLayout.bindings.size(), 32u);
-    EXPECT_EQ(noValuesLayout.bindings.front().binding, 0u);
-    EXPECT_EQ(noValuesLayout.bindings.back().binding, 31u);
+    for (uint32_t i = 0; i < 32; ++i)
+    {
+        EXPECT_EQ(noValuesLayout.bindings[i].binding, i);
+    }
 }
 
-TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTextureAndSampler)
+TEST_F(MaterialStoreTest, ASeventeenthTextureReturnsTheDevicesErrorAndLeavesNothingOfTheMaterial)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    MaterialStore store = makeStore();
+    finishFrames();
+    const LiveCounts before = live();
+
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.resources = pairs(16, t, s);
+    description.resources.push_back({{t}});
+    const auto created = store.create(description);
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(created.error(), "SampledTexture")) << created.error().message;
+    EXPECT_EQ(store.size(), 0u);
+    finishFrames();
+    EXPECT_EQ(live(), before);
+}
+
+TEST_F(MaterialStoreTest, EveryKindOfResourceIsBoundAtItsFieldsBindingElementByElement)
+{
+    const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
+    const TextureHandle u = device.createTexture(TextureDescription{4, 4}).value();
+    const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
+    const BufferHandle storage = device.createBuffer(BufferDescription{512, BufferUsage::Storage}).value();
+    const BufferHandle texels = device.createBuffer(BufferDescription{64, BufferUsage::Texel}).value();
+    const BufferRange r{storage, 256, 64};
+    const TexelBuffer x{{texels, 0, 64}, TexelFormat::R32G32B32A32Float};
+    MaterialStore store = makeStore();
+
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    description.resources = {{{t, u}}, {{s}}, {{r}}, {{x}}};
+    const auto created = store.create(description);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    const BindGroupLayout layout{{{0, BindingKind::UniformBuffer},
+                                  {1, BindingKind::SampledTexture, 2},
+                                  {2, BindingKind::Sampler},
+                                  {3, BindingKind::StorageBuffer},
+                                  {4, BindingKind::TexelBuffer}}};
+    EXPECT_EQ(forwarding.lastPipeline->groups[static_cast<size_t>(BindingSlot::Material)], layout);
+    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
+    const BindGroupDescription &group = forwarding.bindGroupDescriptions[0];
+    EXPECT_EQ(group.layout, layout);
+    ASSERT_EQ(group.entries.size(), 6u);
+    EXPECT_EQ(parameterRange(group).size, 16u);
+    const std::array<BindGroupEntry, 5> want{{{1, t, 0}, {1, u, 1}, {2, s, 0}, {3, r, 0}, {4, x, 0}}};
+    for (size_t i = 0; i < want.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(group.entries[i + 1].binding, want[i].binding);
+        EXPECT_EQ(group.entries[i + 1].resource, want[i].resource);
+        EXPECT_EQ(group.entries[i + 1].element, want[i].element);
+    }
+
+    // An instance's resources must give the same layout, and pass create's checks.
+    struct Case
+    {
+        const char *what;
+        std::vector<MaterialResource> resources;
+    };
+    const std::array<Case, 5> cases{{
+        {"one element of two", {{{t}}, {{s}}, {{r}}, {{x}}}},
+        {"another kind", {{{t, u}}, {{s}}, {{x}}, {{x}}}},
+        {"another dimension", {{{t, u}, TextureDimension::Texture3D}, {{s}}, {{r}}, {{x}}}},
+        {"one resource more", {{{t, u}}, {{s}}, {{r}}, {{x}}, {{s}}}},
+        {"no elements", {{{t, u}}, {}, {{r}}, {{x}}}},
+    }};
+    const LiveCounts before = live();
+    for (const Case &c : cases)
+    {
+        SCOPED_TRACE(c.what);
+        const auto instance = store.createInstance(*created, {counting(16), c.resources});
+        ASSERT_FALSE(instance.has_value());
+        EXPECT_EQ(instance.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_TRUE(instance.error().message.starts_with("createInstance:")) << instance.error().message;
+        EXPECT_TRUE(mentions(instance.error(), "resources")) << instance.error().message;
+    }
+    EXPECT_EQ(live(), before);
+    EXPECT_EQ(store.size(), 1u);
+
+    // A whole buffer is a StorageBuffer as a range is.
+    EXPECT_TRUE(store.createInstance(*created, {counting(16), {{{u, t}}, {{s}}, {{storage}}, {{x}}}}).has_value());
+}
+
+TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenABindingForEachResource)
 {
     MaterialDescription description;
     description.parameters = counting(32);
-    description.textures.resize(2);
+    description.resources = pairs(2, TextureHandle{}, SamplerHandle{});
     EXPECT_EQ(MaterialStore::groupLayout(description),
               (BindGroupLayout{{{0, BindingKind::UniformBuffer},
                                 {1, BindingKind::SampledTexture},
@@ -549,10 +663,16 @@ TEST(MaterialStoreGroupLayoutTest, HoldsTheParameterBlockThenEachTexturesTexture
                                 {2, BindingKind::SampledTexture},
                                 {3, BindingKind::Sampler}}}));
 
-    description.textures.clear();
+    description.resources = {{{TextureHandle{}, TextureHandle{}, TextureHandle{}}, TextureDimension::TextureCube},
+                             {{BufferHandle{}}}};
+    EXPECT_EQ(MaterialStore::groupLayout(description),
+              (BindGroupLayout{{{0, BindingKind::SampledTexture, 3, TextureDimension::TextureCube},
+                                {1, BindingKind::StorageBuffer}}}));
+
+    description.resources.clear();
     EXPECT_TRUE(MaterialStore::groupLayout(description).bindings.empty());
 
-    description.textures.resize(16);
+    description.resources = pairs(16, TextureHandle{}, SamplerHandle{});
     const BindGroupLayout sixteen = MaterialStore::groupLayout(description);
     ASSERT_EQ(sixteen.bindings.size(), 32u);
     EXPECT_EQ(sixteen.bindings.front(), (LayoutBinding{0, BindingKind::SampledTexture}));
@@ -575,7 +695,7 @@ TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheB
 
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const auto created = store.create(description);
     ASSERT_FALSE(created.has_value());
 
@@ -604,7 +724,7 @@ TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenAnyS
     const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
 
     struct Case
     {
@@ -662,7 +782,7 @@ TEST_F(MaterialStoreTest, DestroyFreesTheMaterialOnceItsFramesFinishAndIgnoresIt
 
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const MaterialHandle material = store.create(description).value();
     const LiveCounts created = live();
     EXPECT_EQ(created, (LiveCounts{before.shaders + 1, before.pipelines + 1, before.buffers + 1, before.groups + 1}));
@@ -734,7 +854,7 @@ TEST_F(MaterialStoreTest, DestroyingTheStoreDestroysItsPagesAfterEveryMaterialsG
                                       Destroyed::Buffer}));
 }
 
-TEST_F(MaterialStoreTest, InstancesShareTheBasesShaderAndPipelineAndHaveTheirOwnValuesAndTextures)
+TEST_F(MaterialStoreTest, InstancesShareTheBasesShaderAndPipelineAndHaveTheirOwnValuesAndResources)
 {
     const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
     const TextureHandle u = device.createTexture(TextureDescription{4, 4}).value();
@@ -744,15 +864,15 @@ TEST_F(MaterialStoreTest, InstancesShareTheBasesShaderAndPipelineAndHaveTheirOwn
 
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const MaterialHandle base = store.create(description).value();
     const LiveCounts before = live();
 
     const std::vector<std::byte> firstBytes(16, std::byte{1});
     const std::vector<std::byte> secondBytes(16, std::byte{2});
-    const auto first = store.createInstance(base, {firstBytes, {{u, s}}});
+    const auto first = store.createInstance(base, {firstBytes, pair(u, s)});
     ASSERT_TRUE(first.has_value()) << first.error().message;
-    const auto second = store.createInstance(base, {secondBytes, {{v, s}}});
+    const auto second = store.createInstance(base, {secondBytes, pair(v, s)});
     ASSERT_TRUE(second.has_value()) << second.error().message;
 
     EXPECT_EQ(live(), (LiveCounts{before.shaders, before.pipelines, before.buffers, before.groups + 2}));
@@ -870,7 +990,7 @@ TEST_F(MaterialStoreTest, CreateInstanceRejectsABadBaseOrDescriptionNamingItAndC
     MaterialStore store = makeStore();
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const MaterialHandle base = store.create(description).value();
     const MaterialHandle destroyed = store.create(plain()).value();
     store.destroy(destroyed);
@@ -884,10 +1004,10 @@ TEST_F(MaterialStoreTest, CreateInstanceRejectsABadBaseOrDescriptionNamingItAndC
         const char *named;
     };
     const std::array<Case, 4> cases{{
-        {"null base", MaterialHandle{}, {counting(16), {{t, s}}}, "base"},
-        {"destroyed base", destroyed, {counting(16), {{t, s}}}, "base"},
-        {"32 bytes", base, {counting(32), {{t, s}}}, "parameters"},
-        {"no textures", base, {counting(16), {}}, "textures"},
+        {"null base", MaterialHandle{}, {counting(16), pair(t, s)}, "base"},
+        {"destroyed base", destroyed, {counting(16), pair(t, s)}, "base"},
+        {"32 bytes", base, {counting(32), pair(t, s)}, "parameters"},
+        {"no resources", base, {counting(16), {}}, "resources"},
     }};
     const LiveCounts before = live();
     forwarding.forgetResourceCalls();
@@ -914,10 +1034,10 @@ TEST_F(MaterialStoreTest, AFailingStepOfCreateInstanceFreesWhatItTookAndLeavesTh
     MaterialStore store = makeStore();
     MaterialDescription description = plain();
     description.parameters = counting(16);
-    description.textures = {{t, s}};
+    description.resources = pair(t, s);
     const MaterialHandle base = store.create(description).value();
     const MaterialBinding binding = *store.find(base);
-    const MaterialInstanceDescription values{counting(16), {{t, s}}};
+    const MaterialInstanceDescription values{counting(16), pair(t, s)};
 
     struct Case
     {
@@ -951,7 +1071,7 @@ TEST_F(MaterialStoreTest, AFailingStepOfCreateInstanceFreesWhatItTookAndLeavesTh
     EXPECT_EQ(parameterRange(forwarding.bindGroupDescriptions.back()).offset, 256u);
 }
 
-TEST_F(MaterialStoreTest, AnInstanceOfAMaterialWithNoParametersOrTexturesHasANullGroup)
+TEST_F(MaterialStoreTest, AnInstanceOfAMaterialWithNoParametersOrResourcesHasANullGroup)
 {
     MaterialStore store = makeStore();
     const MaterialHandle base = store.create(plain()).value();
@@ -983,7 +1103,7 @@ TEST_F(MaterialStoreTest, DestroyingTheStoreDestroysEveryLiveMaterial)
         MaterialStore store = makeStore();
         MaterialDescription description = plain();
         description.parameters = counting(16);
-        description.textures = {{t, s}};
+        description.resources = pair(t, s);
         ASSERT_TRUE(store.create(description).has_value());
         ASSERT_TRUE(store.create(plain()).has_value());
         EXPECT_EQ(store.size(), 2u);

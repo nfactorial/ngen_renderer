@@ -129,6 +129,28 @@ namespace
             return draw(NGEN_TEST_STANDARD_PROBE_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
         }
 
+        // Draws with every matrix the identity, so the triangle's positions are its clip positions.
+        [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
+                                                   const Scene &scene)
+        {
+            // Position, normal, tangent with its sign, then uv, which goes from 0 to 1 across and down the image.
+            const std::array<float, 36> vertices{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
+                                                 3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
+                                                 -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
+            const std::array<uint16_t, 3> indices{0, 1, 2};
+
+            MaterialDraw materialDraw;
+            materialDraw.pipeline = pipeline;
+            materialDraw.materialGroup = materialGroup;
+            materialDraw.vertices = std::as_bytes(std::span(vertices));
+            materialDraw.indices = indices;
+            materialDraw.ambient = scene.ambient;
+            materialDraw.lights = scene.lights;
+            materialDraw.back = scene.back;
+            materialDraw.clearColor = scene.clearColor;
+            return drawMaterial(*this, materialDraw);
+        }
+
     private:
         // Draws the material's SPIR-V through a pipeline with the scene's constants.
         [[nodiscard]] std::vector<Pixel> draw(const char *const materialPath,
@@ -154,28 +176,6 @@ namespace
             description.pushConstantSize = 112;
             const PipelineHandle pipeline = makePipeline(description);
             return drawBound(pipeline, makeUniformGroup(device(), materialLayout, {parameters}), scene);
-        }
-
-        // Draws with every matrix the identity, so the triangle's positions are its clip positions.
-        [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
-                                                   const Scene &scene)
-        {
-            // Position, normal, tangent with its sign, then uv, which goes from 0 to 1 across and down the image.
-            const std::array<float, 36> vertices{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
-                                                 3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
-                                                 -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
-            const std::array<uint16_t, 3> indices{0, 1, 2};
-
-            MaterialDraw materialDraw;
-            materialDraw.pipeline = pipeline;
-            materialDraw.materialGroup = materialGroup;
-            materialDraw.vertices = std::as_bytes(std::span(vertices));
-            materialDraw.indices = indices;
-            materialDraw.ambient = scene.ambient;
-            materialDraw.lights = scene.lights;
-            materialDraw.back = scene.back;
-            materialDraw.clearColor = scene.clearColor;
-            return drawMaterial(*this, materialDraw);
         }
 
         uint32_t sampleCount_;
@@ -346,6 +346,92 @@ TEST_F(VulkanRendererShadingTest, OnABackFaceTheShadingNormalIsExactlyReversed)
 }
 
 // Over a grey, so that what a blend does with what is behind shows in every channel.
+TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfTheirOwnResources)
+{
+    // What the material adds up, in 255ths of red: the tint, the two textures of the array, the 3D texture, the cube,
+    // the storage buffer and the texel buffer. The instance's are others, in green.
+    constexpr std::array<uint8_t, 7> kBaseValues{10, 16, 22, 28, 34, 40, 46};
+    constexpr std::array<uint8_t, 7> kInstanceValues{6, 10, 14, 18, 22, 26, 30};
+
+    const auto sampler = device().createSampler(SamplerDescription{});
+    ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+
+    // A 1 x 1 texture of the dimension, every layer of it holding `colour`.
+    const auto makeTexture = [this](const TextureDimension dimension, const uint32_t layers,
+                                    const std::array<uint8_t, 4> &colour) {
+        TextureDescription description{1, 1};
+        description.dimension = dimension;
+        description.layers = layers;
+        const auto texture = device().createTexture(description);
+        EXPECT_TRUE(texture.has_value()) << (texture.has_value() ? "" : texture.error().message);
+        std::vector<std::byte> bytes;
+        for (uint32_t layer = 0; layer < layers; ++layer)
+        {
+            const auto one = std::as_bytes(std::span(colour));
+            bytes.insert(bytes.end(), one.begin(), one.end());
+        }
+        const TextureHandle handle = texture.value_or(TextureHandle{});
+        EXPECT_TRUE(device().writeTexture(handle, bytes).has_value());
+        return handle;
+    };
+
+    // The tint and the resources holding `values`, each in the channel given.
+    const auto describe = [&](const std::array<uint8_t, 7> &values, const size_t channel) {
+        const auto colour = [&](const size_t source) {
+            std::array<uint8_t, 4> bytes{};
+            bytes[channel] = values[source];
+            return bytes;
+        };
+        const auto vector = [&](const size_t source) {
+            std::array<float, 4> floats{};
+            floats[channel] = static_cast<float>(values[source]) / 255.0f;
+            return floats;
+        };
+        const std::array<float, 4> tint = vector(0);
+        const std::array<float, 4> item = vector(5);
+        const std::array<float, 4> texel = vector(6);
+        const BufferHandle items = ngen::renderer::tests::makeFilledBuffer(
+            device(), std::as_bytes(std::span(item)), BufferUsage::Storage);
+        const BufferHandle texels = ngen::renderer::tests::makeFilledBuffer(
+            device(), std::as_bytes(std::span(texel)), BufferUsage::Texel);
+
+        MaterialInstanceDescription description;
+        const auto bytes = std::as_bytes(std::span(tint));
+        description.parameters.assign(bytes.begin(), bytes.end());
+        description.resources = {
+            {{makeTexture(TextureDimension::Texture2D, 1, colour(1)),
+              makeTexture(TextureDimension::Texture2D, 1, colour(2))}},
+            {{makeTexture(TextureDimension::Texture3D, 1, colour(3))}, TextureDimension::Texture3D},
+            {{makeTexture(TextureDimension::TextureCube, 6, colour(4))}, TextureDimension::TextureCube},
+            {{*sampler}},
+            {{items}},
+            {{TexelBuffer{{texels, 0, sizeof(texel)}, TexelFormat::R32G32B32A32Float}}},
+        };
+        return description;
+    };
+
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_EVERY_RESOURCE_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_EVERY_RESOURCE_PATH;
+    const MaterialInstanceDescription baseValues = describe(kBaseValues, 0);
+    MaterialDescription description;
+    description.spirv = code;
+    description.parameters = baseValues.parameters;
+    description.resources = baseValues.resources;
+    description.frontFace = FrontFace::Clockwise;
+    description.depth = false;
+
+    MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+    const auto material = store.create(description);
+    ASSERT_TRUE(material.has_value()) << material.error().message;
+    const auto instance = store.createInstance(*material, describe(kInstanceValues, 1));
+    ASSERT_TRUE(instance.has_value()) << instance.error().message;
+
+    const MaterialBinding base = *store.find(*material);
+    const MaterialBinding other = *store.find(*instance);
+    expectColor(drawBound(base.pipeline, base.group, {}), {196.0 / 255.0, 0.0, 0.0, 1.0}, 2);
+    expectColor(drawBound(other.pipeline, other.group, {}), {0.0, 126.0 / 255.0, 0.0, 1.0}, 2);
+}
+
 TEST_F(VulkanRendererShadingTest, AStoredMaterialMeetsWhatIsBehindItAsItsBlendSays)
 {
     constexpr std::array<float, 4> kGrey{0.5f, 0.5f, 0.5f, 0.2f};

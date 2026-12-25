@@ -4,10 +4,12 @@
 #include "device_resources.h"
 #include "parameter_storage.h"
 
+#include <algorithm>
 #include <bit>
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace ngen::renderer
 {
@@ -70,6 +72,84 @@ namespace ngen::renderer
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
         }
 
+        // The binding kind each alternative of a BoundResource is bound as. One overload each, so an alternative added
+        // to the RHI is a compile error here.
+        rhi::BindingKind bindingKind(const rhi::BufferHandle &)
+        {
+            return rhi::BindingKind::StorageBuffer;
+        }
+
+        rhi::BindingKind bindingKind(const rhi::BufferRange &)
+        {
+            return rhi::BindingKind::StorageBuffer;
+        }
+
+        rhi::BindingKind bindingKind(const rhi::TexelBuffer &)
+        {
+            return rhi::BindingKind::TexelBuffer;
+        }
+
+        rhi::BindingKind bindingKind(const rhi::TextureHandle &)
+        {
+            return rhi::BindingKind::SampledTexture;
+        }
+
+        rhi::BindingKind bindingKind(const rhi::SamplerHandle &)
+        {
+            return rhi::BindingKind::Sampler;
+        }
+
+        rhi::BindingKind elementKind(const rhi::BoundResource &element)
+        {
+            return std::visit([](const auto &bound) { return bindingKind(bound); }, element);
+        }
+
+        // Each entry has elements, all of one kind, and the default dimension unless they are textures. `call` begins
+        // the message.
+        [[nodiscard]] std::expected<void, ngen::Error> validate(const std::span<const MaterialResource> resources,
+                                                                const std::string &call)
+        {
+            for (size_t i = 0; i < resources.size(); ++i)
+            {
+                const MaterialResource &resource = resources[i];
+                const std::string name = call + ": resources[" + std::to_string(i) + "]";
+                if (resource.elements.empty())
+                {
+                    return invalid(name + " has no elements");
+                }
+                const rhi::BindingKind kind = elementKind(resource.elements.front());
+                if (!std::ranges::all_of(resource.elements, [kind](const rhi::BoundResource &element) {
+                        return elementKind(element) == kind;
+                    }))
+                {
+                    return invalid(name + " holds elements of more than one kind");
+                }
+                if (kind != rhi::BindingKind::SampledTexture && resource.dimension != MaterialResource{}.dimension)
+                {
+                    return invalid(name + " has a dimension, and its elements are not textures");
+                }
+            }
+            return {};
+        }
+
+        // MaterialStore::groupLayout's, from the parts an instance also has. The resources have passed validate.
+        rhi::BindGroupLayout materialLayout(const bool hasParameters, const std::span<const MaterialResource> resources)
+        {
+            rhi::BindGroupLayout layout;
+            if (hasParameters)
+            {
+                layout.bindings.push_back({0, rhi::BindingKind::UniformBuffer});
+            }
+            for (size_t i = 0; i < resources.size(); ++i)
+            {
+                const MaterialResource &resource = resources[i];
+                layout.bindings.push_back({materialResourceBinding(i, hasParameters),
+                                           elementKind(resource.elements.front()),
+                                           static_cast<uint32_t>(resource.elements.size()), resource.dimension});
+            }
+            return layout;
+        }
+
         [[nodiscard]] std::expected<void, ngen::Error> validate(const MaterialDescription &description)
         {
             if (description.spirv.empty() || description.spirv.size() % 4 != 0)
@@ -82,11 +162,9 @@ namespace ngen::renderer
                                " bytes, which is not a multiple of 16 or is above " +
                                std::to_string(kMaxParameterBytes));
             }
-            if (description.textures.size() > kMaxMaterialTextures)
+            if (auto valid = validate(description.resources, "create"); !valid)
             {
-                return invalid("create: textures holds " + std::to_string(description.textures.size()) +
-                               " entries, above kMaxMaterialTextures (" + std::to_string(kMaxMaterialTextures) +
-                               ")");
+                return valid;
             }
             // Written so that NaN, which compares false with everything, is refused.
             if (!(description.cutoff >= 0.0f && description.cutoff <= 1.0f))
@@ -198,7 +276,6 @@ namespace ngen::renderer
             rhi::PipelineHandle pipeline;
             rhi::BindGroupLayout layout;
             size_t parameterBytes = 0;
-            size_t textureCount = 0;
         };
 
         // One material: its place in the parameter storage, its share of a program, its group on the device and the
@@ -219,10 +296,10 @@ namespace ngen::renderer
 
         // Stores the parameters (when there are any), creates the bind group (when the program's layout is not empty)
         // and records the material. A failing step gives up what this call took, and its share of the program.
-        // `values` and `textures` are of the sizes the program's layout was made for.
+        // `values` and `resources` are those the program's layout was made for, or give the same one.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> add(std::shared_ptr<const Program> program,
                                                                      const std::span<const std::byte> values,
-                                                                     const std::span<const MaterialTexture> textures)
+                                                                     const std::span<const MaterialResource> resources)
         {
             const rhi::PipelineHandle pipeline = program->pipeline;
             // The material owns what it takes and creates, so an early return gives it all up.
@@ -248,10 +325,14 @@ namespace ngen::renderer
                 {
                     group.entries.push_back({0, material.parameters.range()});
                 }
-                for (uint32_t i = 0; i < textures.size(); ++i)
+                for (size_t i = 0; i < resources.size(); ++i)
                 {
-                    group.entries.push_back({materialTextureBinding(i, hasParameters), textures[i].texture});
-                    group.entries.push_back({materialSamplerBinding(i, hasParameters), textures[i].sampler});
+                    const std::vector<rhi::BoundResource> &elements = resources[i].elements;
+                    for (uint32_t element = 0; element < elements.size(); ++element)
+                    {
+                        group.entries.push_back(
+                            {materialResourceBinding(i, hasParameters), elements[element], element});
+                    }
                 }
                 auto created = device.createBindGroup(group);
                 if (!created)
@@ -294,8 +375,7 @@ namespace ngen::renderer
         // is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
         const auto program = std::make_shared<Impl::Program>(Impl::Program{
-            DeviceResources(device), {}, groupLayout(description), description.parameters.size(),
-            description.textures.size()});
+            DeviceResources(device), {}, groupLayout(description), description.parameters.size()});
         program->resources.reserve({.pipelines = 1, .shaders = 1});
 
         auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
@@ -314,7 +394,7 @@ namespace ngen::renderer
         program->resources.add(*pipeline);
         program->pipeline = *pipeline;
 
-        return impl_->add(program, description.parameters, description.textures);
+        return impl_->add(program, description.parameters, description.resources);
     }
 
     std::expected<MaterialHandle, ngen::Error> MaterialStore::createInstance(
@@ -332,12 +412,16 @@ namespace ngen::renderer
             return invalid("createInstance: parameters holds " + std::to_string(description.parameters.size()) +
                            " bytes, not " + std::to_string(program->parameterBytes));
         }
-        if (description.textures.size() != program->textureCount)
+        if (auto valid = validate(description.resources, "createInstance"); !valid)
         {
-            return invalid("createInstance: textures holds " + std::to_string(description.textures.size()) +
-                           " entries, not " + std::to_string(program->textureCount));
+            return std::unexpected(std::move(valid.error()));
         }
-        return impl_->add(program, description.parameters, description.textures);
+        if (materialLayout(!description.parameters.empty(), description.resources) != program->layout)
+        {
+            return invalid("createInstance: resources give another group layout than base's: their number, or an "
+                           "entry's kind, array size or dimension, differs");
+        }
+        return impl_->add(program, description.parameters, description.resources);
     }
 
     void MaterialStore::destroy(const MaterialHandle material)
@@ -360,17 +444,6 @@ namespace ngen::renderer
 
     rhi::BindGroupLayout MaterialStore::groupLayout(const MaterialDescription &description)
     {
-        rhi::BindGroupLayout layout;
-        const bool hasParameters = !description.parameters.empty();
-        if (hasParameters)
-        {
-            layout.bindings.push_back({0, rhi::BindingKind::UniformBuffer});
-        }
-        for (uint32_t i = 0; i < description.textures.size(); ++i)
-        {
-            layout.bindings.push_back({materialTextureBinding(i, hasParameters), rhi::BindingKind::SampledTexture});
-            layout.bindings.push_back({materialSamplerBinding(i, hasParameters), rhi::BindingKind::Sampler});
-        }
-        return layout;
+        return materialLayout(!description.parameters.empty(), description.resources);
     }
 } // namespace ngen::renderer

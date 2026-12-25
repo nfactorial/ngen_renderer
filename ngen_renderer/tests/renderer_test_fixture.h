@@ -96,7 +96,7 @@ namespace ngen::renderer::tests
         }
 
         // A material a mesh item can use, made through the renderer's store: a test material with `parameterBytes`
-        // parameter bytes (so a group when above 0) and no textures, made with `depth` when asked.
+        // parameter bytes (so a group when above 0) and no resources, made with `depth` when asked.
         static MaterialHandle makeMaterial(Renderer &target, const bool depth = true, const size_t parameterBytes = 16)
         {
             MaterialDescription description;

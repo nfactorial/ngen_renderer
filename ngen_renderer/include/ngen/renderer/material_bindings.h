@@ -13,16 +13,4 @@ namespace ngen::renderer
     {
         return static_cast<uint32_t>(index + (hasParameters ? 1 : 0));
     }
-
-    // The bindings of texture `index` and its sampler in a block whose resources are textures and samplers in pairs:
-    // texture i is at 1 + 2i with parameters and 2i without, and its sampler is one more.
-    constexpr uint32_t materialTextureBinding(const size_t index, const bool hasParameters)
-    {
-        return materialResourceBinding(2 * index, hasParameters);
-    }
-
-    constexpr uint32_t materialSamplerBinding(const size_t index, const bool hasParameters)
-    {
-        return materialTextureBinding(index, hasParameters) + 1;
-    }
 } // namespace ngen::renderer
