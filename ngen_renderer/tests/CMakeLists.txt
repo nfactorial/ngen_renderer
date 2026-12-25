@@ -205,7 +205,7 @@ endforeach()
 foreach (entry IN ITEMS "matches;StructsAgreeingWithTheHeaderCompile"
                        "rewrite;HeaderIsWrittenAgainWhenTheSpirvIs"
                        "mismatches;StructMismatchingTheHeaderFailsTheBuild"
-                       "unsupported;BlockFieldTheStoreCannotBindFailsTheBuild"
+                       "unsupported;BlockHoldingWhatNgenCannotBindFailsTheBuild"
                        "usage;LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
     list(GET entry 0 check)
     list(GET entry 1 name)

@@ -78,8 +78,9 @@ namespace
         return TextureDescription{width, height, TextureFormat::R8G8B8A8Unorm, dimension, depth, layers};
     }
 
-    // A new texture in the memory of one that was filled and destroyed, so that whatever its creation leaves
-    // uncleared reads as something other than zero.
+    // A new texture made just after one of the same description was filled and destroyed, so that it is likely to take
+    // that memory, where anything its creation leaves uncleared reads as other than zero. Where it takes other memory,
+    // a zero check on it may prove nothing.
     std::expected<TextureHandle, ngen::Error> createOverUsedMemory(Device &device,
                                                                    const TextureDescription &description)
     {

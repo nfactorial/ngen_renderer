@@ -1,7 +1,7 @@
 // Spec: material-store. Behaviour changes go through it.
 // A test material for the Unlit model whose block holds a value and a field of the kinds a material binds, an array of
-// textures among them. Its colour is the sum of one value read from each, so a resource that is not bound, or bound in
-// another's place, shows in what is drawn.
+// textures among them. Its colour is the sum of one value read from each, so a resource that is not bound shows in
+// what is drawn; the order of an array's elements does not.
 import shading;
 import unlit;
 

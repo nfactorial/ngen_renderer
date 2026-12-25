@@ -169,7 +169,7 @@ namespace
                                       {2, 0, Format::R32G32B32A32Float, 24},
                                       {3, 0, Format::R32G32Float, 40}};
             description.cull = CullMode::None;
-            // The vertices below turn clockwise in the image.
+            // drawBound's vertices turn clockwise in the image.
             description.frontFace = scene.back ? FrontFace::CounterClockwise : FrontFace::Clockwise;
             const BindGroupLayout materialLayout{{{0, BindingKind::UniformBuffer}}};
             description.groups = {Renderer::frameGroupLayout(), Renderer::passGroupLayout(), materialLayout};
@@ -345,7 +345,6 @@ TEST_F(VulkanRendererShadingTest, OnABackFaceTheShadingNormalIsExactlyReversed)
     expectColor(drawStandard(parameters, againstNormal), bright, 1);
 }
 
-// Over a grey, so that what a blend does with what is behind shows in every channel.
 TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfTheirOwnResources)
 {
     // What the material adds up, in 255ths of red: the tint, the two textures of the array, the 3D texture, the cube,
@@ -432,6 +431,7 @@ TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfT
     expectColor(drawBound(other.pipeline, other.group, {}), {0.0, 126.0 / 255.0, 0.0, 1.0}, 2);
 }
 
+// Over a grey, so that what a blend does with what is behind shows in every channel.
 TEST_F(VulkanRendererShadingTest, AStoredMaterialMeetsWhatIsBehindItAsItsBlendSays)
 {
     constexpr std::array<float, 4> kGrey{0.5f, 0.5f, 0.5f, 0.2f};

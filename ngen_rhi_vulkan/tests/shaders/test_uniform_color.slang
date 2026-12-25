@@ -1,3 +1,4 @@
+// Spec: rhi-vulkan. Behaviour changes go through it.
 // The ngen_rhi_vulkan tests' uniform colour shader: positions in, the colour of the Frame group's uniform buffer out,
 // so what a bind group entry covers can be read back.
 

@@ -99,20 +99,14 @@ if (CHECK STREQUAL "matches")
         message(FATAL_ERROR "readable_not_a_struct.h does not describe one resource alone:\n${header}")
     endif()
     # The header is written beside the SPIR-V's rule, and says what the reflection gave.
-    file(READ "${WORK_DIR}/build/layouts/textured.h" header)
-    foreach (expected IN ITEMS
-             "namespace textured_layout"
-             "kParameterSize = 16;"
-             "MaterialField tint{0, 16};"
-             "LayoutBinding baseTexture{1, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D};"
-             "LayoutBinding baseSampler{2, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D};"
-             "LayoutBinding maskTexture{3, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D};"
-             "LayoutBinding maskSampler{4, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D};")
-        string(FIND "${header}" "${expected}" position)
-        if (position EQUAL -1)
-            message(FATAL_ERROR "The header does not hold '${expected}':\n${header}")
-        endif()
-    endforeach()
+    expectLines(textured
+                "namespace textured_layout"
+                "kParameterSize = 16\;"
+                "MaterialField tint{0, 16}\;"
+                "LayoutBinding baseTexture{1, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D}\;"
+                "LayoutBinding baseSampler{2, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D}\;"
+                "LayoutBinding maskTexture{3, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D}\;"
+                "LayoutBinding maskSampler{4, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D}\;")
 elseif (CHECK STREQUAL "rewrite")
     expectBuilt(textured)
     file(READ "${WORK_DIR}/build/layouts/textured.h" before)

@@ -134,11 +134,11 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<const Buffer *, ngen::Error> boundBuffer(const LayoutBinding &binding,
                                                                              const BufferRange &range) const;
 
-        // Waits for every submitted frame; DeviceLost if the device was lost.
+        // Waits for every submitted frame and brings framesFinished_ up to date; DeviceLost if the device was lost.
         [[nodiscard]] std::expected<void, ngen::Error> waitForGpu();
 
-        // Marks slots whose fence has signalled as finished, then frees retired resources no frame in flight
-        // can still use.
+        // Marks slots whose fence has signalled as finished and brings framesFinished_ up to date, then frees retired
+        // resources no frame in flight can still use.
         void freeFinishedResources();
 
         // A surface for the window, which the device's queue family must be able to present to.

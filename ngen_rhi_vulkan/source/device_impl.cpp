@@ -563,7 +563,8 @@ namespace ngen::rhi::vulkan
         {
             slot.executing = false;
         }
-        // Every frame but one being recorded has been submitted, so has finished.
+        // Nothing submitted is still running, so every frame but one being recorded is finished, one whose endFrame
+        // failed included.
         framesFinished_ = recording_ ? framesBegun_ - 1 : framesBegun_;
         return {};
     }
