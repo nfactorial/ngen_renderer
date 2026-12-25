@@ -153,3 +153,8 @@ no warning or error reaches the message sink.
 `.clang-tidy` is a helper for finding what to look at, not an authority. When it points at a line,
 examine the code and decide whether the suggestion is right for it before changing anything; never
 apply its fixes blindly or in bulk. The build does not run it.
+
+## Code health
+
+`/nfx:health` runs with its default limits and `--exclude '*/org/libsdl/*'`: those Java files in the
+Android example are SDL's own, kept unmodified.
