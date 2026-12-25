@@ -67,14 +67,16 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<ShaderHandle, ngen::Error> createShader(
             const ShaderDescription &description) = 0;
 
+        // Unsupported for a pipeline whose layouts have a TextureCubeArray on a device without cube arrays.
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 
-        // The texture starts as transparent black (every byte 0), ready to be sampled.
+        // The texture starts as transparent black (every byte 0), ready to be sampled. Unsupported for a
+        // TextureCubeArray on a device without cube arrays.
         [[nodiscard]] virtual std::expected<TextureHandle, ngen::Error> createTexture(
             const TextureDescription &description) = 0;
 
-        // Replaces the whole texture's pixels (width x height x 4 bytes). Waits until the GPU has finished every
+        // Replaces the whole texture's pixels (textureBytes of them). Waits until the GPU has finished every
         // submitted frame, copies, and returns once the texture holds the new pixels. May be called whether or not
         // a frame is being recorded; that frame sees the new pixels.
         [[nodiscard]] virtual std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
@@ -86,9 +88,10 @@ namespace ngen::rhi
         // An immutable group of the given resources, keeping their handles. InvalidArgument naming the binding when
         // an entry names a null or stale handle, its buffer lacks the usage of the binding's kind (Uniform, Storage
         // or Texel), a StorageBuffer's range or whole buffer is above kMaxStorageRange, or a BufferRange's offset, a
-        // texel buffer's included, is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's end.
-        // May be called while a frame is being recorded, and the group bound later in that frame. Destroying one of
-        // its resources leaves the group alive, but binding it afterwards is misuse.
+        // texel buffer's included, is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's
+        // end, or a texture's dimension is not its layout binding's. May be called while a frame is being recorded,
+        // and the group bound later in that frame. Destroying one of its resources leaves the group alive, but binding
+        // it afterwards is misuse.
         [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description) = 0;
 

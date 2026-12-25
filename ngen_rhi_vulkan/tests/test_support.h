@@ -56,7 +56,7 @@ namespace ngen::rhi::vulkan::test_support
     }
 
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
-    // coverage, constants, uniform colour, bind kinds and storage array shaders have the same inputs.
+    // coverage, constants, uniform colour, bind kinds, storage array and test_sample_* shaders have the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <limits>
 #include <string>
+#include <vector>
 
 using namespace ngen::rhi;
 
@@ -352,6 +353,105 @@ TEST(SamplerDescription, DefaultsToLinearFiltersAndClampToEdge)
     EXPECT_EQ(description.magFilter, Filter::Linear);
     EXPECT_EQ(description.addressU, AddressMode::ClampToEdge);
     EXPECT_EQ(description.addressV, AddressMode::ClampToEdge);
+    EXPECT_EQ(description.addressW, AddressMode::ClampToEdge);
+}
+
+namespace
+{
+    TextureDescription shaped(const TextureDimension dimension, const uint32_t width, const uint32_t height,
+                              const uint32_t depth = 1, const uint32_t layers = 1)
+    {
+        return TextureDescription{width, height, TextureFormat::R8G8B8A8Unorm, dimension, depth, layers};
+    }
+} // namespace
+
+TEST(TextureDescription, DefaultsToA2DTextureOfOneSliceAndLayer)
+{
+    const TextureDescription description{4, 4, TextureFormat::R8G8B8A8Srgb};
+    EXPECT_EQ(description.dimension, TextureDimension::Texture2D);
+    EXPECT_EQ(description.depth, 1u);
+    EXPECT_EQ(description.layers, 1u);
+}
+
+TEST(TextureDescription, EachDimensionAtItsLimitsIsValid)
+{
+    using Shape = TextureDimension;
+    const std::array<TextureDescription, 8> cases = {
+        shaped(Shape::Texture1D, 64, 1),           shaped(Shape::Texture1DArray, 4096, 1, 1, 256),
+        shaped(Shape::Texture2DArray, 8, 8, 1, 256), shaped(Shape::Texture3D, 256, 256, 256),
+        shaped(Shape::TextureCube, 16, 16, 1, 6),  shaped(Shape::TextureCubeArray, 16, 16, 1, 12),
+        shaped(Shape::TextureCubeArray, 16, 16, 1, 252),
+        shaped(Shape::Texture2DArray, 4096, 4096, 1, 16), // exactly kMaxTextureBytes
+    };
+    for (const TextureDescription &description : cases)
+    {
+        const auto valid = validate(description);
+        EXPECT_TRUE(valid.has_value()) << (valid.has_value() ? "" : valid.error().message);
+    }
+}
+
+TEST(TextureDescription, AShapeItsDimensionCannotHaveIsInvalidNamingTheField)
+{
+    using Shape = TextureDimension;
+    struct Case
+    {
+        TextureDescription description;
+        const char *field;
+    };
+    const std::vector<Case> cases = {
+        {shaped(Shape::Texture1D, 64, 2), "TextureDescription.height"},
+        {shaped(Shape::Texture1DArray, 64, 2, 1, 2), "TextureDescription.height"},
+        {shaped(Shape::Texture1D, 64, 1, 1, 2), "TextureDescription.layers"},
+        {shaped(Shape::Texture2D, 8, 8, 1, 2), "TextureDescription.layers"},
+        {shaped(Shape::Texture2D, 8, 8, 2), "TextureDescription.depth"},
+        {shaped(Shape::Texture2DArray, 8, 8, 2, 2), "TextureDescription.depth"},
+        {shaped(Shape::Texture3D, 8, 8, 8, 2), "TextureDescription.layers"},
+        {shaped(Shape::Texture3D, 257, 8, 8), "TextureDescription.width"},
+        {shaped(Shape::Texture3D, 8, 257, 8), "TextureDescription.height"},
+        {shaped(Shape::Texture3D, 8, 8, 257), "TextureDescription.depth"},
+        {shaped(Shape::Texture3D, 8, 8, 0), "TextureDescription.depth"},
+        {shaped(Shape::TextureCube, 16, 8, 1, 6), "TextureDescription.height"},
+        {shaped(Shape::TextureCube, 16, 16, 1, 5), "TextureDescription.layers"},
+        {shaped(Shape::TextureCube, 16, 16, 1, 12), "TextureDescription.layers"},
+        {shaped(Shape::TextureCubeArray, 16, 16, 1, 8), "TextureDescription.layers"},
+        {shaped(Shape::TextureCubeArray, 16, 8, 1, 6), "TextureDescription.height"},
+        {shaped(Shape::Texture2DArray, 8, 8, 1, 0), "TextureDescription.layers"},
+        {shaped(Shape::Texture2DArray, 8, 8, 1, 257), "TextureDescription.layers"},
+        {shaped(Shape::Texture2DArray, 4096, 4096, 1, 17), "TextureDescription.layers"},
+        {shaped(static_cast<TextureDimension>(7), 8, 8), "TextureDescription.dimension"},
+    };
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        expectInvalidNaming(validate(cases[i].description), cases[i].field);
+    }
+}
+
+TEST(TextureBytes, IsFourBytesForEveryPixelOfEverySliceAndLayer)
+{
+    EXPECT_EQ(textureBytes(TextureDescription{4, 2}), 32u);
+    EXPECT_EQ(textureBytes(shaped(TextureDimension::Texture3D, 4, 2, 3)), 96u);
+    EXPECT_EQ(textureBytes(shaped(TextureDimension::Texture2DArray, 4, 2, 1, 5)), 160u);
+    // Past 32 bits.
+    EXPECT_EQ(textureBytes(shaped(TextureDimension::Texture2DArray, 4096, 4096, 1, 256)), 17179869184ull);
+}
+
+TEST(BindGroupLayoutDimension, OnlyASampledTextureHasOneOtherThanTheDefault)
+{
+    for (const BindingKind kind : {BindingKind::UniformBuffer, BindingKind::Sampler, BindingKind::StorageBuffer,
+                                   BindingKind::TexelBuffer})
+    {
+        SCOPED_TRACE(static_cast<int>(kind));
+        GraphicsPipelineDescription pipeline = validPipeline();
+        pipeline.groups[0] = BindGroupLayout{{{3, kind, 1, TextureDimension::Texture3D}}};
+        expectInvalidNaming(validate(pipeline), "binding 3");
+        expectInvalidNaming(validate(BindGroupDescription{pipeline.groups[0], {}}), "binding 3");
+    }
+    GraphicsPipelineDescription pipeline = validPipeline();
+    pipeline.groups[0] = BindGroupLayout{{{3, BindingKind::SampledTexture, 1, TextureDimension::Texture3D}}};
+    EXPECT_TRUE(validate(pipeline).has_value());
+    EXPECT_NE((LayoutBinding{0, BindingKind::SampledTexture}),
+              (LayoutBinding{0, BindingKind::SampledTexture, 1, TextureDimension::Texture3D}));
 }
 
 namespace

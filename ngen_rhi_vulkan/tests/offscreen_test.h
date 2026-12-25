@@ -79,6 +79,19 @@ namespace ngen::rhi::vulkan::test_support
             return *device_;
         }
 
+        // A pass clearing to black and drawing the full-image triangle with the Frame group and the push constants.
+        void drawWithGroup(CommandList &commands, const PipelineHandle pipeline, const BindGroupHandle group,
+                           const std::span<const std::byte> pushConstants) const
+        {
+            commands.beginRendering(ColorTarget{});
+            commands.bindPipeline(pipeline);
+            commands.bindVertexBuffer(0, vertices_);
+            commands.bindGroup(BindingSlot::Frame, group);
+            commands.pushConstants(pushConstants);
+            commands.draw(3);
+            commands.endRendering();
+        }
+
         // Records a frame with the backend's command list, runs it, and gives the pixels it leaves in the image.
         template <typename Record>
         [[nodiscard]] std::vector<Pixel> render(const Record &record)

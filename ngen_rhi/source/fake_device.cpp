@@ -367,12 +367,11 @@ namespace ngen::rhi
         {
             return invalid("writeTexture: the texture handle is null or stale");
         }
-        // 4 bytes per pixel in both formats; computed in 64 bits, as 4096 x 4096 x 4 fits.
-        const uint64_t expected = uint64_t{target->width} * target->height * 4;
+        const uint64_t expected = textureBytes(*target);
         if (pixels.size() != expected)
         {
-            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) + " bytes, but width x height x 4 is " +
-                           std::to_string(expected));
+            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
+                           " bytes, but the texture's textureBytes is " + std::to_string(expected));
         }
         // Like the GPU wait: every submitted frame is finished once the pixels are in.
         completeFrames();
@@ -397,6 +396,16 @@ namespace ngen::rhi
                 return invalid("BindGroupDescription.entries: binding " + std::to_string(entry.binding) +
                                " names a null or stale handle");
             }
+            // validate has found the entry's binding in the layout.
+            const auto binding =
+                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
+            if (const TextureHandle *const texture = std::get_if<TextureHandle>(&entry.resource))
+            {
+                if (auto fits = validate(*textures_.get(*texture), *binding); !fits)
+                {
+                    return std::unexpected(std::move(fits.error()));
+                }
+            }
             std::optional<BufferRange> range =
                 std::visit([](const auto &resource) { return boundRange(resource); }, entry.resource);
             if (!range)
@@ -408,9 +417,6 @@ namespace ngen::rhi
             {
                 range->size = target.size;
             }
-            // validate has found the entry's binding in the layout.
-            const auto binding =
-                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
             if (auto inside = validate(*range, *binding, target.usage, target.size, kBufferOffsetAlignment); !inside)
             {
                 return std::unexpected(std::move(inside.error()));

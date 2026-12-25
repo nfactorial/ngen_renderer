@@ -104,6 +104,60 @@ namespace ngen::rhi
             return "TexelBuffer";
         }
 
+        std::string_view name(const TextureDimension dimension)
+        {
+            switch (dimension)
+            {
+            case TextureDimension::Texture1D:
+                return "Texture1D";
+            case TextureDimension::Texture1DArray:
+                return "Texture1DArray";
+            case TextureDimension::Texture2D:
+                return "Texture2D";
+            case TextureDimension::Texture2DArray:
+                return "Texture2DArray";
+            case TextureDimension::Texture3D:
+                return "Texture3D";
+            case TextureDimension::TextureCube:
+                return "TextureCube";
+            case TextureDimension::TextureCubeArray:
+                return "TextureCubeArray";
+            }
+            return "an unknown dimension";
+        }
+
+        // Whether `layers` is a number of layers the dimension has.
+        bool layersFit(const TextureDimension dimension, const uint32_t layers)
+        {
+            switch (dimension)
+            {
+            case TextureDimension::Texture1D:
+            case TextureDimension::Texture2D:
+            case TextureDimension::Texture3D:
+                return layers == 1;
+            case TextureDimension::TextureCube:
+                return layers == 6;
+            case TextureDimension::TextureCubeArray:
+                return layers % 6 == 0;
+            case TextureDimension::Texture1DArray:
+            case TextureDimension::Texture2DArray:
+                break;
+            }
+            return true;
+        }
+
+        // A field of a TextureDescription that must be from 1 to max.
+        std::expected<void, ngen::Error> validateExtent(const uint32_t value, const uint32_t max,
+                                                        const std::string_view field)
+        {
+            if (value == 0 || value > max)
+            {
+                return invalid("TextureDescription." + std::string(field) + " is " + std::to_string(value) +
+                               ", but must be 1 to " + std::to_string(max));
+            }
+            return {};
+        }
+
         // The resource types a binding of the kind takes.
         std::string_view takenName(const BindingKind kind)
         {
@@ -191,7 +245,8 @@ namespace ngen::rhi
             return {};
         }
 
-        // Binding numbers are unique, and each count is at least 1, and 1 for a UniformBuffer.
+        // Binding numbers are unique, each count is at least 1, and 1 for a UniformBuffer, and only a SampledTexture
+        // has a dimension other than the default.
         std::expected<void, ngen::Error> validateBindings(const BindGroupLayout &layout, const std::string &field)
         {
             std::set<uint32_t> numbers;
@@ -212,6 +267,12 @@ namespace ngen::rhi
                 {
                     return invalid(prefix + " is a UniformBuffer with a count of " + std::to_string(binding.count) +
                                    ", but a UniformBuffer's count is 1");
+                }
+                if (binding.kind != BindingKind::SampledTexture && binding.dimension != LayoutBinding{}.dimension)
+                {
+                    return invalid(prefix + " is a " + std::string(name(binding.kind)) + " with the dimension " +
+                                   std::string(name(binding.dimension)) +
+                                   ", but only a SampledTexture has a dimension");
                 }
             }
             return {};
@@ -456,15 +517,73 @@ namespace ngen::rhi
         return {};
     }
 
+    uint64_t textureBytes(const TextureDescription &description)
+    {
+        // 4 bytes per pixel in both formats.
+        return uint64_t{description.width} * description.height * description.depth * description.layers * 4;
+    }
+
     std::expected<void, ngen::Error> validate(const TextureDescription &description)
     {
-        if (description.width == 0 || description.width > kMaxTextureSize)
+        const TextureDimension dimension = description.dimension;
+        const std::string dimensionName(name(dimension));
+        if (dimension < TextureDimension::Texture1D || dimension > TextureDimension::TextureCubeArray)
         {
-            return invalid("TextureDescription.width must be 1 to " + std::to_string(kMaxTextureSize));
+            return invalid("TextureDescription.dimension is not a TextureDimension");
         }
-        if (description.height == 0 || description.height > kMaxTextureSize)
+
+        const bool volume = dimension == TextureDimension::Texture3D;
+        const uint32_t maxSize = volume ? kMaxTextureSize3D : kMaxTextureSize;
+        if (auto valid = validateExtent(description.width, maxSize, "width"); !valid)
         {
-            return invalid("TextureDescription.height must be 1 to " + std::to_string(kMaxTextureSize));
+            return valid;
+        }
+        if (auto valid = validateExtent(description.height, maxSize, "height"); !valid)
+        {
+            return valid;
+        }
+        if (auto valid = validateExtent(description.depth, volume ? kMaxTextureSize3D : 1, "depth"); !valid)
+        {
+            return valid;
+        }
+        if (auto valid = validateExtent(description.layers, kMaxTextureLayers, "layers"); !valid)
+        {
+            return valid;
+        }
+
+        const bool oneDimensional =
+            dimension == TextureDimension::Texture1D || dimension == TextureDimension::Texture1DArray;
+        if (oneDimensional && description.height != 1)
+        {
+            return invalid("TextureDescription.height must be 1 for a " + dimensionName);
+        }
+        if (!layersFit(dimension, description.layers))
+        {
+            return invalid("TextureDescription.layers is " + std::to_string(description.layers) +
+                           ", which a " + dimensionName + " cannot have");
+        }
+        const bool cube =
+            dimension == TextureDimension::TextureCube || dimension == TextureDimension::TextureCubeArray;
+        if (cube && description.width != description.height)
+        {
+            return invalid("TextureDescription.height must equal width for a " + dimensionName);
+        }
+        // Within the limits above, only layers can take a texture past this.
+        if (textureBytes(description) > kMaxTextureBytes)
+        {
+            return invalid("TextureDescription.layers makes " + std::to_string(textureBytes(description)) +
+                           " bytes of pixels, above kMaxTextureBytes (" + std::to_string(kMaxTextureBytes) + ")");
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> validate(const TextureDescription &texture, const LayoutBinding &binding)
+    {
+        if (texture.dimension != binding.dimension)
+        {
+            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
+                           " takes a " + std::string(name(binding.dimension)) + ", but the texture is a " +
+                           std::string(name(texture.dimension)));
         }
         return {};
     }

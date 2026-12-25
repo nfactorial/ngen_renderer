@@ -193,13 +193,7 @@ TEST_F(VulkanDeviceOffscreenTest, AGroupOfEveryKindAndAnArrayOfTexturesDrawsTheS
     {
         SCOPED_TRACE(element);
         const std::vector<Pixel> pixels = render([&](CommandList &commands) {
-            commands.beginRendering(ColorTarget{});
-            commands.bindPipeline(pipeline);
-            commands.bindVertexBuffer(0, fullImageVertices());
-            commands.bindGroup(BindingSlot::Frame, *group);
-            commands.pushConstants(std::as_bytes(std::span(&element, 1)));
-            commands.draw(3);
-            commands.endRendering();
+            drawWithGroup(commands, pipeline, *group, std::as_bytes(std::span(&element, 1)));
         });
         expectColor(pixels, wants[element], 2);
     }
@@ -232,13 +226,7 @@ TEST_F(VulkanDeviceOffscreenTest, AShaderPicksAStorageBufferOfAnArrayByAPushCons
     {
         SCOPED_TRACE(element);
         const std::vector<Pixel> pixels = render([&](CommandList &commands) {
-            commands.beginRendering(ColorTarget{});
-            commands.bindPipeline(pipeline);
-            commands.bindVertexBuffer(0, fullImageVertices());
-            commands.bindGroup(BindingSlot::Frame, *group);
-            commands.pushConstants(std::as_bytes(std::span(&element, 1)));
-            commands.draw(3);
-            commands.endRendering();
+            drawWithGroup(commands, pipeline, *group, std::as_bytes(std::span(&element, 1)));
         });
         expectColor(pixels, wants[element], 2);
     }

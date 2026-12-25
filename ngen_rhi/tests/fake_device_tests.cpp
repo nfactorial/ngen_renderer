@@ -1822,6 +1822,44 @@ TEST_F(FakeDeviceTest, WriteTextureAcceptsExactlyWidthTimesHeightTimes4Bytes)
     }
 }
 
+TEST_F(FakeDeviceTest, WriteTextureTakesExactlyTheTextureBytesOfEverySliceAndLayer)
+{
+    const auto volume = device.createTexture(
+        TextureDescription{4, 2, TextureFormat::R8G8B8A8Unorm, TextureDimension::Texture3D, 3});
+    const auto cubes = device.createTexture(
+        TextureDescription{2, 2, TextureFormat::R8G8B8A8Unorm, TextureDimension::TextureCubeArray, 1, 12});
+    ASSERT_TRUE(volume.has_value());
+    ASSERT_TRUE(cubes.has_value());
+
+    EXPECT_TRUE(device.writeTexture(*volume, std::vector<std::byte>(96)).has_value());
+    EXPECT_FALSE(device.writeTexture(*volume, std::vector<std::byte>(32)).has_value());
+    EXPECT_TRUE(device.writeTexture(*cubes, std::vector<std::byte>(192)).has_value());
+    EXPECT_FALSE(device.writeTexture(*cubes, std::vector<std::byte>(16)).has_value());
+}
+
+TEST_F(FakeDeviceTest, ATextureOfAnotherDimensionThanItsBindingsIsInvalidArgumentNamingBoth)
+{
+    const auto array = device.createTexture(
+        TextureDescription{2, 2, TextureFormat::R8G8B8A8Unorm, TextureDimension::Texture2DArray});
+    ASSERT_TRUE(array.has_value());
+
+    const auto group = device.createBindGroup(
+        BindGroupDescription{BindGroupLayout{{{5, BindingKind::SampledTexture}}}, {{5, *array}}});
+
+    ASSERT_FALSE(group.has_value());
+    EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+    for (const char *const part : {"binding 5", "Texture2D,", "Texture2DArray"})
+    {
+        EXPECT_NE(group.error().message.find(part), std::string::npos) << group.error().message;
+    }
+    EXPECT_EQ(device.liveBindGroups(), 0u);
+    EXPECT_TRUE(device
+                    .createBindGroup(BindGroupDescription{
+                        BindGroupLayout{{{5, BindingKind::SampledTexture, 1, TextureDimension::Texture2DArray}}},
+                        {{5, *array}}})
+                    .has_value());
+}
+
 TEST_F(FakeDeviceTest, WriteTextureToNullOrStaleHandleIsInvalidArgument)
 {
     const std::vector<std::byte> pixels(4);

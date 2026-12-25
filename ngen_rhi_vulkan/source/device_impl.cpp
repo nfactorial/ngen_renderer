@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "device_impl.h"
 
+#include "device_selection.h"
 #include "surface.h"
 #include "vulkan_result.h"
 
@@ -272,6 +273,10 @@ namespace ngen::rhi::vulkan
                                              "GraphicsPipelineDescription.polygonMode Line needs the "
                                              "fillModeNonSolid feature, which this device lacks"));
         }
+        if (auto supported = checkCubeArraySupport(description.groups, context_->imageCubeArray()); !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
 
         std::array<VkDescriptorSetLayout, kBindingSlotCount> setLayouts{};
         for (size_t slot = 0; slot < setLayouts.size(); ++slot)
@@ -300,6 +305,10 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(valid.error()));
         }
+        if (auto supported = checkCubeArraySupport(description, context_->imageCubeArray()); !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
         auto texture = Texture::create(context_->device(), context_->allocator(), description);
         if (!texture)
         {
@@ -321,10 +330,10 @@ namespace ngen::rhi::vulkan
         {
             return invalid("writeTexture: the texture handle is null or stale");
         }
-        if (pixels.size() != target->byteSize())
+        if (const uint64_t expected = textureBytes(target->description()); pixels.size() != expected)
         {
             return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
-                           " bytes, but width x height x 4 is " + std::to_string(target->byteSize()));
+                           " bytes, but the texture's textureBytes is " + std::to_string(expected));
         }
 
         // No frame in flight may sample the texture while it is in TRANSFER_DST_OPTIMAL.
@@ -465,6 +474,10 @@ namespace ngen::rhi::vulkan
         {
             return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
                            " names a null or stale TextureHandle");
+        }
+        if (auto fits = validate(target->description(), binding); !fits)
+        {
+            return std::unexpected(std::move(fits.error()));
         }
         // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
         DescriptorWrite write;

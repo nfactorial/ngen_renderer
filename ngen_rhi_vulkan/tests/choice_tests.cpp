@@ -11,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstring>
@@ -19,7 +20,12 @@
 #include <vector>
 
 using namespace ngen::rhi::vulkan;
+using ngen::rhi::BindGroupLayout;
+using ngen::rhi::BindingKind;
 using ngen::rhi::SurfaceTransform;
+using ngen::rhi::TextureDescription;
+using ngen::rhi::TextureDimension;
+using ngen::rhi::TextureFormat;
 
 namespace
 {
@@ -503,4 +509,31 @@ TEST(DepthStateMapping, TestWriteAndCompareReachTheDepthStencilState)
     EXPECT_EQ(testOnly.depthTestEnable, VK_TRUE);
     EXPECT_EQ(testOnly.depthWriteEnable, VK_FALSE);
     EXPECT_EQ(testOnly.depthCompareOp, VK_COMPARE_OP_GREATER);
+}
+
+TEST(CubeArraySupport, WithoutTheFeatureACubeArrayTextureOrLayoutIsUnsupported)
+{
+    const TextureDescription cubes{4, 4, TextureFormat::R8G8B8A8Unorm, TextureDimension::TextureCubeArray, 1, 6};
+    const std::array<BindGroupLayout, 2> layouts = {
+        BindGroupLayout{}, BindGroupLayout{{{0, BindingKind::SampledTexture, 1, TextureDimension::TextureCubeArray}}}};
+
+    const auto texture = checkCubeArraySupport(cubes, false);
+    const auto pipeline = checkCubeArraySupport(layouts, false);
+
+    ASSERT_FALSE(texture.has_value());
+    EXPECT_EQ(texture.error().code, ngen::ErrorCode::Unsupported);
+    ASSERT_FALSE(pipeline.has_value());
+    EXPECT_EQ(pipeline.error().code, ngen::ErrorCode::Unsupported);
+    EXPECT_TRUE(checkCubeArraySupport(cubes, true).has_value());
+    EXPECT_TRUE(checkCubeArraySupport(layouts, true).has_value());
+}
+
+TEST(CubeArraySupport, WithoutTheFeatureOtherDimensionsAreSupported)
+{
+    const TextureDescription cube{4, 4, TextureFormat::R8G8B8A8Unorm, TextureDimension::TextureCube, 1, 6};
+    const std::array<BindGroupLayout, 1> layouts = {
+        BindGroupLayout{{{0, BindingKind::SampledTexture, 1, TextureDimension::TextureCube}}}};
+
+    EXPECT_TRUE(checkCubeArraySupport(cube, false).has_value());
+    EXPECT_TRUE(checkCubeArraySupport(layouts, false).has_value());
 }

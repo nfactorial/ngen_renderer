@@ -172,6 +172,18 @@ namespace ngen::rhi
         TexelBuffer,
     };
 
+    // A texture's shape, named as Slang names the types that read it.
+    enum class TextureDimension
+    {
+        Texture1D,
+        Texture1DArray,
+        Texture2D,
+        Texture2DArray,
+        Texture3D,
+        TextureCube,
+        TextureCubeArray,
+    };
+
     // One resource a shader reads through a bind group. Every binding is visible to the vertex and fragment stages.
     struct LayoutBinding
     {
@@ -180,6 +192,8 @@ namespace ngen::rhi
         // The number of elements of an array of the kind, 1 for a binding that is not an array. At least 1, and 1
         // for a UniformBuffer.
         uint32_t count = 1;
+        // A SampledTexture's dimension; it stays at its default for every other kind.
+        TextureDimension dimension = TextureDimension::Texture2D;
 
         friend bool operator==(const LayoutBinding &, const LayoutBinding &) = default;
     };
@@ -253,13 +267,32 @@ namespace ngen::rhi
         R8G8B8A8Srgb,
     };
 
-    // A 2D texture with one mip level, sampled by shaders. width and height are each 1 to 4096.
+    // A texture with one mip level, sampled by shaders. width, height, depth and layers are each at least 1. width
+    // and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth has that limit too;
+    // layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1 for the 1D
+    // dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D, 6 for
+    // TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
+    // layers, in the order +X, -X, +Y, -Y, +Z, -Z.
     struct TextureDescription
     {
         uint32_t width;
         uint32_t height;
         TextureFormat format = TextureFormat::R8G8B8A8Unorm;
+        TextureDimension dimension = TextureDimension::Texture2D;
+        uint32_t depth = 1;
+        uint32_t layers = 1;
     };
+
+    // width x height x depth x layers x 4: the size of a texture's pixels, which are given layer by layer, in each
+    // depth slice by slice, and in each row by row.
+    [[nodiscard]] uint64_t textureBytes(const TextureDescription &description);
+
+    // The limits every Vulkan 1.1 device supports: a texture's width and height, a 3D texture's width, height and
+    // depth, a texture's layers and the bytes of its pixels.
+    constexpr uint32_t kMaxTextureSize = 4096;
+    constexpr uint32_t kMaxTextureSize3D = 256;
+    constexpr uint32_t kMaxTextureLayers = 256;
+    constexpr uint64_t kMaxTextureBytes = 1073741824;
 
     enum class Filter
     {
@@ -279,6 +312,7 @@ namespace ngen::rhi
         Filter magFilter = Filter::Linear;
         AddressMode addressU = AddressMode::ClampToEdge;
         AddressMode addressV = AddressMode::ClampToEdge;
+        AddressMode addressW = AddressMode::ClampToEdge; // for a 3D texture's depth
     };
 
     // `size` bytes of a buffer from `offset`.
@@ -339,9 +373,6 @@ namespace ngen::rhi
         BindGroupLayout layout;
         std::vector<BindGroupEntry> entries;
     };
-
-    // The largest texture width or height: the 2D size every Vulkan 1.1 device supports.
-    constexpr uint32_t kMaxTextureSize = 4096;
 
     enum class LoadOp
     {
@@ -455,6 +486,10 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferRange &range, const LayoutBinding &binding,
                                                             BufferUsage usage, uint64_t bufferSize,
                                                             uint32_t alignment);
+    // Whether a texture bind group entry's texture has the dimension of the layout binding it fills, which is a
+    // SampledTexture; the message names both. For a device to call once it has found the texture.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &texture,
+                                                            const LayoutBinding &binding);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
     // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or
