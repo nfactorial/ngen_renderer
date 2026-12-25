@@ -4,6 +4,8 @@
 #include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/command_state.h>
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -251,6 +253,34 @@ namespace ngen::rhi
         }
 
         constexpr uint32_t kBufferOffsetAlignment = 256;
+
+        // The range of a buffer a bind group entry's resource binds; none for a resource that is no buffer. A size of
+        // 0 stands for the whole of a BufferHandle's buffer, as validate refuses an empty range. One overload per
+        // alternative of BoundResource.
+        std::optional<BufferRange> boundRange(const BufferHandle buffer)
+        {
+            return BufferRange{buffer, 0, 0};
+        }
+
+        std::optional<BufferRange> boundRange(const BufferRange &range)
+        {
+            return range;
+        }
+
+        std::optional<BufferRange> boundRange(const TexelBuffer &texels)
+        {
+            return texels.range;
+        }
+
+        std::optional<BufferRange> boundRange(const TextureHandle)
+        {
+            return std::nullopt;
+        }
+
+        std::optional<BufferRange> boundRange(const SamplerHandle)
+        {
+            return std::nullopt;
+        }
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
@@ -362,29 +392,28 @@ namespace ngen::rhi
         }
         for (const BindGroupEntry &entry : description.entries)
         {
-            const std::string binding = "BindGroupDescription.entries: binding " + std::to_string(entry.binding);
             if (!isLive(FakeResourceLiveness(*this), entry))
             {
-                return invalid(binding + " names a null or stale handle");
+                return invalid("BindGroupDescription.entries: binding " + std::to_string(entry.binding) +
+                               " names a null or stale handle");
             }
-            const BufferRange *const range = std::get_if<BufferRange>(&entry.resource);
-            const BufferHandle *const buffer =
-                range != nullptr ? &range->buffer : std::get_if<BufferHandle>(&entry.resource);
-            if (buffer == nullptr)
+            std::optional<BufferRange> range =
+                std::visit([](const auto &resource) { return boundRange(resource); }, entry.resource);
+            if (!range)
             {
                 continue;
             }
-            const FakeBuffer &target = *buffers_.get(*buffer);
-            if ((target.usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
+            const FakeBuffer &target = *buffers_.get(range->buffer);
+            if (range->size == 0)
             {
-                return invalid(binding + " is a buffer not created with BufferUsage::Uniform");
+                range->size = target.size;
             }
-            if (range != nullptr)
+            // validate has found the entry's binding in the layout.
+            const auto binding =
+                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
+            if (auto inside = validate(*range, *binding, target.usage, target.size, kBufferOffsetAlignment); !inside)
             {
-                if (auto inside = validate(*range, entry.binding, target.size, kBufferOffsetAlignment); !inside)
-                {
-                    return std::unexpected(std::move(inside.error()));
-                }
+                return std::unexpected(std::move(inside.error()));
             }
         }
         return bindGroups_.insert(description);

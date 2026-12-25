@@ -48,6 +48,11 @@ namespace ngen::rhi
         {
             return range.buffer;
         }
+
+        BufferHandle namedHandle(const TexelBuffer &texels)
+        {
+            return texels.range.buffer;
+        }
     } // namespace
 
     bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry)

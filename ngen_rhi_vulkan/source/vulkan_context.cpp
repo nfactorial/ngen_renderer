@@ -378,11 +378,15 @@ namespace ngen::rhi::vulkan
             extensions.push_back(kPortabilitySubsetExtension);
         }
 
-        // PolygonMode::Line needs fillModeNonSolid; it is enabled wherever the device offers it.
+        // PolygonMode::Line needs fillModeNonSolid, and a shader that picks an element of an array of textures or
+        // storage buffers at run time needs that array's dynamic indexing; each is enabled wherever the device offers
+        // it.
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
         VkPhysicalDeviceFeatures features{};
         features.fillModeNonSolid = supported.fillModeNonSolid;
+        features.shaderSampledImageArrayDynamicIndexing = supported.shaderSampledImageArrayDynamicIndexing;
+        features.shaderStorageBufferArrayDynamicIndexing = supported.shaderStorageBufferArrayDynamicIndexing;
         fillModeNonSolid_ = supported.fillModeNonSolid == VK_TRUE;
 
         VkDeviceCreateInfo createInfo{};

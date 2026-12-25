@@ -83,27 +83,8 @@ namespace ngen::rhi
             return true;
         }
 
-        // Vulkan 1.1's guaranteed per-stage descriptor limits. Every binding is visible to both stages, so a
-        // pipeline's layouts together stay within them.
-        uint32_t maxBindings(const BindingKind kind)
-        {
-            switch (kind)
-            {
-            case BindingKind::UniformBuffer:
-                return 12;
-            case BindingKind::SampledTexture:
-                return 16;
-            case BindingKind::Sampler:
-                break;
-            }
-            return 16;
-        }
-
         // The push-constant size every Vulkan device supports.
         constexpr uint32_t kMaxPushConstantSize = 128;
-
-        constexpr std::array<BindingKind, 3> kBindingKinds = {BindingKind::UniformBuffer, BindingKind::SampledTexture,
-                                                              BindingKind::Sampler};
 
         std::string_view name(const BindingKind kind)
         {
@@ -114,9 +95,13 @@ namespace ngen::rhi
             case BindingKind::SampledTexture:
                 return "SampledTexture";
             case BindingKind::Sampler:
+                return "Sampler";
+            case BindingKind::StorageBuffer:
+                return "StorageBuffer";
+            case BindingKind::TexelBuffer:
                 break;
             }
-            return "Sampler";
+            return "TexelBuffer";
         }
 
         // The resource types a binding of the kind takes.
@@ -125,7 +110,10 @@ namespace ngen::rhi
             switch (kind)
             {
             case BindingKind::UniformBuffer:
+            case BindingKind::StorageBuffer:
                 return "BufferHandle or BufferRange";
+            case BindingKind::TexelBuffer:
+                return "TexelBuffer";
             case BindingKind::SampledTexture:
                 return "TextureHandle";
             case BindingKind::Sampler:
@@ -134,29 +122,35 @@ namespace ngen::rhi
             return "SamplerHandle";
         }
 
-        // The kind of binding an entry's resource fills. One overload per alternative of BindGroupEntry::resource,
-        // named apart from the visit that calls them so a resource added later fails to compile here.
-        BindingKind alternativeKind(const BufferHandle &)
+        // Whether an entry's resource can fill a binding of the kind. One overload per alternative of
+        // BindGroupEntry::resource, named apart from the visit that calls them so a resource added later fails to
+        // compile here.
+        bool alternativeFits(const BufferHandle &, const BindingKind kind)
         {
-            return BindingKind::UniformBuffer;
+            return kind == BindingKind::UniformBuffer || kind == BindingKind::StorageBuffer;
         }
 
-        BindingKind alternativeKind(const BufferRange &)
+        bool alternativeFits(const BufferRange &, const BindingKind kind)
         {
-            return BindingKind::UniformBuffer;
+            return kind == BindingKind::UniformBuffer || kind == BindingKind::StorageBuffer;
         }
 
-        BindingKind alternativeKind(const TextureHandle &)
+        bool alternativeFits(const TexelBuffer &, const BindingKind kind)
         {
-            return BindingKind::SampledTexture;
+            return kind == BindingKind::TexelBuffer;
         }
 
-        BindingKind alternativeKind(const SamplerHandle &)
+        bool alternativeFits(const TextureHandle &, const BindingKind kind)
         {
-            return BindingKind::Sampler;
+            return kind == BindingKind::SampledTexture;
         }
 
-        // The resource's type name, one overload per alternative as alternativeKind has.
+        bool alternativeFits(const SamplerHandle &, const BindingKind kind)
+        {
+            return kind == BindingKind::Sampler;
+        }
+
+        // The resource's type name, one overload per alternative as alternativeFits has.
         std::string_view resourceName(const BufferHandle &)
         {
             return "BufferHandle";
@@ -165,6 +159,11 @@ namespace ngen::rhi
         std::string_view resourceName(const BufferRange &)
         {
             return "BufferRange";
+        }
+
+        std::string_view resourceName(const TexelBuffer &)
+        {
+            return "TexelBuffer";
         }
 
         std::string_view resourceName(const TextureHandle &)
@@ -192,39 +191,124 @@ namespace ngen::rhi
             return {};
         }
 
-        std::expected<void, ngen::Error> validateBindingNumbers(const BindGroupLayout &layout, const std::string &field)
+        // Binding numbers are unique, and each count is at least 1, and 1 for a UniformBuffer.
+        std::expected<void, ngen::Error> validateBindings(const BindGroupLayout &layout, const std::string &field)
         {
             std::set<uint32_t> numbers;
             for (size_t i = 0; i < layout.bindings.size(); ++i)
             {
-                const uint32_t binding = layout.bindings[i].binding;
-                if (!numbers.insert(binding).second)
+                const LayoutBinding &binding = layout.bindings[i];
+                const std::string prefix =
+                    field + ".bindings[" + std::to_string(i) + "].binding " + std::to_string(binding.binding);
+                if (!numbers.insert(binding.binding).second)
                 {
-                    return invalid(field + ".bindings[" + std::to_string(i) + "].binding " + std::to_string(binding) +
-                                   " is used more than once");
+                    return invalid(prefix + " is used more than once");
+                }
+                if (binding.count == 0)
+                {
+                    return invalid(prefix + " has a count of 0, but a count is at least 1");
+                }
+                if (binding.kind == BindingKind::UniformBuffer && binding.count != 1)
+                {
+                    return invalid(prefix + " is a UniformBuffer with a count of " + std::to_string(binding.count) +
+                                   ", but a UniformBuffer's count is 1");
                 }
             }
             return {};
         }
 
-        // The layouts together hold no more bindings of each kind than its limit.
-        std::expected<void, ngen::Error> validateBindingCounts(const std::span<const BindGroupLayout> layouts,
+        // The elements of the kind that the layouts together hold.
+        uint64_t elementCount(const std::span<const BindGroupLayout> layouts, const BindingKind kind)
+        {
+            uint64_t count = 0;
+            for (const BindGroupLayout &layout : layouts)
+            {
+                for (const LayoutBinding &binding : layout.bindings)
+                {
+                    count += binding.kind == kind ? binding.count : 0;
+                }
+            }
+            return count;
+        }
+
+        // The layouts together stay within Vulkan 1.1's guaranteed per-stage descriptor limits: every binding is
+        // visible to both stages.
+        std::expected<void, ngen::Error> validateElementCounts(const std::span<const BindGroupLayout> layouts,
                                                                const std::string &field)
         {
-            for (const BindingKind kind : kBindingKinds)
+            struct Limit
             {
-                size_t count = 0;
-                for (const BindGroupLayout &layout : layouts)
+                std::string_view kinds;
+                uint64_t count;
+                uint32_t max;
+            };
+            const std::array<Limit, 4> limits = {{
+                {"UniformBuffer", elementCount(layouts, BindingKind::UniformBuffer), 12},
+                // Vulkan counts a uniform texel buffer as a sampled image.
+                {"SampledTexture and TexelBuffer",
+                 elementCount(layouts, BindingKind::SampledTexture) + elementCount(layouts, BindingKind::TexelBuffer), 16},
+                {"Sampler", elementCount(layouts, BindingKind::Sampler), 16},
+                {"StorageBuffer", elementCount(layouts, BindingKind::StorageBuffer), 4},
+            }};
+            for (const Limit &limit : limits)
+            {
+                if (limit.count > limit.max)
                 {
-                    count += static_cast<size_t>(std::ranges::count(layout.bindings, kind, &LayoutBinding::kind));
-                }
-                if (count > maxBindings(kind))
-                {
-                    return invalid(field + " has " + std::to_string(count) + " " + std::string(name(kind)) +
-                                   " bindings, but at most " + std::to_string(maxBindings(kind)) + " are allowed");
+                    return invalid(field + " has " + std::to_string(limit.count) + " " + std::string(limit.kinds) +
+                                   " bindings, counting each array element, but at most " + std::to_string(limit.max) +
+                                   " are allowed");
                 }
             }
             return {};
+        }
+
+        // The binding a bind group entry's message names, with the element when the binding is an array.
+        std::string elementName(const LayoutBinding &binding, const uint32_t element)
+        {
+            std::string text = "binding " + std::to_string(binding.binding);
+            if (binding.count > 1)
+            {
+                text += " element " + std::to_string(element);
+            }
+            return text;
+        }
+
+        // A texel buffer's range holds 1 to kMaxTexels whole texels of its format.
+        std::expected<void, ngen::Error> validateTexels(const TexelBuffer &texels, const std::string &prefix)
+        {
+            const uint32_t size = texelSize(texels.format);
+            if (size == 0)
+            {
+                return invalid(prefix + " has a TexelBuffer whose format is not a TexelFormat");
+            }
+            if (texels.range.size == 0 || texels.range.size % size != 0)
+            {
+                return invalid(prefix + " has a TexelBuffer whose range size is " + std::to_string(texels.range.size) +
+                               ", not a multiple above 0 of its texelSize (" + std::to_string(size) + ")");
+            }
+            if (texels.range.size / size > kMaxTexels)
+            {
+                return invalid(prefix + " has a TexelBuffer of more than kMaxTexels (" + std::to_string(kMaxTexels) +
+                               ") texels");
+            }
+            return {};
+        }
+
+        // The usage a buffer bound at a binding of the kind has. Only the buffer kinds reach it.
+        std::pair<BufferUsage, std::string_view> requiredUsage(const BindingKind kind)
+        {
+            switch (kind)
+            {
+            case BindingKind::StorageBuffer:
+                return {BufferUsage::Storage, "Storage"};
+            case BindingKind::TexelBuffer:
+                return {BufferUsage::Texel, "Texel"};
+            case BindingKind::UniformBuffer:
+            case BindingKind::SampledTexture:
+            case BindingKind::Sampler:
+                break;
+            }
+            return {BufferUsage::Uniform, "Uniform"};
         }
     } // namespace
 
@@ -242,6 +326,22 @@ namespace ngen::rhi
         return 0;
     }
 
+    uint32_t texelSize(const TexelFormat format)
+    {
+        switch (format)
+        {
+        case TexelFormat::R8G8B8A8Unorm:
+        case TexelFormat::R32Uint:
+        case TexelFormat::R32Float:
+            return 4;
+        case TexelFormat::R16G16B16A16Float:
+            return 8;
+        case TexelFormat::R32G32B32A32Float:
+            return 16;
+        }
+        return 0;
+    }
+
     std::expected<void, ngen::Error> validate(const BufferDescription &description)
     {
         if (description.size == 0)
@@ -249,11 +349,14 @@ namespace ngen::rhi
             return invalid("BufferDescription.size must be above 0");
         }
 
-        constexpr uint32_t knownUsage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Uniform | BufferUsage::Index);
+        constexpr uint32_t knownUsage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Uniform |
+                                                              BufferUsage::Index | BufferUsage::Storage |
+                                                              BufferUsage::Texel);
         const uint32_t usage = static_cast<uint32_t>(description.usage);
         if (usage == 0 || (usage & ~knownUsage) != 0)
         {
-            return invalid("BufferDescription.usage must be a non-empty combination of Vertex, Uniform and Index");
+            return invalid("BufferDescription.usage must be a non-empty combination of Vertex, Uniform, Index, "
+                           "Storage and Texel");
         }
         return {};
     }
@@ -322,12 +425,12 @@ namespace ngen::rhi
         for (size_t slot = 0; slot < description.groups.size(); ++slot)
         {
             const std::string field = "GraphicsPipelineDescription.groups[" + std::to_string(slot) + "]";
-            if (auto valid = validateBindingNumbers(description.groups[slot], field); !valid)
+            if (auto valid = validateBindings(description.groups[slot], field); !valid)
             {
                 return valid;
             }
         }
-        if (auto valid = validateBindingCounts(description.groups, "GraphicsPipelineDescription.groups"); !valid)
+        if (auto valid = validateElementCounts(description.groups, "GraphicsPipelineDescription.groups"); !valid)
         {
             return valid;
         }
@@ -369,36 +472,39 @@ namespace ngen::rhi
     std::expected<void, ngen::Error> validate(const BindGroupDescription &description)
     {
         const BindGroupLayout &layout = description.layout;
-        if (auto valid = validateBindingNumbers(layout, "BindGroupDescription.layout"); !valid)
+        if (auto valid = validateBindings(layout, "BindGroupDescription.layout"); !valid)
         {
             return valid;
         }
-        if (auto valid = validateBindingCounts(std::span(&layout, 1), "BindGroupDescription.layout"); !valid)
+        if (auto valid = validateElementCounts(std::span(&layout, 1), "BindGroupDescription.layout"); !valid)
         {
             return valid;
         }
 
-        std::set<uint32_t> filled;
+        std::set<std::pair<uint32_t, uint32_t>> filled; // binding and element
         for (size_t i = 0; i < description.entries.size(); ++i)
         {
             const BindGroupEntry &entry = description.entries[i];
-            const std::string prefix = "BindGroupDescription.entries[" + std::to_string(i) + "]: binding " +
-                                       std::to_string(entry.binding);
+            const std::string entryName = "BindGroupDescription.entries[" + std::to_string(i) + "]: ";
             const auto binding = std::ranges::find(layout.bindings, entry.binding, &LayoutBinding::binding);
             if (binding == layout.bindings.end())
             {
-                return invalid(prefix + " is not in the layout");
+                return invalid(entryName + "binding " + std::to_string(entry.binding) + " is not in the layout");
             }
-            if (!filled.insert(entry.binding).second)
+            const std::string prefix = entryName + elementName(*binding, entry.element);
+            if (entry.element >= binding->count)
+            {
+                return invalid(prefix + " has an entry past its count of " + std::to_string(binding->count));
+            }
+            if (!filled.emplace(entry.binding, entry.element).second)
             {
                 return invalid(prefix + " has more than one entry");
             }
-            const BindingKind given =
-                std::visit([](const auto &resource) { return alternativeKind(resource); }, entry.resource);
-            if (given != binding->kind)
+            const BindingKind kind = binding->kind;
+            if (!std::visit([kind](const auto &resource) { return alternativeFits(resource, kind); }, entry.resource))
             {
-                return invalid(prefix + " is " + std::string(name(binding->kind)) + ", which takes a " +
-                               std::string(takenName(binding->kind)) + ", but the entry gives a " +
+                return invalid(prefix + " is " + std::string(name(kind)) + ", which takes a " +
+                               std::string(takenName(kind)) + ", but the entry gives a " +
                                std::string(std::visit([](const auto &resource) { return resourceName(resource); },
                                                       entry.resource)));
             }
@@ -407,22 +513,38 @@ namespace ngen::rhi
             {
                 return invalid(prefix + " has a BufferRange whose size is 0");
             }
+            if (const TexelBuffer *const texels = std::get_if<TexelBuffer>(&entry.resource); texels != nullptr)
+            {
+                if (auto valid = validateTexels(*texels, prefix); !valid)
+                {
+                    return valid;
+                }
+            }
         }
+        // The counts have passed their limits, so each is small.
         for (const LayoutBinding &binding : layout.bindings)
         {
-            if (!filled.contains(binding.binding))
+            for (uint32_t element = 0; element < binding.count; ++element)
             {
-                return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
-                               " has no entry");
+                if (!filled.contains({binding.binding, element}))
+                {
+                    return invalid("BindGroupDescription.entries: " + elementName(binding, element) + " has no entry");
+                }
             }
         }
         return {};
     }
 
-    std::expected<void, ngen::Error> validate(const BufferRange &range, const uint32_t binding,
-                                              const uint64_t bufferSize, const uint32_t alignment)
+    std::expected<void, ngen::Error> validate(const BufferRange &range, const LayoutBinding &binding,
+                                              const BufferUsage usage, const uint64_t bufferSize,
+                                              const uint32_t alignment)
     {
-        const std::string prefix = "BindGroupDescription.entries: binding " + std::to_string(binding);
+        const std::string prefix = "BindGroupDescription.entries: binding " + std::to_string(binding.binding);
+        const auto [flag, flagName] = requiredUsage(binding.kind);
+        if ((usage & flag) == static_cast<BufferUsage>(0))
+        {
+            return invalid(prefix + " is a buffer not created with BufferUsage::" + std::string(flagName));
+        }
         if (range.offset % alignment != 0)
         {
             return invalid(prefix + " has a BufferRange offset of " + std::to_string(range.offset) +
@@ -432,6 +554,11 @@ namespace ngen::rhi
         {
             return invalid(prefix + " has a BufferRange that ends past the end of its buffer of " +
                            std::to_string(bufferSize) + " bytes");
+        }
+        if (binding.kind == BindingKind::StorageBuffer && range.size > kMaxStorageRange)
+        {
+            return invalid(prefix + " is a StorageBuffer of " + std::to_string(range.size) +
+                           " bytes, above kMaxStorageRange (" + std::to_string(kMaxStorageRange) + ")");
         }
         return {};
     }

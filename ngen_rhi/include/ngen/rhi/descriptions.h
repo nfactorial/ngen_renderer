@@ -22,6 +22,8 @@ namespace ngen::rhi
         Vertex = 1,
         Uniform = 2,
         Index = 4,
+        Storage = 8,
+        Texel = 16,
     };
 
     constexpr BufferUsage operator|(const BufferUsage a, const BufferUsage b)
@@ -159,11 +161,15 @@ namespace ngen::rhi
 
     constexpr uint32_t kBindingSlotCount = 3;
 
+    // Shaders only read a StorageBuffer (Slang's StructuredBuffer and ByteAddressBuffer) and a TexelBuffer (its
+    // Buffer), whose elements are converted from the format they are bound with.
     enum class BindingKind
     {
         UniformBuffer,
         SampledTexture,
         Sampler,
+        StorageBuffer,
+        TexelBuffer,
     };
 
     // One resource a shader reads through a bind group. Every binding is visible to the vertex and fragment stages.
@@ -171,6 +177,9 @@ namespace ngen::rhi
     {
         uint32_t binding;
         BindingKind kind;
+        // The number of elements of an array of the kind, 1 for a binding that is not an array. At least 1, and 1
+        // for a UniformBuffer.
+        uint32_t count = 1;
 
         friend bool operator==(const LayoutBinding &, const LayoutBinding &) = default;
     };
@@ -228,8 +237,9 @@ namespace ngen::rhi
         // The fragment's alpha is the share of the pixel's samples it covers. No effect where the target has one
         // sample per pixel.
         bool alphaToCoverage = false;
-        // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts
-        // there are at most 12 UniformBuffer, 16 SampledTexture and 16 Sampler bindings.
+        // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts,
+        // counting every element of an array, there are at most 12 UniformBuffer, 16 Sampler and 4 StorageBuffer,
+        // and at most 16 SampledTexture and TexelBuffer together.
         std::array<BindGroupLayout, kBindingSlotCount> groups;
         // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
         uint32_t pushConstantSize = 0;
@@ -281,18 +291,49 @@ namespace ngen::rhi
         friend bool operator==(const BufferRange &, const BufferRange &) = default;
     };
 
-    // What a bind group entry binds; a BufferHandle is the whole buffer.
-    using BoundResource = std::variant<BufferHandle, BufferRange, TextureHandle, SamplerHandle>;
+    // The formats a texel buffer is read in; every Vulkan device can read each of them from a buffer.
+    enum class TexelFormat
+    {
+        R8G8B8A8Unorm,
+        R16G16B16A16Float,
+        R32Uint,
+        R32Float,
+        R32G32B32A32Float,
+    };
 
-    // One resource of a bind group: a BufferHandle or a BufferRange for a UniformBuffer binding, a TextureHandle for
-    // SampledTexture, a SamplerHandle for Sampler.
+    // The bytes a texel of the format takes: 4, 8, 4, 4 and 16; 0 for a value outside the enum.
+    [[nodiscard]] uint32_t texelSize(TexelFormat format);
+
+    // A range of a buffer read as texels of one format. Its range's size is above 0, a multiple of the format's
+    // texelSize and at most kMaxTexels texels.
+    struct TexelBuffer
+    {
+        BufferRange range;
+        TexelFormat format = TexelFormat::R32G32B32A32Float;
+
+        friend bool operator==(const TexelBuffer &, const TexelBuffer &) = default;
+    };
+
+    // The most bytes a StorageBuffer element and the most texels a TexelBuffer element cover: the sizes every Vulkan
+    // device supports.
+    constexpr uint64_t kMaxStorageRange = 134217728;
+    constexpr uint32_t kMaxTexels = 65536;
+
+    // What a bind group entry binds; a BufferHandle is the whole buffer.
+    using BoundResource = std::variant<BufferHandle, BufferRange, TexelBuffer, TextureHandle, SamplerHandle>;
+
+    // One element of one binding of a bind group: a BufferHandle or a BufferRange for a UniformBuffer or
+    // StorageBuffer binding, a TexelBuffer for TexelBuffer, a TextureHandle for SampledTexture, a SamplerHandle for
+    // Sampler.
     struct BindGroupEntry
     {
         uint32_t binding;
         BoundResource resource;
+        uint32_t element = 0; // the index in the binding's array
     };
 
-    // An immutable set of resources matching one slot's layout: exactly one entry for each layout binding.
+    // An immutable set of resources matching one slot's layout: exactly one entry for each element of each layout
+    // binding.
     struct BindGroupDescription
     {
         BindGroupLayout layout;
@@ -406,11 +447,14 @@ namespace ngen::rhi
     // Whether the entries' handles are live, a buffer's usage, and where a range lies in its buffer, are the device's
     // to check.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
-    // Where the range a bind group entry gives at `binding` lies in its buffer of bufferSize bytes: its offset is a
-    // multiple of alignment (the device's bufferOffsetAlignment(), above 0) and it ends within the buffer, where
-    // overflow counts as past the end. For a device to call once it has found the buffer.
-    [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferRange &range, uint32_t binding,
-                                                            uint64_t bufferSize, uint32_t alignment);
+    // The range a bind group entry binds (a texel buffer's, or the whole buffer for a BufferHandle) against the
+    // layout binding it fills, which is a buffer kind, and its buffer: the usage has the kind's flag (Uniform, Storage
+    // or Texel), the offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range ends
+    // within the buffer of bufferSize bytes, where overflow counts as past the end, and a StorageBuffer's is at most
+    // kMaxStorageRange. For a device to call once it has found the buffer.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferRange &range, const LayoutBinding &binding,
+                                                            BufferUsage usage, uint64_t bufferSize,
+                                                            uint32_t alignment);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
     // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or

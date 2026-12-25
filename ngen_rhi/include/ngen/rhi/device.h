@@ -84,8 +84,9 @@ namespace ngen::rhi
             const SamplerDescription &description) = 0;
 
         // An immutable group of the given resources, keeping their handles. InvalidArgument naming the binding when
-        // an entry names a null or stale handle, a UniformBuffer entry's buffer lacks BufferUsage::Uniform, or a
-        // BufferRange's offset is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's end.
+        // an entry names a null or stale handle, its buffer lacks the usage of the binding's kind (Uniform, Storage
+        // or Texel), a StorageBuffer's range or whole buffer is above kMaxStorageRange, or a BufferRange's offset, a
+        // texel buffer's included, is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's end.
         // May be called while a frame is being recorded, and the group bound later in that frame. Destroying one of
         // its resources leaves the group alive, but binding it afterwards is misuse.
         [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(

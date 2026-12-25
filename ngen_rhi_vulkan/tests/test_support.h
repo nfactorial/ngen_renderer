@@ -43,8 +43,20 @@ namespace ngen::rhi::vulkan::test_support
         return loadSpirv(NGEN_TEST_UNIFORM_COLOR_SHADER_PATH);
     }
 
+    // The SPIR-V the build compiles from tests/shaders/test_bind_kinds.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadBindKindsShader()
+    {
+        return loadSpirv(NGEN_TEST_BIND_KINDS_SHADER_PATH);
+    }
+
+    // The SPIR-V the build compiles from tests/shaders/test_storage_array.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadStorageArrayShader()
+    {
+        return loadSpirv(NGEN_TEST_STORAGE_ARRAY_SHADER_PATH);
+    }
+
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
-    // coverage, constants and uniform colour shaders have the same inputs.
+    // coverage, constants, uniform colour, bind kinds and storage array shaders have the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

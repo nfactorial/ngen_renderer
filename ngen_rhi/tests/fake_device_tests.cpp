@@ -2652,6 +2652,86 @@ TEST_F(FakeDeviceTest, ABufferRangeInABindGroupMustBeAlignedAndInsideItsBuffer)
     EXPECT_EQ(device.liveBindGroups(), 2u);
 }
 
+TEST_F(FakeDeviceTest, ABindGroupBufferNeedsTheUsageOfItsBindingsKind)
+{
+    const std::array<std::pair<BindingKind, BufferUsage>, 3> kinds = {
+        {{BindingKind::UniformBuffer, BufferUsage::Uniform},
+         {BindingKind::StorageBuffer, BufferUsage::Storage},
+         {BindingKind::TexelBuffer, BufferUsage::Texel}}};
+    for (const auto &[kind, needed] : kinds)
+    {
+        for (const auto &[otherKind, usage] : kinds)
+        {
+            SCOPED_TRACE(std::to_string(static_cast<int>(kind)) + ", " + std::to_string(static_cast<int>(usage)));
+            const BufferHandle buffer = makeBuffer(1024, usage);
+            const BoundResource resource = kind == BindingKind::TexelBuffer
+                                               ? BoundResource(TexelBuffer{{buffer, 0, 16}})
+                                               : BoundResource(BufferRange{buffer, 0, 16});
+            const auto group = device.createBindGroup(
+                BindGroupDescription{BindGroupLayout{{{0, kind}}}, {{0, resource}}});
+            if (usage == needed)
+            {
+                EXPECT_TRUE(group.has_value());
+            }
+            else
+            {
+                ASSERT_FALSE(group.has_value());
+                EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+                EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+            }
+        }
+    }
+}
+
+TEST_F(FakeDeviceTest, AStorageBuffersRangeOrWholeBufferIsAtMostKMaxStorageRange)
+{
+    const BindGroupLayout layout{{{2, BindingKind::StorageBuffer}}};
+    const BufferHandle buffer = makeBuffer(kMaxStorageRange + 4, BufferUsage::Storage);
+    const auto create = [&](const BoundResource &resource) {
+        return device.createBindGroup(BindGroupDescription{layout, {{2, resource}}});
+    };
+
+    EXPECT_TRUE(create(BufferRange{buffer, 0, kMaxStorageRange}).has_value());
+    EXPECT_TRUE(create(makeBuffer(kMaxStorageRange, BufferUsage::Storage)).has_value());
+    for (const BoundResource &resource :
+         {BoundResource(buffer), BoundResource(BufferRange{buffer, 0, kMaxStorageRange + 4})})
+    {
+        const auto group = create(resource);
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 2"), std::string::npos) << group.error().message;
+    }
+}
+
+TEST_F(FakeDeviceTest, ATexelBuffersRangeMustBeAlignedAndInsideItsBuffer)
+{
+    const BindGroupLayout layout{{{1, BindingKind::TexelBuffer}}};
+    const BufferHandle buffer = makeBuffer(1024, BufferUsage::Texel);
+    const auto create = [&](const uint64_t offset, const uint64_t size) {
+        return device.createBindGroup(BindGroupDescription{layout, {{1, TexelBuffer{{buffer, offset, size}}}}});
+    };
+
+    EXPECT_TRUE(create(256, 768).has_value());
+    for (const auto &[offset, size] : {std::pair<uint64_t, uint64_t>{16, 16}, {768, 272}})
+    {
+        SCOPED_TRACE(offset);
+        const auto group = create(offset, size);
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 1"), std::string::npos) << group.error().message;
+    }
+}
+
+TEST_F(FakeDeviceTest, AGroupOverATexelBufferOfADestroyedBufferCannotBeMade)
+{
+    const BindGroupLayout layout{{{0, BindingKind::TexelBuffer}}};
+    const BufferHandle buffer = makeBuffer(1024, BufferUsage::Texel);
+    device.destroy(buffer);
+    const auto group = device.createBindGroup(BindGroupDescription{layout, {{0, TexelBuffer{{buffer, 0, 16}}}}});
+    ASSERT_FALSE(group.has_value());
+    EXPECT_EQ(group.error().code, ngen::ErrorCode::InvalidArgument);
+}
+
 TEST_F(FakeDeviceTest, AGroupOverARangeOfADestroyedBufferIsRefusedByBindGroup)
 {
     attach();

@@ -8,7 +8,6 @@
 
 #include <cstdint>
 #include <expected>
-#include <span>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -69,28 +68,65 @@ namespace ngen::rhi::vulkan
         std::vector<VkDescriptorPool> pools_;
     };
 
-    // One binding's resource, resolved to what its descriptor names: `buffer` for a UNIFORM_BUFFER descriptor,
-    // `image` for SAMPLED_IMAGE and SAMPLER.
+    // The descriptor type a binding of the kind has.
+    [[nodiscard]] VkDescriptorType toDescriptorType(BindingKind kind);
+
+    // A VkBufferView, through which a texel buffer is read. Move-only; destroying it destroys the view.
+    class BufferView
+    {
+    public:
+        // No view.
+        BufferView() = default;
+
+        // A view of the range of the buffer as texels of the format. The range has already been checked.
+        [[nodiscard]] static std::expected<BufferView, ngen::Error> create(VkDevice device, VkBuffer buffer,
+                                                                           TexelFormat format, uint64_t offset,
+                                                                           uint64_t size);
+
+        BufferView(BufferView &&other) noexcept;
+        BufferView &operator=(BufferView &&other) noexcept;
+        BufferView(const BufferView &) = delete;
+        BufferView &operator=(const BufferView &) = delete;
+        ~BufferView();
+
+        // VK_NULL_HANDLE when there is no view. A reference, for a descriptor write to point at.
+        [[nodiscard]] const VkBufferView &handle() const
+        {
+            return view_;
+        }
+
+    private:
+        BufferView(VkDevice device, VkBufferView view);
+        void release();
+
+        VkDevice device_ = VK_NULL_HANDLE;
+        VkBufferView view_ = VK_NULL_HANDLE;
+    };
+
+    // One element of a binding, resolved to what its descriptor names: `buffer` for a UNIFORM_BUFFER or
+    // STORAGE_BUFFER descriptor, `view` for UNIFORM_TEXEL_BUFFER, `image` for SAMPLED_IMAGE and SAMPLER.
     struct DescriptorWrite
     {
         uint32_t binding = 0;
+        uint32_t element = 0;
         VkDescriptorType type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
         VkDescriptorBufferInfo buffer{};
         VkDescriptorImageInfo image{};
+        BufferView view;
     };
 
-    // A bind group handle's resource: a descriptor set written once with its resources, and the description it was
-    // made from, whose handles the command list checks are still live when the group is bound. Move-only;
-    // destroying it frees the set to its pool.
+    // A bind group handle's resource: a descriptor set written once with its resources, the buffer views of its texel
+    // buffers, and the description it was made from, whose handles the command list checks are still live when the
+    // group is bound. Move-only; destroying it frees the set to its pool and destroys the views.
     class BindGroup
     {
     public:
-        // Allocates a set of the layout and writes one descriptor per entry of writes. The description has already
-        // been validated, and writes resolved from its entries.
+        // Allocates a set of the layout and writes one descriptor per entry of writes, keeping their buffer views.
+        // The description has already been validated, and writes resolved from its entries.
         [[nodiscard]] static std::expected<BindGroup, ngen::Error> create(VkDevice device, DescriptorPools &pools,
                                                                           VkDescriptorSetLayout setLayout,
                                                                           BindGroupDescription description,
-                                                                          std::span<const DescriptorWrite> writes);
+                                                                          std::vector<DescriptorWrite> writes);
 
         BindGroup(BindGroup &&other) noexcept;
         BindGroup &operator=(BindGroup &&other) noexcept;
@@ -115,5 +151,6 @@ namespace ngen::rhi::vulkan
         VkDevice device_ = VK_NULL_HANDLE;
         DescriptorAllocation allocation_;
         BindGroupDescription description_;
+        std::vector<BufferView> views_;
     };
 } // namespace ngen::rhi::vulkan

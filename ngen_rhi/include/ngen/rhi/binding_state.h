@@ -29,7 +29,8 @@ namespace ngen::rhi
         [[nodiscard]] virtual bool isLive(SamplerHandle sampler) const = 0;
     };
 
-    // Whether the handle the entry's resource names, a range's being its buffer, names a live resource.
+    // Whether the handle the entry's resource names, a range's or a texel buffer's being its buffer, names a live
+    // resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
     // A command list's bind group, push-constant, index buffer and vertex buffer state, and the CommandList rules

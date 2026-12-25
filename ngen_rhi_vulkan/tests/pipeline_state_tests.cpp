@@ -148,6 +148,102 @@ TEST_F(VulkanDeviceOffscreenTest, EachBindGroupOverARangeOfABufferReadsThatRange
     expectColor(rightPixels, {0.0, 0.5, 1.0, 1.0}, 2);
 }
 
+// Each resource holds a colour of its own, so the sum drawn shows every one of them was read, and which texture of
+// the array. The texel buffer holds bytes, so reading it converts them from its format.
+TEST_F(VulkanDeviceOffscreenTest, AGroupOfEveryKindAndAnArrayOfTexturesDrawsTheSumOfWhatItHolds)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const std::vector<std::byte> code = test_support::loadBindKindsShader();
+    ASSERT_FALSE(code.empty()) << "the bind kinds shader: " << NGEN_TEST_BIND_KINDS_SHADER_PATH;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+    const BindGroupLayout layout{{{0, BindingKind::UniformBuffer},
+                                  {1, BindingKind::StorageBuffer},
+                                  {2, BindingKind::TexelBuffer},
+                                  {3, BindingKind::SampledTexture, 3},
+                                  {4, BindingKind::Sampler}}};
+    description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;
+    description.pushConstantSize = sizeof(uint32_t);
+    const PipelineHandle pipeline = makePipeline(description);
+
+    const auto buffer = [&](const BufferUsage usage, const auto &contents) {
+        const BufferHandle made = device().createBuffer({sizeof(contents), usage}).value();
+        EXPECT_TRUE(device().writeBuffer(made, 0, std::as_bytes(std::span(contents))).has_value());
+        return made;
+    };
+    const std::array<float, 4> uniformColor = {0.25f, 0.0f, 0.0f, 0.25f};
+    const std::array<float, 4> storageColor = {0.0f, 0.25f, 0.0f, 0.25f};
+    const std::array<uint8_t, 4> texelColor = {0, 0, 64, 64};
+    std::vector<BindGroupEntry> entries = {
+        {0, buffer(BufferUsage::Uniform, uniformColor)},
+        {1, buffer(BufferUsage::Storage, storageColor)},
+        {2, TexelBuffer{{buffer(BufferUsage::Texel, texelColor), 0, sizeof(texelColor)}, TexelFormat::R8G8B8A8Unorm}},
+        {4, device().createSampler({}).value()}};
+    const std::array<std::array<uint8_t, 4>, 3> textureColors = {{{64, 0, 0, 64}, {0, 64, 0, 64}, {0, 0, 64, 64}}};
+    for (uint32_t element = 0; element < textureColors.size(); ++element)
+    {
+        const TextureHandle texture = device().createTexture({1, 1}).value();
+        ASSERT_TRUE(device().writeTexture(texture, std::as_bytes(std::span(textureColors[element]))).has_value());
+        entries.push_back({3, texture, element});
+    }
+    const auto group = device().createBindGroup(BindGroupDescription{layout, entries});
+    ASSERT_TRUE(group.has_value()) << group.error().message;
+
+    const std::array<Color, 3> wants = {{{0.5, 0.25, 0.25, 1.0}, {0.25, 0.5, 0.25, 1.0}, {0.25, 0.25, 0.5, 1.0}}};
+    for (uint32_t element = 0; element < wants.size(); ++element)
+    {
+        SCOPED_TRACE(element);
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+            commands.beginRendering(ColorTarget{});
+            commands.bindPipeline(pipeline);
+            commands.bindVertexBuffer(0, fullImageVertices());
+            commands.bindGroup(BindingSlot::Frame, *group);
+            commands.pushConstants(std::as_bytes(std::span(&element, 1)));
+            commands.draw(3);
+            commands.endRendering();
+        });
+        expectColor(pixels, wants[element], 2);
+    }
+}
+
+TEST_F(VulkanDeviceOffscreenTest, AShaderPicksAStorageBufferOfAnArrayByAPushConstant)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const std::vector<std::byte> code = test_support::loadStorageArrayShader();
+    ASSERT_FALSE(code.empty()) << "the storage array shader: " << NGEN_TEST_STORAGE_ARRAY_SHADER_PATH;
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+    const BindGroupLayout layout{{{0, BindingKind::StorageBuffer, 2}}};
+    description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;
+    description.pushConstantSize = sizeof(uint32_t);
+    const PipelineHandle pipeline = makePipeline(description);
+
+    const std::array<std::array<float, 4>, 2> colors = {{{0.75f, 0.25f, 0.0f, 1.0f}, {0.0f, 0.5f, 1.0f, 1.0f}}};
+    std::vector<BindGroupEntry> entries;
+    for (uint32_t element = 0; element < colors.size(); ++element)
+    {
+        const BufferHandle buffer = device().createBuffer({sizeof(colors[element]), BufferUsage::Storage}).value();
+        ASSERT_TRUE(device().writeBuffer(buffer, 0, std::as_bytes(std::span(colors[element]))).has_value());
+        entries.push_back({0, buffer, element});
+    }
+    const auto group = device().createBindGroup(BindGroupDescription{layout, entries});
+    ASSERT_TRUE(group.has_value()) << group.error().message;
+
+    const std::array<Color, 2> wants = {{{0.75, 0.25, 0.0, 1.0}, {0.0, 0.5, 1.0, 1.0}}};
+    for (uint32_t element = 0; element < wants.size(); ++element)
+    {
+        SCOPED_TRACE(element);
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+            commands.beginRendering(ColorTarget{});
+            commands.bindPipeline(pipeline);
+            commands.bindVertexBuffer(0, fullImageVertices());
+            commands.bindGroup(BindingSlot::Frame, *group);
+            commands.pushConstants(std::as_bytes(std::span(&element, 1)));
+            commands.draw(3);
+            commands.endRendering();
+        });
+        expectColor(pixels, wants[element], 2);
+    }
+}
+
 // With no swap chain the pipeline is made for B8G8R8A8_UNORM, so drawing into an image of another format stands in for
 // a swap chain whose format changed: binding it there makes a variant, once. The colour drawn is grey, so the
 // image's byte order doesn't matter.

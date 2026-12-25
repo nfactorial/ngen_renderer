@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <limits>
+#include <string>
 
 using namespace ngen::rhi;
 
@@ -49,8 +50,8 @@ TEST(BufferDescription, UsageFlagsCombine)
 
 TEST(BufferDescription, UsageBitsBeyondTheKnownFlagsAreInvalid)
 {
-    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(8)}), "usage");
-    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(5 | 8)}), "usage");
+    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(32)}), "usage");
+    expectInvalidNaming(validate(BufferDescription{16, static_cast<BufferUsage>(5 | 32)}), "usage");
 }
 
 TEST(ShaderDescription, EmptyBytecodeIsInvalid)
@@ -541,6 +542,166 @@ TEST(BindGroupDescription, ALayoutPastAKindsLimitIsInvalidNamingTheKind)
         description.entries.push_back({binding, BufferHandle{binding, 1}});
     }
     expectInvalidNaming(validate(description), "UniformBuffer");
+}
+
+namespace
+{
+    // A layout of one array binding, at binding 0.
+    BindGroupLayout arrayOf(const BindingKind kind, const uint32_t count)
+    {
+        return BindGroupLayout{{{0, kind, count}}};
+    }
+
+    // A texel buffer of size bytes in the format.
+    TexelBuffer texelsOf(const uint64_t size, const TexelFormat format = TexelFormat::R32G32B32A32Float)
+    {
+        return TexelBuffer{{BufferHandle{0, 1}, 0, size}, format};
+    }
+} // namespace
+
+TEST(BufferDescription, StorageAndTexelAreUsagesOfTheirOwn)
+{
+    EXPECT_EQ(static_cast<uint32_t>(BufferUsage::Storage), 8u);
+    EXPECT_EQ(static_cast<uint32_t>(BufferUsage::Texel), 16u);
+    EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Storage}).has_value());
+    EXPECT_TRUE(validate(BufferDescription{16, BufferUsage::Texel}).has_value());
+}
+
+TEST(LayoutBinding, CountsOneByDefaultAndComparesByIt)
+{
+    EXPECT_EQ((LayoutBinding{0, BindingKind::Sampler}.count), 1u);
+    EXPECT_EQ((BindGroupEntry{0, SamplerHandle{0, 1}}.element), 0u);
+    EXPECT_NE((LayoutBinding{0, BindingKind::Sampler, 2}), (LayoutBinding{0, BindingKind::Sampler}));
+}
+
+TEST(TexelSize, IsTheBytesOfATexelOfEachFormat)
+{
+    EXPECT_EQ(texelSize(TexelFormat::R8G8B8A8Unorm), 4u);
+    EXPECT_EQ(texelSize(TexelFormat::R16G16B16A16Float), 8u);
+    EXPECT_EQ(texelSize(TexelFormat::R32Uint), 4u);
+    EXPECT_EQ(texelSize(TexelFormat::R32Float), 4u);
+    EXPECT_EQ(texelSize(TexelFormat::R32G32B32A32Float), 16u);
+    EXPECT_EQ(texelSize(static_cast<TexelFormat>(99)), 0u);
+}
+
+TEST(TexelBuffer, DefaultsToFourFloatsAndComparesByValue)
+{
+    EXPECT_EQ(TexelBuffer{}.format, TexelFormat::R32G32B32A32Float);
+    EXPECT_EQ(texelsOf(16), texelsOf(16));
+    EXPECT_NE(texelsOf(16), texelsOf(32));
+    EXPECT_NE(texelsOf(16), texelsOf(16, TexelFormat::R32Float));
+    EXPECT_EQ(kMaxStorageRange, 134217728u);
+    EXPECT_EQ(kMaxTexels, 65536u);
+}
+
+TEST(GraphicsPipelineDescription, ElementLimitsCountEveryElementAcrossTheLayouts)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.groups[0] = arrayOf(BindingKind::StorageBuffer, 2);
+    description.groups[1] = arrayOf(BindingKind::StorageBuffer, 2);
+    EXPECT_TRUE(validate(description).has_value());
+    description.groups[2] = arrayOf(BindingKind::StorageBuffer, 1);
+    expectInvalidNaming(validate(description), "StorageBuffer");
+
+    description = validPipeline();
+    description.groups[0] = arrayOf(BindingKind::SampledTexture, 10);
+    description.groups[1] = arrayOf(BindingKind::TexelBuffer, 7);
+    expectInvalidNaming(validate(description), "SampledTexture and TexelBuffer");
+
+    description.groups[0] = arrayOf(BindingKind::SampledTexture, 9);
+    description.groups[2] = arrayOf(BindingKind::StorageBuffer, 4);
+    EXPECT_TRUE(validate(description).has_value());
+
+    description = validPipeline();
+    description.groups[0] = arrayOf(BindingKind::Sampler, 17);
+    expectInvalidNaming(validate(description), "Sampler");
+}
+
+TEST(GraphicsPipelineDescription, AUniformBufferOfCount2AndACountOf0AreInvalidNamingTheBinding)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.groups[1] = BindGroupLayout{{{3, BindingKind::UniformBuffer, 2}}};
+    expectInvalidNaming(validate(description), "binding 3");
+    description.groups[1] = BindGroupLayout{{{4, BindingKind::Sampler, 0}}};
+    expectInvalidNaming(validate(description), "binding 4");
+}
+
+TEST(BindGroupDescription, AnArrayTakesExactlyOneEntryForEachElement)
+{
+    const BindGroupLayout layout = arrayOf(BindingKind::SampledTexture, 2);
+    const TextureHandle texture{0, 1};
+    EXPECT_TRUE(validate(BindGroupDescription{layout, {{0, texture, 1}, {0, texture, 0}}}).has_value());
+
+    expectInvalidNaming(validate(BindGroupDescription{layout, {{0, texture, 0}}}), "binding 0 element 1");
+    expectInvalidNaming(validate(BindGroupDescription{layout, {{0, texture, 0}, {0, texture, 0}}}),
+                        "binding 0 element 0");
+    expectInvalidNaming(
+        validate(BindGroupDescription{layout, {{0, texture, 0}, {0, texture, 1}, {0, texture, 2}}}),
+        "binding 0 element 2");
+}
+
+TEST(BindGroupDescription, AnElementOfABindingThatIsNoArrayIsInvalidNamingTheBinding)
+{
+    const BindGroupDescription description{arrayOf(BindingKind::Sampler, 1), {{0, SamplerHandle{0, 1}, 1}}};
+    expectInvalidNaming(validate(description), "binding 0");
+}
+
+TEST(BindGroupDescription, ALayoutsCountRulesHoldForAGroupToo)
+{
+    expectInvalidNaming(validate(BindGroupDescription{arrayOf(BindingKind::UniformBuffer, 2),
+                                                      {{0, BufferHandle{0, 1}, 0}, {0, BufferHandle{0, 1}, 1}}}),
+                        "binding 0");
+    expectInvalidNaming(validate(BindGroupDescription{arrayOf(BindingKind::Sampler, 0), {}}), "binding 0");
+    expectInvalidNaming(validate(BindGroupDescription{arrayOf(BindingKind::StorageBuffer, 5), {}}), "StorageBuffer");
+}
+
+TEST(BindGroupDescription, EachResourceFillsOnlyItsKinds)
+{
+    const std::array<BindingKind, 5> kinds = {BindingKind::UniformBuffer, BindingKind::SampledTexture,
+                                              BindingKind::Sampler, BindingKind::StorageBuffer,
+                                              BindingKind::TexelBuffer};
+    struct Case
+    {
+        BoundResource resource;
+        std::array<bool, 5> fits; // as kinds
+    };
+    const std::array<Case, 5> cases = {{
+        {BufferHandle{0, 1}, {true, false, false, true, false}},
+        {BufferRange{BufferHandle{0, 1}, 0, 16}, {true, false, false, true, false}},
+        {texelsOf(16), {false, false, false, false, true}},
+        {TextureHandle{0, 1}, {false, true, false, false, false}},
+        {SamplerHandle{0, 1}, {false, false, true, false, false}},
+    }};
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        for (size_t k = 0; k < kinds.size(); ++k)
+        {
+            SCOPED_TRACE(std::to_string(i) + ", " + std::to_string(k));
+            const auto valid = validate(BindGroupDescription{arrayOf(kinds[k], 1), {{0, cases[i].resource}}});
+            if (cases[i].fits[k])
+            {
+                EXPECT_TRUE(valid.has_value());
+            }
+            else
+            {
+                expectInvalidNaming(valid, "binding 0");
+            }
+        }
+    }
+}
+
+TEST(BindGroupDescription, ATexelBufferHoldsWholeTexelsUpTo65536)
+{
+    const BindGroupLayout layout = arrayOf(BindingKind::TexelBuffer, 1);
+    const auto check = [&](const TexelBuffer &texels) {
+        return validate(BindGroupDescription{layout, {{0, texels}}});
+    };
+    expectInvalidNaming(check(texelsOf(24)), "binding 0");
+    expectInvalidNaming(check(texelsOf(65537 * 16)), "binding 0");
+    expectInvalidNaming(check(texelsOf(0)), "binding 0");
+    expectInvalidNaming(check(texelsOf(16, static_cast<TexelFormat>(99))), "binding 0");
+    EXPECT_TRUE(check(texelsOf(65536 * 16)).has_value());
+    EXPECT_TRUE(check(texelsOf(24, TexelFormat::R16G16B16A16Float)).has_value());
 }
 
 TEST(RotateSize, AQuarterTurnExchangesWidthAndHeight)

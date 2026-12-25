@@ -340,6 +340,15 @@ TEST(ResourceLiveness, ARangesEntryIsLiveWhenItsBufferIs)
     EXPECT_FALSE(isLive(resources, BindGroupEntry{0, BufferRange{kUniform, 0, 16}}));
 }
 
+TEST(ResourceLiveness, ATexelBuffersEntryIsLiveWhenItsBufferIs)
+{
+    TestLiveness resources;
+    const BindGroupEntry entry{0, TexelBuffer{{kUniform, 0, 16}}};
+    EXPECT_TRUE(isLive(resources, entry));
+    resources.deadBuffers = {kUniform};
+    EXPECT_FALSE(isLive(resources, entry));
+}
+
 namespace
 {
     GraphicsPipelineDescription depthPipeline()

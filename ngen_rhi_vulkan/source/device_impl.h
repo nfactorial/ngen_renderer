@@ -115,17 +115,24 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
 
-        // The descriptor for a bind group entry's resource; InvalidArgument naming the binding when the handle is
-        // null or stale, or the buffer or the range of it cannot be bound as a uniform buffer. One overload per
-        // alternative of BoundResource; a BufferHandle is the range that covers its buffer.
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        // The descriptor for a bind group entry's resource at its layout binding, whose element the caller sets;
+        // InvalidArgument naming the binding when the handle is null or stale, or the buffer or the range of it cannot
+        // be bound as the binding's kind. One overload per alternative of BoundResource; a BufferHandle is the range
+        // that covers its buffer.
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   BufferHandle buffer) const;
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   const BufferRange &range) const;
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
+                                                                                  const TexelBuffer &texels) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   TextureHandle texture) const;
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   SamplerHandle sampler) const;
+
+        // The buffer a range bound at the layout binding lies in, once the range has passed validate against it.
+        [[nodiscard]] std::expected<const Buffer *, ngen::Error> boundBuffer(const LayoutBinding &binding,
+                                                                             const BufferRange &range) const;
 
         // Waits for every submitted frame; DeviceLost if the device was lost.
         [[nodiscard]] std::expected<void, ngen::Error> waitForGpu();

@@ -702,6 +702,68 @@ TEST(VulkanDeviceSmoke, ABufferRangeMustBeAlignedInsideItsBufferAndOfAUniformBuf
     EXPECT_EQ(log.problems(), "");
 }
 
+// Groups of storage and texel buffers, more than one descriptor pool holds of each, create and are freed with their
+// views with no Warning or Error, in every texel format.
+TEST(VulkanDeviceSmoke, StorageAndTexelBufferGroupsCreateAndDestroyWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const auto buffer = device->createBuffer({1024, BufferUsage::Storage | BufferUsage::Texel}).value();
+        const BindGroupLayout layout{{{0, BindingKind::StorageBuffer, 2}, {1, BindingKind::TexelBuffer, 2}}};
+
+        std::vector<BindGroupHandle> groups;
+        for (const TexelFormat format : {TexelFormat::R8G8B8A8Unorm, TexelFormat::R16G16B16A16Float,
+                                         TexelFormat::R32Uint, TexelFormat::R32Float, TexelFormat::R32G32B32A32Float})
+        {
+            const TexelBuffer texels{{buffer, 0, 64}, format};
+            // 40 groups of 2 descriptors of each kind a time, so 400 of each in all.
+            for (int i = 0; i < 40; ++i)
+            {
+                const auto group = device->createBindGroup(BindGroupDescription{
+                    layout, {{0, buffer, 0}, {0, BufferRange{buffer, 0, 64}, 1}, {1, texels, 0}, {1, texels, 1}}});
+                ASSERT_TRUE(group.has_value()) << i << ": " << group.error().message;
+                groups.push_back(*group);
+            }
+        }
+        for (const BindGroupHandle group : groups)
+        {
+            device->destroy(group);
+        }
+        EXPECT_EQ(device->beginFrame().value_or(nullptr), nullptr);
+        device->destroy(buffer);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+TEST(VulkanDeviceSmoke, StorageAndTexelBuffersNeedTheirUsageAndAnAlignedRange)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const auto uniform = device->createBuffer({1024, BufferUsage::Uniform}).value();
+    const auto texel = device->createBuffer({1024, BufferUsage::Texel}).value();
+
+    const auto expectRefused = [&](const BindingKind kind, const BoundResource &resource) {
+        const auto group =
+            device->createBindGroup(BindGroupDescription{BindGroupLayout{{{5, kind}}}, {{5, resource}}});
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 5"), std::string::npos) << group.error().message;
+    };
+    expectRefused(BindingKind::StorageBuffer, uniform);
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{uniform, 0, 16}});
+    // An offset of 1 is aligned only where the device's alignment is 1.
+    if (device->bufferOffsetAlignment() > 1)
+    {
+        expectRefused(BindingKind::TexelBuffer, TexelBuffer{{texel, 1, 16}});
+    }
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{texel, 0, 1040}});
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{BufferHandle{}, 0, 16}});
+    EXPECT_EQ(log.problems(), "");
+}
+
 // A device with no window begins no frame.
 TEST(VulkanDeviceSmoke, ADeviceThatHasBegunNoFrameCountsNone)
 {
