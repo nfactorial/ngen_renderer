@@ -106,7 +106,7 @@ TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFin
         makeMaterial(**created);
         makeMaterial(**created, false);
         EXPECT_EQ((*created)->materials().size(), 2u);
-        EXPECT_GT(device.liveBuffers(), buffers);
+        EXPECT_EQ(device.liveBuffers(), buffers + 1); // the page both materials' parameters are in
         EXPECT_GT(device.liveBindGroups(), groups);
     }
     device.completeFrames();

@@ -91,8 +91,9 @@ namespace ngen::renderer
         rhi::BindGroupHandle group;
     };
 
-    // Owns the materials made on a device: for each, its shader, pipeline, parameter buffer and bind group, named by
-    // a handle. Destroying the store destroys every material still live.
+    // Owns the materials made on a device: for each, its shader, pipeline, place in the parameter storage and bind
+    // group, named by a handle. A material's parameters keep the same place, and its bind group is written once, for
+    // the material's life. Destroying the store destroys every material still live.
     class MaterialStore
     {
     public:
@@ -110,14 +111,15 @@ namespace ngen::renderer
         MaterialStore(MaterialStore &&other) noexcept;
         MaterialStore &operator=(MaterialStore &&other) noexcept;
 
-        // Checks the description, then creates the shader, the pipeline, the parameter buffer (when there are
-        // parameters) and the bind group (when the material's layout is not empty). InvalidArgument naming the field
+        // Checks the description, then creates the shader and the pipeline, stores the parameters (when there are
+        // any) and creates the bind group (when the material's layout is not empty). InvalidArgument naming the field
         // for a bad description, creating nothing; a step that fails returns the device's error and leaves nothing
-        // of the material live.
+        // of the material live, a page of the parameter storage aside.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
-        // Destroys the material's bind group, then its pipeline, its buffer and its shader; the device frees them once
-        // the frames using them have finished. A null or stale handle is ignored.
+        // Destroys the material's bind group, then its pipeline and its shader, which the device frees once the frames
+        // using them have finished, and releases its place in the parameter storage. A null or stale handle is
+        // ignored.
         void destroy(MaterialHandle material);
 
         // Null for a null or stale handle.

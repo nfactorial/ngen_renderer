@@ -2,6 +2,7 @@
 #include <ngen/renderer/material.h>
 
 #include "device_resources.h"
+#include "parameter_storage.h"
 
 #include <bit>
 #include <string>
@@ -11,9 +12,6 @@ namespace ngen::renderer
 {
     namespace
     {
-        // The largest parameter block: the uniform buffer range every Vulkan device supports.
-        constexpr size_t kMaxParameterBytes = 16384;
-
         // The forward shader's push constants: the 64-byte world matrix then the 48-byte packed light set.
         constexpr uint32_t kPushConstantSize = 112;
 
@@ -140,25 +138,77 @@ namespace ngen::renderer
             }
             return pipeline;
         }
+
+        // A material's place in the parameter storage, released when it is destroyed. A default-constructed or
+        // moved-from one holds no place.
+        class ParameterPlace
+        {
+        public:
+            ParameterPlace() = default;
+            ParameterPlace(ParameterStorage &storage, const rhi::BufferRange range) : storage_(&storage), range_(range)
+            {
+            }
+            ~ParameterPlace()
+            {
+                release();
+            }
+            ParameterPlace(const ParameterPlace &) = delete;
+            ParameterPlace &operator=(const ParameterPlace &) = delete;
+            ParameterPlace(ParameterPlace &&other) noexcept
+                : storage_(std::exchange(other.storage_, nullptr)), range_(std::exchange(other.range_, {}))
+            {
+            }
+            ParameterPlace &operator=(ParameterPlace &&other) noexcept
+            {
+                if (this != &other)
+                {
+                    release();
+                    storage_ = std::exchange(other.storage_, nullptr);
+                    range_ = std::exchange(other.range_, {});
+                }
+                return *this;
+            }
+
+            [[nodiscard]] const rhi::BufferRange &range() const
+            {
+                return range_;
+            }
+
+        private:
+            void release()
+            {
+                if (storage_ != nullptr)
+                {
+                    storage_->release(range_);
+                }
+            }
+
+            ParameterStorage *storage_ = nullptr;
+            rhi::BufferRange range_;
+        };
     } // namespace
 
     struct MaterialStore::Impl
     {
-        // One material: its handles on the device, destroyed with it, and those a draw binds.
+        // One material: its place in the parameter storage and its handles on the device, given up with it (the
+        // handles first), and those a draw binds.
         struct Material
         {
+            ParameterPlace parameters;
             DeviceResources resources;
             MaterialBinding binding;
         };
 
         Impl(rhi::Device &owner, rhi::BindGroupLayout frame, rhi::BindGroupLayout pass)
-            : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass))
+            : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass)), parameters(owner)
         {
         }
 
         rhi::Device &device;
         rhi::BindGroupLayout frameLayout;
         rhi::BindGroupLayout passLayout;
+        // Declared before the materials, so it outlives their places and its pages outlive their groups.
+        ParameterStorage parameters;
         rhi::HandlePool<MaterialTag, Material> materials;
     };
 
@@ -179,11 +229,11 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // The material owns what it creates, so an early return destroys it; room is reserved before each handle is
-        // created so recording it cannot fail and leak it.
+        // The material owns what it takes and creates, so an early return gives it all up; room is reserved before each
+        // handle is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
-        Impl::Material material{DeviceResources(device), {}};
-        material.resources.reserve({.buffers = 1, .groups = 1, .pipelines = 1, .shaders = 1});
+        Impl::Material material{{}, DeviceResources(device), {}};
+        material.resources.reserve({.groups = 1, .pipelines = 1, .shaders = 1});
 
         auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
         if (!shader)
@@ -202,22 +252,15 @@ namespace ngen::renderer
         material.resources.add(*pipeline);
         material.binding.pipeline = *pipeline;
 
-        rhi::BufferHandle parameters;
         const bool hasParameters = !description.parameters.empty();
         if (hasParameters)
         {
-            auto buffer = device.createBuffer(
-                rhi::BufferDescription{description.parameters.size(), rhi::BufferUsage::Uniform});
-            if (!buffer)
+            auto range = impl_->parameters.store(description.parameters);
+            if (!range)
             {
-                return std::unexpected(std::move(buffer.error()));
+                return std::unexpected(std::move(range.error()));
             }
-            material.resources.add(*buffer);
-            parameters = *buffer;
-            if (auto written = device.writeBuffer(*buffer, 0, description.parameters); !written)
-            {
-                return std::unexpected(std::move(written.error()));
-            }
+            material.parameters = ParameterPlace(impl_->parameters, *range);
         }
 
         if (!layout.bindings.empty())
@@ -226,7 +269,7 @@ namespace ngen::renderer
             group.layout = layout;
             if (hasParameters)
             {
-                group.entries.push_back({0, parameters});
+                group.entries.push_back({0, material.parameters.range()});
             }
             for (uint32_t i = 0; i < description.textures.size(); ++i)
             {
@@ -247,7 +290,7 @@ namespace ngen::renderer
 
     void MaterialStore::destroy(const MaterialHandle material)
     {
-        // Removing the material from the pool destroys its DeviceResources, and so its handles on the device.
+        // Removing the material from the pool destroys it: its handles on the device, then its parameter place.
         impl_->materials.remove(material);
     }
 

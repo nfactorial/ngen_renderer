@@ -20,6 +20,7 @@ add_executable(ngen_renderer_tests
     material_bindings_tests.cpp
     material_shading_tests.cpp
     material_tests.cpp
+    parameter_storage_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
     renderer_draw_item_tests.cpp

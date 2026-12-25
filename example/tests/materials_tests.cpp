@@ -399,7 +399,8 @@ TEST_F(MaterialsScene, DestroyLeavesNothingOfTheSceneAndCanBeRepeated)
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(freeDestroyed());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore);
+    // The material store keeps the one page its materials' parameters were in.
+    EXPECT_EQ(fake.liveBuffers(), buffersBefore + 1);
     EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
 }
 
@@ -412,7 +413,8 @@ TEST_F(MaterialsScene, DestroyCleansUpAfterAFailedCreate)
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(freeDestroyed());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore);
+    // The material store keeps the one page its materials' parameters were in.
+    EXPECT_EQ(fake.liveBuffers(), buffersBefore + 1);
     EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
 }
 

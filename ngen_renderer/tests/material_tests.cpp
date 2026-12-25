@@ -71,6 +71,18 @@ namespace
         return {{0, alphaTest}, {1, std::bit_cast<uint32_t>(cutoff)}, {2, fades}};
     }
 
+    // The buffer range a group's entry 0, the parameter block, names; a null range when it names none.
+    BufferRange parameterRange(const BindGroupDescription &group)
+    {
+        if (group.entries.empty() || group.entries[0].binding != 0 ||
+            !std::holds_alternative<BufferRange>(group.entries[0].resource))
+        {
+            ADD_FAILURE() << "entry 0 of the group is not a buffer range";
+            return {};
+        }
+        return std::get<BufferRange>(group.entries[0].resource);
+    }
+
     class MaterialStoreTest : public ::testing::Test
     {
     protected:
@@ -149,7 +161,7 @@ namespace
     };
 } // namespace
 
-TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineBufferAndGroup)
+TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelinePageAndGroup)
 {
     const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
     const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
@@ -205,19 +217,22 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineB
     EXPECT_EQ(pipeline.depth, (DepthState{true, true, CompareOp::Greater}));
 
     ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 16u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 65536u);
     EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Uniform);
     ASSERT_EQ(forwarding.bufferWrites.size(), 1u);
     EXPECT_EQ(forwarding.bufferWrites[0], counting(16));
+    EXPECT_EQ(forwarding.bufferWriteOffsets[0], 0u);
 
-    // The FakeDevice accepted entry 0 only as a live buffer with Uniform usage, and the material's is the only one.
+    // The FakeDevice accepted entry 0 only as a live buffer with Uniform usage, and the page is the only one.
     ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
     const BindGroupDescription &group = forwarding.bindGroupDescriptions[0];
     EXPECT_EQ(group.layout, materialLayout);
     ASSERT_EQ(group.entries.size(), 3u);
     EXPECT_EQ(group.entries[0].binding, 0u);
-    ASSERT_TRUE(std::holds_alternative<BufferHandle>(group.entries[0].resource));
-    EXPECT_FALSE(std::get<BufferHandle>(group.entries[0].resource).isNull());
+    const BufferRange first = parameterRange(group);
+    EXPECT_FALSE(first.buffer.isNull());
+    EXPECT_EQ(first.offset, 0u);
+    EXPECT_EQ(first.size, 16u);
     EXPECT_EQ(group.entries[1].binding, 1u);
     ASSERT_TRUE(std::holds_alternative<TextureHandle>(group.entries[1].resource));
     EXPECT_EQ(std::get<TextureHandle>(group.entries[1].resource), t);
@@ -231,6 +246,15 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineB
     EXPECT_EQ(binding->pipeline, forwarding.createdPipelines[0]);
     ASSERT_EQ(forwarding.createdBindGroups.size(), 1u);
     EXPECT_EQ(binding->group, forwarding.createdBindGroups[0]);
+
+    // A second such material shares the page.
+    ASSERT_TRUE(store.create(description).has_value());
+    EXPECT_EQ(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(live().buffers, before.buffers + 1);
+    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 2u);
+    EXPECT_EQ(parameterRange(forwarding.bindGroupDescriptions[1]), (BufferRange{first.buffer, 256, 16}));
+    ASSERT_EQ(forwarding.bufferWriteOffsets.size(), 2u);
+    EXPECT_EQ(forwarding.bufferWriteOffsets[1], 256u);
 }
 
 TEST_F(MaterialStoreTest, CreateWithNoParametersOrTexturesMakesNoBufferOrGroup)
@@ -540,8 +564,12 @@ TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheB
 {
     const TextureHandle t = device.createTexture(TextureDescription{4, 4}).value();
     const SamplerHandle s = device.createSampler(SamplerDescription{}).value();
-    device.destroy(t); // a destroyed texture makes createBindGroup fail
     MaterialStore store = makeStore();
+    // A material before the failing one, so the failed one's place is not the first.
+    MaterialDescription values = plain();
+    values.parameters = counting(16);
+    ASSERT_TRUE(store.create(values).has_value());
+    device.destroy(t); // a destroyed texture makes createBindGroup fail
     runFrame();
     const LiveCounts before = live();
 
@@ -561,9 +589,13 @@ TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenTheB
     EXPECT_EQ(created.error().code, expected.error().code);
     EXPECT_EQ(created.error().message, expected.error().message);
 
-    EXPECT_EQ(store.size(), 0u);
+    EXPECT_EQ(store.size(), 1u);
     finishFrames();
     EXPECT_EQ(live(), before);
+
+    // The failed material had the place after the first one's, and the next one takes it.
+    ASSERT_TRUE(store.create(values).has_value());
+    EXPECT_EQ(parameterRange(forwarding.bindGroupDescriptions.back()).offset, 256u);
 }
 
 TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenAnyStepFails)
@@ -578,28 +610,43 @@ TEST_F(MaterialStoreTest, CreateReturnsTheDevicesErrorAndFreesWhatItMadeWhenAnyS
     {
         const char *message;
         void (*arrange)(ForwardingDevice &);
+        size_t pages; // the pages the failure leaves in the store's parameter storage
     };
     const std::array<Case, 5> cases{{
-        {"createShader failed for the test", [](ForwardingDevice &d) { d.failCreateShader = true; }},
-        {"createPipeline failed for the test", [](ForwardingDevice &d) { d.failCreatePipeline = true; }},
-        {"createBuffer failed for the test", [](ForwardingDevice &d) { d.failCreateBuffer = true; }},
-        {"writeBuffer failed for the test", [](ForwardingDevice &d) { d.failWriteBuffer = true; }},
-        {"createBindGroup failed for the test", [](ForwardingDevice &d) { d.bindGroupsAllowed = 0; }},
+        {"createShader failed for the test", [](ForwardingDevice &d) { d.failCreateShader = true; }, 0},
+        {"createPipeline failed for the test", [](ForwardingDevice &d) { d.failCreatePipeline = true; }, 0},
+        {"createBuffer failed for the test", [](ForwardingDevice &d) { d.failCreateBuffer = true; }, 0},
+        {"writeBuffer failed for the test", [](ForwardingDevice &d) { d.failWriteBuffer = true; }, 1},
+        {"createBindGroup failed for the test", [](ForwardingDevice &d) { d.bindGroupsAllowed = 0; }, 1},
     }};
     for (const Case &c : cases)
     {
-        ForwardingDevice failing(device);
-        c.arrange(failing);
-        MaterialStore store(failing, Renderer::frameGroupLayout(), kPassLayout);
         runFrame();
         const LiveCounts before = live();
+        {
+            ForwardingDevice failing(device);
+            c.arrange(failing);
+            MaterialStore store(failing, Renderer::frameGroupLayout(), kPassLayout);
 
-        const auto created = store.create(description);
-        ASSERT_FALSE(created.has_value()) << c.message;
-        EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost) << c.message;
-        EXPECT_EQ(created.error().message, c.message);
-        EXPECT_EQ(store.size(), 0u) << c.message;
+            const auto created = store.create(description);
+            ASSERT_FALSE(created.has_value()) << c.message;
+            EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost) << c.message;
+            EXPECT_EQ(created.error().message, c.message);
+            EXPECT_EQ(store.size(), 0u) << c.message;
 
+            finishFrames();
+            EXPECT_EQ(live(), (LiveCounts{before.shaders, before.pipelines, before.buffers + c.pages, before.groups}))
+                << c.message;
+
+            // With the failure gone, the next material's parameters take the first place.
+            failing.failCreateShader = false;
+            failing.failCreatePipeline = false;
+            failing.failCreateBuffer = false;
+            failing.failWriteBuffer = false;
+            failing.bindGroupsAllowed = SIZE_MAX;
+            ASSERT_TRUE(store.create(description).has_value()) << c.message;
+            EXPECT_EQ(parameterRange(failing.bindGroupDescriptions.back()).offset, 0u) << c.message;
+        }
         finishFrames();
         EXPECT_EQ(live(), before) << c.message;
     }
@@ -627,16 +674,18 @@ TEST_F(MaterialStoreTest, DestroyFreesTheMaterialOnceItsFramesFinishAndIgnoresIt
     EXPECT_EQ(live(), created);
 
     finishFrames();
-    EXPECT_EQ(live(), before);
+    // The store keeps its page.
+    const LiveCounts freed{before.shaders, before.pipelines, before.buffers + 1, before.groups};
+    EXPECT_EQ(live(), freed);
     EXPECT_EQ(store.find(material), nullptr);
 
     store.destroy(material);
     store.destroy(MaterialHandle{});
-    EXPECT_EQ(live(), before);
+    EXPECT_EQ(live(), freed);
     EXPECT_EQ(store.size(), 0u);
 }
 
-TEST_F(MaterialStoreTest, DestroyingAMaterialDestroysItsGroupThenPipelineThenBufferThenShader)
+TEST_F(MaterialStoreTest, DestroyingAMaterialDestroysItsGroupThenPipelineThenShader)
 {
     MaterialStore store = makeStore();
     MaterialDescription description = plain();
@@ -646,8 +695,43 @@ TEST_F(MaterialStoreTest, DestroyingAMaterialDestroysItsGroupThenPipelineThenBuf
 
     store.destroy(material);
 
-    EXPECT_EQ(forwarding.destroyed, (std::vector<Destroyed>{Destroyed::BindGroup, Destroyed::Pipeline,
-                                                            Destroyed::Buffer, Destroyed::Shader}));
+    EXPECT_EQ(forwarding.destroyed,
+              (std::vector<Destroyed>{Destroyed::BindGroup, Destroyed::Pipeline, Destroyed::Shader}));
+}
+
+TEST_F(MaterialStoreTest, ADestroyedMaterialsPlaceIsTakenAgainOnceItsFramesHaveFinished)
+{
+    MaterialStore store = makeStore();
+    MaterialDescription description = plain();
+    description.parameters = counting(16);
+    const MaterialHandle first = store.create(description).value();
+    ASSERT_TRUE(device.beginFrame().has_value());
+    store.destroy(first);
+
+    // The frame being recorded may read the first material's parameters.
+    ASSERT_TRUE(store.create(description).has_value());
+    EXPECT_EQ(parameterRange(forwarding.bindGroupDescriptions.back()).offset, 256u);
+
+    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
+    ASSERT_TRUE(store.create(description).has_value());
+    EXPECT_EQ(parameterRange(forwarding.bindGroupDescriptions.back()).offset, 0u);
+}
+
+TEST_F(MaterialStoreTest, DestroyingTheStoreDestroysItsPagesAfterEveryMaterialsGroup)
+{
+    {
+        MaterialStore store = makeStore();
+        MaterialDescription description = plain();
+        description.parameters = counting(16);
+        ASSERT_TRUE(store.create(description).has_value());
+        ASSERT_TRUE(store.create(description).has_value());
+        forwarding.destroyed.clear();
+    }
+    EXPECT_EQ(forwarding.destroyed,
+              (std::vector<Destroyed>{Destroyed::BindGroup, Destroyed::Pipeline, Destroyed::Shader,
+                                      Destroyed::BindGroup, Destroyed::Pipeline, Destroyed::Shader,
+                                      Destroyed::Buffer}));
 }
 
 TEST_F(MaterialStoreTest, FindReturnsNullForANullHandle)

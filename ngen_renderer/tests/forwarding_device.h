@@ -49,6 +49,7 @@ namespace ngen::renderer::tests
         std::vector<rhi::PipelineHandle> createdPipelines;
         std::vector<rhi::BufferDescription> bufferDescriptions;
         std::vector<std::vector<std::byte>> bufferWrites;
+        std::vector<uint64_t> bufferWriteOffsets; // the offset of each of bufferWrites
         size_t bindGroupsCreated = 0;
         std::vector<rhi::BindGroupDescription> bindGroupDescriptions;
         std::vector<rhi::BindGroupHandle> createdBindGroups;
@@ -60,6 +61,7 @@ namespace ngen::renderer::tests
         {
             bufferDescriptions.clear();
             bufferWrites.clear();
+            bufferWriteOffsets.clear();
             bindGroupsCreated = 0;
             bindGroupDescriptions.clear();
             createdBindGroups.clear();
@@ -91,6 +93,7 @@ namespace ngen::renderer::tests
                 return std::unexpected(lost("writeBuffer failed for the test"));
             }
             bufferWrites.emplace_back(data.begin(), data.end());
+            bufferWriteOffsets.push_back(offset);
             return inner_.writeBuffer(b, offset, data);
         }
         std::expected<rhi::ShaderHandle, ngen::Error> createShader(const rhi::ShaderDescription &d) override
