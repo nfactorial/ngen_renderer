@@ -98,9 +98,10 @@ someone can assemble their own.
 - **RHI device:** creates and destroys resources (buffers, textures, samplers, shaders,
   pipelines) by handle, records commands into command lists, submits them and presents. A
   destroyed resource stays alive until the GPU has finished every frame that uses it.
-- **Render list:** each frame the game fills a list of cameras and draw items and hands it to the
-  renderer, which sorts, batches and records them. The list holds the frame's whole request; the
-  renderer keeps no game state between frames.
+- **Render list:** each frame the game fills a list of cameras and draw items for the main stage
+  list, and one for each render-to-texture action, and hands them to the renderer, which sorts,
+  batches and records them. Together they hold the frame's whole request; the renderer keeps no
+  game state between frames.
 
 ### Data models
 
@@ -109,8 +110,8 @@ someone can assemble their own.
   rather than undefined.
 - **Draw item:** what to draw (a mesh or a sprite), its material, its transform, and the stage it
   belongs to.
-- **Renderer configuration:** the lighting path and the list of stages. It is fixed once the
-  renderer is created.
+- **Renderer configuration:** the lighting path, the main stage list and any stage lists for
+  rendering to textures. It is fixed once the renderer is created.
 
 ### Terms
 
@@ -120,6 +121,14 @@ someone can assemble their own.
   configuration. Stages never change while the renderer is running; a stage with no draw items
   in a frame records no passes and costs nothing, so a game's one layout also serves screens that
   use only some of its stages (a front-end menu drawing only UI). Every draw item names one.
+  A stage's own render target is an intermediate image within one view, owned by the renderer
+  (deferred lighting's G-buffer, say); a stage without one draws to its stage list's target.
+- **Stage list:** the ordered stages that draw one view, and the target they draw it to. The main
+  stage list's target is the swap chain image; any other's is a texture.
+- **Render-to-texture action:** one use of a stage list in a frame to draw a view (a minimap or a
+  mirror, say) into a texture the game owns, with its own render list. A frame's actions run in
+  the order the game submits them, before the main stage list, so a later action or the main list
+  can sample what an earlier one drew.
 - **Render graph:** the frame's passes, each declaring the attachments and resources it reads
   and writes, with how each attachment is loaded and stored. The renderer orders the passes and
   inserts every synchronisation barrier; nothing above the render graph writes barriers.

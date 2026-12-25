@@ -37,11 +37,18 @@ Check: the example's lit cube shows an emissive strength, a non-default index of
 - Second UV set (change to `material` and `renderer`): the vertex layout and `MaterialInput` carry two UV sets.
 - 16-bit-safe Standard (change to `material`): the BRDF clamps roughness at 0.089 and saturates values before 65504, compiled at 32-bit.
 
+### Milestone: Render to texture
+
+Check: the example draws its lit cube into a texture and shows that texture on a sprite in the window.
+
+- Render targets (change to `rhi`, `rhi-descriptions`, `rhi-vulkan` and `render-graph`): colour and depth images a pass draws to and a later pass samples, each with its own size and sample count, apart from the swap chain's; pipelines get a variant for each target's format and sample count, made when the pipeline is created.
+- Render-to-texture stage lists (change to `renderer`; needs render targets): the configuration holds named stage lists beside the main one, each fixed at creation with its target's format, sample count and depth use; each frame the game submits render-to-texture actions, each a stage list, a target and a render list, drawn in the order submitted and before the main list, all in one render graph, with no pre-rotation when drawing to a texture. Open questions: whether each action has its own light pool or the frame shares one, since lights belong to the render list and a second view of the same scene would upload them twice; and how a material says which stage lists it is used with, so its pipeline variants are made when it is created.
+
 ### Milestone: Photometric lighting
 
 Check: the example's lit cube, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
 
-- Photometric lights and exposure (change to `lighting` and `renderer`): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target.
+- Photometric lights and exposure (change to `lighting` and `renderer`; needs render targets): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target.
 
 ### Milestone: Material hot reload
 
@@ -53,7 +60,6 @@ Check: on a desktop development build, editing a material's source while the exa
 
 Check: the example draws its scene at half the window's resolution, with and without multisampling, and upscales it to fill the window, while the sprites over it stay as sharp as at full resolution.
 
-- Render targets (change to `rhi`, `rhi-descriptions`, `rhi-vulkan` and `render-graph`): colour and depth images a pass draws to and a later pass samples, each with its own size and sample count, apart from the swap chain's; pipelines get a variant for each target's format and sample count, made when the pipeline is created.
 - Upscaled rendering (change to `renderer`; needs render targets): the scene's stages draw at a render resolution below the window's, set by the game (1080p on a 4K display, say), and are upscaled into the swap chain image; the UI stage draws after that at full resolution, and multisampling applies to the smaller scene image, so neither costs what the display's size would.
 - Upscaled example (change to `example`): a mesh scene with sprites over it that takes its render resolution and sample count as arguments, so full and reduced resolution can be compared.
 
