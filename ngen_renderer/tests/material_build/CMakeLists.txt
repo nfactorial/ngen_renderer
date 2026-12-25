@@ -30,7 +30,7 @@ foreach (name IN ITEMS texture_set0 loose_texture second_block loose_value loose
     addMaterial(bad_${name} materials/bad_${name}.slang unlit)
 endforeach()
 # Materials whose blocks hold only what ngen can bind, and ones holding something it cannot (block_failures.cmake).
-foreach (name IN ITEMS every_kind values buffer array texture_array)
+foreach (name IN ITEMS every_kind values buffer array texture_array not_a_struct)
     addMaterial(layout_${name} materials/layout_${name}.slang unlit)
 endforeach()
 foreach (name IN ITEMS rw_buffer rw_texture unbounded array_of_arrays struct mixed_struct multisample constant_buffer

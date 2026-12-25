@@ -31,6 +31,7 @@ addLayoutMaterial(values layout_values values_layout)
 addLayoutMaterial(buffer layout_buffer buffer_layout)
 addLayoutMaterial(array layout_array array_layout)
 addLayoutMaterial(texture_array layout_texture_array texture_array_layout)
+addLayoutMaterial(readable_not_a_struct layout_not_a_struct readable_not_a_struct_layout)
 # The blocks ngen cannot bind (block_failures.cmake).
 foreach (name IN ITEMS rw_buffer rw_texture unbounded array_of_arrays struct mixed_struct multisample constant_buffer
                        not_a_struct)

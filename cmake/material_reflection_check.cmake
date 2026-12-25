@@ -144,6 +144,7 @@ function(judgeResource type)
 
     if (problem)
     elseif (typeKind STREQUAL "samplerState")
+        # Reflection gives a SamplerComparisonState this kind too, so one is not refused.
         set(resourceKind Sampler)
     elseif (typeKind STREQUAL "struct")
         set(problem "is a struct holding resources")
