@@ -4,7 +4,6 @@
 #include "../sprites/sprites.h"
 #include "../support/scene.h"
 
-#include <ngen/renderer/configuration.h>
 #include <ngen/renderer/material.h>
 #include <ngen/rhi/handle.h>
 
@@ -16,9 +15,6 @@ namespace example
 {
     // The compiled material, relative to the working directory.
     inline constexpr const char *kMeshMaterialPath = "shaders/mesh.spv";
-
-    // The default configuration with depth in the Opaque stage, which the cube is drawn with.
-    ngen::renderer::RendererConfiguration meshRendererConfiguration();
 
     // A cube turning in front of a fixed camera, lit by one directional light, with the sprites example's sprites
     // drawn over it in the UI stage.

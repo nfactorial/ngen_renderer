@@ -1,6 +1,8 @@
 // Spec: example. Behaviour changes go through it.
 #include "sprites.h"
 
+#include "../support/texture.h"
+
 #include <ngen/rhi/descriptions.h>
 
 #include <algorithm>
@@ -70,29 +72,18 @@ namespace example
         }
         ui_ = *ui;
 
-        const auto makeTexture = [&device](const Pixels &pixels) -> std::expected<TextureHandle, ngen::Error>
-        {
-            auto texture = device.createTexture({kTextureSize, kTextureSize, TextureFormat::R8G8B8A8Unorm});
-            if (!texture)
-            {
-                return texture;
-            }
-            if (auto written = device.writeTexture(*texture, std::as_bytes(std::span(pixels))); !written)
-            {
-                device.destroy(*texture);
-                return std::unexpected(std::move(written.error()));
-            }
-            return texture;
-        };
-
-        auto checkerboard = makeTexture(makeCheckerboard());
+        const TextureDescription description{kTextureSize, kTextureSize, TextureFormat::R8G8B8A8Unorm};
+        const Pixels checkerboardPixels = makeCheckerboard();
+        auto checkerboard =
+            createFilledTexture(device, description, std::as_bytes(std::span(checkerboardPixels)));
         if (!checkerboard)
         {
             return std::unexpected(std::move(checkerboard.error()));
         }
         checkerboard_ = *checkerboard;
 
-        auto stripes = makeTexture(makeStripes());
+        const Pixels stripesPixels = makeStripes();
+        auto stripes = createFilledTexture(device, description, std::as_bytes(std::span(stripesPixels)));
         if (!stripes)
         {
             return std::unexpected(std::move(stripes.error()));
