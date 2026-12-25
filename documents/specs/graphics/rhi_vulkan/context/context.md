@@ -49,7 +49,9 @@ Vulkan results to `ngen::Error`.
   the context is created, because the surface arrives later. When a window may be attached it is
   the first graphics family the platform reports can present: on Windows,
   `vkGetPhysicalDeviceWin32PresentationSupportKHR`; on Android and Apple, any graphics family.
-- `fillModeNonSolid` is enabled where the device has it.
+- `fillModeNonSolid`, `shaderSampledImageArrayDynamicIndexing` and
+  `shaderStorageBufferArrayDynamicIndexing` are each enabled where the device has them.
+- `imageCubeArray` is enabled where the device has it.
 - The memory allocator is VMA (VulkanMemoryAllocator, fetched with `FetchContent`, pinned to tag
   `v3.3.0`).
 - The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
@@ -74,8 +76,8 @@ reverse order of creation.
   that can present; an empty sink is replaced by `makeDefaultMessageSink()`.
 - `report(Severity, message)`: sends a message to the sink.
 - Accessors for the instance, physical device, device, queue, queue family, allocator, device
-  limits, whether a window is expected, the depth format, the sample count and whether `fillModeNonSolid` is
-  available.
+  limits, whether a window is expected, the depth format, the sample count and whether `fillModeNonSolid` and
+  `imageCubeArray` are available.
 
 **Requirements:**
 - `create` with validation requested when the validation layer is not installed returns
@@ -87,8 +89,8 @@ reverse order of creation.
 
 ### Device selection  (ngen_rhi_vulkan/source/device_selection.h)
 
-The physical device, queue family, depth format and sample count choices as pure functions of
-what the devices report, so they are tested without a GPU.
+The physical device, queue family, depth format and sample count choices, and what a device without cube
+arrays refuses, as pure functions of what the devices report, so they are tested without a GPU.
 
 **Interface:**
 - `choosePhysicalDevice(candidates, windowExpected) → std::expected<DeviceChoice, std::string>`:
@@ -98,6 +100,10 @@ what the devices report, so they are tested without a GPU.
   in the order of *Constraints*.
 - `chooseSampleCount(requested, supported) → uint32_t`: the largest count in `supported` (a
   `VkSampleCountFlags`) that is not above `requested`; 1 when there is none.
+- `checkCubeArraySupport(TextureDescription, imageCubeArray)` and
+  `checkCubeArraySupport(std::span<const BindGroupLayout>, imageCubeArray)`, each →
+  `std::expected<void, ngen::Error>`: without `imageCubeArray`, `Unsupported` for a `TextureCubeArray` texture,
+  and for layouts that have one.
 
 **Acceptance:**
 - A discrete GPU listed after a suitable integrated one is chosen; with no discrete GPU, the
@@ -129,9 +135,3 @@ Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints
   `an unknown VkResult` for one it does not name.
 - `vulkanError(what, VkResult) → ngen::Error`: the message
   `<what> failed: <result name> (<the result's integer value>)`, with the mapped code.
-
-## Pending changes
-
-### Read-only buffers and fixed-size arrays  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))
-
-### Texture dimensions  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))

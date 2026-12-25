@@ -15,7 +15,7 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning cube and a scene of every kind of material drawn through ngen, the visual checks.
+- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning cube, a scene of every kind of material and a grid of material instances drawn through ngen, the visual checks.
 
 ## Not yet planned
 
@@ -86,6 +86,7 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - Material passes (change to `material-store`): the passes a material takes part in, added to `MaterialDescription` with the first pass beside the forward one; `create` then makes one pipeline for each pass.
 - Vertex permutations (change to `material-store` and `material`): the vertex kinds a material is used with (static, skinned, morphed), added to `MaterialDescription` with the first kind beside static; `create` then makes one pipeline for each.
 - Shader rebuild on import change (change to `renderer` and `example`): `ngen_compile_slang` (`cmake/shaders.cmake`) has no depfile, so a shader isn't rebuilt when a file it imports or includes changes; give it `-depfile`/`DEPFILE` as `ngen_compile_slang_module` has; decided keep by the answerer for Shared Slang module build item 2.F1.
+- Spec line in the older Vulkan test shaders (change to `rhi-vulkan`): `test_constants`, `test_coverage`, `test_textured` and `test_triangle` in `ngen_rhi_vulkan/tests/shaders/` start with the `// Spec:` line every source file has; decided keep by the answerer for Read-only buffers and fixed-size arrays item 2.F1.
 - Global feature constants (change to `material`): a small fixed set of global features (fog, say) as specialization constants over the same SPIR-V, once the first such feature exists.
 - Per-mesh data on Android (change to `material`): where per-mesh data lives, push constants or uniform blocks, decided by measurement on Mali and Adreno devices.
 - Material struct generator (change to `material`): a build step that generates a material's C++ parameter struct from its reflection, beside the layout check.

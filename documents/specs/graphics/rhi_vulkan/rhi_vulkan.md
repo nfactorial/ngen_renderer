@@ -40,8 +40,10 @@ records the command list's barriers. A device can also be created with no window
   surface with `vkGetPhysicalDeviceSurfaceSupportKHR`. The swap chain's transform is reported
   through `swapChainTransform()`, and its extent through `swapChainSize()`.
 - Memory for buffers comes from the context's VMA allocator, host-visible and coherent.
-- A texture is a `VK_IMAGE_TYPE_2D` image with one mip level and one layer, optimal tiling,
-  usage `SAMPLED | TRANSFER_DST`, in device-local memory from VMA, with one image view.
+- A texture is an image of its dimension's type (`VK_IMAGE_TYPE_1D`, `2D`, or `3D`, a cube being a `2D`
+  image with `CUBE_COMPATIBLE`) with one mip level and its description's layers, optimal tiling,
+  usage `SAMPLED | TRANSFER_DST`, in device-local memory from VMA, with one image view, of the view type its
+  dimension names, over every layer. An upload clears, copies and transitions every layer and slice.
   `R8G8B8A8Unorm` is `VK_FORMAT_R8G8B8A8_UNORM` and `R8G8B8A8Srgb` is
   `VK_FORMAT_R8G8B8A8_SRGB`; both are mandatory sampled formats, so no format check is made.
   Between uploads a texture is in `SHADER_READ_ONLY_OPTIMAL`.
@@ -55,7 +57,7 @@ records the command list's barriers. A device can also be created with no window
   read), because every binding is visible to the vertex stage too. Each submits to the device's
   one queue, waits on the upload fence, and frees the staging buffer before returning. A frame
   being recorded is not submitted yet, so the upload's submit comes first on the queue.
-- A sampler uses the description's filters and address modes for U and V (W is clamp to edge),
+- A sampler uses the description's filters and address modes,
   nearest mipmap mode, and no anisotropy or compare.
 - Buffers, pipelines, textures, samplers and bind groups are each held in a `RetiringPool`, so a
   destroyed one is freed by the same rule.
@@ -63,7 +65,12 @@ records the command list's barriers. A device can also be created with no window
   chosen from the states `checkBeginRendering`'s transitions start from.
 - Each `BindingSlot` is that descriptor set number. `UniformBuffer` is
   `VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER`, `SampledTexture` is `SAMPLED_IMAGE` (layout
-  `SHADER_READ_ONLY_OPTIMAL`), `Sampler` is `SAMPLER`; stages are vertex and fragment.
+  `SHADER_READ_ONLY_OPTIMAL`), `Sampler` is `SAMPLER`, `StorageBuffer` is `STORAGE_BUFFER` and
+  `TexelBuffer` is `UNIFORM_TEXEL_BUFFER`; a binding's `count` is its descriptor count, and stages are
+  vertex and fragment.
+- A buffer with `BufferUsage::Storage` is created with `VK_BUFFER_USAGE_STORAGE_BUFFER_BIT`, and one with
+  `Texel` with `VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT`. A bind group owns a `VkBufferView` for each of its
+  texel buffers, and destroys them when its set is freed.
 - A `VkDescriptorSetLayout` is made once per distinct `BindGroupLayout` and cached for the
   device's life; an empty layout is a set layout with no bindings.
 - A bind group's set is allocated from descriptor pools created with
@@ -72,9 +79,12 @@ records the command list's barriers. A device can also be created with no window
   or `VK_ERROR_FRAGMENTED_POOL`, a new pool is added and the allocation tried once more. A destroyed group is retired, and its set freed to
   its pool, by the same rule as buffers: only after every frame begun before its `destroy` has
   finished.
-- A uniform buffer entry covers the whole buffer, so `createBindGroup` returns
-  `InvalidArgument` naming the binding for a buffer larger than the device's
+- A uniform buffer entry's descriptor covers its range, or the whole buffer for a `BufferHandle`;
+  `createBindGroup` returns `InvalidArgument` naming the binding when that is larger than the device's
   `maxUniformBufferRange`.
+- `bufferOffsetAlignment()` is the largest of the device's `minUniformBufferOffsetAlignment`,
+  `minStorageBufferOffsetAlignment` and `minTexelBufferOffsetAlignment`, each a power of two, so it is a
+  multiple of all three.
 - Each frame slot has a command pool and buffer, an image-available semaphore and an in-flight
   fence.
 - `createPipeline` creates the variant for the swap chain's current format, or for
@@ -202,6 +212,11 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   sends one `Info` message beginning `pipeline cache: starting from`, and creates the same pipeline with no
   `Warning` or `Error` message. With the last byte changed, a device is still created, and sends one `Info`
   message beginning `pipeline cache: starting empty`.
+- `bufferOffsetAlignment()` is a power of two and at most 256. `createBindGroup` returns `InvalidArgument`
+  naming the binding for a range of a `Uniform` buffer at offset 1, for one ending past the buffer's end, and
+  for a range of a buffer made with only `BufferUsage::Vertex`.
+- Of a `Uniform` buffer larger than `maxUniformBufferRange`, a 16-byte range is accepted and the whole buffer
+  is refused. This is skipped on a device whose limit is too large to make such a buffer for a test.
 
 **Acceptance (window test, real Vulkan, validation on, `WindowSupport::Expected`):**
 - With a real `ngen::platform::SdlWindow` of 640 × 480 attached, the device presents 3 frames
@@ -240,11 +255,20 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   message, before and after a resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass
   with depth; and a pass drawing a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every
   Vulkan device supports.
+- While frame n is recorded, `framesBegun()` is n and `framesFinished()` is n − 1 or n − 2; after a
+  `waitIdle()` in that frame, and after a `writeTexture` in it, it is n − 1. After `endFrame` and a
+  `waitIdle()` both are n.
 
-## Pending changes
-
-### Buffer ranges and frame counts  (in [RHI](../rhi/rhi.md))
-
-### Read-only buffers and fixed-size arrays  (in [RHI descriptions](../rhi/descriptions/descriptions.md))
-
-### Texture dimensions  (in [RHI descriptions](../rhi/descriptions/descriptions.md))
+**Acceptance (a `gpu` test that reads the image back):**
+- Two bind groups over two ranges of one uniform buffer, each range holding its own colour, drawn side by
+  side, give each half of the image its range's colour within 2 of 255, with no `Warning` or `Error` message.
+- A shader whose group holds a uniform buffer, a storage buffer, a texel buffer, an array of 3 textures and a
+  sampler, each holding its own known colour, and which picks the array's element by a push constant, draws
+  the sum of what it reads within 2 of 255 for each of the three elements, with no `Warning` or `Error`
+  message.
+- For each `TextureDimension`, a texture whose every layer, slice or face holds its own colour, written with
+  one `writeTexture` and sampled by a shader that takes its coordinate from a push constant, draws the colour
+  of the layer, slice or face asked for within 2 of 255, with no `Warning` or `Error` message.
+  `TextureCubeArray` is skipped where creating it returns `Unsupported`.
+- A `Texture2DArray` in a group whose layout says `Texture2D` returns `InvalidArgument` naming the binding, on
+  this device and on a `FakeDevice` alike.

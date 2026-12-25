@@ -44,6 +44,9 @@ code built on the RHI.
   ended so far, in order.
 - `depthFormat()` is `D32Float`.
 - `sampleCount()` is the description's `sampleCount`, as given.
+- `bufferOffsetAlignment()` is 256, the most any device asks for, so code that passes on the fake is
+  aligned for every device.
+- It has cube arrays.
 - `pipelineCacheData()` returns the description's `pipelineCache`, as given; the fake compiles nothing,
   so it sends no message about it.
 - Recorded commands `BeginRenderingCommand { ColorTarget target; std::optional<DepthTarget> depth; }`,
@@ -171,7 +174,12 @@ code built on the RHI.
   `Uint16` index buffer, `drawIndexed(6)` is recorded and `drawIndexed(6, 1, 1)` and
   `drawIndexed(7)` each record nothing and send one `Error` message. A per-instance binding of
   stride 16 over a 32-byte buffer accepts `draw(3, 2)` and refuses `draw(3, 3)`.
-
-## Pending changes
-
-### Buffer ranges and frame counts  (in [RHI](rhi/rhi.md))
+- `framesBegun()` and `framesFinished()` are 0 and 0 on a new device; 1 and 0 after a frame has ended; 1 and 1
+  after `completeFrames()`; and 2 and 1 while a second frame is recorded, before and after a `waitIdle()`.
+- With two frames ended and neither completed, a third `beginFrame` leaves them at 3 and 1. After a first
+  frame whose `endFrame` failed they are 1 and 0, and after `completeFrames()` 1 and 1.
+- With a 1024-byte `Uniform` buffer b and layout `{0: UniformBuffer}`, `createBindGroup` accepts `{b, 256, 16}`
+  and `{b, 768, 256}`, and returns `InvalidArgument` naming binding 0 for `{b, 16, 16}`, `{b, 768, 257}`,
+  `{b, 1024, 16}`, `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A 16-byte range of a buffer made with only
+  `BufferUsage::Vertex` is refused likewise. A group over a range of b is refused by `bindGroup` once b is
+  destroyed.
