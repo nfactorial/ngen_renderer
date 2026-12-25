@@ -3,6 +3,7 @@
 
 #include "frame_steps.h"
 
+#include <algorithm>
 #include <array>
 #include <numeric>
 

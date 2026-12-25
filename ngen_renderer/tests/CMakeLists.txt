@@ -151,6 +151,7 @@ foreach (entry IN ITEMS "Unlit|${TEST_UNLIT_MATERIAL}|${NGEN_SHARED_MODULE_DIREC
         COMMAND ${CMAKE_COMMAND} -E make_directory ${PROBE_DIRECTORY}
         # The probe is given as source, as forward.slang is: slangc does not find the entry point in its module.
         COMMAND ${SLANGC_EXECUTABLE} -I ${NGEN_MATERIAL_SHADER_DIRECTORY} -I ${NGEN_LIGHTING_SHADER_DIRECTORY}
+                -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/models
                 ${PROBE_SOURCE}
                 ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module
                 ${modelModule} ${material}.modules/${materialName}.slang-module
