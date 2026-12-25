@@ -84,6 +84,13 @@ namespace ngen::renderer
         std::optional<bool> depthWrite;
     };
 
+    // An instance's own values and textures, given in full, as MaterialDescription's are.
+    struct MaterialInstanceDescription
+    {
+        std::vector<std::byte> parameters;
+        std::vector<MaterialTexture> textures;
+    };
+
     // What a draw with the material binds. `group` is null for a material with no parameters and no textures.
     struct MaterialBinding
     {
@@ -92,8 +99,9 @@ namespace ngen::renderer
     };
 
     // Owns the materials made on a device: for each, its shader, pipeline, place in the parameter storage and bind
-    // group, named by a handle. A material's parameters keep the same place, and its bind group is written once, for
-    // the material's life. Destroying the store destroys every material still live.
+    // group, named by a handle. An instance shares another material's shader and pipeline, which live until the last
+    // material sharing them is destroyed. A material's parameters keep the same place, and its bind group is written
+    // once, for the material's life. Destroying the store destroys every material still live.
     class MaterialStore
     {
     public:
@@ -117,9 +125,17 @@ namespace ngen::renderer
         // of the material live, a page of the parameter storage aside.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
-        // Destroys the material's bind group, then its pipeline and its shader, which the device frees once the frames
-        // using them have finished, and releases its place in the parameter storage. A null or stale handle is
-        // ignored.
+        // Makes a material that shares `base`'s shader and pipeline, with its own parameter values and textures: blend,
+        // culling, depth and the rest are its base's. `base` may itself be an instance, and the handle is used as one
+        // from create is. InvalidArgument naming `base` when it is not live, or `parameters` or `textures` when their
+        // size differs from base's, creating nothing; a step that fails returns the device's error, as create does,
+        // and leaves `base` as it was.
+        [[nodiscard]] std::expected<MaterialHandle, ngen::Error> createInstance(
+            MaterialHandle base, const MaterialInstanceDescription &description);
+
+        // Destroys the material's bind group and, when no other live material shares them, its pipeline and then its
+        // shader, which the device frees once the frames using them have finished; and releases its place in the
+        // parameter storage. A null or stale handle is ignored.
         void destroy(MaterialHandle material);
 
         // Null for a null or stale handle.

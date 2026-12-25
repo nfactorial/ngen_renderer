@@ -179,30 +179,34 @@ namespace ngen::renderer
             }
         }
 
-        // Draws the mesh items in order with their materials' pipelines and groups. They track their own bound
-        // material, starting unbound, so the first one binds its pipeline even when a draw item left the same one
-        // bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass layout.
-        // Binding a pipeline clears every group, so the frame, camera and material groups are bound after each one.
+        // Draws the mesh items in order with their materials' pipelines and groups. They track their own bound pipeline
+        // and material group, starting unbound, so the first one binds its pipeline even when a draw item left the same
+        // one bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass layout.
+        // Binding a pipeline clears every group, so the frame and camera groups are bound after each one, and the
+        // material group is bound again.
         // `checkList` guarantees every material is live and every light set fits the pool of `poolSize` lights, and
         // nothing destroys a material while the graph runs.
         void recordMeshes(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
                           const rhi::BindGroupHandle cameraGroup, const MaterialStore &materials,
                           const size_t poolSize, const std::span<const MeshItem *const> meshes)
         {
-            std::optional<MaterialHandle> bound;
+            std::optional<rhi::PipelineHandle> boundPipeline;
+            rhi::BindGroupHandle boundGroup; // null while no material group is bound
             for (const MeshItem *mesh : meshes)
             {
-                if (!bound || !(*bound == mesh->material))
+                const MaterialBinding &binding = *materials.find(mesh->material);
+                if (!boundPipeline || !(*boundPipeline == binding.pipeline))
                 {
-                    const MaterialBinding &binding = *materials.find(mesh->material);
                     commands.bindPipeline(binding.pipeline);
                     commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
                     commands.bindGroup(rhi::BindingSlot::Pass, cameraGroup);
-                    if (!binding.group.isNull())
-                    {
-                        commands.bindGroup(rhi::BindingSlot::Material, binding.group);
-                    }
-                    bound = mesh->material;
+                    boundPipeline = binding.pipeline;
+                    boundGroup = {};
+                }
+                if (!binding.group.isNull() && !(binding.group == boundGroup))
+                {
+                    commands.bindGroup(rhi::BindingSlot::Material, binding.group);
+                    boundGroup = binding.group;
                 }
                 for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
                 {

@@ -5,6 +5,7 @@
 #include "parameter_storage.h"
 
 #include <bit>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -190,18 +191,78 @@ namespace ngen::renderer
 
     struct MaterialStore::Impl
     {
-        // One material: its place in the parameter storage and its handles on the device, given up with it (the
-        // handles first), and those a draw binds.
+        // What a material and its instances share: the shader and pipeline, and the shape of each one's group.
+        struct Program
+        {
+            DeviceResources resources;
+            rhi::PipelineHandle pipeline;
+            rhi::BindGroupLayout layout;
+            size_t parameterBytes = 0;
+            size_t textureCount = 0;
+        };
+
+        // One material: its place in the parameter storage, its share of a program, its group on the device and the
+        // handles a draw binds. Given up in the reverse order: the group, the program when it was the last to share
+        // it, then the place.
         struct Material
         {
             ParameterPlace parameters;
-            DeviceResources resources;
+            std::shared_ptr<const Program> program;
+            DeviceResources group;
             MaterialBinding binding;
         };
 
         Impl(rhi::Device &owner, rhi::BindGroupLayout frame, rhi::BindGroupLayout pass)
             : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass)), parameters(owner)
         {
+        }
+
+        // Stores the parameters (when there are any), creates the bind group (when the program's layout is not empty)
+        // and records the material. A failing step gives up what this call took, and its share of the program.
+        // `values` and `textures` are of the sizes the program's layout was made for.
+        [[nodiscard]] std::expected<MaterialHandle, ngen::Error> add(std::shared_ptr<const Program> program,
+                                                                     const std::span<const std::byte> values,
+                                                                     const std::span<const MaterialTexture> textures)
+        {
+            const rhi::PipelineHandle pipeline = program->pipeline;
+            // The material owns what it takes and creates, so an early return gives it all up.
+            Material material{{}, std::move(program), DeviceResources(device), {pipeline, {}}};
+            material.group.reserve({.groups = 1});
+
+            const bool hasParameters = !values.empty();
+            if (hasParameters)
+            {
+                auto range = parameters.store(values);
+                if (!range)
+                {
+                    return std::unexpected(std::move(range.error()));
+                }
+                material.parameters = ParameterPlace(parameters, *range);
+            }
+
+            if (!material.program->layout.bindings.empty())
+            {
+                rhi::BindGroupDescription group;
+                group.layout = material.program->layout;
+                if (hasParameters)
+                {
+                    group.entries.push_back({0, material.parameters.range()});
+                }
+                for (uint32_t i = 0; i < textures.size(); ++i)
+                {
+                    group.entries.push_back({materialTextureBinding(i, hasParameters), textures[i].texture});
+                    group.entries.push_back({materialSamplerBinding(i, hasParameters), textures[i].sampler});
+                }
+                auto created = device.createBindGroup(group);
+                if (!created)
+                {
+                    return std::unexpected(std::move(created.error()));
+                }
+                material.group.add(*created);
+                material.binding.group = *created;
+            }
+
+            return materials.insert(std::move(material));
         }
 
         rhi::Device &device;
@@ -229,68 +290,60 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // The material owns what it takes and creates, so an early return gives it all up; room is reserved before each
-        // handle is created so recording it cannot fail and leak it.
+        // The program owns what is created for it, so an early return destroys it; room is reserved before each handle
+        // is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
-        Impl::Material material{{}, DeviceResources(device), {}};
-        material.resources.reserve({.groups = 1, .pipelines = 1, .shaders = 1});
+        const auto program = std::make_shared<Impl::Program>(Impl::Program{
+            DeviceResources(device), {}, groupLayout(description), description.parameters.size(),
+            description.textures.size()});
+        program->resources.reserve({.pipelines = 1, .shaders = 1});
 
         auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
         if (!shader)
         {
             return std::unexpected(std::move(shader.error()));
         }
-        material.resources.add(*shader);
+        program->resources.add(*shader);
 
-        const rhi::BindGroupLayout layout = groupLayout(description);
-        auto pipeline = device.createPipeline(pipelineDescription(*shader, description, impl_->frameLayout,
-                                                                  impl_->passLayout, layout, device.sampleCount()));
+        auto pipeline = device.createPipeline(pipelineDescription(
+            *shader, description, impl_->frameLayout, impl_->passLayout, program->layout, device.sampleCount()));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
-        material.resources.add(*pipeline);
-        material.binding.pipeline = *pipeline;
+        program->resources.add(*pipeline);
+        program->pipeline = *pipeline;
 
-        const bool hasParameters = !description.parameters.empty();
-        if (hasParameters)
+        return impl_->add(program, description.parameters, description.textures);
+    }
+
+    std::expected<MaterialHandle, ngen::Error> MaterialStore::createInstance(
+        const MaterialHandle base, const MaterialInstanceDescription &description)
+    {
+        const Impl::Material *const found = impl_->materials.get(base);
+        if (found == nullptr)
         {
-            auto range = impl_->parameters.store(description.parameters);
-            if (!range)
-            {
-                return std::unexpected(std::move(range.error()));
-            }
-            material.parameters = ParameterPlace(impl_->parameters, *range);
+            return invalid("createInstance: base is a null or destroyed material");
         }
-
-        if (!layout.bindings.empty())
+        // Copied out, because adding a material may move the one found.
+        const std::shared_ptr<const Impl::Program> program = found->program;
+        if (description.parameters.size() != program->parameterBytes)
         {
-            rhi::BindGroupDescription group;
-            group.layout = layout;
-            if (hasParameters)
-            {
-                group.entries.push_back({0, material.parameters.range()});
-            }
-            for (uint32_t i = 0; i < description.textures.size(); ++i)
-            {
-                group.entries.push_back({materialTextureBinding(i, hasParameters), description.textures[i].texture});
-                group.entries.push_back({materialSamplerBinding(i, hasParameters), description.textures[i].sampler});
-            }
-            auto created = device.createBindGroup(group);
-            if (!created)
-            {
-                return std::unexpected(std::move(created.error()));
-            }
-            material.resources.add(*created);
-            material.binding.group = *created;
+            return invalid("createInstance: parameters holds " + std::to_string(description.parameters.size()) +
+                           " bytes, not " + std::to_string(program->parameterBytes));
         }
-
-        return impl_->materials.insert(std::move(material));
+        if (description.textures.size() != program->textureCount)
+        {
+            return invalid("createInstance: textures holds " + std::to_string(description.textures.size()) +
+                           " entries, not " + std::to_string(program->textureCount));
+        }
+        return impl_->add(program, description.parameters, description.textures);
     }
 
     void MaterialStore::destroy(const MaterialHandle material)
     {
-        // Removing the material from the pool destroys it: its handles on the device, then its parameter place.
+        // Removing the material from the pool destroys it: its group, its program if no other material shares it, then
+        // its parameter place.
         impl_->materials.remove(material);
     }
 
