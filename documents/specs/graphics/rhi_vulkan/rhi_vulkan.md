@@ -240,3 +240,11 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   message, before and after a resize: a `Clear` pass; a `Clear` pass with depth followed by a `Load` pass
   with depth; and a pass drawing a pipeline with `alphaToCoverage`. `sampleCount()` is 4, which every
   Vulkan device supports.
+
+## Pending changes
+
+### Buffer ranges and frame counts  (in [RHI](../rhi/rhi.md))
+
+### Read-only buffers and fixed-size arrays  (in [RHI descriptions](../rhi/descriptions/descriptions.md))
+
+### Texture dimensions  (in [RHI descriptions](../rhi/descriptions/descriptions.md))

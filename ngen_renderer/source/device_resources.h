@@ -1,4 +1,4 @@
-// Spec: renderer. Behaviour changes go through it.
+// Spec: device-resources. Behaviour changes go through it.
 #pragma once
 
 #include <ngen/rhi/device.h>

@@ -238,3 +238,109 @@ check its parameter struct and textures against it at compile time.
   struct and the layout. A material whose block
   holds a `StructuredBuffer`, built with `LAYOUT_HEADER`, fails the build naming it, and so does
   one with a `Texture2D` array in its block.
+
+## Pending changes
+
+### Every readable kind in a material's block  [ready]
+
+**Blocked by:** [RHI descriptions](../../rhi/descriptions/descriptions.md) › `Texture dimensions`, [Materials](../material/material.md)
+**Milestone:** [Material instances and parameter storage](../../../README.md)
+
+**Brief:** The layout header and its macros describe every kind of resource a material may read. Every material's build,
+with a header or without, now refuses a block holding one ngen can't bind: a resource shaders write, an unbounded
+array, or a resource inside a struct.
+
+**Changes:**
+- **Add** (ngen_compile_material, Requirements, after the reflection check's item): "- The check then goes through the
+  block's fields. Each is a value, or a *readable resource*: a `Texture1D`, `Texture2D`, `Texture3D` or `TextureCube`,
+  or the array form Slang has of one; a `SamplerState`; a `StructuredBuffer` or `ByteAddressBuffer`; a `Buffer`; or a
+  fixed-size, one-dimensional array of one of these. Any other field fails the build as above, leaving no SPIR-V, with a
+  message naming the first: `ngen_compile_material: <output name>: '<field>' <problem>; a material's block holds values,
+  textures, samplers, read-only buffers and fixed-size arrays of these`. `<problem>` is `is a <kind> resource, which
+  shaders can write` for one with an access (`<kind>` being its access and shape, as `readWrite structuredBuffer`), `is an
+  unbounded array` for one with no size, `is an array of arrays`, `is a struct holding resources`, and otherwise `is a
+  <kind>`, a texture's other modifiers following its shape (`texture2D multisample`). An array's element is judged as a
+  field is. From slangc 2026.17's reflection, an unbounded array's `elementCount` is 0, and a resource shaders only read
+  has no `access`."
+- **Replace** (ngen_compile_material, Requirements): "in `namespace resources`, for each resource field, an `inline
+  constexpr ngen::renderer::MaterialResource <field>{binding, kind}`." with "in `namespace resources`, for each resource
+  field, an `inline constexpr ngen::rhi::LayoutBinding <field>{binding, kind, count, dimension}`: a texture is a
+  `SampledTexture` of its dimension, a sampler a `Sampler`, a structured or byte-address buffer a `StorageBuffer` and a
+  `Buffer` a `TexelBuffer`; `count` is an array's size, or 1; `dimension` is `Texture2D` for all but a texture."
+- **Remove** (ngen_compile_material, Requirements): the item beginning "The layout header describes only two kinds of
+  resource:" and ending "(`readWrite texture2D`, `texture2D array`)."
+- **Add** (ngen_compile_material, Acceptance): "- A material whose block holds a `RWStructuredBuffer`, a `RWTexture2D`, an
+  unbounded `Texture2D` array, a `Texture2D` array of arrays, a struct with a texture in it, a `Texture2DMS` or a
+  `ConstantBuffer` fails the build with `LAYOUT_HEADER` and without it. The output names the field and the problem, and
+  no SPIR-V is left."
+- **Add** (Material binding numbers, Interface): "- `constexpr uint32_t materialResourceBinding(size_t index, bool
+  hasParameters)`: the binding of the block's resource field `index`, counted from 0 in declaration order: `index` + 1
+  with parameters and `index` without. An array is one field."
+- **Replace** (Material layout checks, Interface): "`struct MaterialField { uint32_t offset; uint32_t size; }` and `struct
+  MaterialResource { uint32_t binding; rhi::BindingKind kind; }`, each with a defaulted `operator==`." with "`struct
+  MaterialField { uint32_t offset; uint32_t size; }`, with a defaulted `operator==`."
+- **Replace** (Material layout checks, Interface): the item beginning "`NGEN_CHECK_MATERIAL_TEXTURE(index, texture, sampler,
+  layout)`" and ending "`layout::kParameterSize != 0`." with
+  "- `NGEN_CHECK_MATERIAL_TEXTURE(index, field, dimension, count, layout)`: `layout::resources::field` is the block's
+  resource field `index`, a `SampledTexture` of that `TextureDimension` and count. `dimension` is given as the
+  enumerator's name alone.
+  - `NGEN_CHECK_MATERIAL_RESOURCE(index, field, kind, count, layout)`: the same for a resource of any other kind, `kind`
+  being the `BindingKind` enumerator's name alone.
+  - Both take the expected binding from `materialResourceBinding(index, layout::kParameterSize != 0)`." (three items of the
+  list)
+- **Replace** (Material layout checks, Acceptance): "and `baseTexture` {1, SampledTexture}, `baseSampler` {2, Sampler},
+  `maskTexture` {3, SampledTexture}, `maskSampler` {4, Sampler}." with "and `baseTexture` {1, SampledTexture, 1,
+  Texture2D}, `baseSampler` {2, Sampler, 1, Texture2D}, `maskTexture` {3, SampledTexture, 1, Texture2D}, `maskSampler`
+  {4, Sampler, 1, Texture2D}."
+- **Replace** (Material layout checks, Acceptance): "A material whose block holds a `StructuredBuffer`, built with
+  `LAYOUT_HEADER`, fails the build naming it, and so does one with a `Texture2D` array in its block." with "A resource
+  checked with the wrong kind, count or dimension fails the build too, naming the field.
+  - For a test material whose block has a `float4`, then a field of every readable resource (each texture type and its array
+  form, a `SamplerState`, a `StructuredBuffer`, a `ByteAddressBuffer`, a `Buffer<float4>`, a `Texture2D[4]` and a
+  `SamplerState[2]`), the header gives bindings 1, 2, 3 and on in that order, each with its kind, count and dimension,
+  and a source checking every one with the macros compiles." (two items of the list)
+- **Replace** (Materials › Forward shader, Requirements): "Slang puts the block's values, when it has any, in a uniform
+  buffer at binding 0, and its resources after it in declaration order: texture i and its sampler are the block's
+  `Texture2D` and `SamplerState` fields, at bindings 1 + 2i and 2 + 2i when the block has values, and 2i and 1 + 2i when
+  it has none." with "Slang puts the block's values, when it has any, in a uniform buffer at binding 0, and its resources
+  after it in declaration order, one binding for each field, an array included.
+  - A block's resources are ones shaders read: textures of any dimension and their array forms, samplers, storage buffers
+  (`StructuredBuffer`, `ByteAddressBuffer`), texel buffers (`Buffer`) and fixed-size arrays of these, each a field of `P`
+  itself.
+  - A material indexes an array with a value that is the same for the whole draw. Every device can index textures and
+  samplers so; storage buffers only where it has `shaderStorageBufferArrayDynamicIndexing`; and texel buffers with
+  constants alone." (three items of the list)
+
+**Read first:** `cmake/material_reflection_check.cmake`, `cmake/materials.cmake`,
+`ngen_renderer/include/ngen/renderer/material_layout.h`, `ngen_renderer/tests/material_layout.cmake` and its folder,
+`ngen_renderer/tests/material_build.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `cmake/material_reflection_check.cmake` | modify | code |
+| `ngen_renderer/include/ngen/renderer/material_layout.h`, `ngen_renderer/include/ngen/renderer/material_bindings.h` | modify | code |
+| `ngen_renderer/tests/material_layout.cmake`, `ngen_renderer/tests/material_layout/` | modify | code |
+| `ngen_renderer/tests/material_build.cmake`, `ngen_renderer/tests/material_build/CMakeLists.txt` | modify | code |
+| `ngen_renderer/tests/shaders/materials/` (the new test materials) | create, modify | code |
+| `ngen_renderer/tests/material_bindings_tests.cpp` | modify | code |
+
+**Fixed:** the names and messages above. `materialTextureBinding` and `materialSamplerBinding` stay, as the material
+store binds with them.
+**Free:** how the script is split into functions, and the test materials' names.
+**Guardrails:**
+- The check of the block runs whether or not a header is asked for, and before one is written.
+- A struct of values alone is a value field; only one holding a resource, at any depth, is refused.
+- The materials that `LAYOUT_HEADER` refused and that are now readable (`bad_layout_buffer`, `bad_layout_array`,
+  `bad_layout_texture_array`) become cases that must build.
+
+**Done when:**
+- *Agent-checkable:* every criterion above is covered by a test · CLAUDE.md's checks pass for the machine in
+  use, and the Android APK builds, existing tests each checking what they checked, those of replaced criteria aside ·
+  `MaterialResource` does not appear in `material_layout.h` or `material_reflection_check.cmake`.
+- *Human check:* none: the build's tests prove it.
+
+**Delegation:** Sonnet implementer, full review: every material's build runs this check.
+
+### Material resource list  (in [Material store](../material_store/material_store.md))

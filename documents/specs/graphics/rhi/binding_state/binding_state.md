@@ -105,3 +105,7 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   is, except that it makes the range check for per-instance bindings only, because which vertices
   it reads depends on the indices. Then, with `indexCount` above 0, it fails unless
   `indexOffset + (firstIndex + indexCount) × indexSize` is at most the index buffer's size.
+
+## Pending changes
+
+### Buffer ranges and frame counts  (in [RHI](../rhi.md))

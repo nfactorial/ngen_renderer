@@ -304,3 +304,37 @@ D3D12 has no specialization constants, so a backend for it would compile a shade
 gives SPIR-V 1.3 that passes `spirv-val` for Vulkan 1.1 and holds all three as `OpSpecConstant`s. The
 reflection lists each as a global parameter of binding kind `specializationConstant`. It was not run on a
 GPU.
+
+## Parameter storage: fixed places in a few shared buffers
+
+**Selected:** each material's block has a fixed place in a 64 KB uniform buffer shared with others, and
+its own descriptor set, written once. Drawing with another instance changes one set.
+
+- **A buffer for each material:** deemed unacceptable because a block is tens of bytes, and a scene of
+  many instances would hold as many buffers.
+- **One set with dynamic offsets:** deemed unacceptable because each instance has its own textures, so it
+  needs a set of its own anyway.
+- **Waiting for the GPU before a place is used again:** deemed unacceptable because destroying a material
+  would stall the frame. The device counts the frames it has begun and finished instead, as its own
+  deferred destruction does.
+
+## Material resources: one list, read only
+
+**Selected:** C++ gives a material's resources as one list, an entry for each field of its block in
+order, and the build refuses a block with a resource shaders write, an unbounded array or a struct
+holding resources.
+
+- **Allowing read-write resources without barriers:** deemed unacceptable because a pass that writes one
+  and a later pass that reads it would race, with no error.
+- **Taking the list's kinds from the generated layout header:** a sound alternative, not selected because
+  the header is optional; the macros check the list against it at compile time.
+
+**Spike evidence (2026-12-25, slangc 2026.17, Windows):** a `ParameterBlock` holding each kind compiles to
+SPIR-V that passes `spirv-val` for Vulkan 1.1.
+
+- Each field takes one binding, a fixed-size array included, in declaration order after the values.
+- Reflection gives a read-only buffer no `access`, a read-write one `readWrite`, and an unbounded array an
+  `elementCount` of 0. An array of arrays compiles, but `spirv-val` refuses its SPIR-V.
+- Indexing a texture array dynamically adds no SPIR-V capability, so nothing in the module says that the
+  device feature is needed.
+- It was not run on a GPU.

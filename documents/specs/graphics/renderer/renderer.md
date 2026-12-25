@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** renderer
 > - **Status:** built
-> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi/rhi.md), [Materials](material/material.md), [Material store](material_store/material_store.md), [Forward lighting](lighting/lighting.md)
+> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi/rhi.md), [Materials](material/material.md), [Material store](material_store/material_store.md), [Forward lighting](lighting/lighting.md), [Device resources](device_resources/device_resources.md)
 > - **Background (not needed to build):** Feature: [Renderer](README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -71,16 +71,12 @@ records it and presents. It keeps no game state between frames.
 - A camera's world position is `−Rᵀ·t`, where R is the view's upper-left 3 × 3 and t its
   translation (elements 12, 13 and 14), because a view is a rigid transform; it is written with
   w = 1.
-- The frame's resources and the sprite path's shader and pipelines are owned through an internal
-  `DeviceResources` (`ngen_renderer/source/device_resources.h`), made on a device: it records each buffer,
-  bind group, pipeline and shader as it is created, and destroys them all when it is destroyed, bind groups first,
-  then pipelines, then buffers, then shaders. It is move-only, and a moved-from or default-constructed one owns
-  nothing. Its `add` records a handle as given, neither de-duplicating it nor checking it for null, and a caller
-  reserves room for the handles it is about to create before creating them, so recording one never fails once it
-  exists. The frame group, each camera group and the sprites' frame own their handles through one made after
-  `beginFrame`, so each is released once the renderer drops it after `endFrame`; the sprite path owns its shader and
-  pipelines through one made at creation, released with the renderer, and keeps its device pointer and pipeline
-  handles as plain values beside it. A creation that fails part-way frees what was created before it.
+- The frame's resources and the sprite path's shader and pipelines are owned through the
+  [Device resources](device_resources/device_resources.md) spec's `DeviceResources`. The frame group, each camera
+  group and the sprites' frame own their handles through one made after `beginFrame`, so each is released once the
+  renderer drops it after `endFrame`; the sprite path owns its shader and pipelines through one made at creation,
+  released with the renderer, and keeps its device pointer and pipeline handles as plain values beside it. A creation
+  that fails part-way frees what was created before it.
 - `render`'s steps are internal functions declared in `ngen_renderer/source/frame_steps.h`, in
   namespace `ngen::renderer`; the renderer's test target has `ngen_renderer/source` on its include
   path to test them on their own. The public headers declare none of them.
@@ -349,10 +345,6 @@ draw items, mesh items or sprites, in stage order.
 - Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
   was created, after `completeFrames()` and a `beginFrame`; with two live materials,
   `liveBuffers()` and `liveBindGroups()` return to theirs too.
-- A `DeviceResources` that has recorded two buffers, a bind group, a shader and a pipeline leaves `liveBuffers()`,
-  `liveBindGroups()`, `liveShaders()` and `livePipelines()` as they were before they were created once it is
-  destroyed, `completeFrames()` and the next `beginFrame` have run, and destroys the bind group, then the pipeline,
-  then the buffers, then the shader; one moved from destroys nothing, and the one moved to destroys all five.
 - Each of the following runs through the steps alone, with no frame begun:
   - `checkList` on the default configuration returns `InvalidArgument` naming draw item 0 for a draw
     item of stage 9, naming mesh item 0 for an Opaque mesh item with no Opaque camera, and naming
@@ -378,3 +370,7 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Material instances  (in [Material store](material_store/material_store.md))

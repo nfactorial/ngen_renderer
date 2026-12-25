@@ -187,3 +187,7 @@ model.
   0, 0.5 and false, and no other.
 - The test material of each built-in model, and of a game model whose `alphaOf` returns 1, is valid
   SPIR-V 1.3 for Vulkan 1.1.
+
+## Pending changes
+
+### Every readable kind in a material's block  (in [Material build](../material_build/material_build.md))

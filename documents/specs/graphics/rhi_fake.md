@@ -171,3 +171,7 @@ code built on the RHI.
   `Uint16` index buffer, `drawIndexed(6)` is recorded and `drawIndexed(6, 1, 1)` and
   `drawIndexed(7)` each record nothing and send one `Error` message. A per-instance binding of
   stride 16 over a 32-byte buffer accepts `draw(3, 2)` and refuses `draw(3, 3)`.
+
+## Pending changes
+
+### Buffer ranges and frame counts  (in [RHI](rhi/rhi.md))

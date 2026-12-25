@@ -1,4 +1,4 @@
-// Spec: renderer. Behaviour changes go through it.
+// Spec: device-resources. Behaviour changes go through it.
 #include "device_resources.h"
 
 #include <utility>

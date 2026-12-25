@@ -58,7 +58,8 @@ shader at build time, so one surface function serves every pass.
 compiled SPIR-V, the parameter values and textures, and the state below.
 
 **Material instance.** A material with its own parameter values and textures. It shares its base
-material's shaders and pipelines.
+material's shaders and pipelines, which live until the base and every instance are destroyed, in
+any order.
 
 ## What a material declares
 
@@ -92,10 +93,12 @@ Descriptor sets follow update frequency. The engine owns sets 0 (frame: rotation
 
 - **Set 2 is the material's ParameterBlock.**
   - Plain values sit in a uniform block at binding 0, and resources follow in declaration order.
-  - The block may hold any kind of resource: textures of any dimension, texture arrays,
-    samplers, storage buffers, storage images, texel buffers, and fixed-size arrays of these.
-    The engine cannot foresee every binding a game will find useful, so it doesn't restrict them.
-  - Unbounded arrays need descriptor indexing and are allowed only on devices that have it.
+  - The block may hold any kind of resource a shader reads: textures of any dimension, texture
+    arrays, samplers, storage buffers, texel buffers, and fixed-size arrays of these. The engine
+    cannot foresee every binding a game will find useful, so it doesn't restrict them further.
+  - For now a material only reads its resources. Storage images and buffers that materials write
+    come later, with the barriers their writes need.
+  - Unbounded arrays need descriptor indexing, and come with the bindless path.
 - **No resources outside the block.** A resource declared outside it is unchecked and can land in
   an engine set. The build reads the material's reflection and fails if any material resource is
   not in set 2.
@@ -195,7 +198,9 @@ Everything here works on Vulkan 1.1 within the **Android Vulkan Profile 2022**, 
 - **Vertex deformation:** materials that move vertices, which needs their code in depth and shadow
   passes, previous-frame positions and wider bounds.
 - **More domains:** decal and post-process materials, each its own contract.
-- **Bindless:** an optional bindless texture path where descriptor indexing exists.
+- **Bindless:** an optional bindless texture path where descriptor indexing exists, with unbounded
+  arrays in a material's block.
+- **Shader writes:** storage images and read-write buffers in a material's block.
 - **Per-mesh data:** where per-mesh data lives on Android, decided by measurement on Mali and
   Adreno devices.
 - **Standards:** an importer from other material standards onto Standard.

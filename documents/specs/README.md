@@ -23,11 +23,6 @@ backend) and renderer.
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
 
-- Material instances (change to `material`): a material with its own parameter values and textures, sharing its base material's shaders and pipelines.
-- Parameter storage (change to `rhi`, `rhi-vulkan` and `material`): each material's uniform block is carved at a fixed offset from a few large buffers, aligned to `minUniformBufferOffsetAlignment`, its set written once at creation.
-- Material binding kinds (change to `rhi`, `rhi-vulkan` and `material`): a material's block may hold storage buffers, storage images, texel buffers, textures of any dimension and fixed-size arrays of these, and the C++ side can write each; unbounded arrays only where descriptor indexing exists.
-- Material resources owner (change to `material`): `MaterialStore`'s per-material resources hold their shader, parameter buffer, pipeline and group through the renderer's `DeviceResources`, in place of their hand-written `release` and moves.
-
 ### Milestone: Standard to glTF
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
@@ -73,7 +68,8 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
 - Vulkan 1.3 path (change to `rhi-vulkan`): dynamic rendering and synchronization2 where the device has them.
 - iOS build (change to `platform` and `example`): the example on iOS through MoltenVK.
-- Bindless (change to `rhi` and `rhi-vulkan`): an optional bindless binding path where descriptor indexing is available.
+- Bindless (change to `rhi`, `rhi-vulkan`, `material-build` and `material-store`): an optional bindless binding path where descriptor indexing is available, bringing unbounded arrays in a material's block.
+- Shader writes from materials (change to `rhi`, `rhi-vulkan`, `render-graph`, `material-build` and `material-store`): a material's block may hold storage images and read-write buffers, with the barriers their writes need and a way for a pass to declare them.
 - Parallel recording (change to `rhi` and `ngen_renderer`): record command lists on several threads.
 - `ngen_scene` (new spec): scene management built on the renderer.
 - `ngen_assets` (new spec): asset management.

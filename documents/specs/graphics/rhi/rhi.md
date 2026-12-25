@@ -221,3 +221,104 @@ The abstract recorder for one frame's commands.
   pipeline stays bound for the rest of the frame, but each `beginRendering` clears the bound
   groups, push constants and index buffer, and each `bindPipeline` clears the bound groups and
   push constants.
+
+## Pending changes
+
+### Buffer ranges and frame counts  [ready]
+
+**Blocked by:** [RHI descriptions](descriptions/descriptions.md), [RHI binding state](binding_state/binding_state.md), [RHI fake device](../rhi_fake.md), [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md)
+**Milestone:** [Material instances and parameter storage](../../README.md)
+
+**Brief:** A bind group entry may name part of a buffer, so many groups can share one. The device says
+what a range's offset must be a multiple of, and how many frames it has begun and finished, so a caller
+can tell when a range it stopped using is free to write again.
+
+**Changes:**
+- **Add** (Device, Interface, after `waitIdle`):
+  "- `uint32_t bufferOffsetAlignment() const`: what a `BufferRange`'s `offset` is a multiple of. It is a power of
+  two, at most 256, fixed for the device's life, and serves every kind of binding.
+  - `uint64_t framesBegun() const`: how many `beginFrame` calls have returned a command list.
+  - `uint64_t framesFinished() const`: how many of those frames, counted from the first, the device knows the GPU has
+  finished. A buffer range last used while `framesBegun()` was n has no reader left once this is at least n."
+  (three items of the list)
+- **Replace** (Device, Requirements): "`createBindGroup` returns `InvalidArgument` naming the binding when an entry
+  names a null or stale handle, or a `UniformBuffer` buffer lacks `BufferUsage::Uniform`." with "`createBindGroup`
+  returns `InvalidArgument` naming the binding when an entry names a null or stale handle, a `UniformBuffer` buffer
+  lacks `BufferUsage::Uniform`, or a `BufferRange`'s `offset` is not a multiple of `bufferOffsetAlignment()` or the
+  range ends past its buffer's end, computed so an overflow counts as past the end."
+- **Add** (Device, Requirements, at the end): "- `framesFinished()` never counts the frame being recorded or one the
+  GPU may still be executing. It is brought up to date by each `beginFrame` and `waitIdle` at least, and between
+  them may be behind the GPU. After `waitIdle` it counts every frame that has ended. A frame whose `endFrame` failed
+  counts as finished once the frames before it are."
+- **Add** (RHI descriptions › Descriptions, Interface, before `BindGroupEntry`): "- `struct BufferRange { BufferHandle
+  buffer; uint64_t offset = 0; uint64_t size = 0; }`, comparable with `==`: `size` bytes of a buffer from `offset`.
+  - `using BoundResource = std::variant<BufferHandle, BufferRange, TextureHandle, SamplerHandle>`: what a bind group
+  entry binds; a `BufferHandle` is the whole buffer." (two items of the list)
+- **Replace** (RHI descriptions › Descriptions, Interface): "`struct BindGroupEntry { uint32_t binding;
+  std::variant<BufferHandle, TextureHandle, SamplerHandle> resource; }`" with "`struct BindGroupEntry { uint32_t
+  binding; BoundResource resource; }`".
+- **Replace** (RHI descriptions › Descriptions, Interface): "Whether a bind group's handles are live, and a uniform
+  buffer's usage, are the device's to check." with "Whether a bind group's handles are live, a buffer's usage, and
+  where a range lies in its buffer, are the device's to check."
+- **Replace** (RHI descriptions › Descriptions, Requirements): "a `BufferHandle` for `UniformBuffer`," with "a
+  `BufferHandle` or a `BufferRange` for `UniformBuffer`,".
+- **Add** (RHI descriptions › Descriptions, Requirements, at the end): "- A `BufferRange` in a bind group has a `size`
+  above 0; the error names its binding."
+- **Replace** (RHI binding state › Binding state, Interface): "answers for an entry's handle." with "answers for the
+  handle its resource names, a range's being its buffer."
+- **Add** (RHI fake device › FakeDevice, Interface): "- `bufferOffsetAlignment()` is 256, the most any device asks for,
+  so code that passes on the fake is aligned for every device."
+- **Add** (RHI fake device › FakeDevice, Acceptance):
+  "- `framesBegun()` and `framesFinished()` are 0 and 0 on a new device; 1 and 0 after a frame has ended; 1 and 1 after
+  `completeFrames()`; and 2 and 1 while a second frame is recorded, before and after a `waitIdle()`.
+  - With a 1024-byte `Uniform` buffer b and layout `{0: UniformBuffer}`, `createBindGroup` accepts `{b, 256, 16}` and
+  `{b, 768, 256}`, and returns `InvalidArgument` naming binding 0 for `{b, 16, 16}`, `{b, 768, 257}`, `{b, 1024, 16}`,
+  `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A group over a range of b is refused by `bindGroup` once b is destroyed."
+  (two items of the list)
+- **Replace** (RHI Vulkan backend › Constraints): "A uniform buffer entry covers the whole buffer, so `createBindGroup`
+  returns `InvalidArgument` naming the binding for a buffer larger than the device's `maxUniformBufferRange`." with "A
+  uniform buffer entry's descriptor covers its range, or the whole buffer for a `BufferHandle`; `createBindGroup`
+  returns `InvalidArgument` naming the binding when that is larger than the device's `maxUniformBufferRange`.
+  - `bufferOffsetAlignment()` is the largest of the device's `minUniformBufferOffsetAlignment`,
+  `minStorageBufferOffsetAlignment` and `minTexelBufferOffsetAlignment`, each a power of two, so it is a multiple of all
+  three." (two items of the list)
+- **Add** (RHI Vulkan backend › VulkanDevice, Acceptance, a `gpu` test that reads the image back): "- Two bind groups
+  over two ranges of one uniform buffer, each range holding its own colour, drawn side by side, give each half of the
+  image its range's colour within 2 of 255, with no `Warning` or `Error` message."
+
+**Read first:** `ngen_rhi/include/ngen/rhi/device.h`, `ngen_rhi/source/descriptions.cpp`,
+`ngen_rhi/include/ngen/rhi/binding_state.h`, `ngen_rhi/include/ngen/rhi/retiring_pool.h`, `ngen_rhi/source/fake_device.cpp`,
+`ngen_rhi_vulkan/source/device_impl.cpp` (`createBindGroup`, `freeFinishedResources`, `beginFrame`),
+`ngen_rhi_vulkan/tests/offscreen_test.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi/include/ngen/rhi/device.h` `Device` | modify | code |
+| `ngen_rhi/include/ngen/rhi/binding_state.h`, `ngen_rhi/source/binding_state.cpp` `isLive` | modify | code |
+| `ngen_rhi/include/ngen/rhi/fake_device.h`, `ngen_rhi/source/fake_device.cpp` | modify | code |
+| `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`, `ngen_rhi_vulkan/source/vulkan_device.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/device_impl.{h,cpp}` | modify | code |
+| `ngen_renderer/tests/forwarding_device.h` (forwards the three new members) | modify | code |
+| tests in `ngen_rhi/tests/` and `ngen_rhi_vulkan/tests/` | modify | code |
+
+**Fixed:** the names, types and member order above. An entry written as `{0, bufferHandle}` still compiles and
+still means the whole buffer.
+**Free:** where the range check shared by the two devices lives.
+**Guardrails:**
+- `framesFinished()` answers from what the device last learned and makes no graphics API call.
+- The mark `destroy` gives a retired resource and `framesBegun()` are the same count.
+
+**Done when:**
+- *Agent-checkable:* every criterion above is covered by a test · CLAUDE.md's checks pass for the machine in
+  use, and the Android APK builds, existing tests each checking what they checked.
+- *Human check:* run `example_mesh` and `example_materials`: both look as they did and print nothing.
+
+**Delegation:** Sonnet implementer, full review: stated requirements, but a public interface every backend
+implements, and frame ordering.
+
+### Read-only buffers and fixed-size arrays  (in [RHI descriptions](descriptions/descriptions.md))
+
+### Texture dimensions  (in [RHI descriptions](descriptions/descriptions.md))
