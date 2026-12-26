@@ -185,32 +185,3 @@ with every barrier and load op decided.
   `TestImage{1}` and `TestImage{2}` imported once each compile, and `TestImage{1}` imported twice
   returns `InvalidArgument` naming `TestImage{1}`. `execute` onto a `FakeDevice` frame of the
   first graph records no command.
-
-## Pending changes
-
-### Comment on firstGraph  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../../README.md)
-
-**Brief:** In the render graph's tests, the comment line that describes `firstGraph` sits above the comment of the struct
-before it, `DrawSetup`. It moves to the function it describes. Tests only: the library is untouched.
-
-**Changes:**
-- **Replace** (no section, because the body says nothing about this comment and stays as it is): the comment's place in the
-  test file, from above `DrawSetup` to directly above `firstGraph`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/tests/render_graph_tests.cpp` `DrawSetup`, `firstGraph` | modify | code |
-
-**Fixed:** the line that starts "The first acceptance's graph" moves, its words unchanged, to directly above `firstGraph`.
-`DrawSetup` keeps the two lines that start "What a draw needs".
-
-**Done when:**
-- *Agent-checkable:* the diff moves that one line and changes nothing else · CLAUDE.md's checks pass for the machine in use.
-- *Human check:* none: only a comment moves.
-
-**Delegation:** Sonnet implementer, light review: one comment line in a test file.

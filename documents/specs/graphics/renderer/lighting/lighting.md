@@ -50,6 +50,8 @@ surface provides.
   `uint4 indices[2]` holding the 8 indices in order, x to w; entries past the count are 0.
 - In Slang the pool is `[[vk::binding(1, 0)]] ConstantBuffer<LightPoolData>`: the `Frame` group's
   binding 1, which a pipeline whose shader imports `lighting` declares as a `UniformBuffer`.
+- The C++ tests are in `ngen_renderer_tests`, and use the target's shared check of what an error's
+  message mentions.
 
 ## Modules and interfaces
 
@@ -126,37 +128,3 @@ sample and adds up the responses.
 - A test module that implements `ILitSurface`, compiled with `lighting.slang` to modules and
   linked into a fragment shader calling `sumLights` and `ambientLight`, is valid SPIR-V 1.3 for
   Vulkan 1.1 and declares binding 1 of set 0.
-
-## Pending changes
-
-### Shared mentions in the lighting tests  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../../README.md)
-
-**Brief:** The lighting tests check what an error's message mentions with the `mentions` the renderer's other tests share, in
-place of five searches written by hand. Tests only: the library is untouched.
-
-**Changes:**
-- **Add** (Constraints, at the end): "- The C++ tests are in `ngen_renderer_tests`, and use the target's shared check of what
-  an error's message mentions."
-
-**Read first:** `ngen_renderer/tests/error_mentions.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/tests/lighting_tests.cpp` (the five uses of `message.find`) | modify | code |
-
-**Fixed:** `error_mentions.h` stays as it is.
-
-**Guardrails:** the checks that a message starts with `packLightPool:` or `packLightSet:` stay as they are, because
-`mentions` finds text anywhere in the message.
-
-**Done when:**
-- *Agent-checkable:* `ngen_renderer/tests/` calls `message.find` only in `error_mentions.h` · CLAUDE.md's checks pass for the
-  machine in use, existing tests each checking what they checked.
-- *Human check:* none: only tests change.
-
-**Delegation:** Sonnet implementer, light review: five lines in one test file.
