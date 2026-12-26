@@ -482,12 +482,13 @@ namespace ngen::rhi
     // What takes the resource a bind group's entry names is checked by the entry's validate, below.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
     // An entry against the layout binding it fills and the resource it names, for a device to call for each entry of a
-    // description that has passed validate. `found` is not std::monostate for a live handle. A buffer entry binds its
-    // BufferRange, its texel buffer's range or, for a BufferHandle, the whole buffer: the buffer's usage has the flag
-    // of the binding's kind (Uniform, Storage or Texel), the range's offset is a multiple of alignment (the device's
-    // bufferOffsetAlignment(), above 0), the range ends within the buffer, where overflow counts as past the end, and
-    // a StorageBuffer's is at most kMaxStorageRange. A texture has the dimension of its layout binding; the message
-    // names both. Each failure is InvalidArgument naming the binding.
+    // description that has passed validate. A null or stale handle, for which `found` is std::monostate, is refused,
+    // and the message names the handle's type. A buffer entry binds its BufferRange, its texel buffer's range or, for a
+    // BufferHandle, the whole buffer: the buffer's usage has the flag of the binding's kind (Uniform, Storage or
+    // Texel), the range's offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range
+    // ends within the buffer, where overflow counts as past the end, and a StorageBuffer's is at most kMaxStorageRange.
+    // A texture has the dimension of its layout binding; the message names both. Each failure is InvalidArgument naming
+    // the binding.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
                                                             const BoundDescription &found, uint32_t alignment);
 

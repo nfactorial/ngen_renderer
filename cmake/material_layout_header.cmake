@@ -1,7 +1,7 @@
 # Spec: material-build. Behaviour changes go through it.
 #
-# Writes the C++ header of a material's layout, for material_reflection_check.cmake, which includes this and gives
-# OUTPUT_NAME, LAYOUT_HEADER and LAYOUT_NAMESPACE on its command line.
+# Writes the C++ header of a material's layout, for material_reflection_check.cmake, which includes this. Reads
+# OUTPUT_NAME, LAYOUT_HEADER and LAYOUT_NAMESPACE, which that script is given on its command line.
 
 # Writes LAYOUT_HEADER from the block's value size and its fields, each a list as checkMaterialBlock
 # (material_block_check.cmake) gives them.
