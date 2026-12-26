@@ -12,13 +12,14 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   - `example_instances` (`instances/`): a grid of turning cubes, each an instance of one material with its own colour,
     roughness and texture. Not built for Android.
   - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading,
-    the cube, textures, matrices, projection and the pipeline cache file).
+    the cube, material parameters, textures, matrices, projection and the pipeline cache file).
     Each executable supplies a `Scene`.
 - **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's is in `shaders/`, and the mesh's,
   materials' and instances' materials are beside their examples. The build compiles them to SPIR-V with `slangc`
   (shipped with the Vulkan SDK) and copies them beside the executable that loads them.
 - **Tests:** `example_missing_shader`, `example_mesh_missing_material`, `example_materials_missing_material` and
   `example_instances_missing_material` (`tests/missing_shader.cmake`), which run an example without its shader or
-  material; `example_support_tests` (the frame step and the projection); `example_materials_tests` (the materials scene on
-  the fake device, its cache file and messages, and, labelled `gpu`, its material's output); and
-  `example_instances_tests` (the instances scene on the fake device and, labelled `gpu`, its material's output).
+  material; `example_support_tests` (the frame step, the projection and the parameter bytes);
+  `example_materials_tests` (the materials scene on the fake device, its cache file and messages, and, labelled `gpu`,
+  its material's output); and `example_instances_tests` (the instances scene on the fake device and, labelled
+  `gpu`, its material's output).

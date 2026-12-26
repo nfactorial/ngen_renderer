@@ -3,6 +3,7 @@
 
 #include "../support/geometry.h"
 #include "../support/matrix.h"
+#include "../support/parameters.h"
 #include "../support/projection.h"
 
 #include <mesh_material_layout.h>
@@ -13,7 +14,6 @@
 #include <SDL3/SDL.h>
 
 #include <array>
-#include <cstring>
 #include <span>
 #include <utility>
 
@@ -42,13 +42,6 @@ namespace
 
     // The camera sits at (0, 0, 3) looking down -Z with +Y up.
     constexpr Matrix4 kView = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -3, 1};
-
-    std::vector<std::byte> makeParameters()
-    {
-        std::vector<std::byte> bytes(sizeof(kParameters));
-        std::memcpy(bytes.data(), &kParameters, sizeof(kParameters));
-        return bytes;
-    }
 } // namespace
 
 namespace example
@@ -95,7 +88,7 @@ namespace example
 
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
-        description.parameters = makeParameters();
+        description.parameters = parameterBytes(kParameters);
         auto material = renderer.materials().create(description);
         if (!material)
         {

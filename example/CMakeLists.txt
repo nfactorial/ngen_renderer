@@ -4,7 +4,8 @@ target_include_directories(example_frame_step PUBLIC support)
 target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading,
-# shutdown, the saved pipeline cache, and the geometry, texture, matrix and projection helpers, shared by the examples.
+# shutdown, the saved pipeline cache, and the geometry, material parameter, texture, matrix and projection helpers,
+# shared by the examples.
 # Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
     support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
@@ -129,7 +130,7 @@ endif()
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
     add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp
-        support/projection.cpp)
+        tests/parameters_tests.cpp support/projection.cpp)
     target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)

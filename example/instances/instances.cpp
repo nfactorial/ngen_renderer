@@ -3,6 +3,7 @@
 
 #include "../support/geometry.h"
 #include "../support/matrix.h"
+#include "../support/parameters.h"
 #include "../support/projection.h"
 #include "../support/texture.h"
 
@@ -61,8 +62,7 @@ namespace
             const float turns = static_cast<float>(column) / example::kInstanceColumns - static_cast<float>(k) / 3.0f;
             parameters.albedo[k] = 0.5f + 0.4f * std::cos(2.0f * std::numbers::pi_v<float> * turns);
         }
-        const auto bytes = std::as_bytes(std::span(&parameters, 1));
-        return {bytes.begin(), bytes.end()};
+        return example::parameterBytes(parameters);
     }
 
     // Whether texel (x, y) of pattern `pattern` is white rather than dark grey: all white, a checkerboard of 1-texel
