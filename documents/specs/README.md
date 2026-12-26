@@ -87,6 +87,7 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - Per-mesh data on Android (change to `material`): where per-mesh data lives, push constants or uniform blocks, decided by measurement on Mali and Adreno devices.
 - Material struct generator (change to `material`): a build step that generates a material's C++ parameter struct from its reflection, beside the layout check.
 - Material standards importer (part of `ngen_assets`): other material standards mapped onto Standard, accepting what doesn't fit.
+- Ambient occlusion (change to `material`): Standard takes an occlusion value, which a material can read from a texture as glTF does, and it darkens ambient light only.
 - Fade blend mode (change to `material` and `rhi-descriptions`): alpha attenuates specular as well as diffuse.
 - Transparent depth and shadows (change to `material` and `renderer`): a depth strategy for transparent self-overlap, and transparent shadows.
 - Per-object parameters (change to `material`): a small block of values a draw can override without a new material.

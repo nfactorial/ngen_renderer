@@ -191,6 +191,8 @@ Everything here works on Vulkan 1.1 within the **Android Vulkan Profile 2022**, 
 
 ## Later
 
+- **Ambient occlusion:** Standard takes an occlusion value, which a material can read from a
+  texture as glTF does, and it darkens ambient light only.
 - **Fade blend mode:** alpha attenuates specular too.
 - **Transparent depth and shadows:** a depth strategy for transparent self-overlap, and
   transparent shadows.
