@@ -4,12 +4,9 @@
 
 #include "../support/geometry.h"
 #include "../support/scene.h"
-#include "../support/shader.h"
-#include "checked_fake_device.h"
-#include "forwarding_device.h"
+#include "scene_fixture.h"
 
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <SDL3/SDL.h>
 
@@ -21,7 +18,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <utility>
 #include <variant>
@@ -29,16 +25,14 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::CheckedFakeDevice;
 using ngen::renderer::tests::Destroyed;
-using ngen::renderer::tests::ForwardingDevice;
 
 namespace
 {
     constexpr uint32_t kSpotsWidth = 192;
     constexpr uint32_t kSpotsHeight = 128;
 
-    class MeshScene : public ::testing::Test
+    class MeshScene : public example::tests::SceneFixture<example::Mesh>
     {
     protected:
         void SetUp() override
@@ -51,45 +45,10 @@ namespace
         {
             scene.reset();
             renderer.reset();
-            auto created = Renderer::create(forwarding, configuration);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-            renderer = std::move(*created);
+            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
             // Frees what an earlier renderer left for the frames to finish with.
             ASSERT_NO_FATAL_FAILURE(finishFrames());
-            auto bytes = example::loadShader(NGEN_TEST_MESH_MATERIAL_PATH);
-            ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            scene = std::make_unique<example::Mesh>(std::move(*bytes));
-            buffersBefore = device.liveBuffers();
-            shadersBefore = device.liveShaders();
-            pipelinesBefore = device.livePipelines();
-            texturesBefore = device.liveTextures();
-            samplersBefore = device.liveSamplers();
-            groupsBefore = device.liveBindGroups();
-            forwarding.forgetResourceCalls();
-        }
-
-        void TearDown() override
-        {
-            EXPECT_TRUE(problems.empty()) << problems.front();
-        }
-
-        void createScene()
-        {
-            const auto created = scene->create(forwarding, *renderer);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-        }
-
-        [[nodiscard]] RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
-        {
-            RenderList list;
-            scene->draw(list, size);
-            return list;
-        }
-
-        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
-        void finishFrames()
-        {
-            checked.finishFrames();
+            makeScene(NGEN_TEST_MESH_MATERIAL_PATH);
         }
 
         // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps.
@@ -128,19 +87,6 @@ namespace
             }
             return vertices;
         }
-
-        CheckedFakeDevice checked;
-        std::vector<std::string> &problems = checked.problems;
-        FakeDevice &device = checked.device;
-        ForwardingDevice forwarding{device};
-        std::unique_ptr<Renderer> renderer;
-        std::unique_ptr<example::Mesh> scene;
-        size_t buffersBefore = 0;
-        size_t shadersBefore = 0;
-        size_t pipelinesBefore = 0;
-        size_t texturesBefore = 0;
-        size_t samplersBefore = 0;
-        size_t groupsBefore = 0;
     };
 } // namespace
 

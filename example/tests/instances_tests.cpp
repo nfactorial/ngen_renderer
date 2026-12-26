@@ -2,12 +2,9 @@
 // The instances example without a GPU: its scene on the fake device, and what it asks example::run for.
 #include "instances.h"
 
-#include "../support/shader.h"
-#include "checked_fake_device.h"
-#include "forwarding_device.h"
+#include "scene_fixture.h"
 
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <SDL3/SDL.h>
 
@@ -19,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -28,8 +24,6 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::CheckedFakeDevice;
-using ngen::renderer::tests::ForwardingDevice;
 
 namespace
 {
@@ -58,48 +52,15 @@ namespace
                 x,     y,          0,           1};
     }
 
-    class InstancesScene : public ::testing::Test
+    class InstancesScene : public example::tests::SceneFixture<example::Instances>
     {
     protected:
+        InstancesScene() : SceneFixture(4) {}
+
         void SetUp() override
         {
-            auto created = Renderer::create(forwarding, example::instancesRunOptions().renderer);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-            renderer = std::move(*created);
-            auto bytes = example::loadShader(NGEN_TEST_CUBE_MATERIAL_PATH);
-            ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            scene = std::make_unique<example::Instances>(std::move(*bytes));
-            buffersBefore = device.liveBuffers();
-            shadersBefore = device.liveShaders();
-            pipelinesBefore = device.livePipelines();
-            texturesBefore = device.liveTextures();
-            samplersBefore = device.liveSamplers();
-            groupsBefore = device.liveBindGroups();
-            forwarding.forgetResourceCalls();
-        }
-
-        void TearDown() override
-        {
-            EXPECT_TRUE(problems.empty()) << problems.front();
-        }
-
-        void createScene()
-        {
-            const auto created = scene->create(forwarding, *renderer);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-        }
-
-        [[nodiscard]] RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
-        {
-            RenderList list;
-            scene->draw(list, size);
-            return list;
-        }
-
-        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
-        void finishFrames()
-        {
-            checked.finishFrames();
+            ASSERT_NO_FATAL_FAILURE(makeRenderer(example::instancesRunOptions().renderer));
+            makeScene(NGEN_TEST_CUBE_MATERIAL_PATH);
         }
 
         // What a cube's material binds: the 8 floats of its parameter block, its texture and its sampler.
@@ -142,19 +103,6 @@ namespace
             ADD_FAILURE() << "nothing was written at offset " << range.offset;
             return bound;
         }
-
-        CheckedFakeDevice checked{4};
-        std::vector<std::string> &problems = checked.problems;
-        FakeDevice &device = checked.device;
-        ForwardingDevice forwarding{device};
-        std::unique_ptr<Renderer> renderer;
-        std::unique_ptr<example::Instances> scene;
-        size_t buffersBefore = 0;
-        size_t shadersBefore = 0;
-        size_t pipelinesBefore = 0;
-        size_t texturesBefore = 0;
-        size_t samplersBefore = 0;
-        size_t groupsBefore = 0;
     };
 } // namespace
 
