@@ -2228,7 +2228,8 @@ TEST_F(FakeDeviceBindGroupTest, CreateBindGroupNamingANullOrStaleHandleIsInvalid
             device.createBindGroup(BindGroupDescription{textureAndSampler(), {{0, texture}, {1, bad}}});
         ASSERT_FALSE(created.has_value());
         EXPECT_EQ(created.error().code, ngen::ErrorCode::InvalidArgument);
-        EXPECT_NE(created.error().message.find("binding 1"), std::string::npos) << created.error().message;
+        // The shared check's error as it is, which the Vulkan device returns too.
+        EXPECT_EQ(created.error().message, "BindGroupDescription.entries: binding 1 names a null or stale SamplerHandle");
     }
     EXPECT_EQ(device.liveBindGroups(), 1u);
 }

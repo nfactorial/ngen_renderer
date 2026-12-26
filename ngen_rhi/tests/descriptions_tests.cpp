@@ -804,6 +804,100 @@ TEST(BindGroupDescription, ATexelBufferHoldsWholeTexelsUpTo65536)
     EXPECT_TRUE(check(texelsOf(24, TexelFormat::R16G16B16A16Float)).has_value());
 }
 
+namespace
+{
+    constexpr uint32_t kAlignment = 256;
+
+    // The check of an entry at binding 3 of the kind, for the resource and what was found for its handle.
+    std::expected<void, ngen::Error> checkEntry(const BindingKind kind, const BoundResource &resource,
+                                                const BoundDescription &found)
+    {
+        return validate(BindGroupEntry{3, resource}, LayoutBinding{3, kind}, found, kAlignment);
+    }
+} // namespace
+
+TEST(BindGroupEntryCheck, ANullOrStaleHandleIsInvalidNamingTheBindingAndTheHandlesType)
+{
+    struct Case
+    {
+        BindingKind kind;
+        BoundResource resource;
+        std::string handle;
+    };
+    const std::array<Case, 5> cases = {{
+        {BindingKind::UniformBuffer, BufferHandle{}, "BufferHandle"},
+        {BindingKind::UniformBuffer, BufferRange{BufferHandle{}, 0, 16}, "BufferHandle"},
+        {BindingKind::TexelBuffer, TexelBuffer{{BufferHandle{}, 0, 16}}, "BufferHandle"},
+        {BindingKind::SampledTexture, TextureHandle{}, "TextureHandle"},
+        {BindingKind::Sampler, SamplerHandle{}, "SamplerHandle"},
+    }};
+    for (size_t i = 0; i < cases.size(); ++i)
+    {
+        SCOPED_TRACE(i);
+        const auto valid = checkEntry(cases[i].kind, cases[i].resource, std::monostate{});
+        expectInvalidNaming(valid, "binding 3");
+        expectInvalidNaming(valid, "null or stale " + cases[i].handle);
+    }
+    EXPECT_TRUE(checkEntry(BindingKind::Sampler, SamplerHandle{0, 1}, SamplerDescription{}).has_value());
+}
+
+TEST(BindGroupEntryCheck, ABufferEntrysRangeIsAlignedAndInsideAUniformBuffer)
+{
+    const BufferHandle handle{0, 1};
+    const BufferDescription buffer{1024, BufferUsage::Uniform};
+    const auto check = [&](const BoundResource &resource) {
+        return checkEntry(BindingKind::UniformBuffer, resource, buffer);
+    };
+
+    EXPECT_TRUE(check(handle).has_value());
+    EXPECT_TRUE(check(BufferRange{handle, 256, 16}).has_value());
+    EXPECT_TRUE(check(BufferRange{handle, 768, 256}).has_value());
+
+    expectInvalidNaming(check(BufferRange{handle, 16, 16}), "binding 3");
+    expectInvalidNaming(check(BufferRange{handle, 768, 257}), "binding 3");
+    expectInvalidNaming(check(BufferRange{handle, std::numeric_limits<uint64_t>::max() - 255, 512}), "binding 3");
+    expectInvalidNaming(checkEntry(BindingKind::UniformBuffer, BufferRange{handle, 256, 16},
+                                   BufferDescription{1024, BufferUsage::Vertex}),
+                        "binding 3");
+}
+
+TEST(BindGroupEntryCheck, ATexelBuffersRangeFollowsTheBufferRules)
+{
+    const BufferHandle handle{0, 1};
+    const BufferDescription buffer{1024, BufferUsage::Texel};
+    const auto check = [&](const uint64_t offset, const uint64_t size, const BufferDescription &found) {
+        return checkEntry(BindingKind::TexelBuffer, TexelBuffer{{handle, offset, size}}, found);
+    };
+
+    EXPECT_TRUE(check(256, 768, buffer).has_value());
+    expectInvalidNaming(check(16, 16, buffer), "bufferOffsetAlignment");
+    expectInvalidNaming(check(768, 272, buffer), "past the end");
+    expectInvalidNaming(check(0, 16, {1024, BufferUsage::Uniform}), "BufferUsage::Texel");
+}
+
+TEST(BindGroupEntryCheck, AStorageBuffersWholeBufferIsAtMostKMaxStorageRange)
+{
+    const BufferHandle handle{0, 1};
+    EXPECT_TRUE(checkEntry(BindingKind::StorageBuffer, handle,
+                           BufferDescription{kMaxStorageRange, BufferUsage::Storage})
+                    .has_value());
+    expectInvalidNaming(checkEntry(BindingKind::StorageBuffer, handle,
+                                   BufferDescription{kMaxStorageRange + 256, BufferUsage::Storage}),
+                        "kMaxStorageRange");
+}
+
+TEST(BindGroupEntryCheck, ATextureOfAnotherDimensionThanItsBindingIsInvalidNamingBoth)
+{
+    const auto valid = checkEntry(BindingKind::SampledTexture, TextureHandle{0, 1},
+                                  shaped(TextureDimension::Texture2DArray, 8, 8));
+    expectInvalidNaming(valid, "binding 3");
+    expectInvalidNaming(valid, "Texture2D,");
+    expectInvalidNaming(valid, "Texture2DArray");
+    EXPECT_TRUE(checkEntry(BindingKind::SampledTexture, TextureHandle{0, 1},
+                           shaped(TextureDimension::Texture2D, 8, 8))
+                    .has_value());
+}
+
 TEST(RotateSize, AQuarterTurnExchangesWidthAndHeight)
 {
     using ngen::platform::PixelSize;

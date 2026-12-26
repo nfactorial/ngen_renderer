@@ -76,11 +76,17 @@ namespace ngen::rhi::vulkan
             return sampler_;
         }
 
+        [[nodiscard]] const SamplerDescription &description() const
+        {
+            return description_;
+        }
+
     private:
-        explicit Sampler(VkDevice device);
+        Sampler(VkDevice device, const SamplerDescription &description);
         void release();
 
         VkDevice device_ = VK_NULL_HANDLE;
+        SamplerDescription description_{};
         VkSampler sampler_ = VK_NULL_HANDLE;
     };
 

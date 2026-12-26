@@ -374,6 +374,10 @@ namespace ngen::rhi
         std::vector<BindGroupEntry> entries;
     };
 
+    // What a device found for the handle a bind group entry names (a range's or a texel buffer's being its buffer):
+    // the resource's description, or std::monostate when the handle is null or stale.
+    using BoundDescription = std::variant<std::monostate, BufferDescription, TextureDescription, SamplerDescription>;
+
     enum class LoadOp
     {
         Load,
@@ -475,21 +479,17 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
     // clearDepth is finite and from 0 to 1.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const DepthTarget &target);
-    // Whether the entries' handles are live, a buffer's usage, and where a range lies in its buffer, are the device's
-    // to check.
+    // What takes the resource a bind group's entry names is checked by the entry's validate, below.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
-    // The range a bind group entry binds (a texel buffer's, or the whole buffer for a BufferHandle) against the
-    // layout binding it fills, which is a buffer kind, and its buffer: the usage has the kind's flag (Uniform, Storage
-    // or Texel), the offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range ends
-    // within the buffer of bufferSize bytes, where overflow counts as past the end, and a StorageBuffer's is at most
-    // kMaxStorageRange. For a device to call once it has found the buffer.
-    [[nodiscard]] std::expected<void, ngen::Error> validate(const BufferRange &range, const LayoutBinding &binding,
-                                                            BufferUsage usage, uint64_t bufferSize,
-                                                            uint32_t alignment);
-    // Whether a texture bind group entry's texture has the dimension of the layout binding it fills, which is a
-    // SampledTexture; the message names both. For a device to call once it has found the texture.
-    [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &texture,
-                                                            const LayoutBinding &binding);
+    // An entry against the layout binding it fills and the resource it names, for a device to call for each entry of a
+    // description that has passed validate. `found` is not std::monostate for a live handle. A buffer entry binds its
+    // BufferRange, its texel buffer's range or, for a BufferHandle, the whole buffer: the buffer's usage has the flag
+    // of the binding's kind (Uniform, Storage or Texel), the range's offset is a multiple of alignment (the device's
+    // bufferOffsetAlignment(), above 0), the range ends within the buffer, where overflow counts as past the end, and
+    // a StorageBuffer's is at most kMaxStorageRange. A texture has the dimension of its layout binding; the message
+    // names both. Each failure is InvalidArgument naming the binding.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
+                                                            const BoundDescription &found, uint32_t alignment);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
     // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or

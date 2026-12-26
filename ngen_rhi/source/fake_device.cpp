@@ -253,34 +253,6 @@ namespace ngen::rhi
         }
 
         constexpr uint32_t kBufferOffsetAlignment = 256;
-
-        // The range of a buffer a bind group entry's resource binds; none for a resource that is no buffer. A size of
-        // 0 stands for the whole of a BufferHandle's buffer, as validate refuses an empty range. One overload per
-        // alternative of BoundResource.
-        std::optional<BufferRange> boundRange(const BufferHandle buffer)
-        {
-            return BufferRange{buffer, 0, 0};
-        }
-
-        std::optional<BufferRange> boundRange(const BufferRange &range)
-        {
-            return range;
-        }
-
-        std::optional<BufferRange> boundRange(const TexelBuffer &texels)
-        {
-            return texels.range;
-        }
-
-        std::optional<BufferRange> boundRange(const TextureHandle)
-        {
-            return std::nullopt;
-        }
-
-        std::optional<BufferRange> boundRange(const SamplerHandle)
-        {
-            return std::nullopt;
-        }
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
@@ -391,38 +363,46 @@ namespace ngen::rhi
         }
         for (const BindGroupEntry &entry : description.entries)
         {
-            if (!isLive(FakeResourceLiveness(*this), entry))
-            {
-                return invalid("BindGroupDescription.entries: binding " + std::to_string(entry.binding) +
-                               " names a null or stale handle");
-            }
             // validate has found the entry's binding in the layout.
             const auto binding =
                 std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
-            if (const TextureHandle *const texture = std::get_if<TextureHandle>(&entry.resource))
+            const BoundDescription found =
+                std::visit([this](const auto &resource) { return findBound(resource); }, entry.resource);
+            if (auto valid = validate(entry, *binding, found, kBufferOffsetAlignment); !valid)
             {
-                if (auto fits = validate(*textures_.get(*texture), *binding); !fits)
-                {
-                    return std::unexpected(std::move(fits.error()));
-                }
-            }
-            std::optional<BufferRange> range =
-                std::visit([](const auto &resource) { return boundRange(resource); }, entry.resource);
-            if (!range)
-            {
-                continue;
-            }
-            const FakeBuffer &target = *buffers_.get(range->buffer);
-            if (range->size == 0)
-            {
-                range->size = target.size;
-            }
-            if (auto inside = validate(*range, *binding, target.usage, target.size, kBufferOffsetAlignment); !inside)
-            {
-                return std::unexpected(std::move(inside.error()));
+                return std::unexpected(std::move(valid.error()));
             }
         }
         return bindGroups_.insert(description);
+    }
+
+    BoundDescription FakeDevice::findBound(const BufferHandle buffer) const
+    {
+        const FakeBuffer *const target = buffers_.get(buffer);
+        return target != nullptr ? BoundDescription(BufferDescription{target->size, target->usage})
+                                 : BoundDescription();
+    }
+
+    BoundDescription FakeDevice::findBound(const BufferRange &range) const
+    {
+        return findBound(range.buffer);
+    }
+
+    BoundDescription FakeDevice::findBound(const TexelBuffer &texels) const
+    {
+        return findBound(texels.range.buffer);
+    }
+
+    BoundDescription FakeDevice::findBound(const TextureHandle texture) const
+    {
+        const TextureDescription *const target = textures_.get(texture);
+        return target != nullptr ? BoundDescription(*target) : BoundDescription();
+    }
+
+    BoundDescription FakeDevice::findBound(const SamplerHandle sampler) const
+    {
+        const SamplerDescription *const target = samplers_.get(sampler);
+        return target != nullptr ? BoundDescription(*target) : BoundDescription();
     }
 
     void FakeDevice::destroy(const BufferHandle buffer)

@@ -371,6 +371,88 @@ namespace ngen::rhi
             }
             return {BufferUsage::Uniform, "Uniform"};
         }
+
+        std::unexpected<ngen::Error> nullOrStale(const LayoutBinding &binding, const std::string_view handleName)
+        {
+            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
+                           " names a null or stale " + std::string(handleName));
+        }
+
+        // What an entry's resource needs of what was found for its handle. One overload per alternative of
+        // BoundResource, as alternativeFits has.
+        std::expected<void, ngen::Error> validateAlternative(const BufferRange &range, const LayoutBinding &binding,
+                                                             const BoundDescription &found, const uint32_t alignment)
+        {
+            const BufferDescription *const buffer = std::get_if<BufferDescription>(&found);
+            if (buffer == nullptr)
+            {
+                return nullOrStale(binding, "BufferHandle");
+            }
+            const std::string prefix = "BindGroupDescription.entries: binding " + std::to_string(binding.binding);
+            const auto [flag, flagName] = requiredUsage(binding.kind);
+            if ((buffer->usage & flag) == static_cast<BufferUsage>(0))
+            {
+                return invalid(prefix + " is a buffer not created with BufferUsage::" + std::string(flagName));
+            }
+            if (range.offset % alignment != 0)
+            {
+                return invalid(prefix + " has a BufferRange offset of " + std::to_string(range.offset) +
+                               ", not a multiple of bufferOffsetAlignment() (" + std::to_string(alignment) + ")");
+            }
+            if (range.offset > buffer->size || range.size > buffer->size - range.offset)
+            {
+                return invalid(prefix + " has a BufferRange that ends past the end of its buffer of " +
+                               std::to_string(buffer->size) + " bytes");
+            }
+            if (binding.kind == BindingKind::StorageBuffer && range.size > kMaxStorageRange)
+            {
+                return invalid(prefix + " is a StorageBuffer of " + std::to_string(range.size) +
+                               " bytes, above kMaxStorageRange (" + std::to_string(kMaxStorageRange) + ")");
+            }
+            return {};
+        }
+
+        std::expected<void, ngen::Error> validateAlternative(const BufferHandle buffer, const LayoutBinding &binding,
+                                                             const BoundDescription &found, const uint32_t alignment)
+        {
+            // The whole buffer; the size is not reached when there is none.
+            const BufferDescription *const whole = std::get_if<BufferDescription>(&found);
+            return validateAlternative(BufferRange{buffer, 0, whole != nullptr ? whole->size : 0}, binding, found,
+                                       alignment);
+        }
+
+        std::expected<void, ngen::Error> validateAlternative(const TexelBuffer &texels, const LayoutBinding &binding,
+                                                             const BoundDescription &found, const uint32_t alignment)
+        {
+            return validateAlternative(texels.range, binding, found, alignment);
+        }
+
+        std::expected<void, ngen::Error> validateAlternative(const TextureHandle, const LayoutBinding &binding,
+                                                             const BoundDescription &found, const uint32_t)
+        {
+            const TextureDescription *const texture = std::get_if<TextureDescription>(&found);
+            if (texture == nullptr)
+            {
+                return nullOrStale(binding, "TextureHandle");
+            }
+            if (texture->dimension != binding.dimension)
+            {
+                return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
+                               " takes a " + std::string(name(binding.dimension)) + ", but the texture is a " +
+                               std::string(name(texture->dimension)));
+            }
+            return {};
+        }
+
+        std::expected<void, ngen::Error> validateAlternative(const SamplerHandle, const LayoutBinding &binding,
+                                                             const BoundDescription &found, const uint32_t)
+        {
+            if (!std::holds_alternative<SamplerDescription>(found))
+            {
+                return nullOrStale(binding, "SamplerHandle");
+            }
+            return {};
+        }
     } // namespace
 
     uint32_t formatSize(const Format format)
@@ -577,17 +659,6 @@ namespace ngen::rhi
         return {};
     }
 
-    std::expected<void, ngen::Error> validate(const TextureDescription &texture, const LayoutBinding &binding)
-    {
-        if (texture.dimension != binding.dimension)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
-                           " takes a " + std::string(name(binding.dimension)) + ", but the texture is a " +
-                           std::string(name(texture.dimension)));
-        }
-        return {};
-    }
-
     std::expected<void, ngen::Error> validate(const BindGroupDescription &description)
     {
         const BindGroupLayout &layout = description.layout;
@@ -654,32 +725,12 @@ namespace ngen::rhi
         return {};
     }
 
-    std::expected<void, ngen::Error> validate(const BufferRange &range, const LayoutBinding &binding,
-                                              const BufferUsage usage, const uint64_t bufferSize,
-                                              const uint32_t alignment)
+    std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
+                                              const BoundDescription &found, const uint32_t alignment)
     {
-        const std::string prefix = "BindGroupDescription.entries: binding " + std::to_string(binding.binding);
-        const auto [flag, flagName] = requiredUsage(binding.kind);
-        if ((usage & flag) == static_cast<BufferUsage>(0))
-        {
-            return invalid(prefix + " is a buffer not created with BufferUsage::" + std::string(flagName));
-        }
-        if (range.offset % alignment != 0)
-        {
-            return invalid(prefix + " has a BufferRange offset of " + std::to_string(range.offset) +
-                           ", not a multiple of bufferOffsetAlignment() (" + std::to_string(alignment) + ")");
-        }
-        if (range.offset > bufferSize || range.size > bufferSize - range.offset)
-        {
-            return invalid(prefix + " has a BufferRange that ends past the end of its buffer of " +
-                           std::to_string(bufferSize) + " bytes");
-        }
-        if (binding.kind == BindingKind::StorageBuffer && range.size > kMaxStorageRange)
-        {
-            return invalid(prefix + " is a StorageBuffer of " + std::to_string(range.size) +
-                           " bytes, above kMaxStorageRange (" + std::to_string(kMaxStorageRange) + ")");
-        }
-        return {};
+        return std::visit(
+            [&](const auto &resource) { return validateAlternative(resource, binding, found, alignment); },
+            entry.resource);
     }
 
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)

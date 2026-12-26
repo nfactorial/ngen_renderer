@@ -372,6 +372,12 @@ namespace ngen::rhi::vulkan
             // validate has found the entry's binding in the layout.
             const auto binding =
                 std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
+            const BoundDescription found =
+                std::visit([this](const auto &resource) { return findBound(resource); }, entry.resource);
+            if (auto valid = validate(entry, *binding, found, bufferOffsetAlignment()); !valid)
+            {
+                return std::unexpected(std::move(valid.error()));
+            }
             auto write = std::visit(
                 [this, &binding](const auto &resource) { return descriptorWrite(*binding, resource); },
                 entry.resource);
@@ -398,40 +404,46 @@ namespace ngen::rhi::vulkan
         return bindGroups_.insert(std::move(*group));
     }
 
+    BoundDescription DeviceImpl::findBound(const BufferHandle buffer) const
+    {
+        const Buffer *const target = buffers_.get(buffer);
+        return target != nullptr ? BoundDescription(BufferDescription{target->size(), target->usage()})
+                                 : BoundDescription();
+    }
+
+    BoundDescription DeviceImpl::findBound(const BufferRange &range) const
+    {
+        return findBound(range.buffer);
+    }
+
+    BoundDescription DeviceImpl::findBound(const TexelBuffer &texels) const
+    {
+        return findBound(texels.range.buffer);
+    }
+
+    BoundDescription DeviceImpl::findBound(const TextureHandle texture) const
+    {
+        const Texture *const target = textures_.get(texture);
+        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
+    }
+
+    BoundDescription DeviceImpl::findBound(const SamplerHandle sampler) const
+    {
+        const Sampler *const target = samplers_.get(sampler);
+        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
+    }
+
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const BufferHandle buffer) const
     {
-        // A null or stale handle is reported by the range's check, whatever its size.
-        const Buffer *const target = buffers_.get(buffer);
-        return descriptorWrite(binding, BufferRange{buffer, 0, target != nullptr ? target->size() : 0});
-    }
-
-    std::expected<const Buffer *, ngen::Error> DeviceImpl::boundBuffer(const LayoutBinding &binding,
-                                                                       const BufferRange &range) const
-    {
-        const Buffer *const target = buffers_.get(range.buffer);
-        if (target == nullptr)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
-                           " names a null or stale BufferHandle");
-        }
-        if (auto inside = validate(range, binding, target->usage(), target->size(), bufferOffsetAlignment()); !inside)
-        {
-            return std::unexpected(std::move(inside.error()));
-        }
-        return target;
+        return descriptorWrite(binding, BufferRange{buffer, 0, buffers_.get(buffer)->size()});
     }
 
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const BufferRange &range) const
     {
-        const auto target = boundBuffer(binding, range);
-        if (!target)
-        {
-            return std::unexpected(target.error());
-        }
         // The limit is on what the descriptor covers, not on the buffer it lies in. A storage buffer's is
-        // kMaxStorageRange, which validate has checked.
+        // kMaxStorageRange, which the entry's validate has checked.
         if (binding.kind == BindingKind::UniformBuffer && range.size > context_->limits().maxUniformBufferRange)
         {
             return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) + " binds " +
@@ -441,20 +453,15 @@ namespace ngen::rhi::vulkan
         DescriptorWrite write;
         write.binding = binding.binding;
         write.type = toDescriptorType(binding.kind);
-        write.buffer = VkDescriptorBufferInfo{(*target)->handle(), range.offset, range.size};
+        write.buffer = VkDescriptorBufferInfo{buffers_.get(range.buffer)->handle(), range.offset, range.size};
         return write;
     }
 
     std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const TexelBuffer &texels) const
     {
-        const auto target = boundBuffer(binding, texels.range);
-        if (!target)
-        {
-            return std::unexpected(target.error());
-        }
-        auto view = BufferView::create(context_->device(), (*target)->handle(), texels.format, texels.range.offset,
-                                       texels.range.size);
+        auto view = BufferView::create(context_->device(), buffers_.get(texels.range.buffer)->handle(), texels.format,
+                                       texels.range.offset, texels.range.size);
         if (!view)
         {
             return std::unexpected(std::move(view.error()));
@@ -470,15 +477,6 @@ namespace ngen::rhi::vulkan
                                                                             const TextureHandle texture) const
     {
         const Texture *const target = textures_.get(texture);
-        if (target == nullptr)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
-                           " names a null or stale TextureHandle");
-        }
-        if (auto fits = validate(target->description(), binding); !fits)
-        {
-            return std::unexpected(std::move(fits.error()));
-        }
         // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
         DescriptorWrite write;
         write.binding = binding.binding;
@@ -491,11 +489,6 @@ namespace ngen::rhi::vulkan
                                                                             const SamplerHandle sampler) const
     {
         const Sampler *const target = samplers_.get(sampler);
-        if (target == nullptr)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
-                           " names a null or stale SamplerHandle");
-        }
         DescriptorWrite write;
         write.binding = binding.binding;
         write.type = toDescriptorType(binding.kind);

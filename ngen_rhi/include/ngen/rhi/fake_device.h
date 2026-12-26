@@ -221,6 +221,13 @@ namespace ngen::rhi
             std::vector<std::byte> bytecode;
         };
 
+        // What a bind group entry's resource names, for validate. One overload per alternative of BoundResource.
+        [[nodiscard]] BoundDescription findBound(BufferHandle buffer) const;
+        [[nodiscard]] BoundDescription findBound(const BufferRange &range) const;
+        [[nodiscard]] BoundDescription findBound(const TexelBuffer &texels) const;
+        [[nodiscard]] BoundDescription findBound(TextureHandle texture) const;
+        [[nodiscard]] BoundDescription findBound(SamplerHandle sampler) const;
+
         void report(Severity severity, std::string_view message) const;
         void freeFinishedResources();
         // The open frame is over, failed or not; a suspend waiting for it takes effect.

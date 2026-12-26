@@ -115,10 +115,17 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
 
-        // The descriptor for a bind group entry's resource at its layout binding, whose element the caller sets;
-        // InvalidArgument naming the binding when the handle is null or stale, or the buffer or the range of it cannot
-        // be bound as the binding's kind. One overload per alternative of BoundResource; a BufferHandle is the range
-        // that covers its buffer.
+        // What a bind group entry's resource names, for validate. One overload per alternative of BoundResource.
+        [[nodiscard]] BoundDescription findBound(BufferHandle buffer) const;
+        [[nodiscard]] BoundDescription findBound(const BufferRange &range) const;
+        [[nodiscard]] BoundDescription findBound(const TexelBuffer &texels) const;
+        [[nodiscard]] BoundDescription findBound(TextureHandle texture) const;
+        [[nodiscard]] BoundDescription findBound(SamplerHandle sampler) const;
+
+        // The descriptor for a bind group entry's resource at its layout binding, whose element the caller sets, once
+        // the entry has passed validate; InvalidArgument naming the binding for a UniformBuffer past the device's
+        // maxUniformBufferRange. One overload per alternative of BoundResource; a BufferHandle is the range that covers
+        // its buffer.
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   BufferHandle buffer) const;
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
@@ -129,10 +136,6 @@ namespace ngen::rhi::vulkan
                                                                                   TextureHandle texture) const;
         [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   SamplerHandle sampler) const;
-
-        // The buffer a range bound at the layout binding lies in, once the range has passed validate against it.
-        [[nodiscard]] std::expected<const Buffer *, ngen::Error> boundBuffer(const LayoutBinding &binding,
-                                                                             const BufferRange &range) const;
 
         // Waits for every submitted frame and brings framesFinished_ up to date; DeviceLost if the device was lost.
         [[nodiscard]] std::expected<void, ngen::Error> waitForGpu();

@@ -317,7 +317,7 @@ namespace ngen::rhi::vulkan
         info.maxLod = 0.0f;
         info.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
 
-        Sampler sampler(device);
+        Sampler sampler(device, description);
         if (const VkResult result = vkCreateSampler(device, &info, nullptr, &sampler.sampler_); result != VK_SUCCESS)
         {
             sampler.sampler_ = VK_NULL_HANDLE;
@@ -326,12 +326,14 @@ namespace ngen::rhi::vulkan
         return sampler;
     }
 
-    Sampler::Sampler(const VkDevice device) : device_(device)
+    Sampler::Sampler(const VkDevice device, const SamplerDescription &description)
+        : device_(device), description_(description)
     {
     }
 
     Sampler::Sampler(Sampler &&other) noexcept
-        : device_(std::exchange(other.device_, VK_NULL_HANDLE)), sampler_(std::exchange(other.sampler_, VK_NULL_HANDLE))
+        : device_(std::exchange(other.device_, VK_NULL_HANDLE)), description_(other.description_),
+          sampler_(std::exchange(other.sampler_, VK_NULL_HANDLE))
     {
     }
 
@@ -341,6 +343,7 @@ namespace ngen::rhi::vulkan
         {
             release();
             device_ = std::exchange(other.device_, VK_NULL_HANDLE);
+            description_ = other.description_;
             sampler_ = std::exchange(other.sampler_, VK_NULL_HANDLE);
         }
         return *this;
