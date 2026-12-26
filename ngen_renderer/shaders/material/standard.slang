@@ -47,9 +47,12 @@ public interface IStandardMaterial
 extern struct Material : IStandardMaterial;
 
 static const float kPi = 3.14159265358979;
+// The largest 16-bit float. The BRDF's results are held to it so that they would stay finite at 16 bits.
+static const float kHalfMax = 65504.0;
 
 // One surface point's response to a light: GGX distribution, height-correlated Smith visibility, Schlick Fresnel and
-// Lambert diffuse. Light radiance is radiometric and used as it is.
+// Lambert diffuse. Light radiance is radiometric and used as it is. The arithmetic is arranged to stay finite and
+// accurate in 16-bit floats, though the types are 32-bit.
 struct StandardSurface : ILitSurface
 {
     float3 normal;
@@ -75,12 +78,21 @@ struct StandardSurface : ILitSurface
         const float loH = saturate(dot(l, h));
 
         const float a2 = alpha * alpha;
-        const float denominator = noH * noH * (a2 - 1.0) + 1.0;
-        const float d = a2 / (kPi * denominator * denominator);
+        // 1 - NoH^2 comes from the cross product, because subtracting loses it at 16 bits. With h below the surface NoH
+        // is 0, so it is 1, where the cross product would fall towards 0 and make the highlight far too bright. A NaN h
+        // (l exactly -v) takes the 1 too.
+        const float3 nxh = cross(n, h);
+        const float oneMinusNoH2 = dot(n, h) > 0.0 ? dot(nxh, nxh) : 1.0;
+        const float noHAlpha = noH * alpha;
+        const float k = alpha / (oneMinusNoH2 + noHAlpha * noHAlpha);
+        const float d = k * k / kPi;
         const float vis = 0.5 / (noL * sqrt(noV * noV * (1.0 - a2) + a2) + noV * sqrt(noL * noL * (1.0 - a2) + a2));
         const float3 f = f0 + (f90 - f0) * pow(1.0 - loH, 5.0);
 
-        return (diffuseColor / kPi + d * vis * f) * light.radiance * noL;
+        // Limited before F scales it, so that an infinite value times an F of 0 cannot arise.
+        const float specular = min(d * vis, kHalfMax);
+
+        return min((diffuseColor / kPi + specular * f) * light.radiance * noL, float3(kHalfMax));
     }
 }
 
@@ -109,7 +121,7 @@ struct Standard : IShadingModel
         surface.normal = normalize(input.worldTangent.xyz * pins.normal.x + bitangent * pins.normal.y
                                    + input.worldNormal * pins.normal.z);
         surface.viewDirection = input.viewDirection;
-        const float roughness = clamp(pins.roughness, 0.045, 1.0);
+        const float roughness = clamp(pins.roughness, 0.089, 1.0);
         surface.alpha = roughness * roughness;
         const float iorRatio = (pins.ior - 1.0) / (pins.ior + 1.0);
         const float3 nonMetalReflectance =
@@ -118,8 +130,9 @@ struct Standard : IShadingModel
         surface.f90 = lerp(pins.specularWeight, 1.0, pins.metalness);
         surface.diffuseColor = pins.albedo * (1.0 - pins.metalness) * opacity;
 
-        return ambientLight() * pins.albedo * opacity + sumLights(surface, input.worldPosition, lights)
-               + pins.emissive * pins.emissiveStrength;
+        const float3 color = ambientLight() * pins.albedo * opacity + sumLights(surface, input.worldPosition, lights)
+                             + pins.emissive * pins.emissiveStrength;
+        return min(color, float3(kHalfMax));
     }
 }
 

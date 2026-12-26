@@ -177,8 +177,29 @@ foreach (entry IN ITEMS "Unlit|${TEST_UNLIT_MATERIAL}|${NGEN_SHARED_MODULE_DIREC
         COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${probe} -DID=${id} -DDEFERRABLE=${deferrable}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/model_constants.cmake)
 endforeach()
+
+# A fragment shader that scales Standard's colour into the image's range, linked with the Standard probe material in
+# place of forward.slang, for the gpu tests of the colour's limit.
+set(TEST_SCALED_SHADE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe/scaled_shade.slang)
+set(TEST_SCALED_SHADE ${PROBE_DIRECTORY}/scaled_shade.spv)
+add_custom_command(
+    OUTPUT  ${TEST_SCALED_SHADE}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${PROBE_DIRECTORY}
+    COMMAND ${SLANGC_EXECUTABLE} -I ${NGEN_MATERIAL_SHADER_DIRECTORY} -I ${NGEN_LIGHTING_SHADER_DIRECTORY}
+            ${TEST_SCALED_SHADE_SOURCE}
+            ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/mesh.slang-module
+            ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/standard.slang-module
+            ${TEST_STANDARD_PROBE_MATERIAL}.modules/standard_probe.slang-module
+            -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name -entry fragmentMain -stage fragment
+            -o ${TEST_SCALED_SHADE}
+    DEPENDS ${TEST_SCALED_SHADE_SOURCE} ${TEST_STANDARD_PROBE_MATERIAL} ngen_shared_slang_modules
+    COMMENT "Linking probe scaled_shade.spv"
+    VERBATIM
+)
+list(APPEND probeOutputs ${TEST_SCALED_SHADE})
 add_custom_target(ngen_renderer_test_probes DEPENDS ${probeOutputs})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_probes)
+target_compile_definitions(ngen_renderer_tests PRIVATE NGEN_TEST_SCALED_SHADE_PATH="${TEST_SCALED_SHADE}")
 
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.

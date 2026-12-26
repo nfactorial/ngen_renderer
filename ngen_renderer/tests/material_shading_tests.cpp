@@ -145,6 +145,14 @@ namespace
             return draw(NGEN_TEST_STANDARD_DEFAULTS_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
         }
 
+        // Draws what Standard's `shade` gives standard_probe, scaled by scaled_shade.slang: the forward shader's vertex
+        // shader, then that fragment shader.
+        [[nodiscard]] std::vector<Pixel> drawScaledShade(const StandardParameters &parameters, const Scene &scene)
+        {
+            return draw(NGEN_TEST_STANDARD_PROBE_PATH, std::as_bytes(std::span(&parameters, 1)), scene,
+                        NGEN_TEST_SCALED_SHADE_PATH);
+        }
+
         // Draws with every matrix the identity, so the triangle's positions are its clip positions.
         [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
                                                    const Scene &scene)
@@ -168,17 +176,26 @@ namespace
         }
 
     private:
-        // Draws the material's SPIR-V through a pipeline with the scene's constants.
+        // Draws the material's SPIR-V through a pipeline with the scene's constants. A fragment path gives SPIR-V whose
+        // fragmentMain replaces the material's.
         [[nodiscard]] std::vector<Pixel> draw(const char *const materialPath,
-                                              const std::span<const std::byte> parameters, const Scene &scene)
+                                              const std::span<const std::byte> parameters, const Scene &scene,
+                                              const char *const fragmentPath = nullptr)
         {
             const std::vector<std::byte> code = loadSpirv(materialPath);
             EXPECT_FALSE(code.empty()) << "the compiled material is missing: " << materialPath;
             const ShaderHandle shader = makeShader(code);
+            ShaderHandle fragment = shader;
+            if (fragmentPath != nullptr)
+            {
+                const std::vector<std::byte> fragmentCode = loadSpirv(fragmentPath);
+                EXPECT_FALSE(fragmentCode.empty()) << "the compiled shader is missing: " << fragmentPath;
+                fragment = makeShader(fragmentCode);
+            }
 
             GraphicsPipelineDescription description;
             description.vertex = {shader, "vertexMain"};
-            description.fragment = {shader, "fragmentMain", scene.constants};
+            description.fragment = {fragment, "fragmentMain", scene.constants};
             description.bindings = {{0, 48}};
             description.attributes = {{0, 0, Format::R32G32B32Float, 0},
                                       {1, 0, Format::R32G32B32Float, 12},
@@ -454,6 +471,88 @@ TEST_F(VulkanRendererShadingTest, StandardsReflectanceComesFromItsIorAndSpecular
         scene.lights = {lightFrom({0, 0, 1}, current.radiance)};
         expectColor(drawStandard(current.parameters, scene), current.want, 2);
     }
+}
+
+// D x Vis at the smoothest roughness is about 1268 and F is 0.04, so a light of radiance pi / 200 gives 0.797.
+TEST_F(VulkanRendererShadingTest, StandardsRoughnessIsHeldAtItsSmoothest)
+{
+    Scene scene;
+    scene.lights = {lightFrom({0, 0, 1}, std::numbers::pi / 200)};
+    for (const float roughness : {0.0f, 0.089f})
+    {
+        SCOPED_TRACE(::testing::Message() << "roughness " << roughness);
+        StandardParameters parameters;
+        parameters.albedoAlpha = {0, 0, 0, 1};
+        parameters.normalRoughness = {0, 0, 1, roughness};
+        expectColor(drawStandard(parameters, scene), {0.797, 0.797, 0.797, 1.0}, 2);
+    }
+}
+
+// The pins' normal n leans until NoV is 0.01, and l is v mirrored about it, so h = n, NoL = LoH = 0.01 and D x Vis is
+// about 10^7 at the smoothest roughness. S is 65504, F is 0.953, and a light of radiance 0.001 adds S x F x 10^-5.
+// Limiting S x F instead would give 0.655.
+TEST_F(VulkanRendererShadingTest, StandardsSpecularTermIsHeldBeforeFresnelScalesIt)
+{
+    StandardParameters parameters;
+    parameters.albedoAlpha = {0, 0, 0, 1};
+    parameters.normalRoughness = {0.99995f, 0, 0.01f, 0.0f};
+    Scene scene;
+    scene.lights = {lightFrom({0.019999f, 0, -0.9998f}, 0.001)};
+    expectColor(drawStandard(parameters, scene), {0.624, 0.624, 0.624, 1.0}, 2);
+}
+
+// The pins' normal faces away from the viewer, so h is below the surface: NoH is 0 and 1 - NoH^2 is 1, though |n x h|^2
+// is less, so D stays 1 / pi at roughness 1.
+TEST_F(VulkanRendererShadingTest, StandardsNormalTurnedFromTheViewerKeepsTheHighlightItHad)
+{
+    constexpr double kPi = std::numbers::pi;
+    StandardParameters parameters;
+    parameters.albedoAlpha = {0, 0, 0, 1};
+    Scene scene;
+
+    // NoL = 0.28, Vis = 1.785, F = 0.042 and |n x h|^2 = 0.769, which would give 0.712.
+    parameters.normalRoughness = {0.28f, 0, -0.96f, 1.0f};
+    scene.lights = {lightFrom({1, 0, 0}, 20 * kPi)};
+    expectColor(drawStandard(parameters, scene), {0.421, 0.421, 0.421, 1.0}, 2);
+
+    // The light 20 degrees above the surface and the viewer 40 degrees below it, on the other side: NoL = 0.342,
+    // Vis = 1.461, F = 0.410 and |n x h|^2 = 0.25, which would give 3.3.
+    parameters.normalRoughness = {0.766044f, 0, -0.642788f, 1.0f};
+    scene.lights = {lightFrom({-0.342020f, 0, -0.939693f}, kPi)};
+    expectColor(drawStandard(parameters, scene), {0.205, 0.205, 0.205, 1.0}, 2);
+}
+
+// scaled_shade writes the colour over 131008, and an alpha of 1 only where every channel is exactly 65504.
+TEST_F(VulkanRendererShadingTest, StandardsColourIsHeldAtTheLargest16BitFloat)
+{
+    const DirectionalLight bright = lightFrom({0, 0, 1}, 1e6);
+    Scene oneLight;
+    oneLight.lights = {bright};
+    Scene twoLights;
+    twoLights.lights = {bright, bright};
+    StandardParameters emitting;
+    emitting.emissiveMetalness = {1, 1, 1, 0};
+    emitting.iorStrength = {1.5f, 1e6f, 0, 0};
+    const Color held{0.5, 0.5, 0.5, 1.0};
+
+    expectColor(drawScaledShade({}, oneLight), held, 1);
+    expectColor(drawScaledShade({}, twoLights), held, 1);
+    expectColor(drawScaledShade(emitting, {}), held, 1);
+
+    // Each channel is held on its own: the green's 32768 is under the limit.
+    emitting.emissiveMetalness = {1, 0.032768f, 0, 0};
+    expectColor(drawScaledShade(emitting, {}), {0.5, 0.25, 0.0, 0.0}, 1);
+}
+
+// Each light's response is limited before the sum, which shows only where an emissive below 0 takes the sum back under
+// the limit: 65504 - 32752 is a quarter of 131008, where an unlimited response would still be held at a half.
+TEST_F(VulkanRendererShadingTest, StandardsResponseToOneLightIsHeldAtTheLargest16BitFloat)
+{
+    Scene scene;
+    scene.lights = {lightFrom({0, 0, 1}, 1e6)};
+    StandardParameters parameters;
+    parameters.emissiveMetalness = {-32752, -32752, -32752, 0};
+    expectColor(drawScaledShade(parameters, scene), {0.25, 0.25, 0.25, 0.0}, 1);
 }
 
 TEST_F(VulkanRendererShadingTest, StandardsEmissiveIsScaledByItsStrengthAtAnyOpacity)
