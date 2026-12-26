@@ -15,7 +15,8 @@ float4 fragmentMain() : SV_Target
     input.worldPosition = float3(0.0, 0.0, 0.0);
     input.worldNormal = float3(0.0, 0.0, 1.0);
     input.worldTangent = float4(1.0, 0.0, 0.0, 1.0);
-    input.uv = float2(0.0, 0.0);
+    input.uv0 = float2(0.0, 0.0);
+    input.uv1 = float2(0.0, 0.0);
     input.viewDirection = float3(0.0, 0.0, 1.0);
 
     Model model;

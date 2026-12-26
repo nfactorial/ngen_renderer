@@ -9,7 +9,7 @@ struct UnlitHelpers : IUnlitMaterial
     UnlitPins evaluate(MaterialInput input)
     {
         UnlitPins pins;
-        pins.color = shaped(float3(input.uv, 0.5));
+        pins.color = shaped(float3(input.uv0, 0.5));
         pins.alpha = 1.0;
         return pins;
     }

@@ -71,6 +71,7 @@ namespace ngen::renderer
     // position is projection * view * world * position. It is drawn with its material's pipeline and group, which must
     // be live in the renderer's MaterialStore; the material is made with `depth` set exactly when the item's stage has
     // depth. Its stage must have a camera in the list. `lights` names the pool lights that light it, none by default.
+    // `vertexLayout` is the layout of the vertices in its buffer, and must be its material's.
     struct MeshItem
     {
         StageId stage;
@@ -82,6 +83,7 @@ namespace ngen::renderer
         int32_t vertexOffset = 0;
         Matrix4 world{};
         LightSet lights{};
+        VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
     // A textured, tinted rectangle. `position` is its top-left corner in window pixels, from the window's top-left,

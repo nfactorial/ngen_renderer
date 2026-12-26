@@ -18,9 +18,12 @@ namespace ngen::renderer
         // The forward shader's push constants: the 64-byte world matrix then the 48-byte packed light set.
         constexpr uint32_t kPushConstantSize = 112;
 
-        // The forward shader's vertex layout: one interleaved binding 0 of position, normal, tangent (with the
-        // bitangent's sign in w) and uv.
-        constexpr uint32_t kVertexStride = 48;
+        // The forward shader's vertex layouts: one interleaved binding 0 of position, normal, tangent (with the
+        // bitangent's sign in w), uv0 and, with two UV sets, uv1.
+        constexpr uint32_t kOneUvSetStride = 48;
+        constexpr uint32_t kTwoUvSetsStride = 56;
+        constexpr uint32_t kUv0Offset = 40;
+        constexpr uint32_t kUv1Offset = 48;
 
         // The forward shader's specialization constant ids.
         constexpr uint32_t kAlphaTestConstant = 0;
@@ -193,12 +196,15 @@ namespace ngen::renderer
                                  {{kAlphaTestConstant, state.alphaTest},
                                   {kAlphaCutoffConstant, std::bit_cast<uint32_t>(description.cutoff)},
                                   {kAlphaFadesConstant, state.alphaFades ? 1u : 0u}}};
-            pipeline.bindings = {{0, kVertexStride}};
+            const bool twoUvSets = description.vertexLayout == VertexLayout::TwoUvSets;
+            pipeline.bindings = {{0, twoUvSets ? kTwoUvSetsStride : kOneUvSetStride}};
             pipeline.attributes = {
                 {0, 0, rhi::Format::R32G32B32Float, 0},     // position
                 {1, 0, rhi::Format::R32G32B32Float, 12},    // normal
                 {2, 0, rhi::Format::R32G32B32A32Float, 24}, // tangent
-                {3, 0, rhi::Format::R32G32Float, 40},       // uv
+                {3, 0, rhi::Format::R32G32Float, kUv0Offset},
+                // The vertex shader always reads uv1, so with one set it is fed uv0's bytes.
+                {4, 0, rhi::Format::R32G32Float, twoUvSets ? kUv1Offset : kUv0Offset},
             };
             pipeline.topology = rhi::Topology::TriangleList;
             pipeline.cull = description.cull;
@@ -269,13 +275,15 @@ namespace ngen::renderer
 
     struct MaterialStore::Impl
     {
-        // What a material and its instances share: the shader and pipeline, and the shape of each one's group.
+        // What a material and its instances share: the shader and pipeline, the shape of each one's group and the vertex
+        // layout the pipeline reads.
         struct Program
         {
             DeviceResources resources;
             rhi::PipelineHandle pipeline;
             rhi::BindGroupLayout layout;
             size_t parameterBytes = 0;
+            VertexLayout vertexLayout = VertexLayout::OneUvSet;
         };
 
         // One material: its place in the parameter storage, its share of a program, its group on the device and the
@@ -301,9 +309,9 @@ namespace ngen::renderer
                                                                      const std::span<const std::byte> values,
                                                                      const std::span<const MaterialResource> resources)
         {
-            const rhi::PipelineHandle pipeline = program->pipeline;
+            const MaterialBinding binding{program->pipeline, {}, program->vertexLayout};
             // The material owns what it takes and creates, so an early return gives it all up.
-            Material material{{}, std::move(program), DeviceResources(device), {pipeline, {}}};
+            Material material{{}, std::move(program), DeviceResources(device), binding};
             material.group.reserve({.groups = 1});
 
             const bool hasParameters = !values.empty();
@@ -375,7 +383,8 @@ namespace ngen::renderer
         // is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
         const auto program = std::make_shared<Impl::Program>(Impl::Program{
-            DeviceResources(device), {}, groupLayout(description), description.parameters.size()});
+            DeviceResources(device), {}, groupLayout(description), description.parameters.size(),
+            description.vertexLayout});
         program->resources.reserve({.pipelines = 1, .shaders = 1});
 
         auto shader = device.createShader(rhi::ShaderDescription{description.spirv});

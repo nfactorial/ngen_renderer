@@ -14,13 +14,14 @@
 
 namespace example
 {
-    // The materials' vertex layout: position, normal, tangent (w = 1) and uv, stride 48.
+    // The materials' vertex layout: position, normal, tangent (w = 1) and uv0, stride 48: the layout with one
+    // UV set.
     struct Vertex
     {
         float position[3];
         float normal[3];
         float tangent[4];
-        float uv[2];
+        float uv0[2];
     };
 
     static_assert(sizeof(Vertex) == 48);
@@ -29,7 +30,7 @@ namespace example
     constexpr uint32_t kCubeIndexCount = 36;
 
     // A cube centred on the origin with half-extent 0.5. Each face has its own 4 vertices, with its outward normal, a
-    // tangent along its +u direction and uv (0, 0), (1, 0), (1, 1), (0, 1) around it.
+    // tangent along its +u direction and uv0 (0, 0), (1, 0), (1, 1), (0, 1) around it.
     [[nodiscard]] std::array<Vertex, kCubeVertexCount> cubeVertices();
 
     // The cube's triangles, two per face, counter-clockwise seen from outside it.

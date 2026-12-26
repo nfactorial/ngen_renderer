@@ -9,13 +9,15 @@ __exported import lighting;
 
 // The interpolated surface point, in world space, on the side being drawn. worldNormal is unit length;
 // worldTangent.xyz is unit length and worldTangent.w is the bitangent's sign. viewDirection is unit length, from the
-// surface point towards the camera; it is the front face's normal when the camera is at the surface point.
+// surface point towards the camera; it is the front face's normal when the camera is at the surface point. uv1 is the
+// mesh's second UV set, or uv0 when it has one set.
 public struct MaterialInput
 {
     public float3 worldPosition;
     public float3 worldNormal;
     public float4 worldTangent;
-    public float2 uv;
+    public float2 uv0;
+    public float2 uv1;
     public float3 viewDirection;
 }
 

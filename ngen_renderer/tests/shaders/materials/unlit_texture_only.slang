@@ -16,7 +16,7 @@ struct UnlitTextureOnly : IUnlitMaterial
 {
     UnlitPins evaluate(MaterialInput input)
     {
-        const float4 colour = parameters.baseTexture.Sample(parameters.baseSampler, input.uv);
+        const float4 colour = parameters.baseTexture.Sample(parameters.baseSampler, input.uv0);
         UnlitPins pins;
         pins.color = colour.rgb;
         pins.alpha = colour.a;

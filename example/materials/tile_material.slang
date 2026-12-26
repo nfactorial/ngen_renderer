@@ -1,6 +1,6 @@
 // Spec: example. Behaviour changes go through it.
 // The materials example's one material, for the Standard model: a constant albedo, alpha, roughness and metalness from
-// its ParameterBlock, shaped over uv by rings in the alpha and a checkerboard in the albedo, with a flat normal and no
+// its ParameterBlock, shaped over uv0 by rings in the alpha and a checkerboard in the albedo, with a flat normal and no
 // emitted light.
 import shading;
 import standard;
@@ -26,13 +26,13 @@ struct TileMaterial : IStandardMaterial
         const float rings = parameters.pattern.x;
         if (rings > 0.0)
         {
-            const float r = length(input.uv - float2(0.5, 0.5));
+            const float r = length(input.uv0 - float2(0.5, 0.5));
             pins.alpha *= 0.5 + 0.5 * cos(kTwoPi * rings * r);
         }
         const float squares = parameters.pattern.y;
         if (squares > 0.0)
         {
-            const float2 square = floor(input.uv * squares);
+            const float2 square = floor(input.uv0 * squares);
             if (fmod(square.x + square.y, 2.0) != 0.0)
             {
                 pins.albedo *= 0.25;

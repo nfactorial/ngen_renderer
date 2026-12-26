@@ -157,7 +157,7 @@ namespace
         [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
                                                    const Scene &scene)
         {
-            // Position, normal, tangent with its sign, then uv, which goes from 0 to 1 across and down the image.
+            // Position, normal, tangent with its sign, then uv0, which goes from 0 to 1 across and down the image.
             const std::array<float, 36> vertices{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
                                                  3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
                                                  -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
@@ -200,7 +200,8 @@ namespace
             description.attributes = {{0, 0, Format::R32G32B32Float, 0},
                                       {1, 0, Format::R32G32B32Float, 12},
                                       {2, 0, Format::R32G32B32A32Float, 24},
-                                      {3, 0, Format::R32G32Float, 40}};
+                                      {3, 0, Format::R32G32Float, 40},
+                                      {4, 0, Format::R32G32Float, 40}};
             description.cull = CullMode::None;
             // drawBound's vertices turn clockwise in the image.
             description.frontFace = scene.back ? FrontFace::CounterClockwise : FrontFace::Clockwise;
@@ -673,6 +674,59 @@ TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfT
     const MaterialBinding other = *store.find(*instance);
     expectColor(drawBound(base.pipeline, base.group, {}), {196.0 / 255.0, 0.0, 0.0, 1.0}, 2);
     expectColor(drawBound(other.pipeline, other.group, {}), {0.0, 126.0 / 255.0, 0.0, 1.0}, 2);
+}
+
+// unlit_uv_sets' colour is (uv0.x, uv1.x, uv1.y). uv0 runs from 0 to 1 across and down the image; the second set, where
+// the vertices have one, holds uv0.y then a quarter.
+TEST_F(VulkanRendererShadingTest, AStoredMaterialReadsBothUvSetsWithTwoAndUv0ForUv1WithOne)
+{
+    // Position, normal, tangent with its sign, uv0 and, in the first, uv1.
+    const std::array<float, 42> twoSets{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0.25f,  //
+                                        3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 0.25f,  //
+                                        -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2, 2, 0.25f};
+    const std::array<float, 36> oneSet{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
+                                       3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
+                                       -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
+    const std::array<uint16_t, 3> indices{0, 1, 2};
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_UV_SETS_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_UV_SETS_PATH;
+
+    MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+    const auto drawn = [&](const VertexLayout layout, const std::span<const std::byte> vertices) {
+        MaterialDescription description;
+        description.spirv = code;
+        description.frontFace = FrontFace::Clockwise;
+        description.depth = false;
+        description.vertexLayout = layout;
+        const auto material = store.create(description);
+        EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
+        if (!material)
+        {
+            return std::vector<Pixel>{};
+        }
+        MaterialDraw materialDraw;
+        materialDraw.pipeline = store.find(*material)->pipeline;
+        materialDraw.vertices = vertices;
+        materialDraw.indices = indices;
+        return drawMaterial(*this, materialDraw);
+    };
+    const std::vector<Pixel> two = drawn(VertexLayout::TwoUvSets, std::as_bytes(std::span(twoSets)));
+    const std::vector<Pixel> one = drawn(VertexLayout::OneUvSet, std::as_bytes(std::span(oneSet)));
+    ASSERT_EQ(two.size(), size_t{kExtent.width} * kExtent.height);
+    ASSERT_EQ(one.size(), two.size());
+
+    for (uint32_t y = 0; y < kExtent.height; ++y)
+    {
+        for (uint32_t x = 0; x < kExtent.width; ++x)
+        {
+            SCOPED_TRACE(::testing::Message() << "pixel " << x << ", " << y);
+            const double u = (x + 0.5) / kExtent.width;
+            const double v = (y + 0.5) / kExtent.height;
+            const size_t index = size_t{y} * kExtent.width + x;
+            ASSERT_NO_FATAL_FAILURE(expectColor({two[index]}, {u, v, 0.25, 1.0}, 2));
+            ASSERT_NO_FATAL_FAILURE(expectColor({one[index]}, {u, u, v, 1.0}, 2));
+        }
+    }
 }
 
 // Over a grey, so that what a blend does with what is behind shows in every channel.

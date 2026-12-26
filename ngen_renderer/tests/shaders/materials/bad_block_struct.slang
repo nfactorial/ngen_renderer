@@ -21,7 +21,7 @@ struct LayoutMaterial : IUnlitMaterial
     UnlitPins evaluate(MaterialInput input)
     {
         UnlitPins pins;
-        pins.color = parameters.inner.texture.Sample(parameters.inner.sampler, input.uv).rgb;
+        pins.color = parameters.inner.texture.Sample(parameters.inner.sampler, input.uv0).rgb;
         pins.alpha = 1.0;
         return pins;
     }

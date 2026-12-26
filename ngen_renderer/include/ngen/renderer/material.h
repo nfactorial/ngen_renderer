@@ -49,6 +49,14 @@ namespace ngen::renderer
         Multiply,
     };
 
+    // Which of the two vertex layouts a mesh's vertices have. Both are one interleaved binding 0 of position, normal,
+    // tangent and uv0, of stride 48; two UV sets add uv1 after them, for a stride of 56.
+    enum class VertexLayout
+    {
+        OneUvSet,
+        TwoUvSets,
+    };
+
     // How a surface renders: the one entry point for configuring it, so later settings are added as fields whose
     // defaults keep existing materials as they are.
     //
@@ -85,6 +93,8 @@ namespace ngen::renderer
         // In a stage with depth, makes the material hide what is drawn later behind it. Unset, Opaque and Masked write
         // and the others do not.
         std::optional<bool> depthWrite;
+        // The layout of the meshes it is drawn on, whether or not it reads the second UV set.
+        VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
     // An instance's own values and resources, given in full, as MaterialDescription's are.
@@ -95,10 +105,12 @@ namespace ngen::renderer
     };
 
     // What a draw with the material binds. `group` is null for a material with no parameters and no resources.
+    // `vertexLayout` is the material's, an instance's being its base's.
     struct MaterialBinding
     {
         rhi::PipelineHandle pipeline;
         rhi::BindGroupHandle group;
+        VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
     // Owns the materials made on a device: for each, its shader, pipeline, place in the parameter storage and bind
@@ -129,11 +141,11 @@ namespace ngen::renderer
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
         // Makes a material that shares `base`'s shader and pipeline, with its own parameter values and resources:
-        // blend, culling, depth and the rest are its base's. `base` may itself be an instance, and the handle is used
-        // as one from create is. InvalidArgument naming `base` when it is not live, `parameters` when their size
-        // differs from base's, or `resources` when an entry would fail create's checks or they give another group
-        // layout than base's, creating nothing; a step that fails returns the device's error, as create does, and
-        // leaves `base` as it was.
+        // blend, culling, depth, vertex layout and the rest are its base's. `base` may itself be an instance, and the
+        // handle is used as one from create is. InvalidArgument naming `base` when it is not live, `parameters` when
+        // their size differs from base's, or `resources` when an entry would fail create's checks or they give another
+        // group layout than base's, creating nothing; a step that fails returns the device's error, as create does,
+        // and leaves `base` as it was.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> createInstance(
             MaterialHandle base, const MaterialInstanceDescription &description);
 
