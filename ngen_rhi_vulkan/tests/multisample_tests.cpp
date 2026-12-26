@@ -19,7 +19,6 @@ namespace
     [[nodiscard]] PipelineHandle makeCoveragePipeline(VulkanDeviceOffscreenTest &test, const bool alphaToCoverage)
     {
         const std::vector<std::byte> code = test_support::loadTestShader("test_coverage");
-        EXPECT_FALSE(code.empty()) << "the coverage shader: " << test_support::testShaderPath("test_coverage");
         GraphicsPipelineDescription description = test_support::testPipelineDescription(test.makeShader(code));
         description.alphaToCoverage = alphaToCoverage;
         return test.makePipeline(description);

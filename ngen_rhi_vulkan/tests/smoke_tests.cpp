@@ -83,8 +83,6 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
         ASSERT_TRUE(written.has_value()) << written.error().message;
 
         const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-            << test_support::testShaderPath("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -108,8 +106,6 @@ TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
                                          WindowSupport::None);
         ASSERT_TRUE(device.has_value()) << device.error().message;
         const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-            << test_support::testShaderPath("test_triangle");
         const auto shader = (*device)->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
@@ -451,8 +447,6 @@ TEST(VulkanDeviceSmoke, APipelineWithSpecializationConstantsIsCreatedWithNoValid
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
         const std::vector<std::byte> code = test_support::loadTestShader("test_constants");
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-            << test_support::testShaderPath("test_constants");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -592,8 +586,6 @@ TEST(VulkanDeviceSmoke, BindGroupsAndTheirPipelineCreateAndDestroyWithNoValidati
         ASSERT_NE(device, nullptr);
 
         const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
-        ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: "
-            << test_support::testShaderPath("test_textured");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto pipeline = device->createPipeline(test_support::texturedPipelineDescription(*shader));

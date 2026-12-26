@@ -220,8 +220,7 @@ TEST_F(VulkanDevicePipelineCacheTest, APipelineIsMadeWithTheCacheAndItsBytesStar
     std::array<VkDescriptorSetLayout, kBindingSlotCount> layouts{};
     layouts.fill(setLayouts.get(BindGroupLayout{}).value());
     const std::vector<std::byte> bytecode = test_support::loadTestShader("test_triangle");
-    ASSERT_FALSE(bytecode.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
+    ASSERT_FALSE(bytecode.empty());
     std::vector<uint32_t> code(bytecode.size() / sizeof(uint32_t));
     std::memcpy(code.data(), bytecode.data(), bytecode.size());
 

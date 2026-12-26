@@ -7,6 +7,8 @@
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
+#include <gtest/gtest.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -15,19 +17,19 @@
 
 namespace ngen::rhi::vulkan::test_support
 {
-    // Where the build puts the SPIR-V it compiles from tests/shaders/<name>.slang.
-    inline std::string testShaderPath(const std::string_view name)
+    // The SPIR-V the build compiles from tests/shaders/<name>.slang. A file that is missing or empty gives no bytes and
+    // records a non-fatal failure naming its path.
+    inline std::vector<std::byte> loadTestShader(const std::string_view name)
     {
         std::string path = NGEN_TEST_SHADER_DIRECTORY "/";
         path += name;
         path += ".spv";
-        return path;
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/<name>.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadTestShader(const std::string_view name)
-    {
-        return loadSpirv(testShaderPath(name).c_str());
+        std::vector<std::byte> code = loadSpirv(path.c_str());
+        if (code.empty())
+        {
+            ADD_FAILURE() << "the compiled test shader is missing or empty: " << path;
+        }
+        return code;
     }
 
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The

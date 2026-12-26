@@ -101,7 +101,6 @@ namespace
     GraphicsPipelineDescription pipelineOf(VulkanDeviceOffscreenTest &test, const Case &current)
     {
         const std::vector<std::byte> code = test_support::loadTestShader(current.shader);
-        EXPECT_FALSE(code.empty()) << test_support::testShaderPath(current.shader);
         GraphicsPipelineDescription description = test_support::testPipelineDescription(test.makeShader(code));
         description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = BindGroupLayout{
             {{0, BindingKind::SampledTexture, 1, current.description.dimension}, {1, BindingKind::Sampler}}};

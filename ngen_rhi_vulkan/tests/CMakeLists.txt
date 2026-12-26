@@ -4,6 +4,7 @@ add_executable(ngen_rhi_vulkan_tests
     pipeline_cache_tests.cpp
     pipeline_state_tests.cpp
     smoke_tests.cpp
+    test_support_tests.cpp
     texture_dimension_tests.cpp
     window_tests.cpp
 )

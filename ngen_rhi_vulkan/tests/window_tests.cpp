@@ -68,8 +68,6 @@ namespace
             ASSERT_TRUE(device_->writeBuffer(buffer_, 0, test_support::triangleVertices()).has_value());
 
             const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-            ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-                << test_support::testShaderPath("test_triangle");
             const auto shader = device_->createShader({code});
             ASSERT_TRUE(shader.has_value()) << shader.error().message;
             const auto pipeline = device_->createPipeline(test_support::testPipelineDescription(*shader));
@@ -403,8 +401,6 @@ TEST_F(VulkanDeviceWindowTest, LoadAndFramesWithoutRenderingPresentCleanly)
 TEST_F(VulkanDeviceWindowTest, AnAlphaBlendedPipelineDrawsInALoadPassAfterAClearPass)
 {
     const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -652,8 +648,6 @@ TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCl
     ASSERT_TRUE(device_->writeBuffer(*far, 0, triangleAtDepth(0.2f)).has_value());
 
     const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -701,8 +695,6 @@ TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCl
 TEST_F(VulkanDeviceWindowTest, DepthPassesThatLoadOrAreMixedWithColorOnlyPassesPresentCleanly)
 {
     const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -744,8 +736,6 @@ TEST_F(VulkanDeviceWindowTest, DepthPassesThatLoadOrAreMixedWithColorOnlyPassesP
 TEST_F(VulkanDeviceWindowTest, ADepthMismatchBetweenPipelineAndPassIsSkippedWithOneErrorMessageEach)
 {
     const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -1073,8 +1063,6 @@ namespace
             }
 
             const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
-            ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: "
-                << test_support::testShaderPath("test_textured");
             const auto shader = device_->createShader({code});
             ASSERT_TRUE(shader.has_value()) << shader.error().message;
             const auto pipeline = device_->createPipeline(test_support::texturedPipelineDescription(*shader));
@@ -1326,7 +1314,7 @@ namespace
         [[nodiscard]] PipelineHandle makePipeline(const bool alphaToCoverage, const DepthState &depth) const
         {
             const auto shader = device_->createShader({test_support::loadTestShader("test_coverage")});
-            EXPECT_TRUE(shader.has_value()) << "the coverage shader: " << test_support::testShaderPath("test_coverage");
+            EXPECT_TRUE(shader.has_value()) << (shader.has_value() ? "" : shader.error().message);
             GraphicsPipelineDescription description =
                 test_support::testPipelineDescription(shader.value_or(ShaderHandle{}));
             description.alphaToCoverage = alphaToCoverage;
@@ -1932,10 +1920,6 @@ TEST_F(VulkanDeviceWindowTest, EachMisuseSendsOneErrorEqualToAFakeDevicesMessage
 {
     const std::vector<std::byte> triangleCode = test_support::loadTestShader("test_triangle");
     const std::vector<std::byte> texturedCode = test_support::loadTestShader("test_textured");
-    ASSERT_FALSE(triangleCode.empty()) << "the compiled test shader is missing: "
-        << test_support::testShaderPath("test_triangle");
-    ASSERT_FALSE(texturedCode.empty()) << "the compiled textured shader is missing: "
-        << test_support::testShaderPath("test_textured");
 
     const MessageLog fakeLog;
     FakeDevice fake(DeviceDescription{"fake", false, fakeLog.sink()});
