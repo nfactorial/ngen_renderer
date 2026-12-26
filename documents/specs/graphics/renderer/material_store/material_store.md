@@ -255,3 +255,50 @@ goes. Internal to `ngen_renderer`.
   frame begun, it is returned at once.
 - After a page's 256 blocks are released and their frames finish, four blocks of 16384 bytes fit in it
   and `liveBuffers()` is unchanged.
+
+## Pending changes
+
+### Split the material store's tests  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../../../README.md)
+
+**Brief:** `material_tests.cpp` holds over a thousand lines of tests of several areas. Its fixture and shared helpers move
+to a test header, and its tests to a file for each area. Tests only: the library is untouched, and every test is kept.
+
+**Changes:**
+- **Add** (Constraints, at the end): "- Its tests run on the RHI's `FakeDevice`, in `ngen_renderer_tests`, with a file for
+  each area: creation, pipeline state, lifetime, instances and parameter storage."
+
+**Read first:** `ngen_renderer/tests/material_tests.cpp`, `ngen_renderer/tests/renderer_test_fixture.h` (the same split, made
+for the renderer's tests), `ngen_renderer/tests/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/tests/material_tests.cpp` | delete | code |
+| `ngen_renderer/tests/material_test_fixture.h` | create | code |
+| `ngen_renderer/tests/material_creation_tests.cpp`, `material_pipeline_tests.cpp`, `material_lifetime_tests.cpp`, `material_instance_tests.cpp`, `material_build_tests.cpp` | create | code |
+| `ngen_renderer/tests/CMakeLists.txt` | modify | config |
+
+**Fixed:**
+- What each file holds: `material_creation_tests.cpp`, what `create` makes, refuses and frees on failure, with
+  `groupLayout` and `find`; `material_pipeline_tests.cpp`, the description's defaults and the pipeline state that follows
+  from it; `material_lifetime_tests.cpp`, destroying a material or a store, and moving a store;
+  `material_instance_tests.cpp`, `createInstance` and what instances share; `material_build_tests.cpp`, the
+  `MaterialBuildTest` suite and its SPIR-V helpers.
+- Every test keeps its suite and name. Each new file opens with `// Spec: material-store. Behaviour changes go through it.`,
+  except `material_build_tests.cpp`, which names `material-build`.
+**Free:** the order within a file, and the file of a test that fits two.
+**Guardrails:**
+- The fixtures are in namespace `ngen::renderer::tests`, as `renderer_test_fixture.h`'s is. GoogleTest fails a suite whose
+  tests use different fixture classes, which a fixture in an unnamed namespace would be in each file.
+- A helper only one file uses stays in that file.
+
+**Done when:**
+- *Agent-checkable:* `ngen_renderer_tests --gtest_list_tests` lists the same suites and tests before and after, in any order ·
+  CLAUDE.md's checks pass for the machine in use, existing tests each checking what they checked.
+- *Human check:* none: only tests move.
+
+**Delegation:** Sonnet implementer, light review: test code that nothing else uses.

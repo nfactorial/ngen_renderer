@@ -397,3 +397,48 @@ their own parameter values and textures.
 | Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
 | Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
 | Instances' light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Parameter bytes helper  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../README.md)
+
+**Brief:** One function in the example support code turns a material's parameter struct into the bytes a material takes, in
+place of the copy the mesh, materials and instances examples each write by hand.
+
+**Changes:**
+- **Replace** (Example support, responsibility): "holds the geometry, texture, matrix and projection helpers the examples
+  share." with "holds the geometry, material parameter, texture, matrix and projection helpers the examples share."
+- **Add** (Example support, Interface, after the item on `createFilledTexture`): "- `parameterBytes(parameters)`, in
+  `example/support/parameters.h`: the bytes of a trivially copyable struct, as the `std::vector<std::byte>` a material's
+  `parameters` takes; any other type fails to compile."
+- **Replace** (Constraints): "tests the frame step and the shared projection with GoogleTest, without SDL or a device." with
+  "tests the frame step, the shared projection and the parameter bytes with GoogleTest, without SDL or a device."
+- **Add** (Example support, Acceptance): "- `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and
+  copying them back into such a struct gives the same eight values."
+
+**Read first:** `example/mesh/mesh.cpp` `makeParameters`, `example/materials/materials.cpp` `createMaterial`,
+`example/instances/instances.cpp` `cubeParameters`, `example/support/geometry.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/parameters.h` | create | code |
+| `example/mesh/mesh.cpp`, `example/materials/materials.cpp`, `example/instances/instances.cpp` | modify | code |
+| `example/tests/`, a test in `example_support_tests`; `example/CMakeLists.txt` | create, modify | code |
+
+**Fixed:** the name `example::parameterBytes`, its header, and that it returns a `std::vector<std::byte>`. The header opens
+with `// Spec: example. Behaviour changes go through it.` and includes no SDL header.
+**Free:** whether each example keeps a function of its own that fills in its struct.
+**Guardrails:** tests that view a struct's bytes in place, without copying them, stay as they are.
+
+**Done when:**
+- *Agent-checkable:* the criterion above is covered by a test · the three examples make their parameter bytes only through
+  `parameterBytes` · CLAUDE.md's checks pass for the machine in use, and the Android APK builds, existing tests each
+  checking what they checked.
+- *Human check:* run `example_mesh`, `example_materials` and `example_instances`: each looks as it did.
+
+**Delegation:** Sonnet implementer, light review: a two-line helper only the examples use.

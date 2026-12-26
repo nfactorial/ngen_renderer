@@ -272,3 +272,44 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   `TextureCubeArray` is skipped where creating it returns `Unsupported`.
 - A `Texture2DArray` in a group whose layout says `Texture2D` returns `InvalidArgument` naming the binding, on
   this device and on a `FakeDevice` alike.
+
+## Pending changes
+
+### One loader for the test shaders  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../../README.md)
+
+**Brief:** The backend's tests load every test shader through one function that takes the shader's name, in place of a
+loader and a path macro for each shader. Tests only: the library is untouched.
+
+**Changes:**
+- **Add** (Constraints, at the end): "- The tests' own shaders are the Slang modules in `ngen_rhi_vulkan/tests/shaders/`,
+  compiled by the build into one folder, where the tests find each by its name."
+
+**Read first:** `ngen_rhi_vulkan/tests/test_support.h`, `ngen_rhi_vulkan/tests/spirv_file.h`,
+`ngen_rhi_vulkan/tests/CMakeLists.txt`, `ngen_rhi_vulkan/tests/texture_dimension_tests.cpp` `pipelineOf`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/tests/test_support.h` (its seven loaders) | modify | code |
+| `ngen_rhi_vulkan/tests/CMakeLists.txt` (its seven `NGEN_TEST_…_PATH` definitions) | modify | config |
+| `ngen_rhi_vulkan/tests/` `multisample_tests.cpp`, `pipeline_cache_tests.cpp`, `pipeline_state_tests.cpp`, `smoke_tests.cpp`, `texture_dimension_tests.cpp`, `window_tests.cpp` | modify | code |
+
+**Fixed:** `loadTestShader(name)` in `test_support.h`: the SPIR-V the build compiled from `tests/shaders/<name>.slang`,
+read from `NGEN_TEST_SHADER_DIRECTORY`, and empty when the file is missing. `loadSpirv` in `spirv_file.h` keeps its name
+and signature, because the renderer's and the example's tests load their materials with it.
+**Free:** the parameter's type, and a helper that gives a shader's path for the failure messages.
+**Guardrails:**
+- A test that names the missing file in its failure message still names its path.
+- `spirv_file.h` uses no path macro, because it is included by test programs that define none of these.
+
+**Done when:**
+- *Agent-checkable:* `NGEN_TEST_SHADER_DIRECTORY` is the only shader path `ngen_rhi_vulkan/tests/CMakeLists.txt` defines, and
+  no file in `ngen_rhi_vulkan/tests/` calls `loadSpirv` but `test_support.h` · CLAUDE.md's checks pass for the machine in
+  use, the `gpu` tests included, existing tests each checking what they checked.
+- *Human check:* none: only tests change.
+
+**Delegation:** Sonnet implementer, light review: test code that nothing else uses.
