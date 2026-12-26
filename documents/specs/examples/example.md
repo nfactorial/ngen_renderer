@@ -404,3 +404,36 @@ their own parameter values and textures.
 | Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
 | Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
 | Instances' light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Parameter bytes in the material tests  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../README.md)
+
+**Brief:** The cube and tile material tests make their materials' parameter bytes with `example::parameterBytes`, as the
+examples do, in place of copying the struct's bytes by hand. Tests only: the examples are untouched.
+
+**Changes:**
+- **Add** (Constraints, at the end of the item on `example_instances_tests`): "The tests of both materials' output make their
+  parameters with `parameterBytes`, as the examples do."
+
+**Read first:** `example/support/parameters.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/tests/cube_material_tests.cpp` `CubeMaterial::drawCube` | modify | code |
+| `example/tests/tile_material_tests.cpp` `TileMaterial::drawTile` | modify | code |
+
+**Fixed:** `parameters.h` stays as it is.
+
+**Done when:**
+- *Agent-checkable:* both tests set `description.parameters` from `example::parameterBytes`, and neither calls
+  `description.parameters.assign` · CLAUDE.md's checks pass for the machine in use, the `gpu` tests included, existing tests
+  each checking what they checked.
+- *Human check:* none: only tests change.
+
+**Delegation:** Sonnet implementer, light review: two lines in two test files.

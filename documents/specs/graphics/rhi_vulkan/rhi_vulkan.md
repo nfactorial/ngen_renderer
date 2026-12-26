@@ -274,3 +274,49 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   `TextureCubeArray` is skipped where creating it returns `Unsupported`.
 - A `Texture2DArray` in a group whose layout says `Texture2D` returns `InvalidArgument` naming the binding, on
   this device and on a `FakeDevice` alike.
+
+## Pending changes
+
+### Test shader load check  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../../README.md)
+
+**Brief:** The helper that loads a test shader by its name also records the failure when the file can't be read, in place
+of the check, each with its own wording, that most of the tests write after the load. Tests only: the library is
+untouched.
+
+**Changes:**
+- **Replace** (Constraints): "compiled by the build into one folder, where the tests find each by its name." with "compiled
+  by the build into one folder. The tests load each by its name through one helper, which records a failure naming the
+  file's path when it can't be read."
+
+**Read first:** `ngen_rhi_vulkan/tests/test_support.h` `testShaderPath` and `loadTestShader`,
+`ngen_rhi_vulkan/tests/pipeline_cache_tests.cpp` `APipelineIsMadeWithTheCacheAndItsBytesStartAnother`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/tests/test_support.h` `testShaderPath`, `loadTestShader` | modify | code |
+| `ngen_rhi_vulkan/tests/` `multisample_tests.cpp`, `pipeline_cache_tests.cpp`, `pipeline_state_tests.cpp`, `smoke_tests.cpp`, `texture_dimension_tests.cpp`, `window_tests.cpp` (each call of `loadTestShader`) | modify | code |
+
+**Fixed:** `loadTestShader(name)` keeps its name, parameter and return type. When the file is missing or empty it records
+one non-fatal GoogleTest failure naming the file's path, and returns no bytes. `loadSpirv` in `spirv_file.h` stays as it
+is, because the renderer's and the example's tests load files of their own with it.
+**Free:** whether `testShaderPath` stays a function, and which file the helper's own test is in.
+**Guardrails:**
+- A test that gives the bytes to a device's `createShader` needs no check of its own: the device refuses empty bytecode,
+  and the test's check of that result ends it.
+- A test that hands the bytes to Vulkan without a device's check, as the pipeline cache test does, still ends when there
+  are none, with a bare `ASSERT_FALSE(….empty())`.
+- The helper's own test needs no device, so its suite's name doesn't start with `VulkanDevice`, which would label it `gpu`.
+
+**Done when:**
+- *Agent-checkable:* a test shows that loading a name no shader has records one failure naming
+  `<NGEN_TEST_SHADER_DIRECTORY>/<name>.spv` and returns no bytes · in `ngen_rhi_vulkan/tests/`, no file but
+  `test_support.h` and that test builds or names a test shader's path · CLAUDE.md's checks pass for the machine in use, the
+  `gpu` tests included, existing tests each checking what they checked.
+- *Human check:* none: only tests change.
+
+**Delegation:** Sonnet implementer, light review: test code that nothing else uses.
