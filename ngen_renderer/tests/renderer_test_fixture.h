@@ -1,11 +1,11 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include "checked_fake_device.h"
 #include "error_mentions.h"
 #include "forwarding_device.h"
 
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -25,14 +25,12 @@
 namespace ngen::renderer::tests
 {
     using namespace ngen::rhi;
-    using ngen::platform::NativeWindow;
     using ngen::platform::PixelSize;
-    using ngen::platform::Win32Handles;
 
     inline const std::array<std::byte, 4> kBytecode{};
 
     // A matrix whose 16 elements are first, first + 1, ..., in Matrix4 order.
-    inline Matrix4 counting(const float first)
+    inline Matrix4 countingMatrix(const float first)
     {
         Matrix4 matrix{};
         for (size_t i = 0; i < matrix.size(); ++i)
@@ -46,18 +44,7 @@ namespace ngen::renderer::tests
     {
     protected:
         RendererTest()
-            : device([this] {
-                  DeviceDescription description;
-                  description.messageSink = [this](const Severity severity, const std::string_view text) {
-                      if (severity != Severity::Info)
-                      {
-                          problems.emplace_back(text);
-                      }
-                  };
-                  return FakeDevice(std::move(description));
-              }())
         {
-            EXPECT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, PixelSize{640, 480}).has_value());
             auto created = Renderer::create(device, RendererConfiguration{});
             EXPECT_TRUE(created.has_value());
             renderer = std::move(*created);
@@ -67,7 +54,8 @@ namespace ngen::renderer::tests
         // one itself by misusing the device.
         void TearDown() override
         {
-            EXPECT_EQ(problems.size(), expectedProblems) << (problems.empty() ? "" : problems.front());
+            EXPECT_EQ(checked.problems.size(), expectedProblems)
+                << (checked.problems.empty() ? "" : checked.problems.front());
         }
 
         // A pipeline a draw item can use: one vertex binding and the Frame group, with that depth state.
@@ -122,13 +110,13 @@ namespace ngen::renderer::tests
             result.vertexBuffers = {{0, vertices}};
             result.indexBuffer = {indices, IndexType::Uint16, 0};
             result.indexCount = indexCount;
-            result.world = counting(33);
+            result.world = countingMatrix(33);
             return result;
         }
 
         static Camera camera()
         {
-            return {counting(1), counting(17)};
+            return {countingMatrix(1), countingMatrix(17)};
         }
 
         BufferHandle makeBuffer()
@@ -170,15 +158,21 @@ namespace ngen::renderer::tests
             return device.createSampler(SamplerDescription{}).value();
         }
 
+        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
+        void finishFrames()
+        {
+            checked.finishFrames();
+        }
+
         const std::vector<RecordedCommand> &onlyFrame() const
         {
             EXPECT_EQ(device.frames().size(), 1u);
             return device.frames().front();
         }
 
-        std::vector<std::string> problems;
+        CheckedFakeDevice checked;
         size_t expectedProblems = 0;
-        FakeDevice device;
+        FakeDevice &device = checked.device;
         std::unique_ptr<Renderer> renderer;
     };
 

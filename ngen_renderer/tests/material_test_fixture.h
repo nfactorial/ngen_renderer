@@ -1,12 +1,12 @@
 // Spec: material-store. Behaviour changes go through it.
 #pragma once
 
+#include "checked_fake_device.h"
 #include "error_mentions.h"
 #include "forwarding_device.h"
 
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -24,9 +24,6 @@
 namespace ngen::renderer::tests
 {
     using namespace ngen::rhi;
-    using ngen::platform::NativeWindow;
-    using ngen::platform::PixelSize;
-    using ngen::platform::Win32Handles;
 
     inline const std::array<std::byte, 4> kSpirv{};
 
@@ -84,20 +81,8 @@ namespace ngen::renderer::tests
     {
     protected:
         explicit MaterialStoreTest(const uint32_t sampleCount = 1)
-            : device([this, sampleCount] {
-                  DeviceDescription description;
-                  description.sampleCount = sampleCount;
-                  description.messageSink = [this](const Severity severity, const std::string_view text) {
-                      if (severity != Severity::Info)
-                      {
-                          problems.emplace_back(text);
-                      }
-                  };
-                  return FakeDevice(std::move(description));
-              }()),
-              forwarding(device)
+            : checked(sampleCount)
         {
-            EXPECT_TRUE(device.attachWindow(NativeWindow{Win32Handles{}}, PixelSize{640, 480}).has_value());
         }
 
         // Nothing the store does should make the device report a warning or error.
@@ -114,15 +99,13 @@ namespace ngen::renderer::tests
         // Ends a frame so resources destroyed now wait for it, as they would on a GPU.
         void runFrame()
         {
-            ASSERT_TRUE(device.beginFrame().has_value());
-            ASSERT_TRUE(device.endFrame().has_value());
+            checked.runFrame();
         }
 
         // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
         void finishFrames()
         {
-            device.completeFrames();
-            runFrame();
+            checked.finishFrames();
         }
 
         MaterialStore makeStore()
@@ -137,8 +120,9 @@ namespace ngen::renderer::tests
             return description;
         }
 
-        std::vector<std::string> problems;
-        FakeDevice device;
-        ForwardingDevice forwarding;
+        CheckedFakeDevice checked;
+        std::vector<std::string> &problems = checked.problems;
+        FakeDevice &device = checked.device;
+        ForwardingDevice forwarding{device};
     };
 } // namespace ngen::renderer::tests

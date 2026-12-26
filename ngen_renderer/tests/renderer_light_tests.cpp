@@ -71,7 +71,7 @@ TEST_F(RendererTest, RenderUploadsThePackedLightPoolAndPushesTheMeshItemsPackedL
     // Uints (1, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0) follow the world matrix.
     const std::vector<PushConstantsCommand> pushes = commandsOf<PushConstantsCommand>(onlyFrame());
     ASSERT_EQ(pushes.size(), 1u);
-    EXPECT_EQ(pushes[0].data, meshPushBytes(counting(33), {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(pushes[0].data, meshPushBytes(countingMatrix(33), {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
 }
 
 TEST_F(RendererTest, RenderPushesEachMeshItemsOwnLightSet)
@@ -89,7 +89,7 @@ TEST_F(RendererTest, RenderPushesEachMeshItemsOwnLightSet)
     first.lights.count = 2;
     first.lights.indices = {1, 0};
     MeshItem second = mesh("Opaque", m, makeBuffer(), makeIndexBuffer());
-    second.world = counting(100);
+    second.world = countingMatrix(100);
     second.lights.count = 1;
     second.lights.indices = {1};
     list.add(first);
@@ -98,8 +98,8 @@ TEST_F(RendererTest, RenderPushesEachMeshItemsOwnLightSet)
 
     const std::vector<PushConstantsCommand> pushes = commandsOf<PushConstantsCommand>(onlyFrame());
     ASSERT_EQ(pushes.size(), 2u);
-    EXPECT_EQ(pushes[0].data, meshPushBytes(counting(33), {2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}));
-    EXPECT_EQ(pushes[1].data, meshPushBytes(counting(100), {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(pushes[0].data, meshPushBytes(countingMatrix(33), {2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}));
+    EXPECT_EQ(pushes[1].data, meshPushBytes(countingMatrix(100), {1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0}));
 }
 
 TEST_F(RendererTest, RenderUploadsAnEmptyPoolOfCountZeroWhenTheListHasNoLights)
@@ -184,7 +184,7 @@ TEST_F(RendererTest, RenderWritesTheCamerasWorldPositionFromItsViewsInverseRigid
     forwarding.forgetResourceCalls();
 
     RenderList list;
-    list.setCamera((*created)->stage("Opaque").value(), {quarterTurnView(), counting(17)});
+    list.setCamera((*created)->stage("Opaque").value(), {quarterTurnView(), countingMatrix(17)});
     list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
     ASSERT_TRUE((*created)->render(list).has_value());
 

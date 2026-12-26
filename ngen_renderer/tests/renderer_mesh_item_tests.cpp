@@ -65,7 +65,7 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
         BindGroupCommand{BindingSlot::Material, material.group},
         BindVertexBufferCommand{0, v, 0},
         BindIndexBufferCommand{i, IndexType::Uint16, 0},
-        PushConstantsCommand{meshPushBytes(counting(33), {})},
+        PushConstantsCommand{meshPushBytes(countingMatrix(33), {})},
         DrawIndexedCommand{36, 1, 0, 0, 0},
         EndRenderingCommand{},
     };
@@ -185,7 +185,7 @@ TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAMaterial)
     list.setCamera(renderer->stage("Opaque").value(), camera());
     list.add(mesh("Opaque", m, v, i, 36));
     MeshItem second = mesh("Opaque", m, v, i, 6);
-    second.world = counting(100);
+    second.world = countingMatrix(100);
     list.add(second);
     ASSERT_TRUE(renderer->render(list).has_value());
 
@@ -196,8 +196,8 @@ TEST_F(RendererTest, RenderBindsOnceForConsecutiveMeshItemsSharingAMaterial)
     EXPECT_EQ(groupsAt(frame, BindingSlot::Material).size(), 1u);
     const std::vector<PushConstantsCommand> pushes = commandsOf<PushConstantsCommand>(frame);
     ASSERT_EQ(pushes.size(), 2u);
-    EXPECT_EQ(pushes[0].data, meshPushBytes(counting(33), {}));
-    EXPECT_EQ(pushes[1].data, meshPushBytes(counting(100), {}));
+    EXPECT_EQ(pushes[0].data, meshPushBytes(countingMatrix(33), {}));
+    EXPECT_EQ(pushes[1].data, meshPushBytes(countingMatrix(100), {}));
     const std::vector<DrawIndexedCommand> draws = commandsOf<DrawIndexedCommand>(frame);
     ASSERT_EQ(draws.size(), 2u);
     EXPECT_EQ(draws[0], (DrawIndexedCommand{36, 1, 0, 0, 0}));
@@ -273,7 +273,7 @@ TEST_F(RendererTest, RenderBindsAMeshItemsMaterialAgainAfterADrawItemBoundItsPip
         BindGroupCommand{BindingSlot::Material, material.group},
         BindVertexBufferCommand{0, v, 0},
         BindIndexBufferCommand{i, IndexType::Uint16, 0},
-        PushConstantsCommand{meshPushBytes(counting(33), {})},
+        PushConstantsCommand{meshPushBytes(countingMatrix(33), {})},
         DrawIndexedCommand{36, 1, 0, 0, 0},
         EndRenderingCommand{},
     };
@@ -362,9 +362,9 @@ TEST_F(RendererTest, RenderImportsDepthOnceAndMakesOneCameraGroupPerStageWithMes
     const StageId ui = (*created)->stage("UI").value();
 
     RenderList list;
-    list.setCamera(transparent, {counting(201), counting(217)});
+    list.setCamera(transparent, {countingMatrix(201), countingMatrix(217)});
     list.setCamera(opaque, camera());
-    list.setCamera(ui, {counting(301), counting(317)}); // a camera alone adds no pass and no group
+    list.setCamera(ui, {countingMatrix(301), countingMatrix(317)}); // a camera alone adds no pass and no group
     MeshItem behind = mesh("Opaque", m, v, i);
     behind.stage = transparent;
     list.add(behind);
@@ -479,17 +479,17 @@ TEST_F(RendererTest, SetCameraReplacesAStagesCameraAndClearRemovesMeshItemsAndCa
     const StageId opaque = renderer->stage("Opaque").value();
     const StageId ui = renderer->stage("UI").value();
     RenderList list;
-    list.setCamera(ui, {counting(100), counting(116)});
-    list.setCamera(opaque, {counting(200), counting(216)});
+    list.setCamera(ui, {countingMatrix(100), countingMatrix(116)});
+    list.setCamera(opaque, {countingMatrix(200), countingMatrix(216)});
     list.setCamera(ui, camera());
 
     // One entry per stage, in the order each stage's camera was first set, holding the last one set.
     ASSERT_EQ(list.cameras().size(), 2u);
     EXPECT_EQ(list.cameras()[0].stage, ui);
-    EXPECT_EQ(list.cameras()[0].camera.view, counting(1));
-    EXPECT_EQ(list.cameras()[0].camera.projection, counting(17));
+    EXPECT_EQ(list.cameras()[0].camera.view, countingMatrix(1));
+    EXPECT_EQ(list.cameras()[0].camera.projection, countingMatrix(17));
     EXPECT_EQ(list.cameras()[1].stage, opaque);
-    EXPECT_EQ(list.cameras()[1].camera.view, counting(200));
+    EXPECT_EQ(list.cameras()[1].camera.view, countingMatrix(200));
 
     const MaterialHandle m = makeMaterial(*renderer, false);
     list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));

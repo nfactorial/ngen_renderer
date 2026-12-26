@@ -33,19 +33,11 @@ namespace
         pipeline.fragment = {shader, "fragmentMain"};
         resources.add(device.createPipeline(pipeline).value());
     }
-
-    // Lets the device free what was destroyed while a frame was in flight.
-    void finishFrames(FakeDevice &device)
-    {
-        device.completeFrames();
-        ASSERT_TRUE(device.beginFrame().has_value());
-        ASSERT_TRUE(device.endFrame().has_value());
-    }
 }
 
 TEST_F(RendererTest, DeviceResourcesDestroysEverythingItRecordedWhenItIsDestroyed)
 {
-    finishFrames(device);
+    finishFrames();
     const size_t buffers = device.liveBuffers();
     const size_t groups = device.liveBindGroups();
     const size_t shaders = device.liveShaders();
@@ -62,7 +54,7 @@ TEST_F(RendererTest, DeviceResourcesDestroysEverythingItRecordedWhenItIsDestroye
     }
     ASSERT_TRUE(device.endFrame().has_value());
 
-    finishFrames(device);
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
     EXPECT_EQ(device.liveShaders(), shaders);
@@ -88,7 +80,7 @@ TEST_F(RendererTest, DeviceResourcesDestroysTheBindGroupThenThePipelineThenTheBu
 
 TEST_F(RendererTest, DeviceResourcesMovedFromDestroysNothingAndTheOneMovedToDestroysAll)
 {
-    finishFrames(device);
+    finishFrames();
     const size_t buffers = device.liveBuffers();
     const size_t groups = device.liveBindGroups();
     const size_t shaders = device.liveShaders();
@@ -103,7 +95,7 @@ TEST_F(RendererTest, DeviceResourcesMovedFromDestroysNothingAndTheOneMovedToDest
     } // the moved-from one is destroyed here
     ASSERT_TRUE(device.endFrame().has_value());
 
-    finishFrames(device);
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers + 2);
     EXPECT_EQ(device.liveBindGroups(), groups + 1);
     EXPECT_EQ(device.liveShaders(), shaders + 1);
@@ -113,7 +105,7 @@ TEST_F(RendererTest, DeviceResourcesMovedFromDestroysNothingAndTheOneMovedToDest
     moved.reset();
     ASSERT_TRUE(device.endFrame().has_value());
 
-    finishFrames(device);
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
     EXPECT_EQ(device.liveShaders(), shaders);

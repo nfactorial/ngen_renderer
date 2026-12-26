@@ -1,6 +1,6 @@
 # What more than one test program needs to draw a material into an image and read it back (material_draw.h), through the
 # offscreen fixture of the Vulkan backend's tests, which uses that library's internal types. A test program that links it
-# names none of these folders itself.
+# names none of these folders itself. It can include the FakeDevice fixtures' checked_fake_device.h too.
 add_library(ngen_renderer_test_support INTERFACE)
 target_include_directories(ngen_renderer_test_support INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}

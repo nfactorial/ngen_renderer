@@ -1,8 +1,7 @@
 // Spec: material-store. Behaviour changes go through it.
+#include "checked_fake_device.h"
 #include "forwarding_device.h"
 #include "parameter_storage.h"
-
-#include <ngen/rhi/fake_device.h>
 
 #include <gtest/gtest.h>
 
@@ -14,6 +13,7 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
+using ngen::renderer::tests::CheckedFakeDevice;
 using ngen::renderer::tests::ForwardingDevice;
 
 namespace
@@ -21,30 +21,9 @@ namespace
     class ParameterStorageTest : public ::testing::Test
     {
     protected:
-        ParameterStorageTest()
-            : device([this] {
-                  DeviceDescription description;
-                  description.messageSink = [this](const Severity severity, const std::string_view text) {
-                      if (severity != Severity::Info)
-                      {
-                          problems.emplace_back(text);
-                      }
-                  };
-                  return FakeDevice(std::move(description));
-              }()),
-              forwarding(device)
-        {
-        }
-
-        void SetUp() override
-        {
-            ASSERT_TRUE(device.attachWindow(ngen::platform::NativeWindow{ngen::platform::Win32Handles{}}, {640, 480})
-                            .has_value());
-        }
-
         void TearDown() override
         {
-            EXPECT_TRUE(problems.empty()) << (problems.empty() ? "" : problems.front());
+            EXPECT_TRUE(checked.problems.empty()) << (checked.problems.empty() ? "" : checked.problems.front());
         }
 
         BufferRange stored(ParameterStorage &storage, const size_t size)
@@ -66,13 +45,12 @@ namespace
 
         void runFrame()
         {
-            ASSERT_TRUE(device.beginFrame().has_value());
-            ASSERT_TRUE(device.endFrame().has_value());
+            checked.runFrame();
         }
 
-        std::vector<std::string> problems;
-        FakeDevice device;
-        ForwardingDevice forwarding;
+        CheckedFakeDevice checked;
+        FakeDevice &device = checked.device;
+        ForwardingDevice forwarding{device};
     };
 } // namespace
 
