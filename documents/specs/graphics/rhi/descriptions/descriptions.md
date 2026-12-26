@@ -20,7 +20,7 @@ backend rejects the same descriptions with the same errors.
 - The RHI's depth convention.
 
 **Out (non-goals):**
-- Whether a description's handles are live, and anything else only a device knows.
+- Finding the resource a handle names, and anything else only a device knows.
 - Textures that are rendered to, and mipmaps.
 - Buffers and textures that shaders write. Unbounded arrays.
 - Bindless binding, and bind groups that change after creation.
@@ -114,20 +114,15 @@ The plain values that say what to create, and the rules they must keep.
   an immutable set of resources matching one slot's layout.
 - `std::expected<void, ngen::Error> validate(const BufferDescription&)`, and likewise for
   `ShaderDescription`, `GraphicsPipelineDescription`, `TextureDescription`, `DepthTarget` and
-  `BindGroupDescription`: checks the requirements below, for every backend to share. Whether a
-  bind group's handles are live, a buffer's usage, where a range lies in its buffer, and a texture's
-  dimension, are the device's to check.
-- `std::expected<void, ngen::Error> validate(const BufferRange& range, const LayoutBinding& binding, BufferUsage usage, uint64_t bufferSize, uint32_t alignment)`:
-  the range a bind group entry binds (a texel buffer's, or the whole buffer for a `BufferHandle`) against the
-  buffer layout binding it fills and its buffer: `usage` has the flag of the binding's kind (`Uniform`,
-  `Storage` or `Texel`), the offset is a multiple of `alignment` (the device's `bufferOffsetAlignment()`,
-  above 0), the range ends within the buffer's `bufferSize` bytes, where overflow counts as past the end, and
-  a `StorageBuffer`'s is at most `kMaxStorageRange`. A breach is `InvalidArgument` naming the binding. For a
-  device to call once it has found the buffer.
-- `std::expected<void, ngen::Error> validate(const TextureDescription& texture, const LayoutBinding& binding)`:
-  whether a texture bind group entry's texture has the `dimension` of the `SampledTexture` layout binding it
-  fills; a mismatch is `InvalidArgument` naming the binding and both dimensions. For a device to call once it
-  has found the texture.
+  `BindGroupDescription`: checks the requirements below, for every backend to share. What takes the
+  resource a bind group's entry names is checked by the entry's `validate`, below.
+- `using BoundDescription = std::variant<std::monostate, BufferDescription, TextureDescription, SamplerDescription>`:
+  what a device found for the handle a bind group entry names (a range's or a texel buffer's being its buffer): the
+  resource's description, or `std::monostate` when the handle is null or stale.
+- `std::expected<void, ngen::Error> validate(const BindGroupEntry& entry, const LayoutBinding& binding, const BoundDescription& found, uint32_t alignment)`:
+  an entry against the layout binding it fills and the resource it names, for a device to call for each entry of a
+  description that has passed `validate`. `alignment` is the device's `bufferOffsetAlignment()`, above 0. A breach is
+  `InvalidArgument` naming the binding.
 - `enum class LoadOp { Load, Clear, DontCare }`, `enum class StoreOp { Store, DontCare }`
 - `struct ColorTarget { LoadOp load = Clear; StoreOp store = Store; std::array<float, 4> clearColor = {0, 0, 0, 1}; }`,
   comparable with `==`.
@@ -183,6 +178,14 @@ The plain values that say what to create, and the rules they must keep.
 - A `BufferRange` in a bind group has a `size` above 0; the error names its binding.
 - A `TexelBuffer`'s `format` is a `TexelFormat`, and its range has a `size` that is above 0, a multiple of
   its format's `texelSize`, and at most `kMaxTexels` texels.
+- An entry whose handle is null or stale is refused, and the message names the handle's type (`BufferHandle`,
+  `TextureHandle` or `SamplerHandle`). A `found` holding the description of another kind of resource than the
+  entry's handle names is refused the same way.
+- A buffer entry's range is its `BufferRange`, its texel buffer's range, or, for a `BufferHandle`, the whole buffer. The
+  buffer's `usage` has the flag of the binding's kind (`Uniform`, `Storage` or `Texel`), the range's offset is a multiple
+  of `alignment`, the range ends within the buffer, where overflow counts as past the end, and a `StorageBuffer`'s range
+  is at most `kMaxStorageRange`.
+- A texture entry's texture has the `dimension` of its layout binding; the message names both dimensions.
 - A `DepthState` with `write` set and `test` unset is `InvalidArgument`, because depth is
   written only by fragments that pass the test.
 - A `DepthTarget`'s `clearDepth` is finite and from 0 to 1.
@@ -207,90 +210,11 @@ The plain values that say what to create, and the rules they must keep.
   (`width`) or depth 257 (`depth`); `TextureCube` 16 × 8 (`height`) or of 5 layers (`layers`);
   `TextureCubeArray` of 8 layers (`layers`); and `Texture2DArray` 4096 × 4096 of 17 layers (`layers`), which is
   above `kMaxTextureBytes`.
-
-## Pending changes
-
-### Shared bind group entry check  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../../README.md)
-
-**Brief:** One check covers everything about a bind group entry that takes the resource it names: whether the handle is
-live, the buffer rules and the texture's dimension. A device finds the resource and calls it once for each entry, in
-place of each device running the rules in a sequence of its own, so a new rule is added in one place.
-
-**Changes:**
-- **Replace** (Scope, Out): "Whether a description's handles are live, and anything else only a device knows." with
-  "Finding the resource a handle names, and anything else only a device knows."
-- **Replace** (Descriptions, Interface): "Whether a bind group's handles are live, a buffer's usage, where a range lies in
-  its buffer, and a texture's dimension, are the device's to check." with "What takes the resource a bind group's entry
-  names is checked by the entry's `validate`, below."
-- **Replace** (Descriptions, Interface): "- `std::expected<void, ngen::Error> validate(const BufferRange& range, const LayoutBinding& binding, BufferUsage usage, uint64_t bufferSize, uint32_t alignment)`:
-  the range a bind group entry binds (a texel buffer's, or the whole buffer for a `BufferHandle`) against the
-  buffer layout binding it fills and its buffer: `usage` has the flag of the binding's kind (`Uniform`,
-  `Storage` or `Texel`), the offset is a multiple of `alignment` (the device's `bufferOffsetAlignment()`,
-  above 0), the range ends within the buffer's `bufferSize` bytes, where overflow counts as past the end, and
-  a `StorageBuffer`'s is at most `kMaxStorageRange`. A breach is `InvalidArgument` naming the binding. For a
-  device to call once it has found the buffer.
-  - `std::expected<void, ngen::Error> validate(const TextureDescription& texture, const LayoutBinding& binding)`:
-  whether a texture bind group entry's texture has the `dimension` of the `SampledTexture` layout binding it
-  fills; a mismatch is `InvalidArgument` naming the binding and both dimensions. For a device to call once it
-  has found the texture." with
-  "- `using BoundDescription = std::variant<std::monostate, BufferDescription, TextureDescription, SamplerDescription>`:
-  what a device found for the handle a bind group entry names (a range's or a texel buffer's being its buffer): the
-  resource's description, or `std::monostate` when the handle is null or stale.
-  - `std::expected<void, ngen::Error> validate(const BindGroupEntry& entry, const LayoutBinding& binding, const BoundDescription& found, uint32_t alignment)`:
-  an entry against the layout binding it fills and the resource it names, for a device to call for each entry of a
-  description that has passed `validate`. `alignment` is the device's `bufferOffsetAlignment()`, above 0. A breach is
-  `InvalidArgument` naming the binding." (two items of the list)
-- **Add** (Descriptions, Requirements, after the item on a `TexelBuffer`'s `format`):
-  "- An entry whose handle is null or stale is refused, and the message names the handle's type (`BufferHandle`,
-  `TextureHandle` or `SamplerHandle`).
-  - A buffer entry's range is its `BufferRange`, its texel buffer's range, or, for a `BufferHandle`, the whole buffer. The
-  buffer's `usage` has the flag of the binding's kind (`Uniform`, `Storage` or `Texel`), the range's offset is a multiple
-  of `alignment`, the range ends within the buffer, where overflow counts as past the end, and a `StorageBuffer`'s range
-  is at most `kMaxStorageRange`.
-  - A texture entry's texture has the `dimension` of its layout binding; the message names both dimensions." (three items
-  of the list)
-- **Add** (Descriptions, Acceptance):
-  "- For each of a `BufferHandle`, a `BufferRange`, a `TexelBuffer`, a `TextureHandle` and a `SamplerHandle` at binding 3,
+- For each of a `BufferHandle`, a `BufferRange`, a `TexelBuffer`, a `TextureHandle` and a `SamplerHandle` at binding 3,
   the entry's `validate` with `std::monostate` is `InvalidArgument` naming binding 3 and the handle's type. A
   `SamplerHandle` with a `SamplerDescription` is valid.
-  - With alignment 256 and a 1024-byte `Uniform` buffer filling a `UniformBuffer` binding 3, the whole buffer and the
+- With alignment 256 and a 1024-byte `Uniform` buffer filling a `UniformBuffer` binding 3, the whole buffer and the
   ranges {256, 16} and {768, 256} (offset, size) are valid; {16, 16}, {768, 257} and {2⁶⁴ − 256, 512} are each
   `InvalidArgument` naming binding 3, and so is {256, 16} of a buffer with only `Vertex` usage.
-  - A `Storage` buffer of `kMaxStorageRange` bytes bound whole is valid, and one 256 bytes larger is `InvalidArgument`.
-  - A `Texture2DArray` filling a `Texture2D` binding is `InvalidArgument` naming both dimensions." (four items of the
-  list)
-
-**Read first:** `ngen_rhi/source/descriptions.cpp` (the two `validate` functions replaced), `ngen_rhi/source/fake_device.cpp`
-`FakeDevice::createBindGroup`, `ngen_rhi_vulkan/source/device_impl.cpp` from `DeviceImpl::createBindGroup` to its last
-`descriptorWrite`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
-| `ngen_rhi/source/fake_device.cpp` `createBindGroup`, `boundRange` | modify | code |
-| `ngen_rhi_vulkan/source/device_impl.{h,cpp}` `createBindGroup`, `descriptorWrite`, `boundBuffer` | modify | code |
-| `ngen_rhi_vulkan/source/texture.{h,cpp}` `Sampler` (keeps the description it was made from) | modify | code |
-| `ngen_rhi/tests/descriptions_tests.cpp` | modify | code |
-
-**Fixed:** `BoundDescription` and the new `validate`, as above. The two functions it replaces leave `descriptions.h`; what
-is left of them is private to `descriptions.cpp`. Every message keeps its text, except `FakeDevice`'s for a null or stale
-handle, which becomes the one the Vulkan device gives.
-**Free:** how each device turns a handle into a `BoundDescription`, and the private helpers.
-**Guardrails:**
-- Both devices return the check's error as it is, so an entry refused by both gives equal messages.
-- The Vulkan device checks an entry before it makes that entry's descriptor, a texel buffer's view included. Its
-  `maxUniformBufferRange` check stays its own, after the shared one, because the limit is the device's.
-- `ResourceLiveness` stays as it is: a command list still asks it whether a bound group's resources are live.
-
-**Done when:**
-- *Agent-checkable:* every criterion above is covered by a test that needs no device · CLAUDE.md's checks pass for the
-  machine in use, and the Android APK builds, existing tests each checking what they checked · `fake_device.cpp` and
-  `device_impl.cpp` hold no `null or stale` message about a bind group's entries.
-- *Human check:* none: nothing drawn changes, and the tests prove the rest.
-
-**Delegation:** Sonnet implementer, full review: a public interface shared by both backends.
+- A `Storage` buffer of `kMaxStorageRange` bytes bound whole is valid, and one 256 bytes larger is `InvalidArgument`.
+- A `Texture2DArray` filling a `Texture2D` binding is `InvalidArgument` naming both dimensions.

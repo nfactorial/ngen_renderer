@@ -63,7 +63,7 @@ reaches through imports or includes changes.
   its source is touched, after a module it imports indirectly is touched, and after a file it
   `#include`s is touched, and its rule does not run when nothing has changed.
 
-### ngen_compile_material  (cmake/materials.cmake, cmake/material_reflection_check.cmake)
+### ngen_compile_material  (cmake/materials.cmake, cmake/material_reflection_check.cmake, cmake/material_block_check.cmake, cmake/material_layout_header.cmake)
 
 Builds a material and its shading model into one SPIR-V at build time.
 
@@ -88,14 +88,17 @@ Builds a material and its shading model into one SPIR-V at build time.
   `forward.slang` and every module argument. It links them to SPIR-V 1.3, as `ngen_compile_slang`
   compiles (`-target spirv -profile spirv_1_3 -fvk-use-entrypoint-name`, both entry points).
 - The output is rebuilt when `forward.slang`, the source of any module it links, or a helper
-  module (below), a helper's own import or the reflection check's script changes, and not when none
-  has: the link rule depends explicitly on `forward.slang`, every module it names and that script, and also writes a depfile and gives it
-  to CMake (`DEPFILE`). A material that names no export fails the build. A material that imports
+  module (below), a helper's own import or any of the reflection check's three scripts changes, and not
+  when none has: the link rule depends explicitly on `forward.slang`, every module it names and those
+  scripts, and also writes a depfile and gives it to CMake (`DEPFILE`). A material that names no
+  export fails the build. A material that imports
   another shading model by name links without error, with the model it imports in place of the
   one `MODEL` names, because that model is found on the import path and compiled from source at
   the link.
 - The link also writes the program's reflection (`-reflection-json <output>.json`), and the rule
-  then checks it with a CMake script (`cmake -P`): every global parameter other than ngen's own
+  then checks it with a CMake script (`cmake -P`), `material_reflection_check.cmake`, which includes
+  `material_block_check.cmake` for the block's fields and `material_layout_header.cmake` for the header:
+  every global parameter other than ngen's own
   (`frame` at set 0 binding 0, `lightPool` at set 0 binding 1, `camera` at set 1 binding 0,
   `mesh`'s push constants, `meshConstants`, and the forward shader's specialization constants `alphaTest`,
   `alphaCutoff` and `alphaFades` at ids 0, 1 and 2) must be one `ParameterBlock` at set 2. Any other
@@ -197,6 +200,7 @@ Builds a material and its shading model into one SPIR-V at build time.
 - A material whose block holds a `RWStructuredBuffer`, a `RWTexture2D`, an unbounded `Texture2D` array, a
   `Texture2D` array of arrays, a struct with a texture in it, a `Texture2DMS` or a `ConstantBuffer` fails the
   build with `LAYOUT_HEADER` and without it. The output names the field and the problem, and no SPIR-V is left.
+- Touching any one of the reflection check's three scripts links a built material again.
 
 ### Material binding numbers  (ngen_renderer/include/ngen/renderer/material_bindings.h)
 
@@ -254,62 +258,3 @@ check its parameter struct and resources against it at compile time.
   its array form, a `SamplerState`, a `StructuredBuffer`, a `ByteAddressBuffer`, a `Buffer<float4>`, a
   `Texture2D[4]` and a `SamplerState[2]`), the header gives bindings 1, 2, 3 and on in that order, each with its
   kind, count and dimension, and a source checking every one with the macros compiles.
-
-## Pending changes
-
-### Split the reflection check  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../../README.md)
-
-**Brief:** The reflection check's script does three jobs: the set 2 rule, the check of the block's fields, and writing the
-C++ layout header. The last two move to a file each, which the script includes. What it accepts, refuses and writes stays
-the same.
-
-**Changes:**
-- **Replace** (ngen_compile_material, heading): "(cmake/materials.cmake, cmake/material_reflection_check.cmake)" with
-  "(cmake/materials.cmake, cmake/material_reflection_check.cmake, cmake/material_block_check.cmake,
-  cmake/material_layout_header.cmake)".
-- **Replace** (ngen_compile_material, Requirements): "a helper's own import or the reflection check's script changes, and not
-  when none has: the link rule depends explicitly on `forward.slang`, every module it names and that script," with "a
-  helper's own import or any of the reflection check's three scripts changes, and not when none has: the link rule depends
-  explicitly on `forward.slang`, every module it names and those scripts,".
-- **Replace** (ngen_compile_material, Requirements): "the rule then checks it with a CMake script (`cmake -P`):" with "the
-  rule then checks it with a CMake script (`cmake -P`), `material_reflection_check.cmake`, which includes
-  `material_block_check.cmake` for the block's fields and `material_layout_header.cmake` for the header:".
-- **Add** (ngen_compile_material, Acceptance): "- Touching any one of the reflection check's three scripts links a built
-  material again."
-
-**Read first:** `cmake/material_reflection_check.cmake`, `cmake/materials.cmake`, `ngen_renderer/tests/material_build.cmake`
-(its copies and its `rebuild` check), `ngen_renderer/tests/material_layout.cmake`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `cmake/material_reflection_check.cmake` | modify | code |
-| `cmake/material_block_check.cmake`, `cmake/material_layout_header.cmake` | create | code |
-| `cmake/materials.cmake` `NGEN_REFLECTION_CHECK` and the link rule's `DEPENDS` | modify | code |
-| `ngen_renderer/tests/material_build.cmake` (the scripts it copies, its `rebuild` check) | modify | code |
-
-**Fixed:**
-- `material_block_check.cmake` goes through the block's fields and gives, as plain values, either the first field's problem
-  or each value field's name, offset and size and each resource field's name, binding, kind, count and dimension. It
-  writes no C++. `material_layout_header.cmake` turns those into the header and holds all of its C++ text.
-  `material_reflection_check.cmake` keeps the set 2 rule, moving the SPIR-V aside and back, and stopping the build.
-- The script's command line, every message's text, and the header's text, byte for byte.
-- Each new file opens with `# Spec: material-build. Behaviour changes go through it.`
-**Free:** the functions' names, how the values are passed, and which file reads the block's value size.
-**Guardrails:**
-- The script includes the two files after it has moved the SPIR-V aside, so an error in either of them leaves no SPIR-V.
-- It finds them beside itself, by its own folder, because it runs with `cmake -P` from any build folder.
-- The link rule names all three by paths that hold in every folder that calls `ngen_compile_material`, a project that adds
-  ngen with `add_subdirectory` included, as `NGEN_REFLECTION_CHECK` does.
-
-**Done when:**
-- *Agent-checkable:* the criterion above is covered by a test · the layout headers the example's materials build are the same,
-  byte for byte, before and after · CLAUDE.md's checks pass for the machine in use, existing tests each checking what they
-  checked.
-- *Human check:* none: the build and its tests prove it.
-
-**Delegation:** Sonnet implementer, full review: the script runs in every material's build.

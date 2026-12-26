@@ -150,8 +150,9 @@ library, `triangle/`, `sprites/`, `mesh/`, `materials/` and `instances/` one exe
   whether it ended by closing or by an error.
 - Beyond the ngen modules (`ngen::platform_sdl` among them), the examples and `example_support`
   link SDL3 only, through `ngen::platform_sdl`.
-- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step and the shared
-  projection with GoogleTest, without SDL or a device. `example_materials_tests` tests the materials
+- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step, the shared
+  projection and the parameter bytes with GoogleTest, without SDL or a device.
+  `example_materials_tests` tests the materials
   scene on the fake device, the cache file and the messages, and, labelled `gpu`, its material's
   output, made by a `MaterialStore` and drawn through the
   [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`.
@@ -212,7 +213,8 @@ library, `triangle/`, `sprites/`, `mesh/`, `materials/` and `instances/` one exe
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
 reports failures, loads shaders, saves and loads the pipeline cache, and shuts down in reverse order;
-defines `Scene`, and holds the geometry, texture, matrix and projection helpers the examples share.
+defines `Scene`, and holds the geometry, material parameter, texture, matrix and projection helpers the examples
+share.
 
 **Interface:**
 - `enum class FrameStep { Continue, Wait, Fail }` and
@@ -234,6 +236,9 @@ defines `Scene`, and holds the geometry, texture, matrix and projection helpers 
   `Vertex` values and 36 `uint32_t` indices.
 - `createFilledTexture(device, description, pixels)`, in `example/support/texture.h`: a texture of that
   description holding `pixels`; on failure nothing is left on the device.
+- `parameterBytes(parameters)`, in `example/support/parameters.h`: the bytes of a trivially copyable struct or class
+  (a `std::array` is one), as the `std::vector<std::byte>` a material's `parameters` takes; any other type, such as a
+  scalar, a pointer, a C array, an enum or a union, fails to compile.
 - `opaqueDepthConfiguration()`, in `example/support/scene.h`: the default `RendererConfiguration` with depth in
   the Opaque stage.
 - `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
@@ -246,6 +251,8 @@ defines `Scene`, and holds the geometry, texture, matrix and projection helpers 
   `Wait`; of a `DeviceLost` or `Internal` error is `Fail`.
 - The projection for a size of 1280 × 720 has element 0 equal to f / (16 / 9) and element 5 equal
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
+- `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
+  gives the same eight values.
 
 ### Triangle example  (example/triangle/)
 
@@ -397,48 +404,3 @@ their own parameter values and textures.
 | Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
 | Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
 | Instances' light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Parameter bytes helper  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../README.md)
-
-**Brief:** One function in the example support code turns a material's parameter struct into the bytes a material takes, in
-place of the copy the mesh, materials and instances examples each write by hand.
-
-**Changes:**
-- **Replace** (Example support, responsibility): "holds the geometry, texture, matrix and projection helpers the examples
-  share." with "holds the geometry, material parameter, texture, matrix and projection helpers the examples share."
-- **Add** (Example support, Interface, after the item on `createFilledTexture`): "- `parameterBytes(parameters)`, in
-  `example/support/parameters.h`: the bytes of a trivially copyable struct, as the `std::vector<std::byte>` a material's
-  `parameters` takes; any other type fails to compile."
-- **Replace** (Constraints): "tests the frame step and the shared projection with GoogleTest, without SDL or a device." with
-  "tests the frame step, the shared projection and the parameter bytes with GoogleTest, without SDL or a device."
-- **Add** (Example support, Acceptance): "- `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and
-  copying them back into such a struct gives the same eight values."
-
-**Read first:** `example/mesh/mesh.cpp` `makeParameters`, `example/materials/materials.cpp` `createMaterial`,
-`example/instances/instances.cpp` `cubeParameters`, `example/support/geometry.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/parameters.h` | create | code |
-| `example/mesh/mesh.cpp`, `example/materials/materials.cpp`, `example/instances/instances.cpp` | modify | code |
-| `example/tests/`, a test in `example_support_tests`; `example/CMakeLists.txt` | create, modify | code |
-
-**Fixed:** the name `example::parameterBytes`, its header, and that it returns a `std::vector<std::byte>`. The header opens
-with `// Spec: example. Behaviour changes go through it.` and includes no SDL header.
-**Free:** whether each example keeps a function of its own that fills in its struct.
-**Guardrails:** tests that view a struct's bytes in place, without copying them, stay as they are.
-
-**Done when:**
-- *Agent-checkable:* the criterion above is covered by a test · the three examples make their parameter bytes only through
-  `parameterBytes` · CLAUDE.md's checks pass for the machine in use, and the Android APK builds, existing tests each
-  checking what they checked.
-- *Human check:* run `example_mesh`, `example_materials` and `example_instances`: each looks as it did.
-
-**Delegation:** Sonnet implementer, light review: a two-line helper only the examples use.
