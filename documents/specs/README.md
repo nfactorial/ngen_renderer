@@ -23,6 +23,11 @@ backend) and renderer.
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
 
+- Test shader load check (change to `rhi-vulkan`; tests only): one helper in `ngen_rhi_vulkan/tests/test_support.h` loads a test shader by name and records a failure naming its path when it can't be read, in place of the load-then-check pairs, each with its own wording, in six of the test files there; planned into this milestone by the user, item 11.F1.
+- Shared `mentions` in the render graph's tests (change to `render-graph`; tests only): `ngen_renderer/tests/render_graph_tests.cpp` uses the `mentions` in `ngen_renderer/tests/error_mentions.h` in place of its own copy; planned into this milestone by the user, item 13.F1.
+- Fake-device test helper (change to `renderer` and `material-store`; tests only): one shared helper holds the fake device whose warnings and errors are collected, its window and its frame helpers, which `material_test_fixture.h`, `renderer_test_fixture.h` and `parameter_storage_tests.cpp` in `ngen_renderer/tests/` each write for themselves, and one of the two functions named `counting` in the first two is renamed, so that a file can include both; planned into this milestone by the user, item 13.F2.
+- Parameter bytes in the example's material tests (change to `example`; tests only): `example/tests/cube_material_tests.cpp` and `example/tests/tile_material_tests.cpp` use `example::parameterBytes` in place of copying the parameter struct's bytes by hand; planned into this milestone by the user, item 14.F1.
+
 ### Milestone: Standard to glTF
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
