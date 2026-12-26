@@ -23,6 +23,12 @@ backend) and renderer.
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
 
+- Shared bind group entry check (change to `rhi-descriptions`, called by `rhi-fake` and `rhi-vulkan`): one check for each entry of a bind group, given its layout binding and the description of the resource it names, runs the liveness, buffer range and texture dimension rules that `FakeDevice::createBindGroup` and `DeviceImpl::createBindGroup` each sequence themselves, so a new rule is wired in once; planned into this milestone by the user, item 3.F1.
+- One loader for the Vulkan test shaders (change to `rhi-vulkan`; tests only): the seven loaders in `ngen_rhi_vulkan/tests/test_support.h`, each with its own path macro, become one that takes a shader's name and reads it from `NGEN_TEST_SHADER_DIRECTORY`, as the texture dimension tests do; planned into this milestone by the user, item 3.F2.
+- Split the material reflection check (change to `material-build`): the block check and the C++ header writer in `cmake/material_reflection_check.cmake` move to included files of their own, which the link rule's `DEPENDS` in `cmake/materials.cmake` and the script copy in `ngen_renderer/tests/material_build.cmake` both name; nothing it accepts, refuses or writes changes; planned into this milestone by the user, item 4.F1.
+- Split the material store's tests (change to `material-store`; tests only): the `MaterialStoreTest` fixture and its helpers in `ngen_renderer/tests/material_tests.cpp` move to a test header, and its creation, pipeline state, lifetime and instance tests to a file for each area, every test kept; planned into this milestone by the user, item 7.F1.
+- Parameter bytes helper (change to `example`): one function in the example support code turns a material's parameter struct into bytes, in place of the hand-written copies in the mesh, materials and instances examples; planned into this milestone by the user, item 9.F1.
+
 ### Milestone: Standard to glTF
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
