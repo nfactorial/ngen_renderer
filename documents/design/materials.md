@@ -55,9 +55,9 @@ shadow, and later the G-buffer pass. A material and its shading model are linked
 shader at build time, so one surface function serves every pass.
 
 **Material description.** The C++ value a game hands the renderer to make a material: the
-compiled SPIR-V, the parameter values and textures, and the state below.
+compiled SPIR-V, the parameter values and resources, and the state below.
 
-**Material instance.** A material with its own parameter values and textures. It shares its base
+**Material instance.** A material with its own parameter values and resources. It shares its base
 material's shaders and pipelines, which live until the base and every instance are destroyed, in
 any order.
 
@@ -110,9 +110,9 @@ Descriptor sets follow update frequency. The engine owns sets 0 (frame: rotation
 - **Parameter storage:** each material's uniform block is carved, at a fixed offset, from a few
   large buffers, aligned as the device requires. Each material's set is written once, when it is
   created.
-- **Textures and samplers:** each texture comes with its own sampler. A material has at most 16
-  samplers per stage, less what the engine binds, because that is the guaranteed minimum on Apple
-  devices and the Android baseline.
+- **Textures and samplers:** a sampler is a resource of its own, and textures may share one. A
+  material has at most 16 samplers per stage, less what the engine binds, because that is the
+  guaranteed minimum on Apple devices and the Android baseline.
 - **Per-mesh data:** the world transform and the mesh's light set are 112 bytes of push
   constants. That size is frozen, and shaders reach the data through one accessor, so its storage
   can move to uniform blocks if measurement on Android devices favours them.
