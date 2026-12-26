@@ -4,6 +4,8 @@
 #include "material_quad.h"
 #include "spirv_file.h"
 
+#include "../support/parameters.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -11,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
-#include <span>
 #include <vector>
 
 using namespace ngen::renderer;
@@ -50,11 +51,10 @@ namespace
         {
             const std::vector<std::byte> code = loadSpirv(NGEN_TEST_TILE_MATERIAL_PATH);
             EXPECT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_TILE_MATERIAL_PATH;
-            const std::span<const std::byte> block = std::as_bytes(std::span(&parameters, 1));
 
             MaterialDescription description;
             description.spirv = code;
-            description.parameters.assign(block.begin(), block.end());
+            description.parameters = example::parameterBytes(parameters);
             description.blend = blend;
             return drawQuad(*this, description, ambient, lights);
         }

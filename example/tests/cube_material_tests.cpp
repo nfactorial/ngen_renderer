@@ -4,6 +4,7 @@
 #include "material_quad.h"
 #include "spirv_file.h"
 
+#include "../support/parameters.h"
 #include "../support/texture.h"
 
 #include <ngen/rhi/descriptions.h>
@@ -75,10 +76,9 @@ namespace
                 return {};
             }
 
-            const std::span<const std::byte> block = std::as_bytes(std::span(&parameters, 1));
             MaterialDescription description;
             description.spirv = code;
-            description.parameters.assign(block.begin(), block.end());
+            description.parameters = example::parameterBytes(parameters);
             description.resources = {{.elements = {*pattern}}, {.elements = {*sampler}}};
             description.blend = blend;
             return drawQuad(*this, description, ambient, lights);
