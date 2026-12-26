@@ -384,3 +384,51 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+
+## Pending changes
+
+### Shared finishFrames in the tests  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material instances and parameter storage](../../README.md)
+
+**Brief:** Seventeen places in the renderer's and the parameter storage's tests finish every frame and then run one by
+writing out the body of `CheckedFakeDevice::finishFrames`. Each calls `finishFrames` instead. Tests only: the library is
+untouched.
+
+**Changes:**
+- **Add** (Constraints, at the end of the item on the `FakeDevice` fixtures' one test class): "A test that finishes every
+  frame and then runs an empty one does both with `finishFrames`."
+
+**Read first:** `ngen_renderer/tests/checked_fake_device.h`, `ngen_renderer/tests/renderer_test_fixture.h` `finishFrames`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/tests/renderer_failure_tests.cpp` (3 places) | modify | code |
+| `ngen_renderer/tests/renderer_frame_group_tests.cpp` (3 places) | modify | code |
+| `ngen_renderer/tests/renderer_light_tests.cpp` (2 places) | modify | code |
+| `ngen_renderer/tests/renderer_material_tests.cpp` (1 place) | modify | code |
+| `ngen_renderer/tests/renderer_mesh_item_tests.cpp` (1 place) | modify | code |
+| `ngen_renderer/tests/renderer_sprite_tests.cpp` (5 places) | modify | code |
+| `ngen_renderer/tests/parameter_storage_tests.cpp` `ParameterStorageTest` (a new `finishFrames`, and 2 places) | modify | code |
+
+**Fixed:**
+- `ParameterStorageTest` gains a `finishFrames()` that forwards to `checked.finishFrames()`, beside its `runFrame()`, as
+  `MaterialStoreTest` has it.
+- `checked_fake_device.h` and `renderer_test_fixture.h` stay as they are.
+
+**Guardrails:**
+- A place is replaced when `completeFrames()` is followed at once by a frame that is begun and ended with nothing between.
+  `APlaceReleasedWhileAFrameIsUnfinishedIsTakenOnlyOnceItHasFinished` stores a block inside that frame, so it keeps its own
+  calls.
+- The comments beside the replaced lines stay.
+
+**Done when:**
+- *Agent-checkable:* in `ngen_renderer/tests/`, `completeFrames()` is called only in `checked_fake_device.h` and once in
+  `parameter_storage_tests.cpp`, in the test the guardrail names · CLAUDE.md's checks pass for the machine in use, existing
+  tests each checking what they checked.
+- *Human check:* none: only tests change.
+
+**Delegation:** Sonnet implementer, light review: one mechanical replacement in test code that nothing else uses.

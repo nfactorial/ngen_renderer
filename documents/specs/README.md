@@ -23,10 +23,6 @@ backend) and renderer.
 
 Check: the example draws many instances of one material, each with its own parameter values and textures.
 
-- Shared `finishFrames` in the renderer's tests (change to `renderer` and `material-store`; tests only): the `renderer_*_tests.cpp` files and `parameter_storage_tests.cpp` in `ngen_renderer/tests/` call the `finishFrames` of `checked_fake_device.h` in the 17 places that write its body inline, the fixture of `parameter_storage_tests.cpp` forwarding it; planned into this milestone by the user, item 16.F1.
-- Shared `mentions` in the lighting tests (change to `lighting`; tests only): `ngen_renderer/tests/lighting_tests.cpp` uses the `mentions` in `ngen_renderer/tests/error_mentions.h` in the five places that search an error's message by hand; planned into this milestone by the user, item 17.F1.
-- `firstGraph`'s comment (change to `render-graph`; tests only): in `ngen_renderer/tests/render_graph_tests.cpp`, the comment line describing `firstGraph` moves from above `DrawSetup` to directly above that function; planned into this milestone by the user, item 17.F2.
-
 ### Milestone: Standard to glTF
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
