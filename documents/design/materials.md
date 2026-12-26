@@ -157,7 +157,8 @@ directly.
 - **Dielectric reflectance:** it is set by an index of refraction and a specular weight and
   colour, with defaults that give glTF's 4%.
 - **Emission:** emissive colour has a strength.
-- **UV sets:** up to two.
+- **UV sets:** one or two. A material is made for meshes with one or with two, and a mesh keeps all
+  its vertex data in one buffer, so a mesh with one set never carries a second.
 - **Precision:** its BRDF is written to be safe at 16-bit precision (roughness clamped at 0.089,
   values saturating before 65504), with positions and UVs kept at full precision. It is compiled
   at 32-bit for now. Mobile GPUs run 16-bit fragment work markedly faster, and the clamps are

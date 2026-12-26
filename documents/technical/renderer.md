@@ -176,14 +176,14 @@ needing no compute) and the deferred path read, replacing only the per-mesh indi
 - **Clustered forward now:** not rejected but deferred: it suits many lights, which this
   milestone doesn't have, and the pool keeps the way open.
 
-## Materials: owned by the renderer, on one vertex layout
+## Materials: owned by the renderer, on a fixed set of vertex layouts
 
 **Selected:** a material is created by the renderer from a description (its compiled
 material–shading-model pair, a parameter block and a list of resources). It has a pipeline, which
 its instances share, and a `Material` group of its own, and a mesh item names it by handle. Every
-material uses one interleaved vertex layout (position, normal, tangent with sign, uv) at binding 0,
-as an engine's single vertex factory does. Other layouts come later as further vertex factories a
-material description chooses.
+material uses one of two interleaved vertex layouts at binding 0: position, normal, tangent with sign
+and one UV set, or the same with a second set. The material description names which, and the mesh item
+names its own, so a pair that disagrees is refused. Other layouts come later the same way.
 
 The material description is the entry point for configuring how a surface renders, so it stays
 open to settings added later without changing its shape: transparency arrives as material
@@ -192,7 +192,11 @@ subsurface as further shading models.
 
 - **A bind group and pipeline the game makes:** deemed unacceptable because every game would
   repeat pipeline setup, and the deferred path could not reuse a material.
-- **A vertex layout in each material description:** deemed unacceptable for now because every
+- **Two UV sets in every vertex:** deemed unacceptable because every mesh would pay 8 bytes a vertex for
+  a set few use.
+- **The second UV set in a vertex buffer of its own:** deemed unacceptable because a mesh with two sets
+  would need two buffers.
+- **A free-form vertex layout in each material description:** deemed unacceptable for now because every
   material would repeat it with no present need. Unity matches each mesh's attributes to the
   shader's at bind time; the vertex factory is the simpler fit for a fixed set of mesh kinds.
 - **Overriding a built-in shading model in place:** deemed unacceptable because it needs a
@@ -205,6 +209,12 @@ the material module imports `standard` and exports `Material`. Compiling `standa
 material to modules and linking them with `forward.slang` gives SPIR-V that passes `spirv-val`
 for Vulkan 1.1, holding both entry points and the material's and model's code. Linking without
 the material fails with `E45001 unresolved external symbol` naming `Material`.
+
+**Spike evidence, defaults for a shading model's pins (2026-12-26, `slangc` 2026.17, Windows):** pins added
+to `StandardPins` with member initialisers (`public float ior = 1.5;`) were undefined in a material that
+declares `StandardPins pins;` and does not set them, with no warning, `-warnings-as-errors all` included.
+They took their defaults with `= {}`, or when the struct has a written `public __init()`. The written
+`__init` is chosen because it needs nothing of each material.
 
 ## Android suspension: the surface is destroyed from SDL's event watch
 

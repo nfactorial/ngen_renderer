@@ -408,3 +408,87 @@ their own parameter values and textures.
 | Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
 | Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
 | Instances' light intensity | 0 – 10 | 3 | 3 |
+
+## Pending changes
+
+### Second UV set  (in [Materials](../graphics/renderer/material/material.md))
+
+### Glowing die  [ready]
+
+**Blocked by:** [Materials](../graphics/renderer/material/material.md) › `Dielectric reflectance and emissive strength`, [Materials](../graphics/renderer/material/material.md) › `Second UV set`
+**Milestone:** [Standard to glTF](../README.md)
+
+**Brief:** The mesh example's cube becomes a dark die whose spots glow. One texture holds a cell for each number, and the cube's second
+UV set gives each face its own cell. The body has a non-default index of refraction and a specular colour. The scene is otherwise
+as it was: the same turn, camera, light and sprites.
+
+**Changes:**
+- **Replace** (Goal): "`example_mesh` a lit, turning cube with the sprites over it," with "`example_mesh` a lit, turning die with glowing
+  spots and the sprites over it,".
+- **Add** (Constraints, after the item on the cube): "- `example_mesh` draws that cube with two UV sets, in one `Vertex` buffer of stride
+  56: each shared vertex, then its `uv1`. Its faces are numbered in the order +X 1, −X 6, +Y 2, −Y 5, +Z 3, −Z 4, so opposite faces add
+  up to 7. The face numbered k has the cell at column (k − 1) mod 3 and row (k − 1) div 3 of a grid of 3 columns and 2 rows over the
+  texture: `uv1` is ((column + uv0.x) / 3, (row + uv0.y) / 2). Its material and its mesh item have `vertexLayout` `TwoUvSets`."
+- **Add** (Constraints, after that): "- The spots' texture is 192 × 128 `R8G8B8A8Unorm`, generated in code, opaque: white where a texel's
+  centre is within 7 texels of a spot's centre, else black. Cell k is 64 × 64 texels and has k spots, laid out as on a die, at 16, 32
+  and 48 texels across and down it: 1 the middle; 2 two opposite corners; 3 those and the middle; 4 the corners; 5 those and the
+  middle; 6 two columns of three. Its sampler has `Linear` filters and `ClampToEdge` addressing."
+- **Replace** (Constraints): "holds 32 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha) then `float4 roughnessMetalness` (x
+  roughness, y metalness, zw 0), holding the *Tunables*' albedo with alpha 1, and their roughness and metalness. `evaluate` returns those
+  values, a flat normal (0, 0, 1) and no emissive." with "holds 64 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha), `float4 surface`
+  (x roughness, y metalness, z index of refraction, w specular weight), `float4 specularColor` (rgb, a 0) and `float4 emissive` (rgb the
+  spots' colour, a the emissive strength), then `Texture2D<float4> spots` and `SamplerState spotsSampler`. They hold the *Tunables*'
+  values, with alpha 1 and specular weight 1. `evaluate` returns them with a flat normal (0, 0, 1), and as emissive the spots' colour times
+  `spots`' rgb at `uv1`."
+- **Replace** (Constraints): "with those 32 bytes and no resources;" with "with those 64 bytes, the texture and the sampler;".
+- **Replace** (Constraints): "destroys the sprites scene, then the material, then the two buffers." with "destroys the sprites scene, then the
+  material, then the texture and sampler, then the two buffers."
+- **Replace** (Constraints): "the triangle's resources, the cube's buffers and material," with "the triangle's
+  resources, the die's buffers, texture, sampler and material,".
+- **Replace** (Constraints): "The fixtures of both scenes' tests on the fake device hold" with "`example_mesh_tests` tests the mesh scene on
+  the fake device and, labelled `gpu`, its material's output. The fixtures of the three scenes' tests on the fake device hold".
+- **Replace** (Mesh example): "loads the cube's material, creates the cube's buffers and material, and draws the turning, lit cube with the
+  sprites over it." with "loads the die's material, creates its buffers, texture, sampler and material, and draws the turning, lit die with
+  the sprites over it."
+- **Replace** (Mesh example, Requirements): "`MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> roughnessMetalness; }`,
+  checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for both fields" with
+  "`MeshParameters { std::array<float, 4> albedoAlpha; std::array<float, 4> surface; std::array<float, 4> specularColor; std::array<float, 4> emissive; }`,
+  checked with `NGEN_CHECK_MATERIAL_SIZE` and `NGEN_CHECK_MATERIAL_FIELD` for each field, with the texture as resource 0
+  (`NGEN_CHECK_MATERIAL_TEXTURE`) and the sampler as resource 1 (`NGEN_CHECK_MATERIAL_RESOURCE`),".
+- **Add** (Mesh example, Acceptance): "- On a `FakeDevice` with a window attached, the vertex buffer `create` writes is 24 × 56 bytes. The
+  +X face's `uv1` spans (0, 0) to (1/3, 1/2), and the −X face's (2/3, 1/2) to (1, 1). The texture's cell k has k separate white spots. A
+  frame renders with no `Warning` or `Error`, and after the scene's `destroy` and its frames finish nothing of it is live."
+- **Add** (Mesh example, Acceptance): "- Drawn with no light on a quad whose `uv0` and `uv1` differ, the material gives the spots' colour times
+  the emissive strength times the texture at `uv1`."
+- **Replace** (Tunables): "| Albedo | each 0 – 1 | (0.8, 0.35, 0.2) | (0.8, 0.35, 0.2) |" with "| Die albedo | each 0 – 1 | (0.06, 0.08, 0.2) | |",
+  "| Die index of refraction | 1 – 3 | 2.4 | |", "| Die specular colour | each 0 – 1 | (0.4, 0.8, 1) | |",
+  "| Spots' colour | each 0 – 1 | (0.25, 0.2, 0.1) | |" and "| Spots' emissive strength | 0 – 10 | 4 | |" (five rows).
+
+**Read first:** `example/mesh/`, `example/support/geometry.{h,cpp}`, `example/support/texture.h`, `example/instances/instances.cpp` (its
+textures and resources), `example/tests/instances_tests.cpp`, `example/tests/cube_material_tests.cpp`,
+`example/tests/material_quad.h`, `example/CMakeLists.txt`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/mesh/mesh.h`, `mesh.cpp`, `mesh_material.slang` | modify | code |
+| `example/tests/mesh_tests.cpp`, `example/tests/mesh_material_tests.cpp` | create | code |
+| `example/tests/material_quad.h` | modify | code |
+| `example/CMakeLists.txt` | modify | config |
+| `example/readme.md` | modify | code |
+
+**Fixed:** the target name `example_mesh_tests` and the paths above. Each created file opens with the `example` code pointer.
+**Free:** the helpers in `mesh.cpp`, and how `material_quad.h` takes a second UV set.
+**Guardrails:**
+- The shared `Vertex` and `cubeVertices` keep one UV set: the instances example uses them as they are.
+- `destroy` works after a `create` that failed part-way.
+
+**Done when:**
+- *Agent-checkable:* both criteria added above are covered by tests · CLAUDE.md's checks pass for the machine in use, existing tests each
+  checking what they checked.
+- *Human check:* run `example_mesh`: a dark blue die turns under the sprites. Its sides show 1, 3, 6 and 4 glowing spots as they come round,
+  and its top shows 2, one number on each face; the spots stay as bright on the sides turned from the light; the highlight is
+  bluish. Resize it, close it, and see that it printed nothing.
+
+**Delegation:** Sonnet implementer, light review: one example's scene. Its colours are knobs, settled by `L-tweak` at the human check.

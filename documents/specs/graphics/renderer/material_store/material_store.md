@@ -257,3 +257,7 @@ goes. Internal to `ngen_renderer`.
   frame begun, it is returned at once.
 - After a page's 256 blocks are released and their frames finish, four blocks of 16384 bytes fit in it
   and `liveBuffers()` is unchanged.
+
+## Pending changes
+
+### Second UV set  (in [Materials](../material/material.md))
