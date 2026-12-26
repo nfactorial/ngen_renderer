@@ -100,9 +100,8 @@ namespace
     // A pipeline of the case's shader, with a layout asking for its texture's dimension.
     GraphicsPipelineDescription pipelineOf(VulkanDeviceOffscreenTest &test, const Case &current)
     {
-        const std::string path = std::string(NGEN_TEST_SHADER_DIRECTORY) + "/" + current.shader + ".spv";
-        const std::vector<std::byte> code = test_support::loadSpirv(path.c_str());
-        EXPECT_FALSE(code.empty()) << path;
+        const std::vector<std::byte> code = test_support::loadTestShader(current.shader);
+        EXPECT_FALSE(code.empty()) << test_support::testShaderPath(current.shader);
         GraphicsPipelineDescription description = test_support::testPipelineDescription(test.makeShader(code));
         description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = BindGroupLayout{
             {{0, BindingKind::SampledTexture, 1, current.description.dimension}, {1, BindingKind::Sampler}}};

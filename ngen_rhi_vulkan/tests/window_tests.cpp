@@ -67,8 +67,9 @@ namespace
             buffer_ = *buffer;
             ASSERT_TRUE(device_->writeBuffer(buffer_, 0, test_support::triangleVertices()).has_value());
 
-            const std::vector<std::byte> code = test_support::loadTestShader();
-            ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+            const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+            ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+                << test_support::testShaderPath("test_triangle");
             const auto shader = device_->createShader({code});
             ASSERT_TRUE(shader.has_value()) << shader.error().message;
             const auto pipeline = device_->createPipeline(test_support::testPipelineDescription(*shader));
@@ -262,7 +263,7 @@ TEST_F(VulkanDeviceWindowTest, ResourcesDestroyedDuringAFrameLiveUntilItFinishes
     const auto buffer = device_->createBuffer({256, BufferUsage::Vertex});
     ASSERT_TRUE(buffer.has_value());
     ASSERT_TRUE(device_->writeBuffer(*buffer, 0, test_support::triangleVertices()).has_value());
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value());
     const auto pipeline = device_->createPipeline(test_support::testPipelineDescription(*shader));
@@ -401,8 +402,9 @@ TEST_F(VulkanDeviceWindowTest, LoadAndFramesWithoutRenderingPresentCleanly)
 // Error. Validation is on, so a blend state the format cannot do would be reported.
 TEST_F(VulkanDeviceWindowTest, AnAlphaBlendedPipelineDrawsInALoadPassAfterAClearPass)
 {
-    const std::vector<std::byte> code = test_support::loadTestShader();
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -649,8 +651,9 @@ TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCl
     ASSERT_TRUE(device_->writeBuffer(*near, 0, triangleAtDepth(0.8f)).has_value());
     ASSERT_TRUE(device_->writeBuffer(*far, 0, triangleAtDepth(0.2f)).has_value());
 
-    const std::vector<std::byte> code = test_support::loadTestShader();
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -697,8 +700,9 @@ TEST_F(VulkanDeviceWindowTest, OverlappingTrianglesWithDepthTestAndWriteRenderCl
 // depth in between, present with no Warning or Error.
 TEST_F(VulkanDeviceWindowTest, DepthPassesThatLoadOrAreMixedWithColorOnlyPassesPresentCleanly)
 {
-    const std::vector<std::byte> code = test_support::loadTestShader();
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -739,8 +743,9 @@ TEST_F(VulkanDeviceWindowTest, DepthPassesThatLoadOrAreMixedWithColorOnlyPassesP
 // A pipeline whose depth use differs from the pass's is skipped with one Error, and its draw is skipped too.
 TEST_F(VulkanDeviceWindowTest, ADepthMismatchBetweenPipelineAndPassIsSkippedWithOneErrorMessageEach)
 {
-    const std::vector<std::byte> code = test_support::loadTestShader();
-    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+        << test_support::testShaderPath("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value()) << shader.error().message;
     GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
@@ -1067,8 +1072,9 @@ namespace
                 return;
             }
 
-            const std::vector<std::byte> code = test_support::loadTexturedShader();
-            ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+            const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
+            ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: "
+                << test_support::testShaderPath("test_textured");
             const auto shader = device_->createShader({code});
             ASSERT_TRUE(shader.has_value()) << shader.error().message;
             const auto pipeline = device_->createPipeline(test_support::texturedPipelineDescription(*shader));
@@ -1248,7 +1254,7 @@ TEST_F(VulkanDeviceTexturedTest, BindGroupAndPushConstantsMisuseIsSkippedWithOne
     commands.endRendering();
 
     // The push constants end with the pass too: a pipeline with push constants and no groups shows it.
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device_->createShader({code});
     ASSERT_TRUE(shader.has_value());
     GraphicsPipelineDescription pushOnlyDescription = test_support::testPipelineDescription(*shader);
@@ -1319,8 +1325,8 @@ namespace
         // The test pipeline's description with the coverage shader, which gives alpha 0.5.
         [[nodiscard]] PipelineHandle makePipeline(const bool alphaToCoverage, const DepthState &depth) const
         {
-            const auto shader = device_->createShader({test_support::loadCoverageShader()});
-            EXPECT_TRUE(shader.has_value()) << "the coverage shader: " << NGEN_TEST_COVERAGE_SHADER_PATH;
+            const auto shader = device_->createShader({test_support::loadTestShader("test_coverage")});
+            EXPECT_TRUE(shader.has_value()) << "the coverage shader: " << test_support::testShaderPath("test_coverage");
             GraphicsPipelineDescription description =
                 test_support::testPipelineDescription(shader.value_or(ShaderHandle{}));
             description.alphaToCoverage = alphaToCoverage;
@@ -1924,10 +1930,12 @@ namespace
 // equal.
 TEST_F(VulkanDeviceWindowTest, EachMisuseSendsOneErrorEqualToAFakeDevicesMessage)
 {
-    const std::vector<std::byte> triangleCode = test_support::loadTestShader();
-    const std::vector<std::byte> texturedCode = test_support::loadTexturedShader();
-    ASSERT_FALSE(triangleCode.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
-    ASSERT_FALSE(texturedCode.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+    const std::vector<std::byte> triangleCode = test_support::loadTestShader("test_triangle");
+    const std::vector<std::byte> texturedCode = test_support::loadTestShader("test_textured");
+    ASSERT_FALSE(triangleCode.empty()) << "the compiled test shader is missing: "
+        << test_support::testShaderPath("test_triangle");
+    ASSERT_FALSE(texturedCode.empty()) << "the compiled textured shader is missing: "
+        << test_support::testShaderPath("test_textured");
 
     const MessageLog fakeLog;
     FakeDevice fake(DeviceDescription{"fake", false, fakeLog.sink()});

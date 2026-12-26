@@ -9,50 +9,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace ngen::rhi::vulkan::test_support
 {
-    // The SPIR-V the build compiles from tests/shaders/test_triangle.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadTestShader()
+    // Where the build puts the SPIR-V it compiles from tests/shaders/<name>.slang.
+    inline std::string testShaderPath(const std::string_view name)
     {
-        return loadSpirv(NGEN_TEST_SHADER_PATH);
+        std::string path = NGEN_TEST_SHADER_DIRECTORY "/";
+        path += name;
+        path += ".spv";
+        return path;
     }
 
-    // The SPIR-V the build compiles from tests/shaders/test_textured.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadTexturedShader()
+    // The SPIR-V the build compiles from tests/shaders/<name>.slang; empty if the file is missing.
+    inline std::vector<std::byte> loadTestShader(const std::string_view name)
     {
-        return loadSpirv(NGEN_TEST_TEXTURED_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_coverage.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadCoverageShader()
-    {
-        return loadSpirv(NGEN_TEST_COVERAGE_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_constants.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadConstantsShader()
-    {
-        return loadSpirv(NGEN_TEST_CONSTANTS_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_uniform_color.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadUniformColorShader()
-    {
-        return loadSpirv(NGEN_TEST_UNIFORM_COLOR_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_bind_kinds.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadBindKindsShader()
-    {
-        return loadSpirv(NGEN_TEST_BIND_KINDS_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_storage_array.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadStorageArrayShader()
-    {
-        return loadSpirv(NGEN_TEST_STORAGE_ARRAY_SHADER_PATH);
+        return loadSpirv(testShaderPath(name).c_str());
     }
 
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The

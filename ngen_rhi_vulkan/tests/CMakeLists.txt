@@ -33,16 +33,9 @@ endforeach()
 add_custom_target(ngen_rhi_vulkan_test_shaders DEPENDS ${TEST_SHADER_OUTPUTS})
 add_dependencies(ngen_rhi_vulkan_tests ngen_rhi_vulkan_test_shaders)
 
-# The tests find the compiled shaders through these paths.
+# The tests find the compiled shaders, each by its name, in this folder.
 target_compile_definitions(ngen_rhi_vulkan_tests PRIVATE
     NGEN_TEST_SHADER_DIRECTORY="${CMAKE_CURRENT_BINARY_DIR}/shaders"
-    NGEN_TEST_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_triangle.spv"
-    NGEN_TEST_TEXTURED_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_textured.spv"
-    NGEN_TEST_COVERAGE_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_coverage.spv"
-    NGEN_TEST_CONSTANTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_constants.spv"
-    NGEN_TEST_UNIFORM_COLOR_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_uniform_color.spv"
-    NGEN_TEST_BIND_KINDS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_bind_kinds.spv"
-    NGEN_TEST_STORAGE_ARRAY_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/shaders/test_storage_array.spv"
 )
 
 include(GoogleTest)

@@ -28,8 +28,8 @@ namespace
     // The test pipeline of the constants shader, with no constants given.
     [[nodiscard]] GraphicsPipelineDescription constantsDescription(VulkanDeviceOffscreenTest &test)
     {
-        const std::vector<std::byte> code = test_support::loadConstantsShader();
-        EXPECT_FALSE(code.empty()) << "the constants shader: " << NGEN_TEST_CONSTANTS_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_constants");
+        EXPECT_FALSE(code.empty()) << "the constants shader: " << test_support::testShaderPath("test_constants");
         return test_support::testPipelineDescription(test.makeShader(code));
     }
 } // namespace
@@ -103,8 +103,8 @@ TEST_F(VulkanDeviceOffscreenTest, APipelineBlendsByItsBlendMode)
 TEST_F(VulkanDeviceOffscreenTest, EachBindGroupOverARangeOfABufferReadsThatRange)
 {
     ASSERT_NO_FATAL_FAILURE(create(1));
-    const std::vector<std::byte> code = test_support::loadUniformColorShader();
-    ASSERT_FALSE(code.empty()) << "the uniform colour shader: " << NGEN_TEST_UNIFORM_COLOR_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_uniform_color");
+    ASSERT_FALSE(code.empty()) << "the uniform colour shader: " << test_support::testShaderPath("test_uniform_color");
     GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
     const BindGroupLayout layout = test_support::texturedFrameLayout();
     description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;
@@ -153,8 +153,8 @@ TEST_F(VulkanDeviceOffscreenTest, EachBindGroupOverARangeOfABufferReadsThatRange
 TEST_F(VulkanDeviceOffscreenTest, AGroupOfEveryKindAndAnArrayOfTexturesDrawsTheSumOfWhatItHolds)
 {
     ASSERT_NO_FATAL_FAILURE(create(1));
-    const std::vector<std::byte> code = test_support::loadBindKindsShader();
-    ASSERT_FALSE(code.empty()) << "the bind kinds shader: " << NGEN_TEST_BIND_KINDS_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_bind_kinds");
+    ASSERT_FALSE(code.empty()) << "the bind kinds shader: " << test_support::testShaderPath("test_bind_kinds");
     GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
     const BindGroupLayout layout{{{0, BindingKind::UniformBuffer},
                                   {1, BindingKind::StorageBuffer},
@@ -202,8 +202,8 @@ TEST_F(VulkanDeviceOffscreenTest, AGroupOfEveryKindAndAnArrayOfTexturesDrawsTheS
 TEST_F(VulkanDeviceOffscreenTest, AShaderPicksAStorageBufferOfAnArrayByAPushConstant)
 {
     ASSERT_NO_FATAL_FAILURE(create(1));
-    const std::vector<std::byte> code = test_support::loadStorageArrayShader();
-    ASSERT_FALSE(code.empty()) << "the storage array shader: " << NGEN_TEST_STORAGE_ARRAY_SHADER_PATH;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_storage_array");
+    ASSERT_FALSE(code.empty()) << "the storage array shader: " << test_support::testShaderPath("test_storage_array");
     GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
     const BindGroupLayout layout{{{0, BindingKind::StorageBuffer, 2}}};
     description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;

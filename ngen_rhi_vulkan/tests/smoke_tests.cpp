@@ -44,7 +44,7 @@ namespace
     // The pipeline every pipeline cache test makes.
     void createTestPipeline(Device &device)
     {
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device.createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto pipeline = device.createPipeline(test_support::testPipelineDescription(*shader));
@@ -82,8 +82,9 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
         const auto written = device->writeBuffer(*buffer, 0, vertices);
         ASSERT_TRUE(written.has_value()) << written.error().message;
 
-        const std::vector<std::byte> code = test_support::loadTestShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+            << test_support::testShaderPath("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -106,8 +107,9 @@ TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
         auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
                                          WindowSupport::None);
         ASSERT_TRUE(device.has_value()) << device.error().message;
-        const std::vector<std::byte> code = test_support::loadTestShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+            << test_support::testShaderPath("test_triangle");
         const auto shader = (*device)->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
@@ -308,7 +310,7 @@ TEST(VulkanDeviceSmoke, InvalidDescriptionsAreInvalidArgument)
     ASSERT_FALSE(noCode.has_value());
     EXPECT_EQ(noCode.error().code, ErrorCode::InvalidArgument);
 
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value());
     GraphicsPipelineDescription badBinding = test_support::testPipelineDescription(*shader);
@@ -343,7 +345,7 @@ TEST(VulkanDeviceSmoke, PipelineNamingADestroyedShaderIsInvalidArgument)
     auto device = makeDevice(log);
     ASSERT_NE(device, nullptr);
 
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value());
     device->destroy(*shader);
@@ -385,7 +387,7 @@ TEST(VulkanDeviceSmoke, EveryPipelineStateCreatesAValidPipeline)
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value());
 
@@ -422,7 +424,7 @@ TEST(VulkanDeviceSmoke, APipelineOfEachBlendModeIsCreatedWithNoValidationMessage
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -448,8 +450,9 @@ TEST(VulkanDeviceSmoke, APipelineWithSpecializationConstantsIsCreatedWithNoValid
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadConstantsShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_CONSTANTS_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_constants");
+        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: "
+            << test_support::testShaderPath("test_constants");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -588,8 +591,9 @@ TEST(VulkanDeviceSmoke, BindGroupsAndTheirPipelineCreateAndDestroyWithNoValidati
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
 
-        const std::vector<std::byte> code = test_support::loadTexturedShader();
-        ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
+        ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: "
+            << test_support::testShaderPath("test_textured");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto pipeline = device->createPipeline(test_support::texturedPipelineDescription(*shader));
