@@ -3,6 +3,7 @@
 #include "instances.h"
 
 #include "../support/shader.h"
+#include "checked_fake_device.h"
 #include "forwarding_device.h"
 
 #include <ngen/renderer/renderer.h>
@@ -27,6 +28,7 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
+using ngen::renderer::tests::CheckedFakeDevice;
 using ngen::renderer::tests::ForwardingDevice;
 
 namespace
@@ -59,38 +61,21 @@ namespace
     class InstancesScene : public ::testing::Test
     {
     protected:
-        InstancesScene()
-            : fake([this] {
-                  DeviceDescription description;
-                  description.sampleCount = 4;
-                  description.messageSink = [this](const Severity severity, const std::string_view text) {
-                      if (severity != Severity::Info)
-                      {
-                          problems.emplace_back(text);
-                      }
-                  };
-                  return FakeDevice(std::move(description));
-              }()),
-              device(fake)
-        {
-        }
-
         void SetUp() override
         {
-            ASSERT_TRUE(device.attachWindow(ngen::platform::NativeWindow{ngen::platform::Win32Handles{}}, {640, 480}));
-            auto created = Renderer::create(device, example::instancesRunOptions().renderer);
+            auto created = Renderer::create(forwarding, example::instancesRunOptions().renderer);
             ASSERT_TRUE(created.has_value()) << created.error().message;
             renderer = std::move(*created);
             auto bytes = example::loadShader(NGEN_TEST_CUBE_MATERIAL_PATH);
             ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
             scene = std::make_unique<example::Instances>(std::move(*bytes));
-            buffersBefore = fake.liveBuffers();
-            shadersBefore = fake.liveShaders();
-            pipelinesBefore = fake.livePipelines();
-            texturesBefore = fake.liveTextures();
-            samplersBefore = fake.liveSamplers();
-            groupsBefore = fake.liveBindGroups();
-            device.forgetResourceCalls();
+            buffersBefore = device.liveBuffers();
+            shadersBefore = device.liveShaders();
+            pipelinesBefore = device.livePipelines();
+            texturesBefore = device.liveTextures();
+            samplersBefore = device.liveSamplers();
+            groupsBefore = device.liveBindGroups();
+            forwarding.forgetResourceCalls();
         }
 
         void TearDown() override
@@ -100,7 +85,7 @@ namespace
 
         void createScene()
         {
-            const auto created = scene->create(device, *renderer);
+            const auto created = scene->create(forwarding, *renderer);
             ASSERT_TRUE(created.has_value()) << created.error().message;
         }
 
@@ -111,12 +96,10 @@ namespace
             return list;
         }
 
-        // Frees on the fake device what was destroyed, as its next frame does.
-        void freeDestroyed()
+        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
+        void finishFrames()
         {
-            fake.completeFrames();
-            ASSERT_TRUE(fake.beginFrame().has_value());
-            ASSERT_TRUE(fake.endFrame().has_value());
+            checked.finishFrames();
         }
 
         // What a cube's material binds: the 8 floats of its parameter block, its texture and its sampler.
@@ -136,22 +119,23 @@ namespace
             {
                 return bound;
             }
-            const auto group = std::ranges::find(device.createdBindGroups, binding->group);
-            EXPECT_NE(group, device.createdBindGroups.end());
-            const auto &entries =
-                device.bindGroupDescriptions.at(static_cast<size_t>(group - device.createdBindGroups.begin())).entries;
+            const auto group = std::ranges::find(forwarding.createdBindGroups, binding->group);
+            EXPECT_NE(group, forwarding.createdBindGroups.end());
+            const auto index = static_cast<size_t>(group - forwarding.createdBindGroups.begin());
+            const auto &entries = forwarding.bindGroupDescriptions.at(index).entries;
             EXPECT_EQ(entries.size(), 3u);
             const auto range = std::get<BufferRange>(entries.at(0).resource);
             EXPECT_EQ(range.size, sizeof(bound.parameters));
             bound.pattern = std::get<TextureHandle>(entries.at(1).resource);
             bound.sampler = std::get<SamplerHandle>(entries.at(2).resource);
             // The cube's two buffers are written first, then each material's parameters, each at its own offset.
-            for (size_t i = 2; i < device.bufferWrites.size(); ++i)
+            for (size_t i = 2; i < forwarding.bufferWrites.size(); ++i)
             {
-                if (device.bufferWriteOffsets[i] == range.offset)
+                if (forwarding.bufferWriteOffsets[i] == range.offset)
                 {
-                    EXPECT_EQ(device.bufferWrites[i].size(), sizeof(bound.parameters));
-                    std::memcpy(bound.parameters.data(), device.bufferWrites[i].data(), sizeof(bound.parameters));
+                    EXPECT_EQ(forwarding.bufferWrites[i].size(), sizeof(bound.parameters));
+                    std::memcpy(bound.parameters.data(), forwarding.bufferWrites[i].data(),
+                                sizeof(bound.parameters));
                     return bound;
                 }
             }
@@ -159,9 +143,10 @@ namespace
             return bound;
         }
 
-        std::vector<std::string> problems;
-        FakeDevice fake;
-        ForwardingDevice device;
+        CheckedFakeDevice checked{4};
+        std::vector<std::string> &problems = checked.problems;
+        FakeDevice &device = checked.device;
+        ForwardingDevice forwarding{device};
         std::unique_ptr<Renderer> renderer;
         std::unique_ptr<example::Instances> scene;
         size_t buffersBefore = 0;
@@ -193,17 +178,17 @@ TEST(InstancesOptions, AsksForFourSamplesAndDepthInOpaqueAndOtherwiseTheDefaults
 TEST_F(InstancesScene, CreateLeavesOnePipelineOneShaderOnePageAndNinetySixMaterials)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_NO_FATAL_FAILURE(freeDestroyed());
-    EXPECT_EQ(fake.livePipelines(), pipelinesBefore + 1);
-    EXPECT_EQ(fake.liveShaders(), shadersBefore + 1);
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
+    EXPECT_EQ(device.livePipelines(), pipelinesBefore + 1);
+    EXPECT_EQ(device.liveShaders(), shadersBefore + 1);
     EXPECT_EQ(renderer->materials().size(), 96u);
     // The cube's two buffers and one page of parameters.
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore + 3);
-    const auto pages = std::ranges::count_if(device.bufferDescriptions, [](const BufferDescription &buffer) {
+    EXPECT_EQ(device.liveBuffers(), buffersBefore + 3);
+    const auto pages = std::ranges::count_if(forwarding.bufferDescriptions, [](const BufferDescription &buffer) {
         return buffer.usage == BufferUsage::Uniform && buffer.size == 65536;
     });
     EXPECT_EQ(pages, 1);
-    EXPECT_EQ(device.bufferDescriptions.size(), 3u);
+    EXPECT_EQ(forwarding.bufferDescriptions.size(), 3u);
 }
 
 TEST_F(InstancesScene, AFrameBindsOnePipelineAndADifferentGroupForEveryCube)
@@ -215,8 +200,8 @@ TEST_F(InstancesScene, AFrameBindsOnePipelineAndADifferentGroupForEveryCube)
     size_t materialBinds = 0;
     size_t draws = 0;
     std::set<std::pair<uint32_t, uint32_t>> groups;
-    ASSERT_FALSE(fake.frames().empty());
-    for (const RecordedCommand &command : fake.frames().back())
+    ASSERT_FALSE(device.frames().empty());
+    for (const RecordedCommand &command : device.frames().back())
     {
         pipelines += std::holds_alternative<BindPipelineCommand>(command) ? 1 : 0;
         if (const auto *const bind = std::get_if<BindGroupCommand>(&command);
@@ -242,7 +227,7 @@ TEST_F(InstancesScene, EveryCubesValuesAndPatternFollowFromItsColumnAndRow)
     ASSERT_NO_FATAL_FAILURE(createScene());
     const RenderList list = drawn();
     ASSERT_EQ(list.meshes().size(), 96u);
-    ASSERT_EQ(device.createdTextures.size(), 4u);
+    ASSERT_EQ(forwarding.createdTextures.size(), 4u);
     for (size_t row = 0; row < 8; ++row)
     {
         for (size_t column = 0; column < 12; ++column)
@@ -257,7 +242,7 @@ TEST_F(InstancesScene, EveryCubesValuesAndPatternFollowFromItsColumnAndRow)
             }
             EXPECT_NEAR(bound.parameters[4], 0.1f + 0.1f * static_cast<float>(row), 1e-6f);
             EXPECT_EQ(bound.parameters[5], 0.0f);
-            EXPECT_EQ(bound.pattern, device.createdTextures[(column + row) % 4]);
+            EXPECT_EQ(bound.pattern, forwarding.createdTextures[(column + row) % 4]);
             EXPECT_EQ(bound.sampler, boundBy(list.meshes()[0].material).sampler);
         }
     }
@@ -267,34 +252,34 @@ TEST_F(InstancesScene, TheMaterialTheCubesComeFromHasTheFirstCubesValuesAndIsDes
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     // Its group is made first, and it is not one a cube draws with.
-    ASSERT_EQ(device.createdBindGroups.size(), 97u);
+    ASSERT_EQ(forwarding.createdBindGroups.size(), 97u);
     const RenderList list = drawn();
     for (const MeshItem &item : list.meshes())
     {
-        EXPECT_NE(renderer->materials().find(item.material)->group, device.createdBindGroups[0]);
+        EXPECT_NE(renderer->materials().find(item.material)->group, forwarding.createdBindGroups[0]);
     }
     EXPECT_EQ(renderer->materials().size(), 96u);
-    ASSERT_GE(device.bufferWrites.size(), 4u);
+    ASSERT_GE(forwarding.bufferWrites.size(), 4u);
     // The base's parameters and the first cube's, written after the cube's two buffers.
-    EXPECT_EQ(device.bufferWrites[2], device.bufferWrites[3]);
-    const auto &base = device.bindGroupDescriptions[0].entries;
+    EXPECT_EQ(forwarding.bufferWrites[2], forwarding.bufferWrites[3]);
+    const auto &base = forwarding.bindGroupDescriptions[0].entries;
     ASSERT_EQ(base.size(), 3u);
-    EXPECT_EQ(std::get<TextureHandle>(base[1].resource), device.createdTextures.at(0));
+    EXPECT_EQ(std::get<TextureHandle>(base[1].resource), forwarding.createdTextures.at(0));
 }
 
 TEST_F(InstancesScene, ThePatternsAreFourGreyTexturesSharingOneRepeatingNearestSampler)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_EQ(device.textureDescriptions.size(), 4u);
-    ASSERT_EQ(device.textureWrites.size(), 4u);
+    ASSERT_EQ(forwarding.textureDescriptions.size(), 4u);
+    ASSERT_EQ(forwarding.textureWrites.size(), 4u);
     for (size_t pattern = 0; pattern < 4; ++pattern)
     {
         SCOPED_TRACE(pattern);
-        const TextureDescription &description = device.textureDescriptions[pattern];
+        const TextureDescription &description = forwarding.textureDescriptions[pattern];
         EXPECT_EQ(description.width, 8u);
         EXPECT_EQ(description.height, 8u);
         EXPECT_EQ(description.format, TextureFormat::R8G8B8A8Unorm);
-        const auto &pixels = device.textureWrites[pattern];
+        const auto &pixels = forwarding.textureWrites[pattern];
         ASSERT_EQ(pixels.size(), 8 * 8 * 4u);
         for (uint32_t y = 0; y < 8; ++y)
         {
@@ -311,8 +296,8 @@ TEST_F(InstancesScene, ThePatternsAreFourGreyTexturesSharingOneRepeatingNearestS
             }
         }
     }
-    ASSERT_EQ(device.samplerDescriptions.size(), 1u);
-    const SamplerDescription &sampler = device.samplerDescriptions[0];
+    ASSERT_EQ(forwarding.samplerDescriptions.size(), 1u);
+    const SamplerDescription &sampler = forwarding.samplerDescriptions[0];
     EXPECT_EQ(sampler.minFilter, Filter::Nearest);
     EXPECT_EQ(sampler.magFilter, Filter::Nearest);
     EXPECT_EQ(sampler.addressU, AddressMode::Repeat);
@@ -322,13 +307,13 @@ TEST_F(InstancesScene, ThePatternsAreFourGreyTexturesSharingOneRepeatingNearestS
 TEST_F(InstancesScene, EveryCubeIsTheSharedUnitCube)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_GE(device.bufferWrites.size(), 2u);
-    ASSERT_EQ(device.bufferWrites[0].size(), 24 * 48u);
-    ASSERT_EQ(device.bufferWrites[1].size(), 36 * sizeof(uint32_t));
+    ASSERT_GE(forwarding.bufferWrites.size(), 2u);
+    ASSERT_EQ(forwarding.bufferWrites[0].size(), 24 * 48u);
+    ASSERT_EQ(forwarding.bufferWrites[1].size(), 36 * sizeof(uint32_t));
     std::array<std::array<float, 12>, 24> vertices{};
-    std::memcpy(vertices.data(), device.bufferWrites[0].data(), sizeof(vertices));
+    std::memcpy(vertices.data(), forwarding.bufferWrites[0].data(), sizeof(vertices));
     std::array<uint32_t, 36> indices{};
-    std::memcpy(indices.data(), device.bufferWrites[1].data(), sizeof(indices));
+    std::memcpy(indices.data(), forwarding.bufferWrites[1].data(), sizeof(indices));
 
     const std::array<std::array<float, 2>, 4> uvs = {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
     std::set<std::array<float, 3>> normals;
@@ -448,31 +433,31 @@ TEST_F(InstancesScene, DestroyLeavesNothingOfTheSceneAndCanBeRepeated)
     ASSERT_EQ(renderer->render(drawn()).value(), FrameResult::Presented);
     scene->destroy();
     scene->destroy();
-    ASSERT_NO_FATAL_FAILURE(freeDestroyed());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveTextures(), texturesBefore);
-    EXPECT_EQ(fake.liveSamplers(), samplersBefore);
-    EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
-    EXPECT_EQ(fake.liveShaders(), shadersBefore);
+    EXPECT_EQ(device.liveTextures(), texturesBefore);
+    EXPECT_EQ(device.liveSamplers(), samplersBefore);
+    EXPECT_EQ(device.livePipelines(), pipelinesBefore);
+    EXPECT_EQ(device.liveShaders(), shadersBefore);
 }
 
 TEST_F(InstancesScene, DestroyCleansUpAfterACreateThatFailedPartWayThroughTheInstances)
 {
     // The base's group and 39 instances'.
-    device.bindGroupsAllowed = 40;
-    const auto created = scene->create(device, *renderer);
+    forwarding.bindGroupsAllowed = 40;
+    const auto created = scene->create(forwarding, *renderer);
     ASSERT_FALSE(created.has_value());
     EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
     // The base has gone already, leaving the instances made.
     EXPECT_EQ(renderer->materials().size(), 39u);
     scene->destroy();
-    ASSERT_NO_FATAL_FAILURE(freeDestroyed());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveBindGroups(), groupsBefore);
-    EXPECT_EQ(fake.liveTextures(), texturesBefore);
-    EXPECT_EQ(fake.liveSamplers(), samplersBefore);
-    EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
-    EXPECT_EQ(fake.liveShaders(), shadersBefore);
+    EXPECT_EQ(device.liveBindGroups(), groupsBefore);
+    EXPECT_EQ(device.liveTextures(), texturesBefore);
+    EXPECT_EQ(device.liveSamplers(), samplersBefore);
+    EXPECT_EQ(device.livePipelines(), pipelinesBefore);
+    EXPECT_EQ(device.liveShaders(), shadersBefore);
     // The material store keeps the one page its materials' parameters were in.
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore + 1);
+    EXPECT_EQ(device.liveBuffers(), buffersBefore + 1);
 }
