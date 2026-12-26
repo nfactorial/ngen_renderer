@@ -1,8 +1,9 @@
 # Spec: material-build. Behaviour changes go through it.
 # Builds materials in material_build's project, from copies of ngen's sources, and checks one behaviour of
 # ngen_compile_material, named by CHECK:
-# - rebuild: each output is rebuilt when forward.slang, lighting.slang, mesh.slang, shading.slang, its model's source or its
-#   material's source changes, and not when nothing has; ngen's own modules are compiled once for both materials.
+# - rebuild: each output is rebuilt when forward.slang, lighting.slang, mesh.slang, shading.slang, its model's source, its
+#   material's source or any of the reflection check's three scripts changes, and not when nothing has; ngen's own modules
+#   are compiled once for both materials.
 # - helpers: a material importing a helper in a subfolder, which imports a second helper, is rebuilt when the second
 #   helper changes, and not when nothing has; a game's model importing a helper of its own is rebuilt when that helper
 #   changes.
@@ -25,7 +26,8 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
 file(COPY "${SOURCE_ROOT}/cmake/shaders.cmake" "${SOURCE_ROOT}/cmake/materials.cmake"
-     "${SOURCE_ROOT}/cmake/material_reflection_check.cmake" DESTINATION "${copy}/cmake")
+     "${SOURCE_ROOT}/cmake/material_reflection_check.cmake" "${SOURCE_ROOT}/cmake/material_block_check.cmake"
+     "${SOURCE_ROOT}/cmake/material_layout_header.cmake" DESTINATION "${copy}/cmake")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/shaders" DESTINATION "${copy}/ngen_renderer")
 file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${shaders}")
 
@@ -100,6 +102,9 @@ if (CHECK STREQUAL "rebuild")
     expectRelinkedAfterTouching("${shaders}/materials/unlit_textured.slang" unlit_textured)
     expectRelinkedAfterTouching("${shaders}/models/test_model.slang" test_model_material)
     expectRelinkedAfterTouching("${shaders}/materials/test_model_material.slang" test_model_material)
+    foreach (script IN ITEMS material_reflection_check material_block_check material_layout_header)
+        expectRelinkedAfterTouching("${copy}/cmake/${script}.cmake" unlit_textured)
+    endforeach()
 elseif (CHECK STREQUAL "helpers")
     expectBuilt(unlit_helpers)
     expectBuilt(unlit_helpers)
