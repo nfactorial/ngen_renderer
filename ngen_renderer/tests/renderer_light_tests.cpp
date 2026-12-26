@@ -199,9 +199,7 @@ TEST_F(RendererTest, RenderFreesTheFrameGroupsFirstBufferWhenItsLightPoolBufferF
     for (const bool failWrite : {false, true})
     {
         SCOPED_TRACE(failWrite);
-        device.completeFrames();
-        ASSERT_TRUE(device.beginFrame().has_value());
-        ASSERT_TRUE(device.endFrame().has_value());
+        finishFrames();
         ForwardingDevice forwarding(device);
         auto created = Renderer::create(forwarding, RendererConfiguration{});
         ASSERT_TRUE(created.has_value());
@@ -226,9 +224,7 @@ TEST_F(RendererTest, RenderFreesTheFrameGroupsFirstBufferWhenItsLightPoolBufferF
         forwarding.buffersAllowed = SIZE_MAX;
         forwarding.writesAllowed = SIZE_MAX;
         EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-        device.completeFrames();
-        ASSERT_TRUE(device.beginFrame().has_value());
-        ASSERT_TRUE(device.endFrame().has_value());
+        finishFrames();
         EXPECT_EQ(device.liveBuffers(), buffers);
         EXPECT_EQ(device.liveBindGroups(), groups);
     }

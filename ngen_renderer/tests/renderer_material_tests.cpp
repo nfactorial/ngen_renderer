@@ -169,9 +169,7 @@ TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFin
         EXPECT_EQ(device.liveBuffers(), buffers + 1); // the page both materials' parameters are in
         EXPECT_GT(device.liveBindGroups(), groups);
     }
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveShaders(), shaders);
     EXPECT_EQ(device.livePipelines(), pipelines);
     EXPECT_EQ(device.liveBuffers(), buffers);

@@ -18,9 +18,7 @@ TEST_F(RendererTest, CreateReturnsTheDepthSpritePipelineErrorAndLeavesNothingItC
     EXPECT_EQ(created.error().message, "createPipeline failed for the test");
     EXPECT_EQ(forwarding.createdPipelines.size(), 1u); // the first sprite pipeline was made before the failure
 
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.livePipelines(), pipelines);
     EXPECT_EQ(device.liveShaders(), shaders);
 }
@@ -39,9 +37,7 @@ TEST_F(RendererTest, RenderEndsTheFrameFreesWhatItMadeAndReturnsTheErrorWhenTheC
     {
         SCOPED_TRACE(static_cast<int>(failure));
         // Frees what the previous round's renderer and materials left waiting, so the counts below are this round's.
-        device.completeFrames();
-        ASSERT_TRUE(device.beginFrame().has_value());
-        ASSERT_TRUE(device.endFrame().has_value());
+        finishFrames();
         ForwardingDevice forwarding(device);
         auto created = Renderer::create(forwarding, opaqueDepth());
         ASSERT_TRUE(created.has_value());
@@ -92,9 +88,7 @@ TEST_F(RendererTest, RenderEndsTheFrameFreesWhatItMadeAndReturnsTheErrorWhenTheC
         forwarding.writesAllowed = SIZE_MAX;
         forwarding.bindGroupsAllowed = SIZE_MAX;
         EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-        device.completeFrames();
-        ASSERT_TRUE(device.beginFrame().has_value());
-        ASSERT_TRUE(device.endFrame().has_value());
+        finishFrames();
         EXPECT_EQ(device.liveBuffers(), buffers);
         EXPECT_EQ(device.liveBindGroups(), groups);
     }

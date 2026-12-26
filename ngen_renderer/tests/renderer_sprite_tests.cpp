@@ -238,9 +238,7 @@ TEST_F(RendererTest, RenderFreesTheFramesBufferAndBindGroupsOnceTheFrameHasFinis
     list.add(sprite("UI", u, s));
     ASSERT_TRUE(renderer->render(list).has_value());
 
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
@@ -279,9 +277,7 @@ TEST_F(RendererTest, DestroyingTheRendererFreesItsShaderAndPipelineOnceFramesHav
         EXPECT_GT(device.liveShaders(), shaders);
         EXPECT_GT(device.livePipelines(), pipelines);
     }
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveShaders(), shaders);
     EXPECT_EQ(device.livePipelines(), pipelines);
 }
@@ -352,9 +348,7 @@ TEST_F(RendererTest, CreateReturnsTheCreatePipelineErrorUnchangedAndDestroysTheS
     EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
     EXPECT_EQ(created.error().message, "createPipeline failed for the test");
 
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveShaders(), shaders);
 }
 
@@ -450,9 +444,7 @@ TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheInstanceBufferCa
 
     forwarding.buffersAllowed = SIZE_MAX;
     EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBindGroups(), groups);
     EXPECT_EQ(device.liveBuffers(), buffers);
 }
@@ -508,9 +500,7 @@ TEST_F(RendererTest, CreateMakesOneSpritePipelineWithoutADepthStageAndTwoWithOne
         // The first renderer's pipeline is freed only by the next beginFrame, so it still counts.
         EXPECT_EQ(device.livePipelines(), pipelines + 3);
     }
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.livePipelines(), pipelines);
     EXPECT_EQ(device.liveShaders(), shaders);
 }

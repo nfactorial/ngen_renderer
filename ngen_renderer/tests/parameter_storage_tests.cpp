@@ -46,6 +46,11 @@ namespace
             checked.runFrame();
         }
 
+        void finishFrames()
+        {
+            checked.finishFrames();
+        }
+
         CheckedFakeDevice checked;
         FakeDevice &device = checked.device;
         ForwardingDevice forwarding{device};
@@ -121,8 +126,7 @@ TEST_F(ParameterStorageTest, APageWhosePlacesAreAllFreeHasRoomForTheLargestBlock
     {
         storage.release(place);
     }
-    device.completeFrames();
-    runFrame();
+    finishFrames();
 
     const std::vector<BufferRange> largest = storedMany(storage, 4, 16384);
     for (size_t i = 0; i < largest.size(); ++i)
@@ -187,7 +191,6 @@ TEST_F(ParameterStorageTest, DestroyingTheStorageDestroysItsPages)
         storedMany(storage, 5, 16384);
         EXPECT_EQ(device.liveBuffers(), 2u);
     }
-    device.completeFrames();
-    runFrame();
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), 0u);
 }

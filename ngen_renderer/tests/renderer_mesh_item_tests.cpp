@@ -520,9 +520,7 @@ TEST_F(RendererTest, RenderFreesTheFrameAndCameraGroupsOnceAFrameWithMeshItemsHa
     ASSERT_TRUE(renderer->render(list).has_value());
     EXPECT_EQ(device.liveBuffers(), buffers + 3); // in flight
 
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
