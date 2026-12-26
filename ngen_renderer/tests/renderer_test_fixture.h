@@ -1,6 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include "error_mentions.h"
 #include "forwarding_device.h"
 
 #include <ngen/renderer/renderer.h>
@@ -197,11 +198,6 @@ namespace ngen::renderer::tests
             }
         }
         return {};
-    }
-
-    inline bool mentions(const ngen::Error &error, const std::string &text)
-    {
-        return error.message.find(text) != std::string::npos;
     }
 
     inline std::vector<std::byte> floatBytes(const std::array<float, 2> &values)

@@ -19,7 +19,11 @@ add_executable(ngen_renderer_tests
     lighting_tests.cpp
     material_bindings_tests.cpp
     material_shading_tests.cpp
-    material_tests.cpp
+    material_build_tests.cpp
+    material_creation_tests.cpp
+    material_instance_tests.cpp
+    material_lifetime_tests.cpp
+    material_pipeline_tests.cpp
     parameter_storage_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
