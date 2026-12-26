@@ -5,7 +5,7 @@ The examples: small applications that each draw one scene through ngen, as ngen'
 - **Targets**, built when `NGEN_BUILD_EXAMPLE` is on; run each from its build folder, as the root readme says:
   - `example_triangle` (`triangle/`): a vertex-coloured triangle. The Android APK packages this one.
   - `example_sprites` (`sprites/`): textured sprites. Not built for Android.
-  - `example_mesh` (`mesh/`): a lit, turning cube with the sprites over it. Not built for Android.
+  - `example_mesh` (`mesh/`): a lit, turning die with glowing spots and the sprites over it. Not built for Android.
   - `example_materials` (`materials/`): a tile of each material blend mode in front of a wall. `--verbose` shows the
     device's info messages; it saves its pipeline cache when it closes and starts from it next time. Not built for
     Android.
@@ -20,6 +20,7 @@ The examples: small applications that each draw one scene through ngen, as ngen'
 - **Tests:** `example_missing_shader`, `example_mesh_missing_material`, `example_materials_missing_material` and
   `example_instances_missing_material` (`tests/missing_shader.cmake`), which run an example without its shader or
   material; `example_support_tests` (the frame step, the projection and the parameter bytes);
+  `example_mesh_tests` (the mesh scene on the fake device and, labelled `gpu`, its material's output);
   `example_materials_tests` (the materials scene on the fake device, its cache file and messages, and, labelled `gpu`,
   its material's output); and `example_instances_tests` (the instances scene on the fake device and, labelled
   `gpu`, its material's output).

@@ -16,15 +16,17 @@ namespace example
     // The compiled material, relative to the working directory.
     inline constexpr const char *kMeshMaterialPath = "shaders/mesh.spv";
 
-    // A cube turning in front of a fixed camera, lit by one directional light, with the sprites example's sprites
-    // drawn over it in the UI stage.
+    // A die with glowing spots turning in front of a fixed camera, lit by one directional light, with the sprites
+    // example's sprites drawn over it in the UI stage. It is the cube with a second UV set, which gives each face its
+    // own cell of the spots' texture.
     class Mesh final : public Scene
     {
     public:
         explicit Mesh(std::vector<std::byte> materialBytes);
         ~Mesh() override;
 
-        // Creates the cube's vertex and index buffers and its material, then the sprites' resources.
+        // Creates the die's vertex and index buffers, the spots' texture and its sampler and the die's material, then
+        // the sprites' resources.
         [[nodiscard]] std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                               ngen::renderer::Renderer &renderer) override;
         void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const override;
@@ -38,6 +40,8 @@ namespace example
         ngen::renderer::StageId opaque_{};
         ngen::rhi::BufferHandle vertexBuffer_;
         ngen::rhi::BufferHandle indexBuffer_;
+        ngen::rhi::TextureHandle spots_;
+        ngen::rhi::SamplerHandle sampler_;
         ngen::renderer::MaterialHandle material_;
         uint64_t startNs_ = 0;
     };

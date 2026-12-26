@@ -26,6 +26,15 @@ namespace example
 
     static_assert(sizeof(Vertex) == 48);
 
+    // The materials' vertex layout with two UV sets: a Vertex, then uv1, stride 56.
+    struct TwoUvVertex
+    {
+        Vertex shared;
+        float uv1[2];
+    };
+
+    static_assert(sizeof(TwoUvVertex) == 56);
+
     constexpr uint32_t kCubeVertexCount = 24;
     constexpr uint32_t kCubeIndexCount = 36;
 
