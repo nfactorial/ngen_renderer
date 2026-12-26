@@ -345,6 +345,47 @@ TEST_F(VulkanRendererShadingTest, OnABackFaceTheShadingNormalIsExactlyReversed)
     expectColor(drawStandard(parameters, againstNormal), bright, 1);
 }
 
+// Surfaces where the highlight's distribution, visibility and Fresnel terms, metalness and the sum over lights each show.
+// The camera is along +z and the surface faces it, so v and N are (0, 0, 1) and the pins' normal is the world's.
+TEST_F(VulkanRendererShadingTest, StandardShadesAsItsFormulasSayWhereEachTermOfTheBrdfMatters)
+{
+    constexpr double kPi = std::numbers::pi;
+    const std::array<float, 3> headOn{0, 0, 1};
+    struct Case
+    {
+        const char *name;
+        StandardParameters parameters;
+        std::vector<Light> lights;
+        Color want;
+    };
+    const std::vector<Case> cases = {
+        {"a metal reflects its albedo, in a highlight narrowed by its roughness",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, {0, 0, 1, 0.5f}, {0, 0, 0, 1.0f}},
+         {lightFrom(headOn, 0.2 * kPi)},
+         {0.8, 0.4, 0.2, 1.0}},
+        {"part metal, lit at an angle",
+         {{0.5f, 0.25f, 1.0f, 1.0f}, {0, 0, 1, 0.5f}, {0, 0, 0, 0.25f}},
+         {lightFrom({0.8f, 0, 0.6f}, kPi)},
+         {0.263, 0.135, 0.518, 1.0}},
+        // h is the pins' normal, so l is v mirrored about it: Fresnel's rise towards grazing angles is nearly all of it.
+        {"a grazing highlight",
+         {{0, 0, 0, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 0}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 10 * kPi)},
+         {0.564, 0.564, 0.564, 1.0}},
+        {"the lights facing the surface add up, and one behind it adds nothing",
+         {},
+         {lightFrom(headOn, 0.4 * kPi), lightFrom(headOn, 0.4 * kPi), lightFrom({0, 0, -1}, 0.4 * kPi)},
+         {0.808, 0.808, 0.808, 1.0}},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        Scene scene;
+        scene.lights = current.lights;
+        expectColor(drawStandard(current.parameters, scene), current.want, 2);
+    }
+}
+
 TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfTheirOwnResources)
 {
     // What the material adds up, in 255ths of red: the tint, the two textures of the array, the 3D texture, the cube,
