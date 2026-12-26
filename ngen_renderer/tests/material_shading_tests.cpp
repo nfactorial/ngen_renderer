@@ -50,12 +50,22 @@ namespace
         std::array<float, 4> variation{};
     };
 
-    // standard_probe.slang's parameters: white, opaque, flat and fully rough by default.
+    // standard_probe.slang's parameters: white, opaque, flat, fully rough, unlit by itself and with glTF's default
+    // reflectance by default.
     struct StandardParameters
     {
         std::array<float, 4> albedoAlpha{1, 1, 1, 1};
         std::array<float, 4> normalRoughness{0, 0, 1, 1};
         std::array<float, 4> emissiveMetalness{0, 0, 0, 0};
+        std::array<float, 4> specular{1, 1, 1, 1};
+        std::array<float, 4> iorStrength{1.5f, 1, 0, 0};
+    };
+
+    // standard_defaults.slang's parameters.
+    struct StandardDefaultsParameters
+    {
+        std::array<float, 4> albedo{1, 1, 1, 0};
+        std::array<float, 4> emissive{};
     };
 
     struct Scene
@@ -127,6 +137,12 @@ namespace
         [[nodiscard]] std::vector<Pixel> drawStandard(const StandardParameters &parameters, const Scene &scene)
         {
             return draw(NGEN_TEST_STANDARD_PROBE_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
+        }
+
+        [[nodiscard]] std::vector<Pixel> drawStandardDefaults(const StandardDefaultsParameters &parameters,
+                                                              const Scene &scene)
+        {
+            return draw(NGEN_TEST_STANDARD_DEFAULTS_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
         }
 
         // Draws with every matrix the identity, so the triangle's positions are its clip positions.
@@ -372,6 +388,15 @@ TEST_F(VulkanRendererShadingTest, StandardShadesAsItsFormulasSayWhereEachTermOfT
          {{0, 0, 0, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 0}},
          {lightFrom({0.5376f, 0, -0.8432f}, 10 * kPi)},
          {0.564, 0.564, 0.564, 1.0}},
+        {"a specular weight of a half halves the grazing highlight",
+         {{0, 0, 0, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 0}, {1, 1, 1, 0.5f}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 10 * kPi)},
+         {0.282, 0.282, 0.282, 1.0}},
+        // F90 is 1 for a metal, so it reflects at grazing angles as it does with the default pins.
+        {"a metal's grazing highlight ignores its specular weight",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 1.0f}, {1, 1, 1, 0}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 2 * kPi)},
+         {0.5, 0.298, 0.198, 1.0}},
         {"the lights facing the surface add up, and one behind it adds nothing",
          {},
          {lightFrom(headOn, 0.4 * kPi), lightFrom(headOn, 0.4 * kPi), lightFrom({0, 0, -1}, 0.4 * kPi)},
@@ -384,6 +409,85 @@ TEST_F(VulkanRendererShadingTest, StandardShadesAsItsFormulasSayWhereEachTermOfT
         scene.lights = current.lights;
         expectColor(drawStandard(current.parameters, scene), current.want, 2);
     }
+}
+
+// Lit head on at roughness 0.5, D x Vis is 4 / pi, so a light of radiance E adds 4 x E / pi times the reflectance, and
+// a black surface shows the reflectance its ior and specular pins give it.
+TEST_F(VulkanRendererShadingTest, StandardsReflectanceComesFromItsIorAndSpecularPinsForANonMetal)
+{
+    constexpr double kPi = std::numbers::pi;
+    struct Case
+    {
+        const char *name;
+        StandardParameters parameters;
+        double radiance;
+        Color want;
+    };
+    const std::array<float, 4> black{0, 0, 0, 1};
+    const std::array<float, 4> flat{0, 0, 1, 0.5f};
+    const std::array<float, 4> none{0, 0, 0, 0};
+    const std::array<float, 4> white{1, 1, 1, 1};
+    const std::vector<Case> cases = {
+        {"ior 3", {black, flat, none, white, {3, 1, 0, 0}}, 0.5 * kPi, {0.5, 0.5, 0.5, 1.0}},
+        {"ior 1 reflects nothing", {black, flat, none, white, {1, 1, 0, 0}}, 0.5 * kPi, {0.0, 0.0, 0.0, 1.0}},
+        {"a specular colour and weight",
+         {black, flat, none, {1.0f, 0.5f, 0.25f, 0.5f}, {3, 1, 0, 0}},
+         kPi,
+         {0.5, 0.25, 0.125, 1.0}},
+        {"the coloured reflectance is held at 1",
+         {black, flat, none, {8, 1, 1, 1}, {3, 1, 0, 0}},
+         0.2 * kPi,
+         {0.8, 0.2, 0.2, 1.0}},
+        {"the reflectance is held at 1 before the specular weight scales it",
+         {black, flat, none, {8, 1, 1, 0.5f}, {3, 1, 0, 0}},
+         0.4 * kPi,
+         {0.8, 0.2, 0.2, 1.0}},
+        {"a metal ignores them",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, flat, {0, 0, 0, 1.0f}, {0, 0, 0, 0}, {3, 1, 0, 0}},
+         0.2 * kPi,
+         {0.8, 0.4, 0.2, 1.0}},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        Scene scene;
+        scene.lights = {lightFrom({0, 0, 1}, current.radiance)};
+        expectColor(drawStandard(current.parameters, scene), current.want, 2);
+    }
+}
+
+TEST_F(VulkanRendererShadingTest, StandardsEmissiveIsScaledByItsStrengthAtAnyOpacity)
+{
+    StandardParameters parameters;
+    parameters.normalRoughness = {0, 0, 1, 0.5f};
+    parameters.emissiveMetalness = {0.2f, 0.1f, 0.05f, 0.0f};
+    parameters.iorStrength = {1.5f, 4, 0, 0};
+    expectColor(drawStandard(parameters, {}), {0.8, 0.4, 0.2, 1.0}, 2);
+
+    parameters.albedoAlpha = {1, 1, 1, 0};
+    Scene scene;
+    scene.constants = {{kAlphaFades, 1}};
+    expectColor(drawStandard(parameters, scene), {0.8, 0.4, 0.2, 0.0}, 2);
+}
+
+// standard_defaults sets its albedo, and an emissive only when given one, so every other pin is StandardPins' default.
+TEST_F(VulkanRendererShadingTest, AStandardMaterialThatSetsOnlyItsAlbedoHasTheDefaultPins)
+{
+    constexpr double kPi = std::numbers::pi;
+    Scene headOn;
+    headOn.lights = {lightFrom({0, 0, 1}, 0.9 * kPi)};
+    expectColor(drawStandardDefaults({}, headOn), {0.909, 0.909, 0.909, 1.0}, 2);
+
+    // A black surface shows only the specular, a hundredth of E / pi with the default roughness, ior and specular pins,
+    // and nothing is emitted. The alpha written is the pins'.
+    StandardDefaultsParameters black;
+    black.albedo = {0, 0, 0, 0};
+    headOn.lights = {lightFrom({0, 0, 1}, 50 * kPi)};
+    headOn.constants = {{kAlphaFades, 1}};
+    expectColor(drawStandardDefaults(black, headOn), {0.5, 0.5, 0.5, 1.0}, 2);
+
+    black.emissive = {0.8f, 0.4f, 0.2f, 0.0f};
+    expectColor(drawStandardDefaults(black, {}), {0.8, 0.4, 0.2, 1.0}, 2);
 }
 
 TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfTheirOwnResources)
