@@ -86,6 +86,14 @@ records it and presents. It keeps no game state between frames.
   configuration and stages, draw items, sprites, the frame group, the device resources, the frame
   steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
   file.
+- The `FakeDevice` fixtures of `Renderer`, `MaterialStore` and the store's parameter storage each
+  hold one test class, from a test header of its own: a `FakeDevice` with a 640 × 480 window
+  attached, the text of every `Warning` and `Error` it has sent, and functions that run one frame
+  and that finish every frame. Each fixture checks that text when its test ends. A target that
+  links `ngen_renderer_test_support` can include the header too. A fixture that holds the class
+  gives its tests, under the same names, those of these that they use: `device` for the
+  `FakeDevice`, `forwarding` for a forwarding device over it, `problems`, `runFrame` and
+  `finishFrames`.
 - Where a test of `Renderer` or `MaterialStore` needs to see or fail the device's calls, it reaches
   the device through a forwarding device over a `FakeDevice` that records each buffer, bind group and
   pipeline the `FakeDevice` created, and counts only those, and each destroy call, in order; a
@@ -376,71 +384,3 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Fake-device test helper  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../README.md)
-
-**Brief:** Three fixtures in the renderer's tests each write the same `FakeDevice` setup: a sink that collects its warnings
-and errors, a window, and helpers that run frames. One test class holds them, and each fixture has one as a member. Of the
-two test functions named `counting`, the one that makes a matrix is renamed, so that one file can include both fixtures'
-headers. Tests only: the library is untouched.
-
-**Changes:**
-- **Add** (Constraints, after the item on the `FakeDevice` tests' shared fixture): "- The `FakeDevice` fixtures of
-  `Renderer`, `MaterialStore` and the store's parameter storage each hold one test class, from a test header of its own: a
-  `FakeDevice` with a 640 × 480 window attached, the text of every `Warning` and `Error` it has sent, and functions that run
-  one frame and that finish every frame. Each fixture checks that text when its test ends. A target that links
-  `ngen_renderer_test_support` can include the header too. A fixture that holds the class gives its tests the same names:
-  `device` for the `FakeDevice`, `forwarding` for a forwarding device over it, `problems`, `runFrame` and `finishFrames`."
-
-**Read first:** `ngen_renderer/tests/material_test_fixture.h`, `ngen_renderer/tests/renderer_test_fixture.h`,
-`ngen_renderer/tests/parameter_storage_tests.cpp` `ParameterStorageTest`,
-`ngen_renderer/tests/renderer_device_resources_tests.cpp` `finishFrames`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/tests/checked_fake_device.h` | create | code |
-| `ngen_renderer/tests/material_test_fixture.h` `MaterialStoreTest` | modify | code |
-| `ngen_renderer/tests/renderer_test_fixture.h` `RendererTest`, `counting` | modify | code |
-| `ngen_renderer/tests/parameter_storage_tests.cpp` `ParameterStorageTest` | modify | code |
-| `ngen_renderer/tests/renderer_device_resources_tests.cpp` `finishFrames` | modify | code |
-| `ngen_renderer/tests/renderer_light_tests.cpp`, `renderer_mesh_item_tests.cpp` (calls of the matrix `counting`) | modify | code |
-
-**Fixed:**
-- `class CheckedFakeDevice` in `checked_fake_device.h`, in namespace `ngen::renderer::tests`:
-  - `explicit CheckedFakeDevice(uint32_t sampleCount = 1)` makes the device with that sample count and attaches a
-    640 × 480 `Win32Handles` window, recording a failure if that fails.
-  - `device` is its `FakeDevice`, and `problems` a `std::vector<std::string>` of the text of each message above `Info`, in
-    order.
-  - `runFrame()` begins and ends a frame. `finishFrames()` calls the device's `completeFrames()`, then `runFrame()`, which
-    frees what the finished frames were keeping.
-- The header opens with `// Spec: renderer. Behaviour changes go through it.`
-- `counting(float)`, which makes a `Matrix4`, becomes `countingMatrix`. `counting(size_t)`, which makes bytes, keeps its
-  name.
-- The names each fixture gives its tests, as the Constraints item says, those of them its tests use. `MaterialStoreTest`
-  has them all already, so its tests don't change.
-**Free:** how a fixture gives its tests those names: a reference member or a forwarding function.
-**Guardrails:**
-- Each fixture derives from `::testing::Test` and holds the class as a member, so the fixtures gain no base class of their
-  own.
-- The device's sink refers to the object it is in, so the class deletes its copies, and `problems` is declared before
-  `device`, so that it outlives it.
-- What a fixture checks when its test ends stays with it: `RendererTest` compares the number of problems with
-  `expectedProblems`, and the other two expect none.
-- `MaterialStoreTest` still takes a sample count, which `MultisampledMaterialStoreTest` gives as 4.
-
-**Done when:**
-- *Agent-checkable:* `messageSink` is set for a `FakeDevice` in `ngen_renderer/tests/` only in `checked_fake_device.h` and
-  `render_graph_tests.cpp` · `finishFrames` runs its frames only in `checked_fake_device.h` · a throwaway source file that
-  includes both fixtures' headers and calls `counting(16)` and `countingMatrix(1)` compiles ·
-  `ngen_renderer_tests --gtest_list_tests` lists the same tests before and after · CLAUDE.md's checks pass for the machine
-  in use, existing tests each checking what they checked.
-- *Human check:* none: only tests change.
-
-**Delegation:** Sonnet implementer, light review: test code that nothing else uses.

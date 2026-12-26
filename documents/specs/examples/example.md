@@ -157,7 +157,11 @@ library, `triangle/`, `sprites/`, `mesh/`, `materials/` and `instances/` one exe
   output, made by a `MaterialStore` and drawn through the
   [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`.
 - `example_instances_tests` tests the instances scene on the fake device and, labelled `gpu`, its
-  material's output.
+  material's output. The tests of both materials' output make their parameters with
+  `parameterBytes`, as the examples do.
+- The fixtures of both scenes' tests on the fake device hold the
+  [Renderer](../graphics/renderer/renderer.md) spec's fake-device test class, and give their tests
+  the names that spec gives for a fixture that holds it.
 - Shutdown runs in reverse order of creation: every handle the example creates (the
   textures and sampler, the triangle's resources, the cube's buffers and material, the tiles' buffers
   and materials, the instances' buffers, textures, sampler and materials), and the renderer, are destroyed
@@ -404,83 +408,3 @@ their own parameter values and textures.
 | Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
 | Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
 | Instances' light intensity | 0 – 10 | 3 | 3 |
-
-## Pending changes
-
-### Parameter bytes in the material tests  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../README.md)
-
-**Brief:** The cube and tile material tests make their materials' parameter bytes with `example::parameterBytes`, as the
-examples do, in place of copying the struct's bytes by hand. Tests only: the examples are untouched.
-
-**Changes:**
-- **Add** (Constraints, at the end of the item on `example_instances_tests`): "The tests of both materials' output make their
-  parameters with `parameterBytes`, as the examples do."
-
-**Read first:** `example/support/parameters.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/tests/cube_material_tests.cpp` `CubeMaterial::drawCube` | modify | code |
-| `example/tests/tile_material_tests.cpp` `TileMaterial::drawTile` | modify | code |
-
-**Fixed:** `parameters.h` stays as it is.
-
-**Done when:**
-- *Agent-checkable:* both tests set `description.parameters` from `example::parameterBytes`, and neither calls
-  `description.parameters.assign` · CLAUDE.md's checks pass for the machine in use, the `gpu` tests included, existing tests
-  each checking what they checked.
-- *Human check:* none: only tests change.
-
-**Delegation:** Sonnet implementer, light review: two lines in two test files.
-
-### Fake-device helper in the scene tests  [ready]
-
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Fake-device test helper`
-**Milestone:** [Material instances and parameter storage](../README.md)
-
-**Brief:** The fixtures of the materials and instances scenes' tests each write the `FakeDevice` setup that the Renderer
-spec's fake-device test class holds. Each takes that class instead, and gives its tests the names the renderer's fixtures
-use, so that a reader who knows one fixture knows them all. Tests only: the examples are untouched.
-
-**Changes:**
-- **Add** (Constraints, after the item on `example_instances_tests`): "- The fixtures of both scenes' tests on the fake
-  device hold the [Renderer](../graphics/renderer/renderer.md) spec's fake-device test class, and give their tests the names
-  that spec gives for a fixture that holds it."
-
-**Read first:** `ngen_renderer/tests/checked_fake_device.h`, `ngen_renderer/tests/material_test_fixture.h`
-`MaterialStoreTest` (the fixture to match), `ngen_renderer/tests/forwarding_device.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/tests/materials_tests.cpp` `MaterialsScene` and its tests | modify | code |
-| `example/tests/instances_tests.cpp` `InstancesScene` and its tests | modify | code |
-
-**Fixed:**
-- Each fixture derives from `::testing::Test` and holds a `CheckedFakeDevice` made with 4 samples, which attaches the window.
-- The names in both fixtures: the `FakeDevice`, now `fake`, is `device`; the `ForwardingDevice`, now `device`, is
-  `forwarding`; `freeDestroyed` is `finishFrames`; `problems` keeps its name.
-- `checked_fake_device.h` and `forwarding_device.h` stay as they are.
-**Free:** how a fixture gives its tests those names, as `MaterialStoreTest` does it unless a scene needs otherwise.
-**Guardrails:**
-- `device` changes meaning, and a use left behind can still compile: the renderer and the scene are created on
-  `forwarding`, and every record of the device's calls is read from it, `forgetResourceCalls` included. Counts of live
-  resources and recorded frames are read from `device`.
-- Each fixture still expects no problem when its test ends.
-- What only a scene's tests need stays in its fixture: the renderer, the scene, the counts taken before it is created, and
-  what looks up a material.
-
-**Done when:**
-- *Agent-checkable:* no file in `example/tests/` sets `messageSink` for a `FakeDevice` or calls `completeFrames` · neither
-  fixture has a member named `fake` or `freeDestroyed` · `example_materials_tests` and `example_instances_tests` list the same tests with
-  `--gtest_list_tests` before and after · CLAUDE.md's checks pass for the machine in use, existing tests each checking what
-  they checked.
-- *Human check:* none: only tests change.
-
-**Delegation:** Sonnet implementer, light review: test code that nothing else uses.

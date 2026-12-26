@@ -33,8 +33,8 @@ Nothing that uses the graph writes a barrier or chooses a load op.
 - Every public type is in namespace `ngen::renderer`. Public headers live under
   `ngen_renderer/include/ngen/renderer/` and are included as `<ngen/renderer/…>`.
 - The CMake target is `ngen_renderer`, alias `ngen::renderer`, depending on `ngen::rhi`. It
-  takes no other dependency. The test target is `ngen_renderer_tests`, using GoogleTest and
-  `ngen::rhi`'s `FakeDevice`.
+  takes no other dependency. The test target is `ngen_renderer_tests`, using GoogleTest,
+  `ngen::rhi`'s `FakeDevice` and the target's shared check of what an error's message mentions.
 - Functions that can fail return `[[nodiscard]] std::expected<T, ngen::Error>`. No exceptions.
 - A graph describes one frame. It is filled, compiled or executed, then cleared for the next
   frame.
@@ -185,35 +185,3 @@ with every barrier and load op decided.
   `TestImage{1}` and `TestImage{2}` imported once each compile, and `TestImage{1}` imported twice
   returns `InvalidArgument` naming `TestImage{1}`. `execute` onto a `FakeDevice` frame of the
   first graph records no command.
-
-## Pending changes
-
-### Shared mentions in the tests  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material instances and parameter storage](../../../README.md)
-
-**Brief:** The render graph's tests check an error's message with the `mentions` the renderer's other tests share, in place
-of a copy of their own. Tests only: the library is untouched.
-
-**Changes:**
-- **Replace** (Constraints): "The test target is `ngen_renderer_tests`, using GoogleTest and `ngen::rhi`'s `FakeDevice`."
-  with "The test target is `ngen_renderer_tests`, using GoogleTest, `ngen::rhi`'s `FakeDevice` and the target's shared
-  check of what an error's message mentions."
-
-**Read first:** `ngen_renderer/tests/error_mentions.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/tests/render_graph_tests.cpp` `mentions` | modify | code |
-
-**Fixed:** `error_mentions.h` stays as it is.
-
-**Done when:**
-- *Agent-checkable:* `ngen_renderer/tests/` defines `mentions` only in `error_mentions.h` · CLAUDE.md's checks pass for the
-  machine in use, existing tests each checking what they checked.
-- *Human check:* none: only tests change.
-
-**Delegation:** Sonnet implementer, light review: one function removed from a test file.
