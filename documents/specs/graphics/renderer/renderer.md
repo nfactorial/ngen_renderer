@@ -393,7 +393,9 @@ headers. Tests only: the library is untouched.
 - **Add** (Constraints, after the item on the `FakeDevice` tests' shared fixture): "- The `FakeDevice` fixtures of
   `Renderer`, `MaterialStore` and the store's parameter storage each hold one test class, from a test header of its own: a
   `FakeDevice` with a 640 × 480 window attached, the text of every `Warning` and `Error` it has sent, and functions that run
-  one frame and that finish every frame. Each fixture checks that text when its test ends."
+  one frame and that finish every frame. Each fixture checks that text when its test ends. A target that links
+  `ngen_renderer_test_support` can include the header too. A fixture that holds the class gives its tests the same names:
+  `device` for the `FakeDevice`, `forwarding` for a forwarding device over it, `problems`, `runFrame` and `finishFrames`."
 
 **Read first:** `ngen_renderer/tests/material_test_fixture.h`, `ngen_renderer/tests/renderer_test_fixture.h`,
 `ngen_renderer/tests/parameter_storage_tests.cpp` `ParameterStorageTest`,
@@ -421,8 +423,9 @@ headers. Tests only: the library is untouched.
 - The header opens with `// Spec: renderer. Behaviour changes go through it.`
 - `counting(float)`, which makes a `Matrix4`, becomes `countingMatrix`. `counting(size_t)`, which makes bytes, keeps its
   name.
-**Free:** how a fixture gives its tests the names they use (`device`, `problems`, `runFrame`, `finishFrames`): a reference
-member, a forwarding function, or the tests naming the member.
+- The names each fixture gives its tests, as the Constraints item says, those of them its tests use. `MaterialStoreTest`
+  has them all already, so its tests don't change.
+**Free:** how a fixture gives its tests those names: a reference member or a forwarding function.
 **Guardrails:**
 - Each fixture derives from `::testing::Test` and holds the class as a member, so the fixtures gain no base class of their
   own.
