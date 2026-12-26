@@ -1,6 +1,8 @@
 // Spec: lighting. Behaviour changes go through it.
 #include <ngen/renderer/lighting.h>
 
+#include "error_mentions.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -8,10 +10,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
-#include <string>
 #include <vector>
 
 using namespace ngen::renderer;
+using ngen::renderer::tests::mentions;
 
 namespace
 {
@@ -51,7 +53,7 @@ namespace
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
         EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u) << result.error().message;
-        EXPECT_NE(result.error().message.find("light 1"), std::string::npos) << result.error().message;
+        EXPECT_TRUE(mentions(result.error(), "light 1")) << result.error().message;
     }
 }
 
@@ -152,7 +154,7 @@ TEST(PackLightPool, TwoHundredFiftySevenLightsReturnInvalidArgumentNamingTheCoun
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u);
-    EXPECT_NE(result.error().message.find("count"), std::string::npos);
+    EXPECT_TRUE(mentions(result.error(), "count")) << result.error().message;
 }
 
 TEST(PackLightPool, ZeroDirectionAsLightOneIsRejectedNamingIt)
@@ -226,7 +228,7 @@ TEST(PackLightPool, AmbientBelowZeroOrNonFiniteIsRejectedNamingAmbient)
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
         EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u);
-        EXPECT_NE(result.error().message.find("ambient"), std::string::npos);
+        EXPECT_TRUE(mentions(result.error(), "ambient")) << result.error().message;
     }
 }
 
@@ -280,7 +282,7 @@ TEST(PackLightSet, CountOfNineReturnsInvalidArgumentNamingTheCount)
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_EQ(result.error().message.rfind("packLightSet:", 0), 0u);
-    EXPECT_NE(result.error().message.find("count"), std::string::npos);
+    EXPECT_TRUE(mentions(result.error(), "count")) << result.error().message;
 }
 
 TEST(PackLightSet, IndexEqualToThePoolSizeAtPositionOneIsRejectedNamingThePosition)
@@ -294,7 +296,7 @@ TEST(PackLightSet, IndexEqualToThePoolSizeAtPositionOneIsRejectedNamingThePositi
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_EQ(result.error().message.rfind("packLightSet:", 0), 0u);
-    EXPECT_NE(result.error().message.find("position 1"), std::string::npos);
+    EXPECT_TRUE(mentions(result.error(), "position 1")) << result.error().message;
 }
 
 TEST(PackLightSet, AnIndexPastTheCountIsNotChecked)
