@@ -2,6 +2,8 @@
 #include <ngen/renderer/render_graph.h>
 #include <ngen/rhi/fake_device.h>
 
+#include "error_mentions.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -16,6 +18,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using ngen::platform::NativeWindow;
 using ngen::platform::Win32Handles;
+using ngen::renderer::tests::mentions;
 
 namespace
 {
@@ -29,11 +32,6 @@ namespace
         description.order = order;
         description.color = {target, clear};
         return description;
-    }
-
-    bool mentions(const ngen::Error &error, const std::string &text)
-    {
-        return error.message.find(text) != std::string::npos;
     }
 
     void expectInvalidNaming(const RenderGraph &graph, const std::string &name, const std::string &reason = "")
