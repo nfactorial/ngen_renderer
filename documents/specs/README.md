@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Material instances and parameter storage
-
-Check: the example draws many instances of one material, each with its own parameter values and textures.
-
 ### Milestone: Standard to glTF
 
 Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
