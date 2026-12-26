@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cstdint>
 #include <expected>
@@ -43,7 +44,7 @@ namespace
     // The pipeline every pipeline cache test makes.
     void createTestPipeline(Device &device)
     {
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device.createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto pipeline = device.createPipeline(test_support::testPipelineDescription(*shader));
@@ -81,8 +82,7 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
         const auto written = device->writeBuffer(*buffer, 0, vertices);
         ASSERT_TRUE(written.has_value()) << written.error().message;
 
-        const std::vector<std::byte> code = test_support::loadTestShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -105,8 +105,7 @@ TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
         auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
                                          WindowSupport::None);
         ASSERT_TRUE(device.has_value()) << device.error().message;
-        const std::vector<std::byte> code = test_support::loadTestShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = (*device)->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
@@ -307,7 +306,7 @@ TEST(VulkanDeviceSmoke, InvalidDescriptionsAreInvalidArgument)
     ASSERT_FALSE(noCode.has_value());
     EXPECT_EQ(noCode.error().code, ErrorCode::InvalidArgument);
 
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value());
     GraphicsPipelineDescription badBinding = test_support::testPipelineDescription(*shader);
@@ -342,7 +341,7 @@ TEST(VulkanDeviceSmoke, PipelineNamingADestroyedShaderIsInvalidArgument)
     auto device = makeDevice(log);
     ASSERT_NE(device, nullptr);
 
-    const std::vector<std::byte> code = test_support::loadTestShader();
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
     const auto shader = device->createShader({code});
     ASSERT_TRUE(shader.has_value());
     device->destroy(*shader);
@@ -384,7 +383,7 @@ TEST(VulkanDeviceSmoke, EveryPipelineStateCreatesAValidPipeline)
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value());
 
@@ -421,7 +420,7 @@ TEST(VulkanDeviceSmoke, APipelineOfEachBlendModeIsCreatedWithNoValidationMessage
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadTestShader();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -447,8 +446,7 @@ TEST(VulkanDeviceSmoke, APipelineWithSpecializationConstantsIsCreatedWithNoValid
     {
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
-        const std::vector<std::byte> code = test_support::loadConstantsShader();
-        ASSERT_FALSE(code.empty()) << "the compiled test shader is missing: " << NGEN_TEST_CONSTANTS_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_constants");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
 
@@ -587,8 +585,7 @@ TEST(VulkanDeviceSmoke, BindGroupsAndTheirPipelineCreateAndDestroyWithNoValidati
         auto device = makeDevice(log);
         ASSERT_NE(device, nullptr);
 
-        const std::vector<std::byte> code = test_support::loadTexturedShader();
-        ASSERT_FALSE(code.empty()) << "the compiled textured shader is missing: " << NGEN_TEST_TEXTURED_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
         const auto shader = device->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto pipeline = device->createPipeline(test_support::texturedPipelineDescription(*shader));
@@ -663,8 +660,121 @@ TEST(VulkanDeviceSmoke, InvalidBindGroupsAreInvalidArgumentNamingTheBinding)
     EXPECT_EQ(log.problems(), "");
 }
 
-// The descriptor covers the whole buffer, so a buffer larger than a uniform buffer descriptor may cover is rejected
-// rather than left for validation to report.
+// bufferOffsetAlignment() is the largest of the three offset alignment limits, so a power of two of at most 256, and a
+// range that breaks it, ends past its buffer or lies in a buffer without BufferUsage::Uniform is refused.
+TEST(VulkanDeviceSmoke, ABufferRangeMustBeAlignedInsideItsBufferAndOfAUniformBuffer)
+{
+    const MessageLog log;
+    VkPhysicalDeviceLimits limits{};
+    {
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", false, false, log.sink());
+        ASSERT_TRUE(context.has_value()) << context.error().message;
+        limits = (*context)->limits();
+    }
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+
+    const uint32_t alignment = device->bufferOffsetAlignment();
+    EXPECT_TRUE(std::has_single_bit(alignment)) << alignment;
+    EXPECT_LE(alignment, 256u);
+    EXPECT_EQ(alignment, std::max({limits.minUniformBufferOffsetAlignment, limits.minStorageBufferOffsetAlignment,
+                                   limits.minTexelBufferOffsetAlignment}));
+
+    const auto buffer = device->createBuffer({1024, BufferUsage::Uniform}).value();
+    const auto create = [&](const BufferRange &range) {
+        return device->createBindGroup(BindGroupDescription{test_support::texturedFrameLayout(), {{0, range}}});
+    };
+    const auto expectRefused = [&](const BufferRange &range) {
+        const auto group = create(range);
+        ASSERT_FALSE(group.has_value()) << range.offset << ", " << range.size;
+        EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+    };
+    EXPECT_TRUE(create({buffer, alignment, 16}).has_value());
+    expectRefused({buffer, 1, 16});
+    expectRefused({buffer, 0, 1025});
+    expectRefused({buffer, 1024 - alignment, uint64_t{alignment} + 1});
+    expectRefused({device->createBuffer({1024, BufferUsage::Vertex}).value(), 0, 16});
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Groups of storage and texel buffers, more than one descriptor pool holds of each, create and are freed with their
+// views with no Warning or Error, in every texel format.
+TEST(VulkanDeviceSmoke, StorageAndTexelBufferGroupsCreateAndDestroyWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const auto buffer = device->createBuffer({1024, BufferUsage::Storage | BufferUsage::Texel}).value();
+        const BindGroupLayout layout{{{0, BindingKind::StorageBuffer, 2}, {1, BindingKind::TexelBuffer, 2}}};
+
+        std::vector<BindGroupHandle> groups;
+        for (const TexelFormat format : {TexelFormat::R8G8B8A8Unorm, TexelFormat::R16G16B16A16Float,
+                                         TexelFormat::R32Uint, TexelFormat::R32Float, TexelFormat::R32G32B32A32Float})
+        {
+            const TexelBuffer texels{{buffer, 0, 64}, format};
+            // 40 groups of 2 descriptors of each kind a time, so 400 of each in all.
+            for (int i = 0; i < 40; ++i)
+            {
+                const auto group = device->createBindGroup(BindGroupDescription{
+                    layout, {{0, buffer, 0}, {0, BufferRange{buffer, 0, 64}, 1}, {1, texels, 0}, {1, texels, 1}}});
+                ASSERT_TRUE(group.has_value()) << i << ": " << group.error().message;
+                groups.push_back(*group);
+            }
+        }
+        for (const BindGroupHandle group : groups)
+        {
+            device->destroy(group);
+        }
+        EXPECT_EQ(device->beginFrame().value_or(nullptr), nullptr);
+        device->destroy(buffer);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+TEST(VulkanDeviceSmoke, StorageAndTexelBuffersNeedTheirUsageAndAnAlignedRange)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    const auto uniform = device->createBuffer({1024, BufferUsage::Uniform}).value();
+    const auto texel = device->createBuffer({1024, BufferUsage::Texel}).value();
+
+    const auto expectRefused = [&](const BindingKind kind, const BoundResource &resource) {
+        const auto group =
+            device->createBindGroup(BindGroupDescription{BindGroupLayout{{{5, kind}}}, {{5, resource}}});
+        ASSERT_FALSE(group.has_value());
+        EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
+        EXPECT_NE(group.error().message.find("binding 5"), std::string::npos) << group.error().message;
+    };
+    expectRefused(BindingKind::StorageBuffer, uniform);
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{uniform, 0, 16}});
+    // An offset of 1 is aligned only where the device's alignment is 1.
+    if (device->bufferOffsetAlignment() > 1)
+    {
+        expectRefused(BindingKind::TexelBuffer, TexelBuffer{{texel, 1, 16}});
+    }
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{texel, 0, 1040}});
+    expectRefused(BindingKind::TexelBuffer, TexelBuffer{{BufferHandle{}, 0, 16}});
+    EXPECT_EQ(log.problems(), "");
+}
+
+// A device with no window begins no frame.
+TEST(VulkanDeviceSmoke, ADeviceThatHasBegunNoFrameCountsNone)
+{
+    const MessageLog log;
+    auto device = makeDevice(log);
+    ASSERT_NE(device, nullptr);
+    EXPECT_EQ(device->beginFrame().value_or(nullptr), nullptr);
+    device->waitIdle();
+    EXPECT_EQ(device->framesBegun(), 0u);
+    EXPECT_EQ(device->framesFinished(), 0u);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// A BufferHandle's descriptor covers the whole buffer, so a buffer larger than a uniform buffer descriptor may cover is
+// rejected rather than left for validation to report; a range of it that fits is accepted.
 TEST(VulkanDeviceSmoke, AUniformBufferPastMaxUniformBufferRangeIsInvalidArgumentNamingTheBinding)
 {
     const MessageLog log;
@@ -691,6 +801,15 @@ TEST(VulkanDeviceSmoke, AUniformBufferPastMaxUniformBufferRangeIsInvalidArgument
     ASSERT_FALSE(group.has_value());
     EXPECT_EQ(group.error().code, ErrorCode::InvalidArgument);
     EXPECT_NE(group.error().message.find("binding 0"), std::string::npos) << group.error().message;
+
+    const auto small = device->createBindGroup(
+        BindGroupDescription{test_support::texturedFrameLayout(), {{0, BufferRange{tooLarge, 0, 16}}}});
+    EXPECT_TRUE(small.has_value()) << (small.has_value() ? "" : small.error().message);
+    const auto wide = device->createBindGroup(BindGroupDescription{
+        test_support::texturedFrameLayout(), {{0, BufferRange{tooLarge, 0, uint64_t{maxRange} + 4}}}});
+    ASSERT_FALSE(wide.has_value());
+    EXPECT_EQ(wide.error().code, ErrorCode::InvalidArgument);
+    EXPECT_NE(wide.error().message.find("binding 0"), std::string::npos) << wide.error().message;
     EXPECT_EQ(log.problems(), "");
 }
 

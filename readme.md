@@ -8,7 +8,8 @@ interface (the RHI).
 - [`ngen_platform`](ngen_platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
 - [`ngen_rhi`](ngen_rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
 - [`ngen_rhi_vulkan`](ngen_rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
-- [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit cube and a tile of each material blend mode through the above.
+- [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit cube, a tile of each material blend mode
+  and a grid of cubes that are instances of one material through the above.
 
 See [documents/design/renderer.md](documents/design/renderer.md) for the planned structure.
 
@@ -24,7 +25,7 @@ See [documents/design/renderer.md](documents/design/renderer.md) for the planned
 cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
-The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`) are written to
+The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`, `example_instances`) are written to
 `build/windows/example/Debug/`; all but `example_sprites` have their compiled shaders in a `shaders` folder beside them. Run those
 from that folder, as they load their shader by relative path.
 
@@ -33,8 +34,8 @@ from that folder, as they load their shader by relative path.
 ctest --test-dir build/windows -C Debug --output-on-failure     # macOS: ctest --test-dir build/macos
 ```
 This includes `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
-reports the missing file and exits with status 1, and the same for the materials of `example_mesh` and
-`example_materials`.
+reports the missing file and exits with status 1, and the same for the materials of `example_mesh`,
+`example_materials` and `example_instances`.
 
 Options (pass with `-D<option>=ON|OFF`):
 - `NGEN_BUILD_EXAMPLE` (default ON): the example applications.

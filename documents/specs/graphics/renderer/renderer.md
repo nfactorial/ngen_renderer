@@ -86,6 +86,15 @@ records it and presents. It keeps no game state between frames.
   configuration and stages, draw items, sprites, the frame group, the device resources, the frame
   steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
   file.
+- The `FakeDevice` fixtures of `Renderer`, `MaterialStore` and the store's parameter storage each
+  hold one test class, from a test header of its own: a `FakeDevice` with a 640 × 480 window
+  attached, the text of every `Warning` and `Error` it has sent, and functions that run one frame
+  and that finish every frame. Each fixture checks that text when its test ends. A target that
+  links `ngen_renderer_test_support` can include the header too. A fixture that holds the class
+  gives its tests, under the same names, those of these that they use: `device` for the
+  `FakeDevice`, `forwarding` for a forwarding device over it, `problems`, `runFrame` and
+  `finishFrames`. A test that finishes every frame and then runs an empty one does both with
+  `finishFrames`. A frame that fails inside `finishFrames` fails the test without stopping it.
 - Where a test of `Renderer` or `MaterialStore` needs to see or fail the device's calls, it reaches
   the device through a forwarding device over a `FakeDevice` that records each buffer, bind group and
   pipeline the `FakeDevice` created, and counts only those, and each destroy call, in order; a
@@ -247,10 +256,12 @@ draw items, mesh items or sprites, in stage order.
   vertex buffers, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
   Then the stage's mesh items are drawn, in list order: for each, the renderer binds its
   material's pipeline (always for the pass's first mesh item, then skipping the bind when the
-  previous mesh item had the same material), binds each of its vertex buffers, binds its index
+  previous mesh item's material had the same pipeline), binds its material's group when it has one
+  that is not already bound, binds each of its vertex buffers, binds its index
   buffer with its type and offset, pushes its `world` then its packed `lights`, as 112 bytes, then calls
   `drawIndexed(indexCount, 1, firstIndex, vertexOffset, 0)`. Mesh items track their own bound
-  material, so a pipeline a draw item bound is bound again for a mesh item and its groups follow it.
+  pipeline and material group, so a pipeline a draw item bound is bound again for a mesh item and its
+  groups follow it.
   Then the stage's sprites are drawn, with the depth sprite pipeline in a pass with depth. Sprites are sorted by `layer`, lowest first, keeping list
   order among equal layers. Each run of neighbouring sprites, in that order, with the same
   texture and sampler is one batch, drawn as `draw(4, n, 0, first)` where `n` is the run's length
@@ -312,8 +323,12 @@ draw items, mesh items or sprites, in stage order.
   created with `BufferUsage::Uniform` and 144 bytes and holds 1 to 32 as floats, then (−86, −254,
   −422, 1). It returns
   `Presented`. Two such mesh items with the same material record one `bindPipeline` and one bind
-  of each group; two with different materials record both, each followed by its three groups.
-- A mesh item whose material has no parameters and no textures records no
+  of each group; two with different materials, neither an instance, record both, each followed by its
+  three groups.
+- Three Opaque mesh items whose materials are m, an instance i of m, and i again record one
+  `bindPipeline`, one `bindGroup(Frame)`, one `bindGroup(Pass)`, and two `bindGroup(Material)`, m's
+  before the first `drawIndexed` and i's before the second. With m, i and m, there are three of the last.
+- A mesh item whose material has no parameters and no resources records no
   `bindGroup(Material)`, and nothing reaches the sink.
 - A mesh item naming a destroyed material makes `render` return `InvalidArgument` naming mesh item 0, and begins no frame.
 - A list with ambient (0.1, 0.2, 0.3), one point light, and an Opaque mesh item whose `lights`
@@ -370,7 +385,3 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Material instances  (in [Material store](material_store/material_store.md))

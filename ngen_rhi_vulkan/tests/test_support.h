@@ -7,38 +7,33 @@
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
+#include <gtest/gtest.h>
+
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace ngen::rhi::vulkan::test_support
 {
-    // The SPIR-V the build compiles from tests/shaders/test_triangle.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadTestShader()
+    // The SPIR-V the build compiles from tests/shaders/<name>.slang. A file that is missing or empty gives no bytes and
+    // records a non-fatal failure naming its path.
+    inline std::vector<std::byte> loadTestShader(const std::string_view name)
     {
-        return loadSpirv(NGEN_TEST_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_textured.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadTexturedShader()
-    {
-        return loadSpirv(NGEN_TEST_TEXTURED_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_coverage.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadCoverageShader()
-    {
-        return loadSpirv(NGEN_TEST_COVERAGE_SHADER_PATH);
-    }
-
-    // The SPIR-V the build compiles from tests/shaders/test_constants.slang; empty if the file is missing.
-    inline std::vector<std::byte> loadConstantsShader()
-    {
-        return loadSpirv(NGEN_TEST_CONSTANTS_SHADER_PATH);
+        std::string path = NGEN_TEST_SHADER_DIRECTORY "/";
+        path += name;
+        path += ".spv";
+        std::vector<std::byte> code = loadSpirv(path.c_str());
+        if (code.empty())
+        {
+            ADD_FAILURE() << "the compiled test shader is missing or empty: " << path;
+        }
+        return code;
     }
 
     // A pipeline using both of the test shader's entry points, reading float3 positions from binding 0. The
-    // coverage and constants shaders have the same inputs.
+    // coverage, constants, uniform colour, bind kinds, storage array and test_sample_* shaders have the same inputs.
     inline GraphicsPipelineDescription testPipelineDescription(const ShaderHandle shader)
     {
         GraphicsPipelineDescription description;

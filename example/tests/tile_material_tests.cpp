@@ -1,14 +1,10 @@
 // Spec: example. Behaviour changes go through it.
 // What tile_material.slang outputs, on a real Vulkan device with validation on: a quad covering a small image, its uv
 // running over the image, is drawn with the material and read back. Labelled gpu.
-#include "material_draw.h"
+#include "material_quad.h"
 #include "spirv_file.h"
 
-#include "../support/geometry.h"
-
-#include <ngen/renderer/lighting.h>
-#include <ngen/renderer/material.h>
-#include <ngen/renderer/renderer.h>
+#include "../support/parameters.h"
 
 #include <gtest/gtest.h>
 
@@ -17,13 +13,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
-#include <span>
 #include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::drawMaterial;
-using ngen::renderer::tests::MaterialDraw;
+using example::tests::drawQuad;
+using example::tests::expectFlatNormal;
+using example::tests::expectPixel;
+using example::tests::uvOf;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::loadSpirv;
 using ngen::rhi::vulkan::test_support::Pixel;
@@ -39,8 +36,6 @@ namespace
         std::array<float, 4> pattern{};
     };
 
-    constexpr double kSteps = 3.0 / 255.0;
-
     class TileMaterial : public VulkanDeviceOffscreenTest
     {
     protected:
@@ -49,68 +44,21 @@ namespace
             ASSERT_NO_FATAL_FAILURE(create(1));
         }
 
-        // Draws the material MaterialStore makes for the blend, with the camera far along +z.
+        // Draws the material with that blend.
         [[nodiscard]] std::vector<Pixel> drawTile(const MaterialBlend blend, const Parameters &parameters,
                                                   const std::array<float, 3> &ambient,
                                                   const std::vector<Light> &lights = {})
         {
             const std::vector<std::byte> code = loadSpirv(NGEN_TEST_TILE_MATERIAL_PATH);
             EXPECT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_TILE_MATERIAL_PATH;
-            const std::span<const std::byte> block = std::as_bytes(std::span(&parameters, 1));
 
             MaterialDescription description;
             description.spirv = code;
-            description.parameters.assign(block.begin(), block.end());
+            description.parameters = example::parameterBytes(parameters);
             description.blend = blend;
-            // The quad turns clockwise in the image.
-            description.frontFace = FrontFace::Clockwise;
-            description.depth = false;
-            MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
-            const auto material = store.create(description);
-            EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
-            if (!material)
-            {
-                return {};
-            }
-
-            const std::array<example::Vertex, 4> quad = {{
-                {{-0.5f, -0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {0, 0}},
-                {{0.5f, -0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {1, 0}},
-                {{0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {1, 1}},
-                {{-0.5f, 0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {0, 1}},
-            }};
-            const std::array<uint16_t, 6> indices = {0, 1, 2, 0, 2, 3};
-
-            const MaterialBinding &binding = *store.find(*material);
-            MaterialDraw draw;
-            draw.pipeline = binding.pipeline;
-            draw.materialGroup = binding.group;
-            draw.vertices = std::as_bytes(std::span(quad));
-            draw.indices = indices;
-            // The world doubles the unit quad to cover clip space, so pixel (x, y) is at uv ((x + 0.5) / width,
-            // (y + 0.5) / height).
-            draw.world[0] = draw.world[5] = 2;
-            draw.ambient = ambient;
-            draw.lights = lights;
-            return drawMaterial(*this, draw);
+            return drawQuad(*this, description, ambient, lights);
         }
     };
-
-    // The pixel's centre in uv.
-    [[nodiscard]] std::array<double, 2> uvOf(const size_t index)
-    {
-        return {(static_cast<double>(index % kExtent.width) + 0.5) / kExtent.width,
-                (static_cast<double>(index / kExtent.width) + 0.5) / kExtent.height};
-    }
-
-    // The pixel is blue, green, red, alpha.
-    void expectPixel(const Pixel &pixel, const std::array<double, 4> &rgba)
-    {
-        EXPECT_NEAR(pixel[2] / 255.0, rgba[0], kSteps);
-        EXPECT_NEAR(pixel[1] / 255.0, rgba[1], kSteps);
-        EXPECT_NEAR(pixel[0] / 255.0, rgba[2], kSteps);
-        EXPECT_NEAR(pixel[3] / 255.0, rgba[3], kSteps);
-    }
 } // namespace
 
 // With an ambient light of 1 and no others, the Standard model gives albedo times opacity. A premultiplied material's
@@ -191,24 +139,9 @@ TEST_F(TileMaterial, UsesItsBlocksRoughnessAndMetalness)
     }
 }
 
-// A normal tilted towards +x, -x, +y or -y would light one of each mirrored pair more than the other.
 TEST_F(TileMaterial, ItsNormalIsFlat)
 {
-    const auto lit = [this](const float x, const float y) {
-        DirectionalLight light;
-        light.direction = {-x, -y, -0.6f};
-        light.intensity = 2;
-        return drawTile(MaterialBlend::Opaque, {}, {0, 0, 0}, {light});
-    };
-    const auto right = lit(0.8f, 0);
-    const auto left = lit(-0.8f, 0);
-    const auto up = lit(0, 0.8f);
-    const auto down = lit(0, -0.8f);
-    ASSERT_FALSE(right.empty());
-    EXPECT_GT(right[0][2], 0);
-    const size_t middle = right.size() / 2 + kExtent.width / 2;
-    for (const auto *const other : {&left, &up, &down})
-    {
-        EXPECT_NEAR(right[middle][2], (*other)[middle][2], 1);
-    }
+    expectFlatNormal([this](const std::vector<Light> &lights) {
+        return drawTile(MaterialBlend::Opaque, {}, {0, 0, 0}, lights);
+    });
 }

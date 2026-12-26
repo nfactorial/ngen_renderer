@@ -1,6 +1,6 @@
 # What more than one test program needs to draw a material into an image and read it back (material_draw.h), through the
 # offscreen fixture of the Vulkan backend's tests, which uses that library's internal types. A test program that links it
-# names none of these folders itself.
+# names none of these folders itself. It can include the FakeDevice fixtures' checked_fake_device.h too.
 add_library(ngen_renderer_test_support INTERFACE)
 target_include_directories(ngen_renderer_test_support INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -19,7 +19,12 @@ add_executable(ngen_renderer_tests
     lighting_tests.cpp
     material_bindings_tests.cpp
     material_shading_tests.cpp
-    material_tests.cpp
+    material_build_tests.cpp
+    material_creation_tests.cpp
+    material_instance_tests.cpp
+    material_lifetime_tests.cpp
+    material_pipeline_tests.cpp
+    parameter_storage_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
     renderer_draw_item_tests.cpp
@@ -73,10 +78,12 @@ set(TEST_UNLIT_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_probe.spv)
 ngen_compile_material(shaders/materials/unlit_probe.slang MODEL unlit OUTPUT ${TEST_UNLIT_PROBE_MATERIAL})
 set(TEST_STANDARD_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_probe.spv)
 ngen_compile_material(shaders/materials/standard_probe.slang MODEL standard OUTPUT ${TEST_STANDARD_PROBE_MATERIAL})
+set(TEST_EVERY_RESOURCE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_every_resource.spv)
+ngen_compile_material(shaders/materials/unlit_every_resource.slang MODEL unlit OUTPUT ${TEST_EVERY_RESOURCE_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
             ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL} ${TEST_UNLIT_PROBE_MATERIAL}
-            ${TEST_STANDARD_PROBE_MATERIAL})
+            ${TEST_STANDARD_PROBE_MATERIAL} ${TEST_EVERY_RESOURCE_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
@@ -85,6 +92,7 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
     NGEN_TEST_UNLIT_PROBE_PATH="${TEST_UNLIT_PROBE_MATERIAL}"
     NGEN_TEST_STANDARD_PROBE_PATH="${TEST_STANDARD_PROBE_MATERIAL}"
+    NGEN_TEST_EVERY_RESOURCE_PATH="${TEST_EVERY_RESOURCE_MATERIAL}"
 )
 
 include(GoogleTest)
@@ -101,7 +109,8 @@ gtest_discover_tests(ngen_renderer_tests
 find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin" REQUIRED)
 foreach (entry IN ITEMS "Unlit;${TEST_UNLIT_MATERIAL}" "Standard;${TEST_STANDARD_MATERIAL}"
                        "TestModel;${TEST_MODEL_MATERIAL}" "Helpers;${TEST_HELPERS_MATERIAL}"
-                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}" "TextureOnly;${TEST_TEXTURE_ONLY_MATERIAL}")
+                       "HelpedModel;${TEST_HELPED_MODEL_MATERIAL}" "TextureOnly;${TEST_TEXTURE_ONLY_MATERIAL}"
+                       "EveryResource;${TEST_EVERY_RESOURCE_MATERIAL}")
     list(GET entry 0 name)
     list(GET entry 1 spirv)
     add_test(NAME MaterialBuild.${name}MaterialIsValidSpirvForVulkan11
@@ -177,7 +186,8 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
                        "model_members;ShadingModelOmittingSurfaceIdOrDeferrableFailsTheBuild"
                        "no_export;MaterialThatExportsNoMaterialFailsTheBuild"
                        "resource_set;MaterialResourceOutsideItsSet2ParameterBlockFailsTheBuild"
-                       "constant;MaterialWithASpecializationConstantOfItsOwnFailsTheBuild")
+                       "constant;MaterialWithASpecializationConstantOfItsOwnFailsTheBuild"
+                       "block;MaterialBlockHoldingWhatNgenCannotBindFailsTheBuild")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialBuild.${name}
@@ -199,7 +209,7 @@ endforeach()
 foreach (entry IN ITEMS "matches;StructsAgreeingWithTheHeaderCompile"
                        "rewrite;HeaderIsWrittenAgainWhenTheSpirvIs"
                        "mismatches;StructMismatchingTheHeaderFailsTheBuild"
-                       "unsupported;BlockFieldTheStoreCannotBindFailsTheBuild"
+                       "unsupported;BlockHoldingWhatNgenCannotBindFailsTheBuild"
                        "usage;LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
     list(GET entry 0 check)
     list(GET entry 1 name)

@@ -91,6 +91,46 @@ namespace ngen::rhi::vulkan
         return std::nullopt;
     }
 
+    namespace
+    {
+        std::unexpected<ngen::Error> noCubeArrays(const std::string &what)
+        {
+            return std::unexpected(ngen::makeError(
+                ngen::ErrorCode::Unsupported,
+                what + " needs the imageCubeArray feature, which this device lacks"));
+        }
+    } // namespace
+
+    std::expected<void, ngen::Error> checkCubeArraySupport(const TextureDescription &description,
+                                                           const bool imageCubeArray)
+    {
+        if (!imageCubeArray && description.dimension == TextureDimension::TextureCubeArray)
+        {
+            return noCubeArrays("TextureDescription.dimension TextureCubeArray");
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> checkCubeArraySupport(const std::span<const BindGroupLayout> layouts,
+                                                           const bool imageCubeArray)
+    {
+        if (imageCubeArray)
+        {
+            return {};
+        }
+        for (const BindGroupLayout &layout : layouts)
+        {
+            for (const LayoutBinding &binding : layout.bindings)
+            {
+                if (binding.dimension == TextureDimension::TextureCubeArray)
+                {
+                    return noCubeArrays("GraphicsPipelineDescription.groups with a TextureCubeArray binding");
+                }
+            }
+        }
+        return {};
+    }
+
     uint32_t chooseSampleCount(const uint32_t requested, const VkSampleCountFlags supported)
     {
         // Each VkSampleCountFlagBits value is the count it stands for.

@@ -4,10 +4,11 @@ target_include_directories(example_frame_step PUBLIC support)
 target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading,
-# shutdown, the saved pipeline cache, and the geometry, matrix and projection helpers, shared by the examples. Each
-# example executable supplies only its scene.
+# shutdown, the saved pipeline cache, and the geometry, material parameter, texture, matrix and projection helpers,
+# shared by the examples.
+# Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
-    support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
+    support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
@@ -65,6 +66,17 @@ function(example_install_shader target name output)
     add_dependencies(${target} ${target}_shaders)
 endfunction()
 
+# A shared SDL3 needs its DLL next to the executable on Windows.
+function(example_copy_runtime_dlls target)
+    if (WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            # Skipped when there are no DLLs (e.g. SDL3 built statically).
+            COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:${target}>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:${target}>;$<TARGET_FILE_DIR:${target}>>"
+            COMMAND_EXPAND_LISTS
+        )
+    endif()
+endfunction()
+
 # Settings every example executable shares.
 function(example_configure target)
     target_link_libraries(${target} PRIVATE example_support)
@@ -77,14 +89,7 @@ function(example_configure target)
         target_compile_definitions(${target} PRIVATE SDL_MAIN_HANDLED)
     endif()
 
-    # A shared SDL3 needs its DLL next to the executable on Windows.
-    if (WIN32)
-        add_custom_command(TARGET ${target} POST_BUILD
-            # Skipped when there are no DLLs (e.g. SDL3 built statically).
-            COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:${target}>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:${target}>;$<TARGET_FILE_DIR:${target}>>"
-            COMMAND_EXPAND_LISTS
-        )
-    endif()
+    example_copy_runtime_dlls(${target})
 
     # Run from the executable's folder in Visual Studio so the relative shader paths resolve.
     set_target_properties(${target} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${target}>)
@@ -100,7 +105,7 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites, mesh and materials examples are not built for Android: the APK packages the triangle only.
+# The sprites, mesh, materials and instances examples are not built for Android: the APK packages the triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
@@ -113,15 +118,19 @@ if (NOT ANDROID)
     add_executable(example_materials materials/main.cpp materials/materials.cpp)
     example_configure(example_materials)
     example_add_material(example_materials tile materials/tile_material.slang)
+
+    add_executable(example_instances instances/main.cpp instances/instances.cpp)
+    example_configure(example_instances)
+    example_add_material(example_instances cube instances/cube_material.slang)
 endif()
 
-# With the compiled shader (the triangle's) or material (the mesh's or the materials') missing, the example reports it
+# With the compiled shader (the triangle's) or material (the mesh's, the materials' or the instances') missing, the example reports it
 # and exits with status 1, printing nothing to stdout.
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
     add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp
-        support/projection.cpp)
+        tests/parameters_tests.cpp support/projection.cpp)
     target_link_libraries(example_support_tests PRIVATE example_frame_step ngen::renderer GTest::gtest_main)
     include(GoogleTest)
     gtest_discover_tests(example_support_tests)
@@ -172,13 +181,35 @@ if (NGEN_BUILD_TESTS)
         target_compile_definitions(example_materials_tests PRIVATE
             NGEN_TEST_TILE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_materials_shaders/tile.spv"
         )
-        if (WIN32)
-            add_custom_command(TARGET example_materials_tests POST_BUILD
-                COMMAND "$<$<BOOL:$<TARGET_RUNTIME_DLLS:example_materials_tests>>:${CMAKE_COMMAND};-E;copy_if_different;$<TARGET_RUNTIME_DLLS:example_materials_tests>;$<TARGET_FILE_DIR:example_materials_tests>>"
-                COMMAND_EXPAND_LISTS
-            )
-        endif()
+        example_copy_runtime_dlls(example_materials_tests)
         gtest_discover_tests(example_materials_tests TEST_FILTER "TileMaterial*" PROPERTIES LABELS gpu)
         gtest_discover_tests(example_materials_tests TEST_FILTER "-TileMaterial*")
+
+        add_test(NAME example_instances_missing_material
+            COMMAND ${CMAKE_COMMAND}
+                -DEXAMPLE=$<TARGET_FILE:example_instances>
+                -DMISSING_FILE=shaders/cube.spv
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_cube_material_cwd
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
+        )
+
+        # The instances example's scene on the fake device and, on a real device and labelled gpu, what its material
+        # outputs.
+        add_executable(example_instances_tests tests/instances_tests.cpp tests/cube_material_tests.cpp
+            instances/instances.cpp)
+        # The material and its layout header are example_instances' build outputs.
+        add_dependencies(example_instances_tests example_instances)
+        target_include_directories(example_instances_tests PRIVATE
+            instances
+            ${CMAKE_CURRENT_BINARY_DIR}/example_instances_layout
+        )
+        target_link_libraries(example_instances_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        target_compile_definitions(example_instances_tests PRIVATE
+            NGEN_TEST_CUBE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_instances_shaders/cube.spv"
+        )
+        example_copy_runtime_dlls(example_instances_tests)
+        gtest_discover_tests(example_instances_tests TEST_FILTER "CubeMaterial*" PROPERTIES LABELS gpu)
+        gtest_discover_tests(example_instances_tests TEST_FILTER "-CubeMaterial*")
     endif()
 endif()

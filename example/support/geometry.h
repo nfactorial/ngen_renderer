@@ -6,7 +6,9 @@
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <span>
 
@@ -22,6 +24,16 @@ namespace example
     };
 
     static_assert(sizeof(Vertex) == 48);
+
+    constexpr uint32_t kCubeVertexCount = 24;
+    constexpr uint32_t kCubeIndexCount = 36;
+
+    // A cube centred on the origin with half-extent 0.5. Each face has its own 4 vertices, with its outward normal, a
+    // tangent along its +u direction and uv (0, 0), (1, 0), (1, 1), (0, 1) around it.
+    [[nodiscard]] std::array<Vertex, kCubeVertexCount> cubeVertices();
+
+    // The cube's triangles, two per face, counter-clockwise seen from outside it.
+    [[nodiscard]] std::array<uint32_t, kCubeIndexCount> cubeIndices();
 
     // A buffer of that usage holding `data`. On failure nothing is left on the device.
     [[nodiscard]] std::expected<ngen::rhi::BufferHandle, ngen::Error> createFilledBuffer(

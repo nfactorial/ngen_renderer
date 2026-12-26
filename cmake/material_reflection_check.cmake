@@ -7,9 +7,11 @@ cmake_minimum_required(VERSION 3.24)
 # SPIRV is moved aside while the check runs and back only when it passes, so a failing check, or a script error, leaves
 # no SPIR-V and the next build runs the rule again; a failure stops with a message naming the parameter.
 #
-# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name>, the check passing, the script also writes the C++ header of the
-# material's layout from the same reflection: the block's value size, each value field's offset and size, and each
-# texture or sampler's binding. A block it cannot describe fails like a failed check, leaving no SPIR-V.
+# The check then goes through the block's fields (material_block_check.cmake): each must be a value or a resource shaders
+# only read and ngen can bind.
+#
+# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name>, the checks passing, the script also writes the C++ header of
+# the material's layout from the same reflection (material_layout_header.cmake).
 
 # ngen's own parameters, each identified by name, binding kind, set and binding together, so a material resource
 # placed at an engine binding still fails. The entries are name|kind|set|binding (set and binding are empty for the push
@@ -120,112 +122,20 @@ if (problem)
         "ngen_compile_material: ${OUTPUT_NAME}: ${problem}; a material's resources belong in its ParameterBlock at set 2")
 endif()
 
+# Included only now, with the SPIR-V moved aside, so that an error in either leaves none.
+include("${CMAKE_CURRENT_LIST_DIR}/material_block_check.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/material_layout_header.cmake")
+
+checkMaterialBlock("${materialBlock}")
+if (blockProblem)
+    file(REMOVE "${SPIRV}.checking")
+    message(FATAL_ERROR
+        "ngen_compile_material: ${OUTPUT_NAME}: ${blockProblem}; a material's block holds values, "
+        "textures, samplers, read-only buffers and fixed-size arrays of these")
+endif()
+
 if (LAYOUT_HEADER)
-    # The block's value size is the uniform entry of its element type's sizes, absent when it has no values.
-    set(parameterSize 0)
-    set(fieldLines)
-    set(resourceLines)
-    set(layoutProblem)
-    if (materialBlock)
-        string(JSON element GET "${materialBlock}" type elementType)
-        string(JSON sizeCount LENGTH "${element}" sizes)
-        if (sizeCount GREATER 0)
-            math(EXPR lastSize "${sizeCount} - 1")
-            foreach (i RANGE ${lastSize})
-                string(JSON sizeKind GET "${element}" sizes ${i} kind)
-                if (sizeKind STREQUAL "uniform")
-                    string(JSON parameterSize GET "${element}" sizes ${i} value)
-                endif()
-            endforeach()
-        endif()
-
-        string(JSON fieldCount LENGTH "${element}" fields)
-        if (fieldCount GREATER 0)
-            math(EXPR lastField "${fieldCount} - 1")
-            foreach (i RANGE ${lastField})
-                string(JSON field GET "${element}" fields ${i})
-                string(JSON fieldName GET "${field}" name)
-                string(JSON fieldType GET "${field}" type kind)
-                # A field of a value and a resource (a struct) has no "binding", only a "bindings" array.
-                string(JSON fieldBinding ERROR_VARIABLE noFieldBinding GET "${field}" binding)
-                set(fieldBindingKind)
-                if (NOT noFieldBinding)
-                    string(JSON fieldBindingKind GET "${fieldBinding}" kind)
-                endif()
-
-                if (fieldBindingKind STREQUAL "uniform")
-                    string(JSON offset GET "${fieldBinding}" offset)
-                    string(JSON size GET "${fieldBinding}" size)
-                    string(APPEND fieldLines
-                        "        inline constexpr ngen::renderer::MaterialField ${fieldName}{${offset}, ${size}};\n")
-                    continue()
-                endif()
-
-                set(resourceKind)
-                if (fieldType STREQUAL "samplerState")
-                    set(resourceKind Sampler)
-                elseif (fieldType STREQUAL "resource")
-                    # Texture2D is a texture2D with none of the keys that make it another texture type.
-                    string(JSON shape GET "${field}" type baseShape)
-                    set(textureKind "${shape}")
-                    foreach (modifier IN ITEMS access array multisample feedback combined)
-                        string(JSON modifierValue ERROR_VARIABLE noModifier GET "${field}" type ${modifier})
-                        if (NOT noModifier)
-                            if (modifier STREQUAL "access")
-                                set(textureKind "${modifierValue} ${textureKind}")
-                            else()
-                                set(textureKind "${textureKind} ${modifier}")
-                            endif()
-                        endif()
-                    endforeach()
-                    if (textureKind STREQUAL shape AND shape STREQUAL "texture2D")
-                        set(resourceKind SampledTexture)
-                    else()
-                        set(layoutProblem "'${fieldName}' is a ${textureKind} resource")
-                    endif()
-                elseif (fieldType STREQUAL "array")
-                    set(layoutProblem "'${fieldName}' is an array of resources")
-                elseif (fieldType STREQUAL "struct")
-                    set(layoutProblem "'${fieldName}' is a struct holding resources")
-                else()
-                    set(layoutProblem "'${fieldName}' is a ${fieldType}")
-                endif()
-                if (layoutProblem)
-                    break()
-                endif()
-                string(JSON resourceBinding GET "${fieldBinding}" index)
-                string(APPEND resourceLines "        inline constexpr ngen::renderer::MaterialResource ${fieldName}"
-                       "{${resourceBinding}, ngen::rhi::BindingKind::${resourceKind}};\n")
-            endforeach()
-        endif()
-    endif()
-
-    if (layoutProblem)
-        file(REMOVE "${SPIRV}.checking")
-        message(FATAL_ERROR
-            "ngen_compile_material: ${OUTPUT_NAME}: ${layoutProblem}; LAYOUT_HEADER describes only value fields, "
-            "Texture2D and SamplerState fields in a material's block")
-    endif()
-    file(WRITE "${LAYOUT_HEADER}"
-"// Generated by ngen_compile_material from ${OUTPUT_NAME}'s reflection; do not edit.
-#pragma once
-
-#include <ngen/renderer/material_layout.h>
-
-#include <cstddef>
-
-namespace ${LAYOUT_NAMESPACE}
-{
-    inline constexpr std::size_t kParameterSize = ${parameterSize};
-
-    namespace fields
-    {
-${fieldLines}    }
-
-    namespace resources
-    {
-${resourceLines}    }
-}
-")
+    readParameterSize("${materialBlock}")
+    writeLayoutHeader("${parameterSize}" "${valueFields}" "${resourceFields}")
 endif()
 file(RENAME "${SPIRV}.checking" "${SPIRV}")

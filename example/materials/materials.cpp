@@ -3,6 +3,7 @@
 
 #include "../support/geometry.h"
 #include "../support/matrix.h"
+#include "../support/parameters.h"
 #include "../support/projection.h"
 
 #include <tile_material_layout.h>
@@ -106,8 +107,7 @@ namespace
         ngen::renderer::MaterialStore &store, ngen::renderer::MaterialDescription description,
         const TileParameters &parameters)
     {
-        const auto bytes = std::as_bytes(std::span(&parameters, 1));
-        description.parameters.assign(bytes.begin(), bytes.end());
+        description.parameters = example::parameterBytes(parameters);
         return store.create(description);
     }
 } // namespace

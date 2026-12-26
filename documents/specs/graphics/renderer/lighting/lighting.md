@@ -50,6 +50,8 @@ surface provides.
   `uint4 indices[2]` holding the 8 indices in order, x to w; entries past the count are 0.
 - In Slang the pool is `[[vk::binding(1, 0)]] ConstantBuffer<LightPoolData>`: the `Frame` group's
   binding 1, which a pipeline whose shader imports `lighting` declares as a `UniformBuffer`.
+- The C++ tests are in `ngen_renderer_tests`, and use the target's shared check of what an error's
+  message mentions.
 
 ## Modules and interfaces
 

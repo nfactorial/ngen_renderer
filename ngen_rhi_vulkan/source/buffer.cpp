@@ -35,6 +35,14 @@ namespace ngen::rhi::vulkan
         {
             bufferInfo.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
         }
+        if (hasUsage(description.usage, BufferUsage::Storage))
+        {
+            bufferInfo.usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        }
+        if (hasUsage(description.usage, BufferUsage::Texel))
+        {
+            bufferInfo.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT;
+        }
 
         VmaAllocationCreateInfo allocationInfo{};
         allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;

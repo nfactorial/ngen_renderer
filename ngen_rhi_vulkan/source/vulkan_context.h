@@ -94,6 +94,12 @@ namespace ngen::rhi::vulkan
             return sampleCount_;
         }
 
+        // Whether TextureCubeArray can be used.
+        [[nodiscard]] bool imageCubeArray() const
+        {
+            return imageCubeArray_;
+        }
+
         // Whether PolygonMode::Line can be used.
         [[nodiscard]] bool fillModeNonSolid() const
         {
@@ -118,6 +124,7 @@ namespace ngen::rhi::vulkan
         VkPhysicalDeviceLimits limits_{};
         bool hasPortabilitySubset_ = false;
         bool fillModeNonSolid_ = false;
+        bool imageCubeArray_ = false;
         ngen::rhi::DepthFormat depthFormat_ = ngen::rhi::DepthFormat::D32Float;
         uint32_t sampleCount_ = 1;
         uint32_t queueFamily_ = 0;

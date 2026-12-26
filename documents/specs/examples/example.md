@@ -10,11 +10,11 @@
 The examples are ngen's visual checks: small executables, each a window that draws one scene
 through ngen and keeps drawing it as the window is resized, minimised and restored.
 `example_triangle` draws a vertex-coloured triangle, `example_sprites` textured sprites,
-`example_mesh` a lit, turning cube with the sprites over it, and `example_materials` a tile of each
-material blend mode.
+`example_mesh` a lit, turning cube with the sprites over it, `example_materials` a tile of each
+material blend mode, and `example_instances` a grid of cubes that are instances of one material.
 Each is a composition root: it creates the SDL window, the Vulkan device and the renderer through
 `example_support`, and ties them to its scene. The code is `example/`: `support/` holds the shared
-library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
+library, `triangle/`, `sprites/`, `mesh/`, `materials/` and `instances/` one executable each.
 
 ## Scope
 
@@ -25,7 +25,7 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
 
 **Out (non-goals):**
 - Input beyond closing the window.
-- Any rendering feature beyond the triangle, the sprites, the lit cube and the material tiles. Loading
+- Any rendering feature beyond the triangle, the sprites, the lit cubes and the material tiles. Loading
   images from files.
 
 ## Constraints and key decisions
@@ -46,7 +46,7 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
   the window, the device (with that sample count) and the renderer with that configuration, calls
   `create`, runs the frame loop, shuts down, and returns the exit status. Each executable's `main` makes
   its scene and returns what `run` returns for it, with options where they differ from the defaults. The
-  triangle, the sprites, the mesh and the materials are the four concrete scenes.
+  triangle, the sprites, the mesh, the materials and the instances are the five concrete scenes.
 - With a `pipelineCacheFile`, `run` creates the device with the bytes of that file in SDL's preference
   folder (`SDL_GetPrefPath("ngen", "example")`), or none when there is no file there (a path SDL can get
   no information on counts as none), and writes the device's `pipelineCacheData()` to it once the frame
@@ -98,7 +98,7 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
   roughness, y metalness, zw 0), holding the *Tunables*' albedo with alpha 1, and their
   roughness and metalness. `evaluate` returns those values, a flat normal (0, 0, 1) and no
   emissive. The description takes the material defaults (`Opaque`, back culling,
-  counter-clockwise, `depth` true) with those 32 bytes and no textures; the material is made
+  counter-clockwise, `depth` true) with those 32 bytes and no resources; the material is made
   and destroyed through the renderer's `materials()` store. The scene's `destroy` destroys the
   sprites scene, then the material, then the two buffers.
 - The camera is set on the Opaque stage each frame. Its `view` is the translation (0, 0, −3)
@@ -122,8 +122,8 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
   so a missing shader is reported before SDL is started. `example_sprites` reads no file.
 - The example prints nothing when all is well (without `verbose`), and exits with status 0 when the window is
   closed. Any failure, at start-up or after it (starting SDL, fetching the window's handles,
-  creating the renderer, the renderer lacking a stage the scene draws in, creating the triangle,
-  sprite, cube or tile resources or materials, reading or writing the pipeline cache file, `onResumed`
+  creating the renderer, the renderer lacking a stage the scene draws in, creating a scene's
+  resources or materials, reading or writing the pipeline cache file, `onResumed`
   or `render` returning an error), is printed once to `stderr`;
   the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
@@ -150,17 +150,25 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
   whether it ended by closing or by an error.
 - Beyond the ngen modules (`ngen::platform_sdl` among them), the examples and `example_support`
   link SDL3 only, through `ngen::platform_sdl`.
-- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step and the shared
-  projection with GoogleTest, without SDL or a device. `example_materials_tests` tests the materials
+- `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step, the shared
+  projection and the parameter bytes with GoogleTest, without SDL or a device.
+  `example_materials_tests` tests the materials
   scene on the fake device, the cache file and the messages, and, labelled `gpu`, its material's
   output, made by a `MaterialStore` and drawn through the
   [Renderer](../graphics/renderer/renderer.md) spec's `ngen_renderer_test_support`.
+- `example_instances_tests` tests the instances scene on the fake device and, labelled `gpu`, its
+  material's output. The tests of both materials' output make their parameters with
+  `parameterBytes`, as the examples do.
+- The fixtures of both scenes' tests on the fake device hold the
+  [Renderer](../graphics/renderer/renderer.md) spec's fake-device test class, and give their tests
+  the names that spec gives for a fixture that holds it.
 - Shutdown runs in reverse order of creation: every handle the example creates (the
   textures and sampler, the triangle's resources, the cube's buffers and material, the tiles' buffers
-  and materials), and the renderer, are destroyed before the device,
+  and materials, the instances' buffers, textures, sampler and materials), and the renderer, are destroyed
+  before the device,
   the device before the window, and the window before `SDL_Quit`.
 - On Android `example_triangle` is built as the shared library `libmain.so`, the only example the
-  APK packages (`example_sprites`, `example_mesh` and `example_materials` are not built for Android), entered through SDL's `SDL_main`
+  APK packages (`example_sprites`, `example_mesh`, `example_materials` and `example_instances` are not built for Android), entered through SDL's `SDL_main`
   (`SDL_MAIN_HANDLED` is defined only on platforms other than Android and Windows), and hosted by
   `org.ngen.example.ExampleActivity`, a subclass of SDL's `SDLActivity` whose `getLibraries()`
   returns only `main`, because SDL is linked statically into it. `main` is declared
@@ -209,7 +217,8 @@ library, `triangle/`, `sprites/`, `mesh/` and `materials/` one executable each.
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
 reports failures, loads shaders, saves and loads the pipeline cache, and shuts down in reverse order;
-defines `Scene`, and holds the geometry, matrix and projection helpers the examples share.
+defines `Scene`, and holds the geometry, material parameter, texture, matrix and projection helpers the examples
+share.
 
 **Interface:**
 - `enum class FrameStep { Continue, Wait, Fail }` and
@@ -219,7 +228,7 @@ defines `Scene`, and holds the geometry, matrix and projection helpers the examp
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
 - `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
-  perspective projection the mesh and materials examples share, as *Constraints* gives it for the mesh
+  perspective projection the mesh, materials and instances examples share, as *Constraints* gives it for the mesh
   example's camera.
 - `multiply(a, b)` (b applied first), `translation`, `scaling`, `rotationX`, `rotationY` and `rotationZ`,
   in `example/support/matrix.h`: `renderer::Matrix4` transforms, angles in radians, counter-clockwise seen
@@ -227,6 +236,15 @@ defines `Scene`, and holds the geometry, matrix and projection helpers the examp
 - `Vertex`, the materials' vertex layout, and `createFilledBuffer(device, usage, data)`, in
   `example/support/geometry.h`: a buffer of that usage holding `data`; on failure nothing is left on the
   device.
+- `cubeVertices()` and `cubeIndices()`, in `example/support/geometry.h`: the cube *Constraints* gives, 24
+  `Vertex` values and 36 `uint32_t` indices.
+- `createFilledTexture(device, description, pixels)`, in `example/support/texture.h`: a texture of that
+  description holding `pixels`; on failure nothing is left on the device.
+- `parameterBytes(parameters)`, in `example/support/parameters.h`: the bytes of a trivially copyable struct or class
+  (a `std::array` is one), as the `std::vector<std::byte>` a material's `parameters` takes; any other type, such as a
+  scalar, a pointer, a C array, an enum or a union, fails to compile.
+- `opaqueDepthConfiguration()`, in `example/support/scene.h`: the default `RendererConfiguration` with depth in
+  the Opaque stage.
 - `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
 - `readPipelineCacheFile(path)` and `writePipelineCacheFile(path, data)`, in
   `example/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
@@ -237,6 +255,8 @@ defines `Scene`, and holds the geometry, matrix and projection helpers the examp
   `Wait`; of a `DeviceLost` or `Internal` error is `Fail`.
 - The projection for a size of 1280 × 720 has element 0 equal to f / (16 / 9) and element 5 equal
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
+- `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
+  gives the same eight values.
 
 ### Triangle example  (example/triangle/)
 
@@ -330,6 +350,48 @@ drawn from one quad and one SPIR-V.
 - Run and closed twice with `--verbose`, the second run prints
   `info: pipeline cache: starting from <n> bytes`, `<n>` being the size of `materials_pipelines.bin`.
 
+### Instances example  (example/instances/)
+
+`example_instances`: 96 cubes, 12 columns by 8 rows, all instances of one Standard material, told apart by
+their own parameter values and textures.
+
+**Requirements:**
+- It runs with 4 samples per pixel and `defaultStages()` with Opaque's `depth` set, and otherwise with the
+  default options.
+- The material is `example/instances/cube_material.slang`, for the Standard model, built to `shaders/cube.spv`
+  beside the executable and read by `main` with `loadShader` before it calls `run`. Its block is
+  `CubeParameters { float4 albedo; float4 roughnessMetalness; }`, 32 bytes, then `Texture2D<float4> pattern`
+  and `SamplerState patternSampler`. Its albedo is `albedo.rgb` times the pattern's rgb at `uv`, its alpha 1,
+  its roughness and metalness `roughnessMetalness.x` and `.y`, its normal flat, with no emissive.
+- A C++ struct matching the 32 bytes is checked against the layout header with `NGEN_CHECK_MATERIAL_SIZE`,
+  and `NGEN_CHECK_MATERIAL_FIELD` for each field; the texture is checked as resource 0 with
+  `NGEN_CHECK_MATERIAL_TEXTURE` and the sampler as resource 1 with `NGEN_CHECK_MATERIAL_RESOURCE`.
+- `create` makes one material, makes the 96 instances from it with `createInstance`, then destroys it, so the
+  cubes show that instances outlive their base. That material has the first cube's values.
+- Four 8 × 8 `R8G8B8A8Unorm` textures are generated in code, of white (255) and dark (64) grey, opaque: 0 is
+  all white; 1 a checkerboard of 1-texel squares; 2 vertical stripes (along v) 2 texels wide; 3 white with a
+  dark border 1 texel wide. The checkerboard and the stripes are white at texel (0, 0). They share one sampler
+  of `Nearest` filters and `Repeat` addressing.
+- The cube at column c, from 0 at the left, and row r, from 0 at the top, has: albedo component k
+  `0.5 + 0.4 × cos(2π × (c / 12 − k / 3))` for k = 0, 1, 2, and the unused `albedo.a` 1; roughness
+  `0.1 + 0.1 × r`; metalness 0; and texture (c + r) mod 4.
+- Every cube is the shared cube at the *Tunables*' scale s, centred at ((c − 5.5) × d, (3.5 − r) × d, 0), d
+  being the spacing: its `world` is the translation × Rx(0.5 rad) × Ry(ωt + 0.2 × (12r + c)) × the scale, ω
+  being the turn speed and t the seconds since the scene's `create`, read when the frame is drawn. The camera,
+  set on Opaque, looks down −Z from (0, 0, 8.5) with `makeProjection`.
+- Each frame's list holds the 96 mesh items in row order, a black clear, ambient (0.1, 0.1, 0.1) and one white
+  directional light of direction (−0.4, −1, −0.6) and the *Tunables*' intensity, which lights every cube.
+
+**Acceptance:**
+- On a `FakeDevice` with a window attached, once `create` returns there is one more live pipeline and one more
+  live shader than before it once frames complete, 96 live materials, and one live 65536-byte `Uniform`
+  buffer. A rendered frame records one `bindPipeline`, 96 `bindGroup(Material)`, each of a different group,
+  and 96 `drawIndexed(36)`. After the scene's `destroy` and its frames finish, no texture, sampler or material
+  of it is live.
+- Started with the compiled material missing, `example_instances` prints an error naming `shaders/cube.spv`
+  and exits with status 1, printing nothing to `stdout`.
+- Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
+
 ## Tunables
 
 | Knob | Range | Default | Final |
@@ -342,106 +404,7 @@ drawn from one quad and one SPIR-V.
 | Tile turn about Y (tiles 7, 8) | 0 – 3 rad/s | 0.8 | 0.8 |
 | Tile roughness | 0 – 1 | 0.3 | 0.3 |
 | Tile light intensity | 0 – 10 | 2.5 | 2.5 |
-
-## Pending changes
-
-### Instances example  [ready]
-
-**Blocked by:** [Material store](../graphics/renderer/material_store/material_store.md) › `Material resource list`
-**Milestone:** [Material instances and parameter storage](../README.md)
-
-**Brief:** `example_instances` draws a grid of 96 lit, turning cubes, each an instance of one Standard material with its
-own colour, roughness and texture. The cube's geometry moves to `example_support`, where the mesh example uses it too.
-
-**Changes:**
-- **Replace** (Goal): "and `example_materials` a tile of each material blend mode." with "`example_materials` a tile of each
-  material blend mode, and `example_instances` a grid of cubes that are instances of one material."
-- **Replace** (Goal): "`triangle/`, `sprites/`, `mesh/` and `materials/` one executable each." with "`triangle/`,
-  `sprites/`, `mesh/`, `materials/` and `instances/` one executable each."
-- **Replace** (Scope, Out): "the lit cube and the material tiles." with "the lit cubes and the material tiles."
-- **Replace** (Constraints): "The triangle, the sprites, the mesh and the materials are the four concrete scenes." with "The
-  triangle, the sprites, the mesh, the materials and the instances are the five concrete scenes."
-- **Replace** (Constraints): "creating the triangle, sprite, cube or tile resources or materials," with "creating a scene's
-  resources or materials,".
-- **Replace** (Constraints): "the tiles' buffers and materials)," with "the tiles' buffers and materials, the instances'
-  buffers, textures, sampler and materials),".
-- **Replace** (Constraints): "(`example_sprites`, `example_mesh` and `example_materials` are not built for Android)" with
-  "(`example_sprites`, `example_mesh`, `example_materials` and `example_instances` are not built for Android)".
-- **Add** (Constraints, after the item on `example_support_tests`): "- `example_instances_tests` tests the instances scene on
-  the fake device."
-- **Add** (Example support, Interface): "- `cubeVertices()` and `cubeIndices()`, in `example/support/geometry.h`: the cube
-  *Constraints* gives, 24 `Vertex` values and 36 `uint32_t` indices."
-- **Add** (Modules and interfaces, after Materials example):
-
-  "### Instances example  (example/instances/)
-
-  `example_instances`: 96 cubes, 12 columns by 8 rows, all instances of one Standard material, told apart by their own
-  parameter values and textures.
-
-  **Requirements:**
-  - It runs with 4 samples per pixel and `defaultStages()` with Opaque's `depth` set, and otherwise with the default
-    options.
-  - The material is `example/instances/cube_material.slang`, for the Standard model, built to `shaders/cube.spv` beside the
-    executable and read by `main` with `loadShader` before it calls `run`. Its block is `CubeParameters { float4 albedo;
-    float4 roughnessMetalness; }`, 32 bytes, then `Texture2D<float4> pattern` and `SamplerState patternSampler`. Its albedo
-    is `albedo.rgb` times the pattern's rgb at `uv`, its alpha 1, its roughness and metalness `roughnessMetalness.x` and
-    `.y`, its normal flat, with no emissive.
-  - A C++ struct matching the 32 bytes is checked against the layout header with `NGEN_CHECK_MATERIAL_SIZE`, and
-    `NGEN_CHECK_MATERIAL_FIELD` for each field; the texture is checked as resource 0 with `NGEN_CHECK_MATERIAL_TEXTURE` and
-    the sampler as resource 1 with `NGEN_CHECK_MATERIAL_RESOURCE`.
-  - `create` makes one material, makes the 96 instances from it with `createInstance`, then destroys it, so the cubes show
-    that instances outlive their base. That material has the first cube's values.
-  - Four 8 × 8 `R8G8B8A8Unorm` textures are generated in code, of white (255) and dark (64) grey, opaque: 0 is all white; 1
-    a checkerboard of 1-texel squares; 2 vertical stripes 2 texels wide; 3 white with a dark border 1 texel wide. They share
-    one sampler of `Nearest` filters and `Repeat` addressing.
-  - The cube at column c, from 0 at the left, and row r, from 0 at the top, has: albedo component k `0.5 + 0.4 × cos(2π × (c
-    / 12 − k / 3))` for k = 0, 1, 2; roughness `0.1 + 0.1 × r`; metalness 0; and texture (c + r) mod 4.
-  - Every cube is the shared cube at the *Tunables*' scale s, centred at ((c − 5.5) × d, (3.5 − r) × d, 0), d being the
-    spacing: its `world` is the translation × Rx(0.5 rad) × Ry(ωt + 0.2 × (12r + c)) × the scale, ω being the turn speed
-    and t the seconds since the scene's `create`, read when the frame is drawn. The camera, set on Opaque, looks down −Z
-    from (0, 0, 8.5) with `makeProjection`.
-  - Each frame's list holds the 96 mesh items in row order, a black clear, ambient (0.1, 0.1, 0.1) and one white directional
-    light of direction (−0.4, −1, −0.6) and the *Tunables*' intensity, which lights every cube.
-
-  **Acceptance:**
-  - On a `FakeDevice` with a window attached, once `create` returns there is one more live pipeline and one more live shader
-    than before it once frames complete, 96 live materials, and one live 65536-byte `Uniform` buffer. A rendered frame
-    records one `bindPipeline`, 96 `bindGroup(Material)`, each of a different group, and 96 `drawIndexed(36)`. After the
-    scene's `destroy` and its frames finish, no texture, sampler or material of it is live.
-  - Started with the compiled material missing, `example_instances` prints an error naming `shaders/cube.spv` and exits with
-    status 1, printing nothing to `stdout`.
-  - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`."
-- **Add** (Tunables): "| Instances' turn speed ω | 0 – 3 rad/s | 0.6 | |", "| Instances' cube scale s | 0.3 – 0.7 | 0.6 | |",
-  "| Instances' spacing d | 0.8 – 1.2 | 1 | |" and "| Instances' light intensity | 0 – 10 | 3 | |" (four rows).
-
-**Read first:** `example/materials/`, `example/mesh/mesh.cpp`, `example/support/geometry.{h,cpp}`,
-`example/sprites/sprites.cpp` (its textures), `example/tests/materials_tests.cpp`, `example/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/instances/main.cpp`, `instances.h`, `instances.cpp`, `cube_material.slang` | create | code |
-| `example/support/geometry.h`, `example/support/geometry.cpp` | modify | code |
-| `example/mesh/mesh.cpp` (uses the shared cube) | modify | code |
-| `example/tests/instances_tests.cpp` | create | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md`, `readme.md` (their lists of examples) | modify | code |
-
-**Fixed:** the target names `example_instances` and `example_instances_tests`, and the paths above. Each created source file
-opens with the `example` code pointer. The missing-material check is a CTest like the other examples'.
-**Free:** the helpers in `instances.cpp`.
-**Guardrails:**
-- A cube's values depend on its column and row alone, so the picture is the same on every run but for the turn.
-- `destroy` works after a `create` that failed part-way through the instances.
-
-**Done when:**
-- *Agent-checkable:* every criterion above but the last is covered by a test · CLAUDE.md's checks pass for the machine in
-  use, and the Android APK builds, existing tests each checking what they checked · `mesh.cpp` defines no vertices or
-  indices of its own.
-- *Human check:* run `example_instances` from its build folder: 96 turning cubes, 12 by 8, fill most of the window without
-  touching. Hue changes from left to right, highlights are sharp in the top row and broad in the bottom one, and four
-  patterns repeat along the diagonals. Resize it, close it, and see that it printed nothing. Then run `example_mesh`: its
-  cube looks as it did.
-
-**Delegation:** Sonnet implementer, light review: one new executable, modelled on the materials example.
+| Instances' turn speed ω | 0 – 3 rad/s | 0.6 | 0.6 |
+| Instances' cube scale s | 0.3 – 0.7 | 0.6 | 0.6 |
+| Instances' spacing d | 0.8 – 1.2 | 1 | 1 |
+| Instances' light intensity | 0 – 10 | 3 | 3 |

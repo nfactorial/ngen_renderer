@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan-context. Behaviour changes go through it.
 #pragma once
 
+#include <ngen/error.h>
 #include <ngen/rhi/descriptions.h>
 
 #include <vulkan/vulkan.h>
@@ -42,6 +43,13 @@ namespace ngen::rhi::vulkan
     // optimal-tiling depth attachment; none when it supports none of them.
     [[nodiscard]] std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(
         std::span<const ngen::rhi::DepthFormat> supported);
+
+    // A device without cube arrays (the imageCubeArray feature) returns Unsupported for a TextureCubeArray texture,
+    // and for a pipeline whose layouts have one.
+    [[nodiscard]] std::expected<void, ngen::Error> checkCubeArraySupport(const TextureDescription &description,
+                                                                         bool imageCubeArray);
+    [[nodiscard]] std::expected<void, ngen::Error> checkCubeArraySupport(
+        std::span<const ngen::rhi::BindGroupLayout> layouts, bool imageCubeArray);
 
     // The largest sample count in supported that is not above requested; 1 when there is none.
     [[nodiscard]] uint32_t chooseSampleCount(uint32_t requested, VkSampleCountFlags supported);

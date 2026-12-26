@@ -4,6 +4,8 @@
 #include <ngen/rhi/binding_state.h>
 #include <ngen/rhi/command_state.h>
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -249,6 +251,8 @@ namespace ngen::rhi
         {
             return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument, std::move(message)));
         }
+
+        constexpr uint32_t kBufferOffsetAlignment = 256;
     } // namespace
 
     FakeDevice::FakeDevice(DeviceDescription description)
@@ -335,12 +339,11 @@ namespace ngen::rhi
         {
             return invalid("writeTexture: the texture handle is null or stale");
         }
-        // 4 bytes per pixel in both formats; computed in 64 bits, as 4096 x 4096 x 4 fits.
-        const uint64_t expected = uint64_t{target->width} * target->height * 4;
+        const uint64_t expected = textureBytes(*target);
         if (pixels.size() != expected)
         {
-            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) + " bytes, but width x height x 4 is " +
-                           std::to_string(expected));
+            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
+                           " bytes, but the texture's textureBytes is " + std::to_string(expected));
         }
         // Like the GPU wait: every submitted frame is finished once the pixels are in.
         completeFrames();
@@ -360,18 +363,46 @@ namespace ngen::rhi
         }
         for (const BindGroupEntry &entry : description.entries)
         {
-            const std::string binding = "BindGroupDescription.entries: binding " + std::to_string(entry.binding);
-            if (!isLive(FakeResourceLiveness(*this), entry))
+            // validate has found the entry's binding in the layout.
+            const auto binding =
+                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
+            const BoundDescription found =
+                std::visit([this](const auto &resource) { return findBound(resource); }, entry.resource);
+            if (auto valid = validate(entry, *binding, found, kBufferOffsetAlignment); !valid)
             {
-                return invalid(binding + " names a null or stale handle");
-            }
-            if (const BufferHandle *buffer = std::get_if<BufferHandle>(&entry.resource);
-                buffer != nullptr && (buffers_.get(*buffer)->usage & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
-            {
-                return invalid(binding + " is a buffer not created with BufferUsage::Uniform");
+                return std::unexpected(std::move(valid.error()));
             }
         }
         return bindGroups_.insert(description);
+    }
+
+    BoundDescription FakeDevice::findBound(const BufferHandle buffer) const
+    {
+        const FakeBuffer *const target = buffers_.get(buffer);
+        return target != nullptr ? BoundDescription(BufferDescription{target->size, target->usage})
+                                 : BoundDescription();
+    }
+
+    BoundDescription FakeDevice::findBound(const BufferRange &range) const
+    {
+        return findBound(range.buffer);
+    }
+
+    BoundDescription FakeDevice::findBound(const TexelBuffer &texels) const
+    {
+        return findBound(texels.range.buffer);
+    }
+
+    BoundDescription FakeDevice::findBound(const TextureHandle texture) const
+    {
+        const TextureDescription *const target = textures_.get(texture);
+        return target != nullptr ? BoundDescription(*target) : BoundDescription();
+    }
+
+    BoundDescription FakeDevice::findBound(const SamplerHandle sampler) const
+    {
+        const SamplerDescription *const target = samplers_.get(sampler);
+        return target != nullptr ? BoundDescription(*target) : BoundDescription();
     }
 
     void FakeDevice::destroy(const BufferHandle buffer)
@@ -570,6 +601,21 @@ namespace ngen::rhi
     void FakeDevice::waitIdle()
     {
         completeFrames();
+    }
+
+    uint32_t FakeDevice::bufferOffsetAlignment() const
+    {
+        return kBufferOffsetAlignment;
+    }
+
+    uint64_t FakeDevice::framesBegun() const
+    {
+        return framesBegun_;
+    }
+
+    uint64_t FakeDevice::framesFinished() const
+    {
+        return framesFinished_;
     }
 
     const std::vector<std::vector<RecordedCommand>> &FakeDevice::frames() const

@@ -18,8 +18,7 @@ namespace
     // A pipeline drawing white with an alpha of a half, blending off.
     [[nodiscard]] PipelineHandle makeCoveragePipeline(VulkanDeviceOffscreenTest &test, const bool alphaToCoverage)
     {
-        const std::vector<std::byte> code = test_support::loadCoverageShader();
-        EXPECT_FALSE(code.empty()) << "the coverage shader: " << NGEN_TEST_COVERAGE_SHADER_PATH;
+        const std::vector<std::byte> code = test_support::loadTestShader("test_coverage");
         GraphicsPipelineDescription description = test_support::testPipelineDescription(test.makeShader(code));
         description.alphaToCoverage = alphaToCoverage;
         return test.makePipeline(description);

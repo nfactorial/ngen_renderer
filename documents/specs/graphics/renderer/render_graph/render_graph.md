@@ -33,8 +33,8 @@ Nothing that uses the graph writes a barrier or chooses a load op.
 - Every public type is in namespace `ngen::renderer`. Public headers live under
   `ngen_renderer/include/ngen/renderer/` and are included as `<ngen/renderer/…>`.
 - The CMake target is `ngen_renderer`, alias `ngen::renderer`, depending on `ngen::rhi`. It
-  takes no other dependency. The test target is `ngen_renderer_tests`, using GoogleTest and
-  `ngen::rhi`'s `FakeDevice`.
+  takes no other dependency. The test target is `ngen_renderer_tests`, using GoogleTest,
+  `ngen::rhi`'s `FakeDevice` and the target's shared check of what an error's message mentions.
 - Functions that can fail return `[[nodiscard]] std::expected<T, ngen::Error>`. No exceptions.
 - A graph describes one frame. It is filled, compiled or executed, then cleared for the next
   frame.

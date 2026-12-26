@@ -93,6 +93,9 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] uint32_t sampleCount() const;
         [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const;
         void waitIdle();
+        [[nodiscard]] uint32_t bufferOffsetAlignment() const;
+        [[nodiscard]] uint64_t framesBegun() const;
+        [[nodiscard]] uint64_t framesFinished() const;
 
         // For the command list.
         void report(Severity severity, std::string_view message) const;
@@ -112,21 +115,33 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<void, ngen::Error> createUploader();
         void destroyFrameSlots();
 
-        // The descriptor for a bind group entry's resource; InvalidArgument naming the binding when the handle is
-        // null or stale, or the buffer cannot be a uniform buffer. One overload per alternative of
-        // BindGroupEntry::resource.
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        // What a bind group entry's resource names, for validate. One overload per alternative of BoundResource.
+        [[nodiscard]] BoundDescription findBound(BufferHandle buffer) const;
+        [[nodiscard]] BoundDescription findBound(const BufferRange &range) const;
+        [[nodiscard]] BoundDescription findBound(const TexelBuffer &texels) const;
+        [[nodiscard]] BoundDescription findBound(TextureHandle texture) const;
+        [[nodiscard]] BoundDescription findBound(SamplerHandle sampler) const;
+
+        // The descriptor for a bind group entry's resource at its layout binding, whose element the caller sets, once
+        // the entry has passed validate; InvalidArgument naming the binding for a UniformBuffer past the device's
+        // maxUniformBufferRange. One overload per alternative of BoundResource; a BufferHandle is the range that covers
+        // its buffer.
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   BufferHandle buffer) const;
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
+                                                                                  const BufferRange &range) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
+                                                                                  const TexelBuffer &texels) const;
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   TextureHandle texture) const;
-        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(uint32_t binding,
+        [[nodiscard]] std::expected<DescriptorWrite, ngen::Error> descriptorWrite(const LayoutBinding &binding,
                                                                                   SamplerHandle sampler) const;
 
-        // Waits for every submitted frame; DeviceLost if the device was lost.
+        // Waits for every submitted frame and brings framesFinished_ up to date; DeviceLost if the device was lost.
         [[nodiscard]] std::expected<void, ngen::Error> waitForGpu();
 
-        // Marks slots whose fence has signalled as finished, then frees retired resources no frame in flight
-        // can still use.
+        // Marks slots whose fence has signalled as finished and brings framesFinished_ up to date, then frees retired
+        // resources no frame in flight can still use.
         void freeFinishedResources();
 
         // A surface for the window, which the device's queue family must be able to present to.
@@ -187,5 +202,7 @@ namespace ngen::rhi::vulkan
         uint32_t slotIndex_ = 0;
         uint32_t imageIndex_ = 0;
         uint64_t framesBegun_ = 0;
+        // The frames, counted from the first, last seen to have finished on the GPU; never decreases.
+        uint64_t framesFinished_ = 0;
     };
 } // namespace ngen::rhi::vulkan

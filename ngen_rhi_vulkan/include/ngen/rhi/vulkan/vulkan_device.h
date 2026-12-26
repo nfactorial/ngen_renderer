@@ -77,6 +77,9 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] uint32_t sampleCount() const override;
         [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override;
         void waitIdle() override;
+        [[nodiscard]] uint32_t bufferOffsetAlignment() const override;
+        [[nodiscard]] uint64_t framesBegun() const override;
+        [[nodiscard]] uint64_t framesFinished() const override;
 
     private:
         // The backend's tests wrap an implementation they made, to render into their own image and read it back.

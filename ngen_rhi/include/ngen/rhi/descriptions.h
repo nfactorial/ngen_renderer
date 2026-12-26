@@ -22,6 +22,8 @@ namespace ngen::rhi
         Vertex = 1,
         Uniform = 2,
         Index = 4,
+        Storage = 8,
+        Texel = 16,
     };
 
     constexpr BufferUsage operator|(const BufferUsage a, const BufferUsage b)
@@ -159,11 +161,27 @@ namespace ngen::rhi
 
     constexpr uint32_t kBindingSlotCount = 3;
 
+    // Shaders only read a StorageBuffer (Slang's StructuredBuffer and ByteAddressBuffer) and a TexelBuffer (its
+    // Buffer), whose elements are converted from the format they are bound with.
     enum class BindingKind
     {
         UniformBuffer,
         SampledTexture,
         Sampler,
+        StorageBuffer,
+        TexelBuffer,
+    };
+
+    // A texture's shape, named as Slang names the types that read it.
+    enum class TextureDimension
+    {
+        Texture1D,
+        Texture1DArray,
+        Texture2D,
+        Texture2DArray,
+        Texture3D,
+        TextureCube,
+        TextureCubeArray,
     };
 
     // One resource a shader reads through a bind group. Every binding is visible to the vertex and fragment stages.
@@ -171,6 +189,11 @@ namespace ngen::rhi
     {
         uint32_t binding;
         BindingKind kind;
+        // The number of elements of an array of the kind, 1 for a binding that is not an array. At least 1, and 1
+        // for a UniformBuffer.
+        uint32_t count = 1;
+        // A SampledTexture's dimension; it stays at its default for every other kind.
+        TextureDimension dimension = TextureDimension::Texture2D;
 
         friend bool operator==(const LayoutBinding &, const LayoutBinding &) = default;
     };
@@ -228,8 +251,9 @@ namespace ngen::rhi
         // The fragment's alpha is the share of the pixel's samples it covers. No effect where the target has one
         // sample per pixel.
         bool alphaToCoverage = false;
-        // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts
-        // there are at most 12 UniformBuffer, 16 SampledTexture and 16 Sampler bindings.
+        // Indexed by BindingSlot; a slot the pipeline does not use keeps an empty layout. Across the three layouts,
+        // counting every element of an array, there are at most 12 UniformBuffer, 16 Sampler and 4 StorageBuffer,
+        // and at most 16 SampledTexture and TexelBuffer together.
         std::array<BindGroupLayout, kBindingSlotCount> groups;
         // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
         uint32_t pushConstantSize = 0;
@@ -243,13 +267,32 @@ namespace ngen::rhi
         R8G8B8A8Srgb,
     };
 
-    // A 2D texture with one mip level, sampled by shaders. width and height are each 1 to 4096.
+    // A texture with one mip level, sampled by shaders. width, height, depth and layers are each at least 1. width
+    // and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth has that limit too;
+    // layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1 for the 1D
+    // dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D, 6 for
+    // TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
+    // layers, in the order +X, -X, +Y, -Y, +Z, -Z.
     struct TextureDescription
     {
         uint32_t width;
         uint32_t height;
         TextureFormat format = TextureFormat::R8G8B8A8Unorm;
+        TextureDimension dimension = TextureDimension::Texture2D;
+        uint32_t depth = 1;
+        uint32_t layers = 1;
     };
+
+    // width x height x depth x layers x 4: the size of a texture's pixels, which are given layer by layer, in each
+    // depth slice by slice, and in each row by row.
+    [[nodiscard]] uint64_t textureBytes(const TextureDescription &description);
+
+    // The limits every Vulkan 1.1 device supports: a texture's width and height, a 3D texture's width, height and
+    // depth, a texture's layers and the bytes of its pixels.
+    constexpr uint32_t kMaxTextureSize = 4096;
+    constexpr uint32_t kMaxTextureSize3D = 256;
+    constexpr uint32_t kMaxTextureLayers = 256;
+    constexpr uint64_t kMaxTextureBytes = 1073741824;
 
     enum class Filter
     {
@@ -269,25 +312,71 @@ namespace ngen::rhi
         Filter magFilter = Filter::Linear;
         AddressMode addressU = AddressMode::ClampToEdge;
         AddressMode addressV = AddressMode::ClampToEdge;
+        AddressMode addressW = AddressMode::ClampToEdge; // for a 3D texture's depth
     };
 
-    // One resource of a bind group: a BufferHandle for a UniformBuffer binding, a TextureHandle for SampledTexture,
-    // a SamplerHandle for Sampler.
+    // `size` bytes of a buffer from `offset`.
+    struct BufferRange
+    {
+        BufferHandle buffer;
+        uint64_t offset = 0;
+        uint64_t size = 0;
+
+        friend bool operator==(const BufferRange &, const BufferRange &) = default;
+    };
+
+    // The formats a texel buffer is read in; every Vulkan device can read each of them from a buffer.
+    enum class TexelFormat
+    {
+        R8G8B8A8Unorm,
+        R16G16B16A16Float,
+        R32Uint,
+        R32Float,
+        R32G32B32A32Float,
+    };
+
+    // The bytes a texel of the format takes: 4, 8, 4, 4 and 16; 0 for a value outside the enum.
+    [[nodiscard]] uint32_t texelSize(TexelFormat format);
+
+    // A range of a buffer read as texels of one format. Its range's size is above 0, a multiple of the format's
+    // texelSize and at most kMaxTexels texels.
+    struct TexelBuffer
+    {
+        BufferRange range;
+        TexelFormat format = TexelFormat::R32G32B32A32Float;
+
+        friend bool operator==(const TexelBuffer &, const TexelBuffer &) = default;
+    };
+
+    // The most bytes a StorageBuffer element and the most texels a TexelBuffer element cover: the sizes every Vulkan
+    // device supports.
+    constexpr uint64_t kMaxStorageRange = 134217728;
+    constexpr uint32_t kMaxTexels = 65536;
+
+    // What a bind group entry binds; a BufferHandle is the whole buffer.
+    using BoundResource = std::variant<BufferHandle, BufferRange, TexelBuffer, TextureHandle, SamplerHandle>;
+
+    // One element of one binding of a bind group: a BufferHandle or a BufferRange for a UniformBuffer or
+    // StorageBuffer binding, a TexelBuffer for TexelBuffer, a TextureHandle for SampledTexture, a SamplerHandle for
+    // Sampler.
     struct BindGroupEntry
     {
         uint32_t binding;
-        std::variant<BufferHandle, TextureHandle, SamplerHandle> resource;
+        BoundResource resource;
+        uint32_t element = 0; // the index in the binding's array
     };
 
-    // An immutable set of resources matching one slot's layout: exactly one entry for each layout binding.
+    // An immutable set of resources matching one slot's layout: exactly one entry for each element of each layout
+    // binding.
     struct BindGroupDescription
     {
         BindGroupLayout layout;
         std::vector<BindGroupEntry> entries;
     };
 
-    // The largest texture width or height: the 2D size every Vulkan 1.1 device supports.
-    constexpr uint32_t kMaxTextureSize = 4096;
+    // What a device found for the handle a bind group entry names (a range's or a texel buffer's being its buffer):
+    // the resource's description, or std::monostate when the handle is null or stale.
+    using BoundDescription = std::variant<std::monostate, BufferDescription, TextureDescription, SamplerDescription>;
 
     enum class LoadOp
     {
@@ -390,8 +479,18 @@ namespace ngen::rhi
     [[nodiscard]] std::expected<void, ngen::Error> validate(const TextureDescription &description);
     // clearDepth is finite and from 0 to 1.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const DepthTarget &target);
-    // Whether the entries' handles are live, and a uniform buffer's usage, are the device's to check.
+    // What takes the resource a bind group's entry names is checked by the entry's validate, below.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupDescription &description);
+    // An entry against the layout binding it fills and the resource it names, for a device to call for each entry of a
+    // description that has passed validate. A null or stale handle, for which `found` is std::monostate, is refused,
+    // and the message names the handle's type. A buffer entry binds its BufferRange, its texel buffer's range or, for a
+    // BufferHandle, the whole buffer: the buffer's usage has the flag of the binding's kind (Uniform, Storage or
+    // Texel), the range's offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range
+    // ends within the buffer, where overflow counts as past the end, and a StorageBuffer's is at most kMaxStorageRange.
+    // A texture has the dimension of its layout binding; the message names both. Each failure is InvalidArgument naming
+    // the binding.
+    [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
+                                                            const BoundDescription &found, uint32_t alignment);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
     // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or

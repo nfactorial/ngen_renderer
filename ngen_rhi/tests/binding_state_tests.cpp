@@ -330,6 +330,23 @@ TEST(ResourceLiveness, AnEntryIsLiveWhenItsHandleIs)
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, TextureHandle{1, 1}}));
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, kSampler}));
     EXPECT_TRUE(isLive(resources, BindGroupEntry{0, kUniform}));
+    EXPECT_TRUE(isLive(resources, BindGroupEntry{0, BufferRange{kUniform, 0, 16}}));
+}
+
+TEST(ResourceLiveness, ARangesEntryIsLiveWhenItsBufferIs)
+{
+    TestLiveness resources;
+    resources.deadBuffers = {kUniform};
+    EXPECT_FALSE(isLive(resources, BindGroupEntry{0, BufferRange{kUniform, 0, 16}}));
+}
+
+TEST(ResourceLiveness, ATexelBuffersEntryIsLiveWhenItsBufferIs)
+{
+    TestLiveness resources;
+    const BindGroupEntry entry{0, TexelBuffer{{kUniform, 0, 16}}};
+    EXPECT_TRUE(isLive(resources, entry));
+    resources.deadBuffers = {kUniform};
+    EXPECT_FALSE(isLive(resources, entry));
 }
 
 namespace

@@ -158,9 +158,7 @@ TEST_F(RendererTest, RenderFreesTheFrameGroupOnceTheFrameHasFinished)
     EXPECT_EQ(device.liveBuffers(), buffersWithItem + 2); // in flight: the rotation and the light pool
     EXPECT_EQ(device.liveBindGroups(), groups + 1);
 
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffersWithItem);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
@@ -200,9 +198,7 @@ TEST_F(RendererTest, RenderEndsTheFrameFreesTheBufferAndReturnsTheErrorWhenTheFr
     // The frame was closed, and the uniform buffer made before the failure is freed once the frame finishes.
     forwarding.bindGroupsAllowed = SIZE_MAX;
     EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
@@ -225,9 +221,7 @@ TEST_F(RendererTest, RenderEndsTheFrameFreesTheBufferAndReturnsTheErrorWhenTheFr
     // The frame was closed, and the uniform buffer made before the failure is freed once the frame finishes.
     forwarding.failWriteBuffer = false;
     EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-    device.completeFrames();
-    ASSERT_TRUE(device.beginFrame().has_value());
-    ASSERT_TRUE(device.endFrame().has_value());
+    finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }

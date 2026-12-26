@@ -36,8 +36,8 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
 **Interface:**
 - `class ResourceLiveness` (abstract): `bool isLive(BufferHandle) const`, and likewise for
   `TextureHandle` and `SamplerHandle`; a device implements it over its own handle pools. The
-  free function `bool isLive(const ResourceLiveness&, const BindGroupEntry&)` answers for an
-  entry's handle.
+  free function `bool isLive(const ResourceLiveness&, const BindGroupEntry&)` answers for the
+  handle its resource names, a range's or a texel buffer's being its buffer.
 - `class BindingState`:
   - `void beginFrame()`: no pipeline and no vertex buffer is bound. `void beginPass(bool hasDepth)`:
     no pipeline is bound in the pass, and no group, push constants or index buffer are set; the
@@ -105,7 +105,3 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   is, except that it makes the range check for per-instance bindings only, because which vertices
   it reads depends on the indices. Then, with `indexCount` above 0, it fails unless
   `indexOffset + (firstIndex + indexCount) × indexSize` is at most the index buffer's size.
-
-## Pending changes
-
-### Buffer ranges and frame counts  (in [RHI](../rhi.md))

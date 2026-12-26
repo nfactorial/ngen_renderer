@@ -179,11 +179,11 @@ needing no compute) and the deferred path read, replacing only the per-mesh indi
 ## Materials: owned by the renderer, on one vertex layout
 
 **Selected:** a material is created by the renderer from a description (its compiled
-material–shading-model pair, a parameter block, textures and samplers). It owns its pipeline and
-its `Material` group, and a mesh item names it by handle. Every material uses one interleaved
-vertex layout (position, normal, tangent with sign, uv) at binding 0, as an engine's single
-vertex factory does. Other layouts come later as further vertex factories a material
-description chooses.
+material–shading-model pair, a parameter block and a list of resources). It has a pipeline, which
+its instances share, and a `Material` group of its own, and a mesh item names it by handle. Every
+material uses one interleaved vertex layout (position, normal, tangent with sign, uv) at binding 0,
+as an engine's single vertex factory does. Other layouts come later as further vertex factories a
+material description chooses.
 
 The material description is the entry point for configuring how a surface renders, so it stays
 open to settings added later without changing its shape: transparency arrives as material

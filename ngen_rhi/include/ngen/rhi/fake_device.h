@@ -176,6 +176,10 @@ namespace ngen::rhi
         // The description's pipelineCache, as given. The fake compiles nothing, so it sends no message about it.
         [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> pipelineCacheData() const override;
         void waitIdle() override;
+        // 256, the most any device asks for, so code that passes on the fake is aligned for every device.
+        [[nodiscard]] uint32_t bufferOffsetAlignment() const override;
+        [[nodiscard]] uint64_t framesBegun() const override;
+        [[nodiscard]] uint64_t framesFinished() const override;
 
         // The transform the fake surface reports, Identity until called. Takes effect at the next beginFrame,
         // as a resize does.
@@ -216,6 +220,13 @@ namespace ngen::rhi
         {
             std::vector<std::byte> bytecode;
         };
+
+        // What a bind group entry's resource names, for validate. One overload per alternative of BoundResource.
+        [[nodiscard]] BoundDescription findBound(BufferHandle buffer) const;
+        [[nodiscard]] BoundDescription findBound(const BufferRange &range) const;
+        [[nodiscard]] BoundDescription findBound(const TexelBuffer &texels) const;
+        [[nodiscard]] BoundDescription findBound(TextureHandle texture) const;
+        [[nodiscard]] BoundDescription findBound(SamplerHandle sampler) const;
 
         void report(Severity severity, std::string_view message) const;
         void freeFinishedResources();

@@ -1,17 +1,11 @@
 // Spec: material-build. Behaviour changes go through it.
-// A test material whose block holds a struct with a texture in it, which LAYOUT_HEADER cannot describe.
+// A test material whose block holds a multisampled texture.
 import shading;
 import unlit;
 
-struct Inner
-{
-    Texture2D<float4> texture;
-    SamplerState sampler;
-}
-
 struct Parameters
 {
-    Inner inner;
+    Texture2DMS<float4> samples;
 }
 
 [[vk::binding(0, 2)]] ParameterBlock<Parameters> parameters;
@@ -21,7 +15,7 @@ struct LayoutMaterial : IUnlitMaterial
     UnlitPins evaluate(MaterialInput input)
     {
         UnlitPins pins;
-        pins.color = parameters.inner.texture.Sample(parameters.inner.sampler, input.uv).rgb;
+        pins.color = float3(1.0);
         pins.alpha = 1.0;
         return pins;
     }

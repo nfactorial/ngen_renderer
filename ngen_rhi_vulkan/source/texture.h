@@ -14,7 +14,8 @@
 
 namespace ngen::rhi::vulkan
 {
-    // A texture handle's resource: a 2D, one-mip, one-layer image in device-local memory from VMA, with its view.
+    // A texture handle's resource: a one-mip image of its dimension's type and layers in device-local memory from
+    // VMA, with a view of its dimension's type over every layer.
     // Between uploads it is in SHADER_READ_ONLY_OPTIMAL. Move-only; destroying it frees the view, image and memory.
     class Texture
     {
@@ -43,12 +44,6 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] const TextureDescription &description() const
         {
             return description_;
-        }
-
-        // width x height x 4: the size of the pixels writeTexture takes.
-        [[nodiscard]] uint64_t byteSize() const
-        {
-            return uint64_t{description_.width} * description_.height * 4;
         }
 
     private:
@@ -81,11 +76,17 @@ namespace ngen::rhi::vulkan
             return sampler_;
         }
 
+        [[nodiscard]] const SamplerDescription &description() const
+        {
+            return description_;
+        }
+
     private:
-        explicit Sampler(VkDevice device);
+        Sampler(VkDevice device, const SamplerDescription &description);
         void release();
 
         VkDevice device_ = VK_NULL_HANDLE;
+        SamplerDescription description_{};
         VkSampler sampler_ = VK_NULL_HANDLE;
     };
 
@@ -105,11 +106,13 @@ namespace ngen::rhi::vulkan
         Uploader &operator=(const Uploader &) = delete;
         ~Uploader();
 
-        // UNDEFINED -> TRANSFER_DST_OPTIMAL, clear to zero, -> SHADER_READ_ONLY_OPTIMAL.
+        // Every layer and slice: UNDEFINED -> TRANSFER_DST_OPTIMAL, clear to zero, -> SHADER_READ_ONLY_OPTIMAL.
         [[nodiscard]] std::expected<void, ngen::Error> clear(const Texture &texture);
 
-        // SHADER_READ_ONLY_OPTIMAL -> TRANSFER_DST_OPTIMAL, copy from a staging buffer, -> SHADER_READ_ONLY_OPTIMAL.
-        // The caller has waited for every submitted frame and checked pixels.size() == texture.byteSize().
+        // Every layer and slice: SHADER_READ_ONLY_OPTIMAL -> TRANSFER_DST_OPTIMAL, copy from a staging buffer,
+        // -> SHADER_READ_ONLY_OPTIMAL.
+        // The caller has waited for every submitted frame and checked that pixels.size() is textureBytes of the
+        // texture's description.
         [[nodiscard]] std::expected<void, ngen::Error> write(const Texture &texture,
                                                              std::span<const std::byte> pixels);
 

@@ -2,6 +2,8 @@
 #include <ngen/renderer/render_graph.h>
 #include <ngen/rhi/fake_device.h>
 
+#include "error_mentions.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
@@ -16,6 +18,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using ngen::platform::NativeWindow;
 using ngen::platform::Win32Handles;
+using ngen::renderer::tests::mentions;
 
 namespace
 {
@@ -31,11 +34,6 @@ namespace
         return description;
     }
 
-    bool mentions(const ngen::Error &error, const std::string &text)
-    {
-        return error.message.find(text) != std::string::npos;
-    }
-
     void expectInvalidNaming(const RenderGraph &graph, const std::string &name, const std::string &reason = "")
     {
         const auto result = graph.compile();
@@ -45,7 +43,6 @@ namespace
         EXPECT_TRUE(mentions(result.error(), reason)) << result.error().message;
     }
 
-    // The first acceptance's graph: "a" (order 2) and "b" (order 1, cleared) both write the swap chain image.
     // What a draw needs: the pipeline and a buffer for its vertex binding 0. The passes bind them when executed on a
     // device, which refuses a draw without them.
     struct DrawSetup
@@ -54,6 +51,7 @@ namespace
         BufferHandle vertices;
     };
 
+    // The first acceptance's graph: "a" (order 2) and "b" (order 1, cleared) both write the swap chain image.
     RenderGraph firstGraph(std::vector<std::string> *const log = nullptr, const DrawSetup setup = {})
     {
         RenderGraph graph;

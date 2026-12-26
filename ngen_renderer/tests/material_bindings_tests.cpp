@@ -6,14 +6,10 @@
 
 using namespace ngen::renderer;
 
-TEST(MaterialBindingsTest, TextureAndSamplerBindingsStartAtOneWithParametersAndAtZeroWithout)
+TEST(MaterialBindingsTest, ResourceFieldBindingsStartAtOneWithParametersAndAtZeroWithout)
 {
-    EXPECT_EQ(materialTextureBinding(0, true), 1u);
-    EXPECT_EQ(materialSamplerBinding(0, true), 2u);
-    EXPECT_EQ(materialTextureBinding(3, true), 7u);
-    EXPECT_EQ(materialSamplerBinding(3, true), 8u);
-    EXPECT_EQ(materialTextureBinding(0, false), 0u);
-    EXPECT_EQ(materialSamplerBinding(0, false), 1u);
-    EXPECT_EQ(materialTextureBinding(3, false), 6u);
-    EXPECT_EQ(materialSamplerBinding(3, false), 7u);
+    EXPECT_EQ(materialResourceBinding(0, true), 1u);
+    EXPECT_EQ(materialResourceBinding(7, true), 8u);
+    EXPECT_EQ(materialResourceBinding(0, false), 0u);
+    EXPECT_EQ(materialResourceBinding(7, false), 7u);
 }

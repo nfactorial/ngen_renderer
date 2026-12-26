@@ -15,7 +15,7 @@
 namespace ngen::rhi
 {
     // Tells whether a handle a bind group was made from still names a live resource. A device implements it over
-    // its own handle pools. One function per alternative of BindGroupEntry::resource.
+    // its own handle pools. One function per kind of handle a BoundResource names.
     class ResourceLiveness
     {
     public:
@@ -29,7 +29,8 @@ namespace ngen::rhi
         [[nodiscard]] virtual bool isLive(SamplerHandle sampler) const = 0;
     };
 
-    // Whether the entry's handle names a live resource.
+    // Whether the handle the entry's resource names, a range's or a texel buffer's being its buffer, names a live
+    // resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
     // A command list's bind group, push-constant, index buffer and vertex buffer state, and the CommandList rules

@@ -4,7 +4,8 @@ items, mesh items, cameras and sprites and, each frame, builds a render graph wi
 something to draw, records it and presents. The render graph orders a frame's passes, works out their barriers and
 load ops, and records the frame onto an RHI `CommandList`. `MaterialStore` makes each material's pipeline and bind group
 from its SPIR-V, which `ngen_compile_material` (`cmake/materials.cmake`) builds from Slang with the shading models in
-`shaders/material/`.
+`shaders/material/`. An instance made from a material shares its pipeline and has its own bind
+group.
 
 - **Specs:** [documents/specs/graphics/renderer/renderer.md](../documents/specs/graphics/renderer/renderer.md), the renderer's definition, [documents/specs/graphics/renderer/render_graph/render_graph.md](../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's, and [documents/specs/graphics/renderer/material/material.md](../documents/specs/graphics/renderer/material/material.md), materials'.
 - **Target:** `ngen_renderer` (alias `ngen::renderer`). Public headers are in `include/ngen/renderer/`.

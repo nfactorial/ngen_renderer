@@ -49,20 +49,30 @@ namespace ngen::renderer::tests
         std::vector<rhi::PipelineHandle> createdPipelines;
         std::vector<rhi::BufferDescription> bufferDescriptions;
         std::vector<std::vector<std::byte>> bufferWrites;
+        std::vector<uint64_t> bufferWriteOffsets; // the offset of each of bufferWrites
         size_t bindGroupsCreated = 0;
         std::vector<rhi::BindGroupDescription> bindGroupDescriptions;
         std::vector<rhi::BindGroupHandle> createdBindGroups;
+        std::vector<rhi::TextureDescription> textureDescriptions;
+        std::vector<std::vector<std::byte>> textureWrites;
+        std::vector<rhi::TextureHandle> createdTextures;
+        std::vector<rhi::SamplerDescription> samplerDescriptions;
         std::vector<Destroyed> destroyed; // each destroy call, in order
 
-        // Forgets the buffers, writes and bind groups seen so far (not the pipelines), so a test that made its
-        // materials first counts only what a frame does.
+        // Forgets the buffers, textures, samplers, writes and bind groups seen so far (not the pipelines), so a test
+        // that made its materials first counts only what a frame does.
         void forgetResourceCalls()
         {
             bufferDescriptions.clear();
             bufferWrites.clear();
+            bufferWriteOffsets.clear();
             bindGroupsCreated = 0;
             bindGroupDescriptions.clear();
             createdBindGroups.clear();
+            textureDescriptions.clear();
+            textureWrites.clear();
+            createdTextures.clear();
+            samplerDescriptions.clear();
         }
 
         static ngen::Error lost(const char *const what)
@@ -91,6 +101,7 @@ namespace ngen::renderer::tests
                 return std::unexpected(lost("writeBuffer failed for the test"));
             }
             bufferWrites.emplace_back(data.begin(), data.end());
+            bufferWriteOffsets.push_back(offset);
             return inner_.writeBuffer(b, offset, data);
         }
         std::expected<rhi::ShaderHandle, ngen::Error> createShader(const rhi::ShaderDescription &d) override
@@ -119,15 +130,23 @@ namespace ngen::renderer::tests
         }
         std::expected<rhi::TextureHandle, ngen::Error> createTexture(const rhi::TextureDescription &d) override
         {
-            return inner_.createTexture(d);
+            auto created = inner_.createTexture(d);
+            if (created)
+            {
+                textureDescriptions.push_back(d);
+                createdTextures.push_back(*created);
+            }
+            return created;
         }
         std::expected<void, ngen::Error> writeTexture(const rhi::TextureHandle t,
                                                       const std::span<const std::byte> pixels) override
         {
+            textureWrites.emplace_back(pixels.begin(), pixels.end());
             return inner_.writeTexture(t, pixels);
         }
         std::expected<rhi::SamplerHandle, ngen::Error> createSampler(const rhi::SamplerDescription &d) override
         {
+            samplerDescriptions.push_back(d);
             return inner_.createSampler(d);
         }
         std::expected<rhi::BindGroupHandle, ngen::Error> createBindGroup(const rhi::BindGroupDescription &d) override
@@ -206,6 +225,9 @@ namespace ngen::renderer::tests
             return inner_.pipelineCacheData();
         }
         void waitIdle() override { inner_.waitIdle(); }
+        uint32_t bufferOffsetAlignment() const override { return inner_.bufferOffsetAlignment(); }
+        uint64_t framesBegun() const override { return inner_.framesBegun(); }
+        uint64_t framesFinished() const override { return inner_.framesFinished(); }
 
     private:
         rhi::FakeDevice &inner_;

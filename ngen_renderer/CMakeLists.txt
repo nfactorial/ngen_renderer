@@ -22,6 +22,7 @@ add_library(ngen_renderer STATIC
     source/frame_steps.cpp
     source/lighting.cpp
     source/material.cpp
+    source/parameter_storage.cpp
     source/render_graph.cpp
     source/renderer.cpp
     source/sprite_path.cpp

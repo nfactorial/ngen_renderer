@@ -37,6 +37,20 @@ namespace example
         virtual void destroy() noexcept = 0;
     };
 
+    // The default configuration with depth in the Opaque stage, which the examples' cubes are drawn with.
+    [[nodiscard]] inline ngen::renderer::RendererConfiguration opaqueDepthConfiguration()
+    {
+        ngen::renderer::RendererConfiguration configuration;
+        for (auto &stage : configuration.stages)
+        {
+            if (stage.name == "Opaque")
+            {
+                stage.depth = true;
+            }
+        }
+        return configuration;
+    }
+
     // What an example asks run for, where it differs from the defaults.
     struct RunOptions
     {

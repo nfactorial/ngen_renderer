@@ -61,9 +61,14 @@ foreach (entry IN ITEMS "${NGEN_LIGHTING_SHADER_DIRECTORY}/lighting" "${NGEN_MAT
     list(APPEND ngenSharedModules ${NGEN_SHARED_MODULE_DIRECTORY}/${name}.slang-module)
 endforeach()
 add_custom_target(ngen_shared_slang_modules DEPENDS ${ngenSharedModules})
-# The script every material's link runs on its reflection. A cache variable, as the directories above are.
+# The script every material's link runs on its reflection, and the files it includes, which the link depends on too.
+# Cache variables, as the directories above are.
 cmake_path(SET NGEN_REFLECTION_CHECK NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_reflection_check.cmake")
 set(NGEN_REFLECTION_CHECK ${NGEN_REFLECTION_CHECK} CACHE INTERNAL "Checks a linked material's reflection")
+cmake_path(SET blockCheck NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_block_check.cmake")
+cmake_path(SET layoutHeaderWriter NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_layout_header.cmake")
+set(NGEN_REFLECTION_CHECK_INCLUDES ${blockCheck} ${layoutHeaderWriter} CACHE INTERNAL
+    "The files the reflection check includes")
 
 # ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>
 #                       [LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])
@@ -79,7 +84,7 @@ set(NGEN_REFLECTION_CHECK ${NGEN_REFLECTION_CHECK} CACHE INTERNAL "Checks a link
 # Material fails at the link. A material and a game model may import helper modules from the material's folder and the
 # model's folder; the link compiles them from source. The link also writes the program's reflection, and
 # material_reflection_check.cmake fails the build, leaving no SPIR-V, unless the material's resources are its one
-# ParameterBlock at set 2. A material importing another model links with that model, found
+# ParameterBlock at set 2, holding only values, resources shaders read and fixed-size arrays of these. A material importing another model links with that model, found
 # on the import path, in place of the one MODEL names. With LAYOUT_HEADER the same script then writes that C++ header, in
 # namespace <name>, of the material's layout (ngen/renderer/material_layout.h checks a game's structs against it); it is
 # an output of the link's rule, and a relative path is from the current binary folder.
@@ -158,7 +163,7 @@ function(ngen_compile_material material)
                 ${layoutArguments}
                 -P ${NGEN_REFLECTION_CHECK}
         DEPENDS ${forward} ${lightingModule} ${meshModule} ${shadingModule} ${modelModule} ${materialModule}
-                ngen_shared_slang_modules ${NGEN_REFLECTION_CHECK}
+                ngen_shared_slang_modules ${NGEN_REFLECTION_CHECK} ${NGEN_REFLECTION_CHECK_INCLUDES}
         DEPFILE ${output}.d
         COMMENT "Linking material ${outputName}"
         VERBATIM

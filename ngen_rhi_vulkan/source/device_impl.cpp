@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "device_impl.h"
 
+#include "device_selection.h"
 #include "surface.h"
 #include "vulkan_result.h"
 
@@ -272,6 +273,10 @@ namespace ngen::rhi::vulkan
                                              "GraphicsPipelineDescription.polygonMode Line needs the "
                                              "fillModeNonSolid feature, which this device lacks"));
         }
+        if (auto supported = checkCubeArraySupport(description.groups, context_->imageCubeArray()); !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
 
         std::array<VkDescriptorSetLayout, kBindingSlotCount> setLayouts{};
         for (size_t slot = 0; slot < setLayouts.size(); ++slot)
@@ -300,6 +305,10 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(valid.error()));
         }
+        if (auto supported = checkCubeArraySupport(description, context_->imageCubeArray()); !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
         auto texture = Texture::create(context_->device(), context_->allocator(), description);
         if (!texture)
         {
@@ -321,10 +330,10 @@ namespace ngen::rhi::vulkan
         {
             return invalid("writeTexture: the texture handle is null or stale");
         }
-        if (pixels.size() != target->byteSize())
+        if (const uint64_t expected = textureBytes(target->description()); pixels.size() != expected)
         {
             return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
-                           " bytes, but width x height x 4 is " + std::to_string(target->byteSize()));
+                           " bytes, but the texture's textureBytes is " + std::to_string(expected));
         }
 
         // No frame in flight may sample the texture while it is in TRANSFER_DST_OPTIMAL.
@@ -360,13 +369,24 @@ namespace ngen::rhi::vulkan
         writes.reserve(description.entries.size());
         for (const BindGroupEntry &entry : description.entries)
         {
-            auto write = std::visit([this, &entry](const auto handle) { return descriptorWrite(entry.binding, handle); },
-                                    entry.resource);
+            // validate has found the entry's binding in the layout.
+            const auto binding =
+                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
+            const BoundDescription found =
+                std::visit([this](const auto &resource) { return findBound(resource); }, entry.resource);
+            if (auto valid = validate(entry, *binding, found, bufferOffsetAlignment()); !valid)
+            {
+                return std::unexpected(std::move(valid.error()));
+            }
+            auto write = std::visit(
+                [this, &binding](const auto &resource) { return descriptorWrite(*binding, resource); },
+                entry.resource);
             if (!write)
             {
                 return std::unexpected(std::move(write.error()));
             }
-            writes.push_back(*write);
+            write->element = entry.element;
+            writes.push_back(std::move(*write));
         }
 
         const auto setLayout = setLayouts_->get(description.layout);
@@ -375,7 +395,8 @@ namespace ngen::rhi::vulkan
             return std::unexpected(setLayout.error());
         }
         // Nothing being recorded can use the new set yet, so it is written at once, whether or not a frame is open.
-        auto group = BindGroup::create(context_->device(), *descriptorPools_, *setLayout, description, writes);
+        auto group = BindGroup::create(context_->device(), *descriptorPools_, *setLayout, description,
+                                       std::move(writes));
         if (!group)
         {
             return std::unexpected(std::move(group.error()));
@@ -383,62 +404,94 @@ namespace ngen::rhi::vulkan
         return bindGroups_.insert(std::move(*group));
     }
 
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+    BoundDescription DeviceImpl::findBound(const BufferHandle buffer) const
+    {
+        const Buffer *const target = buffers_.get(buffer);
+        return target != nullptr ? BoundDescription(BufferDescription{target->size(), target->usage()})
+                                 : BoundDescription();
+    }
+
+    BoundDescription DeviceImpl::findBound(const BufferRange &range) const
+    {
+        return findBound(range.buffer);
+    }
+
+    BoundDescription DeviceImpl::findBound(const TexelBuffer &texels) const
+    {
+        return findBound(texels.range.buffer);
+    }
+
+    BoundDescription DeviceImpl::findBound(const TextureHandle texture) const
+    {
+        const Texture *const target = textures_.get(texture);
+        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
+    }
+
+    BoundDescription DeviceImpl::findBound(const SamplerHandle sampler) const
+    {
+        const Sampler *const target = samplers_.get(sampler);
+        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const BufferHandle buffer) const
     {
-        const std::string field = "BindGroupDescription.entries: binding " + std::to_string(binding);
-        const Buffer *const target = buffers_.get(buffer);
-        if (target == nullptr)
+        return descriptorWrite(binding, BufferRange{buffer, 0, buffers_.get(buffer)->size()});
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
+                                                                            const BufferRange &range) const
+    {
+        // The limit is on what the descriptor covers, not on the buffer it lies in. A storage buffer's is
+        // kMaxStorageRange, which the entry's validate has checked.
+        if (binding.kind == BindingKind::UniformBuffer && range.size > context_->limits().maxUniformBufferRange)
         {
-            return invalid(field + " names a null or stale BufferHandle");
-        }
-        if ((target->usage() & BufferUsage::Uniform) == static_cast<BufferUsage>(0))
-        {
-            return invalid(field + " is a buffer not created with BufferUsage::Uniform");
-        }
-        // The descriptor covers the whole buffer, which a uniform buffer descriptor's range limits.
-        if (target->size() > context_->limits().maxUniformBufferRange)
-        {
-            return invalid(field + " is a buffer of " + std::to_string(target->size()) +
-                           " bytes, past the device's maxUniformBufferRange of " +
+            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) + " binds " +
+                           std::to_string(range.size) + " bytes, past the device's maxUniformBufferRange of " +
                            std::to_string(context_->limits().maxUniformBufferRange));
         }
         DescriptorWrite write;
-        write.binding = binding;
-        write.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        write.buffer = VkDescriptorBufferInfo{target->handle(), 0, VK_WHOLE_SIZE};
+        write.binding = binding.binding;
+        write.type = toDescriptorType(binding.kind);
+        write.buffer = VkDescriptorBufferInfo{buffers_.get(range.buffer)->handle(), range.offset, range.size};
         return write;
     }
 
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
+                                                                            const TexelBuffer &texels) const
+    {
+        auto view = BufferView::create(context_->device(), buffers_.get(texels.range.buffer)->handle(), texels.format,
+                                       texels.range.offset, texels.range.size);
+        if (!view)
+        {
+            return std::unexpected(std::move(view.error()));
+        }
+        DescriptorWrite write;
+        write.binding = binding.binding;
+        write.type = toDescriptorType(binding.kind);
+        write.view = std::move(*view);
+        return write;
+    }
+
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const TextureHandle texture) const
     {
         const Texture *const target = textures_.get(texture);
-        if (target == nullptr)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +
-                           " names a null or stale TextureHandle");
-        }
         // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
         DescriptorWrite write;
-        write.binding = binding;
-        write.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        write.binding = binding.binding;
+        write.type = toDescriptorType(binding.kind);
         write.image = VkDescriptorImageInfo{VK_NULL_HANDLE, target->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         return write;
     }
 
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const uint32_t binding,
+    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
                                                                             const SamplerHandle sampler) const
     {
         const Sampler *const target = samplers_.get(sampler);
-        if (target == nullptr)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding) +
-                           " names a null or stale SamplerHandle");
-        }
         DescriptorWrite write;
-        write.binding = binding;
-        write.type = VK_DESCRIPTOR_TYPE_SAMPLER;
+        write.binding = binding.binding;
+        write.type = toDescriptorType(binding.kind);
         write.image = VkDescriptorImageInfo{target->handle(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
         return write;
     }
@@ -503,6 +556,9 @@ namespace ngen::rhi::vulkan
         {
             slot.executing = false;
         }
+        // Nothing submitted is still running, so every frame but one being recorded is finished, one whose endFrame
+        // failed included.
+        framesFinished_ = recording_ ? framesBegun_ - 1 : framesBegun_;
         return {};
     }
 
@@ -528,11 +584,13 @@ namespace ngen::rhi::vulkan
             }
             finishedThrough = std::min(finishedThrough, slot.frameNumber - 1);
         }
-        bindGroups_.freeFinished(finishedThrough);
-        pipelines_.freeFinished(finishedThrough);
-        buffers_.freeFinished(finishedThrough);
-        textures_.freeFinished(finishedThrough);
-        samplers_.freeFinished(finishedThrough);
+        // A slot submitted again after a failed beginFrame holds the number of a frame already seen to finish.
+        framesFinished_ = std::max(framesFinished_, finishedThrough);
+        bindGroups_.freeFinished(framesFinished_);
+        pipelines_.freeFinished(framesFinished_);
+        buffers_.freeFinished(framesFinished_);
+        textures_.freeFinished(framesFinished_);
+        samplers_.freeFinished(framesFinished_);
     }
 
     std::expected<VkSurfaceKHR, ngen::Error> DeviceImpl::createPresentableSurface(
@@ -754,6 +812,8 @@ namespace ngen::rhi::vulkan
             return frameFailure(vulkanError("vkWaitForFences", result));
         }
         slot.executing = false;
+        // The slot's frame, and so every one before it, has finished.
+        framesFinished_ = std::max(framesFinished_, slot.frameNumber);
 
         // An out-of-date swap chain is recreated and the acquire tried once more; a suboptimal one still
         // renders this frame.
@@ -975,5 +1035,24 @@ namespace ngen::rhi::vulkan
     void DeviceImpl::waitIdle()
     {
         (void)waitForGpu();
+    }
+
+    uint32_t DeviceImpl::bufferOffsetAlignment() const
+    {
+        // Each limit is a power of two, so the largest is a multiple of all three.
+        const VkPhysicalDeviceLimits &limits = context_->limits();
+        return static_cast<uint32_t>(std::max({limits.minUniformBufferOffsetAlignment,
+                                               limits.minStorageBufferOffsetAlignment,
+                                               limits.minTexelBufferOffsetAlignment}));
+    }
+
+    uint64_t DeviceImpl::framesBegun() const
+    {
+        return framesBegun_;
+    }
+
+    uint64_t DeviceImpl::framesFinished() const
+    {
+        return framesFinished_;
     }
 } // namespace ngen::rhi::vulkan

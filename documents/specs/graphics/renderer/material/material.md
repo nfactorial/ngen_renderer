@@ -178,16 +178,17 @@ model.
 - A material declares its parameters, values and resources alike, as the fields of one struct `P`
   in `[[vk::binding(0, 2)]] ParameterBlock<P>`, and declares no other bound global. Slang puts the
   block's values, when it has any, in a uniform buffer at binding 0, and its resources after it in
-  declaration order: texture i and its sampler are the block's `Texture2D` and `SamplerState`
-  fields, at bindings 1 + 2i and 2 + 2i when the block has values, and 2i and 1 + 2i when it has
-  none.
+  declaration order, one binding for each field, an array included. A `ParameterBlock` of something
+  other than a struct (`ParameterBlock<Texture2D>`) is one field, named as the block is.
+- A block's resources are ones shaders read: textures of any dimension and their array forms, samplers,
+  storage buffers (`StructuredBuffer`, `ByteAddressBuffer`), texel buffers (`Buffer`) and fixed-size arrays
+  of these, each a field of `P` itself.
+- A material indexes an array with a value that is the same for the whole draw. A device indexes textures and
+  samplers so only where it has `shaderSampledImageArrayDynamicIndexing`, and storage buffers only where it
+  has `shaderStorageBufferArrayDynamicIndexing`; texel buffers are indexed with constants alone.
 
 **Acceptance (build, a linked material):**
 - A linked test material's SPIR-V declares specialization constants of ids 0, 1 and 2, with the defaults
   0, 0.5 and false, and no other.
 - The test material of each built-in model, and of a game model whose `alphaOf` returns 1, is valid
   SPIR-V 1.3 for Vulkan 1.1.
-
-## Pending changes
-
-### Every readable kind in a material's block  (in [Material build](../material_build/material_build.md))

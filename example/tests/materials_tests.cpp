@@ -6,6 +6,7 @@
 #include "../support/message_sink.h"
 #include "../support/pipeline_cache_file.h"
 #include "../support/shader.h"
+#include "checked_fake_device.h"
 #include "forwarding_device.h"
 
 #include <ngen/renderer/renderer.h>
@@ -28,6 +29,7 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
+using ngen::renderer::tests::CheckedFakeDevice;
 using ngen::renderer::tests::ForwardingDevice;
 
 namespace
@@ -57,35 +59,18 @@ namespace
     class MaterialsScene : public ::testing::Test
     {
     protected:
-        MaterialsScene()
-            : fake([this] {
-                  DeviceDescription description;
-                  description.sampleCount = 4;
-                  description.messageSink = [this](const Severity severity, const std::string_view text) {
-                      if (severity != Severity::Info)
-                      {
-                          problems.emplace_back(text);
-                      }
-                  };
-                  return FakeDevice(std::move(description));
-              }()),
-              device(fake)
-        {
-        }
-
         void SetUp() override
         {
-            ASSERT_TRUE(device.attachWindow(ngen::platform::NativeWindow{ngen::platform::Win32Handles{}}, {640, 480}));
-            auto created = Renderer::create(device, example::materialsRunOptions(1, plainArguments()).renderer);
+            auto created = Renderer::create(forwarding, example::materialsRunOptions(1, plainArguments()).renderer);
             ASSERT_TRUE(created.has_value()) << created.error().message;
             renderer = std::move(*created);
             auto bytes = example::loadShader(NGEN_TEST_TILE_MATERIAL_PATH);
             ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
             scene = std::make_unique<example::Materials>(std::move(*bytes));
-            buffersBefore = fake.liveBuffers();
-            pipelinesBefore = fake.livePipelines();
-            device.forgetResourceCalls();
-            firstPipeline = device.pipelineDescriptions.size();
+            buffersBefore = device.liveBuffers();
+            pipelinesBefore = device.livePipelines();
+            forwarding.forgetResourceCalls();
+            firstPipeline = forwarding.pipelineDescriptions.size();
         }
 
         void TearDown() override
@@ -95,7 +80,7 @@ namespace
 
         void createScene()
         {
-            const auto created = scene->create(device, *renderer);
+            const auto created = scene->create(forwarding, *renderer);
             ASSERT_TRUE(created.has_value()) << created.error().message;
         }
 
@@ -106,12 +91,10 @@ namespace
             return list;
         }
 
-        // Frees on the fake device what was destroyed, as its next frame does.
-        void freeDestroyed()
+        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
+        void finishFrames()
         {
-            fake.completeFrames();
-            ASSERT_TRUE(fake.beginFrame().has_value());
-            ASSERT_TRUE(fake.endFrame().has_value());
+            checked.finishFrames();
         }
 
         // What the material of a mesh item was made with: its pipeline and the 12 floats of its parameter block.
@@ -130,21 +113,22 @@ namespace
             {
                 return made;
             }
-            const auto &pipelines = device.createdPipelines;
+            const auto &pipelines = forwarding.createdPipelines;
             const auto found = std::ranges::find(pipelines, binding->pipeline);
             EXPECT_NE(found, pipelines.end());
             const auto index = static_cast<size_t>(found - pipelines.begin());
-            made.pipeline = device.pipelineDescriptions.at(index);
+            made.pipeline = forwarding.pipelineDescriptions.at(index);
             // The quad's two buffers are written first, then each material's block as its pipeline is made.
-            const std::vector<std::byte> &block = device.bufferWrites.at(2 + index - firstPipeline);
+            const std::vector<std::byte> &block = forwarding.bufferWrites.at(2 + index - firstPipeline);
             EXPECT_EQ(block.size(), sizeof(made.parameters));
             std::memcpy(made.parameters.data(), block.data(), std::min(block.size(), sizeof(made.parameters)));
             return made;
         }
 
-        std::vector<std::string> problems;
-        FakeDevice fake;
-        ForwardingDevice device;
+        CheckedFakeDevice checked{4};
+        std::vector<std::string> &problems = checked.problems;
+        FakeDevice &device = checked.device;
+        ForwardingDevice forwarding{device};
         std::unique_ptr<Renderer> renderer;
         std::unique_ptr<example::Materials> scene;
         size_t buffersBefore = 0;
@@ -235,13 +219,13 @@ TEST_F(MaterialsScene, DrawsTheWallThenEightTilesInTheirStagesAndPlaces)
 TEST_F(MaterialsScene, TheQuadIsAUnitSquareFacingPlusZ)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_GE(device.bufferWrites.size(), 2u);
-    ASSERT_EQ(device.bufferWrites[0].size(), 4 * 48u);
-    ASSERT_EQ(device.bufferWrites[1].size(), 6 * sizeof(uint16_t));
+    ASSERT_GE(forwarding.bufferWrites.size(), 2u);
+    ASSERT_EQ(forwarding.bufferWrites[0].size(), 4 * 48u);
+    ASSERT_EQ(forwarding.bufferWrites[1].size(), 6 * sizeof(uint16_t));
     std::array<std::array<float, 12>, 4> vertices{};
-    std::memcpy(vertices.data(), device.bufferWrites[0].data(), sizeof(vertices));
+    std::memcpy(vertices.data(), forwarding.bufferWrites[0].data(), sizeof(vertices));
     std::array<uint16_t, 6> indices{};
-    std::memcpy(indices.data(), device.bufferWrites[1].data(), sizeof(indices));
+    std::memcpy(indices.data(), forwarding.bufferWrites[1].data(), sizeof(indices));
 
     for (const auto &vertex : vertices)
     {
@@ -397,23 +381,25 @@ TEST_F(MaterialsScene, DestroyLeavesNothingOfTheSceneAndCanBeRepeated)
     ASSERT_NO_FATAL_FAILURE(createScene());
     scene->destroy();
     scene->destroy();
-    ASSERT_NO_FATAL_FAILURE(freeDestroyed());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore);
-    EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
+    // The material store keeps the one page its materials' parameters were in.
+    EXPECT_EQ(device.liveBuffers(), buffersBefore + 1);
+    EXPECT_EQ(device.livePipelines(), pipelinesBefore);
 }
 
 TEST_F(MaterialsScene, DestroyCleansUpAfterAFailedCreate)
 {
-    device.pipelinesAllowed = device.createdPipelines.size() + 4;
-    const auto created = scene->create(device, *renderer);
+    forwarding.pipelinesAllowed = forwarding.createdPipelines.size() + 4;
+    const auto created = scene->create(forwarding, *renderer);
     ASSERT_FALSE(created.has_value());
     EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
     scene->destroy();
-    ASSERT_NO_FATAL_FAILURE(freeDestroyed());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(renderer->materials().size(), 0u);
-    EXPECT_EQ(fake.liveBuffers(), buffersBefore);
-    EXPECT_EQ(fake.livePipelines(), pipelinesBefore);
+    // The material store keeps the one page its materials' parameters were in.
+    EXPECT_EQ(device.liveBuffers(), buffersBefore + 1);
+    EXPECT_EQ(device.livePipelines(), pipelinesBefore);
 }
 
 TEST(MaterialsMessages, VerboseWritesInfoMessagesAndTheRestAsTheDefaultSinkDoes)
