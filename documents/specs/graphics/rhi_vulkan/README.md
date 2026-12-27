@@ -11,6 +11,7 @@ built from. Its milestones and later work are listed in the [ngen index](../../R
 
 - [RHI Vulkan backend](rhi_vulkan.md): `VulkanDevice` and its command list: resources, descriptors, uploads, frames, swap chain lifetime, barriers, and device and surface loss.
 - [RHI Vulkan context](context/context.md): instance, extensions, validation, physical device, queue, depth format and sample count choice, surfaces, and Vulkan result mapping.
+- [RHI Vulkan image](image/image.md): one allocated image with its memory and its view, made and freed together.
 - [RHI Vulkan swap chain](swap_chain/swap_chain.md): the swap chain choices, its images' framebuffers and semaphores, the depth image, and the multisampled colour image.
 - [RHI Vulkan rendering](rendering/rendering.md): the render pass cache and graphics pipelines with their per-format variants, and the pipeline cache.
 

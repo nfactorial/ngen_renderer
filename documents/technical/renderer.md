@@ -80,15 +80,29 @@ than a hand-written fake.
 **Selected:** the device owns one depth image matched to the swap chain, in the best depth
 format the GPU supports, with reversed-Z (clear to 0, compare `Greater`).
 
-- **Depth textures the application creates:** deemed unacceptable for now because it brings
-  render-to-texture forward before anything samples depth; the shadow stage, which samples its
-  depth maps, adds it then.
+- **The application creating the depth image it draws to the window with:** deemed unacceptable because
+  the image follows the swap chain's size and sample count, which only the device knows as they change.
+  Depth textures an application creates are for drawing to textures.
 - **Formats the RHI names, chosen by the application:** deemed unacceptable because `D16Unorm` is
   the only depth format every Vulkan device supports, so every application would repeat the same
   fallback.
 - **Standard depth (clear to 1, `Less`):** deemed unacceptable because a float depth buffer loses
   most of its precision at distance, and the convention is cheapest to set before any projection
   code exists. On the `D16Unorm` fallback reversed-Z gains little, but costs nothing.
+
+## Rendering to textures: the game owns the textures, each action has its own lights
+
+**Selected:** the game creates the colour and depth textures an action draws to and recreates them when
+their size should change; each action's render list has its own ambient colour and lights; a material names
+the stage lists it is drawn in, and gets a pipeline for the target of each when it is created.
+
+- **The renderer making and resizing the textures:** deemed unacceptable because the bind groups that
+  sample them are the game's, so the game would still have to follow every change of texture.
+- **One light pool shared by the frame:** deemed unacceptable because lights belong to a render list, and a
+  view of another scene has other lights. The cost is an upload of 8 KB for each action.
+- **Every material made for every stage list:** deemed unacceptable because it multiplies pipelines, most of
+  which are never drawn with.
+- **Making a missing pipeline on first use:** deemed unacceptable because it stalls the frame that needs it.
 
 ## Combining a material with its shading model: at build time
 

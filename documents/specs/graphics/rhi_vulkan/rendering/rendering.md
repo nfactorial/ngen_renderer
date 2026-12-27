@@ -141,3 +141,7 @@ that can be checked before a driver sees them.
   a different reason each, when one byte of the driver data is changed, when its last byte is missing,
   and when the device ID differs.
 - 3 bytes are refused.
+
+## Pending changes
+
+### Pipelines for each target they draw to  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))

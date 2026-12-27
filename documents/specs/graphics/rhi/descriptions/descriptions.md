@@ -218,3 +218,233 @@ The plain values that say what to create, and the rules they must keep.
   `InvalidArgument` naming binding 3, and so is {256, 16} of a buffer with only `Vertex` usage.
 - A `Storage` buffer of `kMaxStorageRange` bytes bound whole is valid, and one 256 bytes larger is `InvalidArgument`.
 - A `Texture2DArray` filling a `Texture2D` binding is `InvalidArgument` naming both dimensions.
+
+## Pending changes
+
+### Render target textures  [ready]
+
+**Blocked by:** [RHI](../rhi.md), [RHI fake device](../../rhi_fake.md), [RHI Vulkan backend](../../rhi_vulkan/rhi_vulkan.md), [RHI Vulkan context](../../rhi_vulkan/context/context.md), [RHI Vulkan backend](../../rhi_vulkan/rhi_vulkan.md) › `Resources in a class of their own`
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** A texture can be made as a render target: a 2D texture with its own size, sample count and format that passes will draw to and
+shaders sample. Two formats join: `R16G16B16A16Float`, for high dynamic range, and `Depth`, the device's own depth format. This change
+makes, clears, samples and destroys such textures; drawing to one is a later change.
+
+**Changes:**
+- **Replace** (Scope, Out): "Textures that are rendered to, and mipmaps." with "Mipmaps. Render targets of more than one layer, or other
+  than 2D."
+- **Replace** (Scope, In): "`formatSize`, `texelSize`, `textureBytes`, `rotateSize` and the description `validate` functions." with
+  "`formatSize`, both `texelSize`s, `textureBytes`, `rotateSize` and the description `validate` functions."
+- **Replace** (Descriptions, Interface): "`enum class TextureFormat { R8G8B8A8Unorm, R8G8B8A8Srgb }`: 4 bytes per pixel, rows top to bottom,
+  tightly packed." with "`enum class TextureFormat { R8G8B8A8Unorm, R8G8B8A8Srgb, R16G16B16A16Float, Depth }` and
+  `uint32_t texelSize(TextureFormat)`: 4, 4 and 8 bytes per pixel, rows top to bottom, tightly packed, and 0 for `Depth`, whose pixels are
+  never given. `Depth` is the device's `depthFormat()`. A shader reads its depth in the red channel, through a sampler with `Nearest`
+  filters, because a device need not filter depth."
+- **Replace** (Descriptions, Interface): "uint32_t depth = 1; uint32_t layers = 1; }`: a texture with one mip level, sampled by shaders."
+  with "uint32_t depth = 1; uint32_t layers = 1; bool renderTarget = false; uint32_t sampleCount = 1; }`: a texture with one mip level,
+  sampled by shaders. A `renderTarget` can also be drawn to, with `sampleCount` samples per pixel; shaders then sample its resolved
+  colour."
+- **Replace** (Descriptions, Interface): "width × height × depth × layers × 4, the size of its pixels." with "width × height × depth ×
+  layers × the format's `texelSize`, the size of its pixels."
+- **Add** (Descriptions, Requirements): "- A `renderTarget` texture is a `Texture2D`; the error names `renderTarget`. A `Depth` texture is a
+  `renderTarget`; the error names `format`. `sampleCount` is 1, 2, 4 or 8, and 1 without `renderTarget`; the error names `sampleCount`."
+- **Replace** (Descriptions, Requirements): "A texture entry's texture has the `dimension` of its layout binding; the message names both
+  dimensions." with "A texture entry's texture has the `dimension` of its layout binding; the message names both dimensions. It is not a
+  `Depth` texture of more than one sample, because depth is not resolved."
+- **Add** (Descriptions, Acceptance): "- `textureBytes` of an 8 × 4 `R16G16B16A16Float` texture is 256, and of a `Depth` one 0. These are
+  valid: a 4096 × 4096 `R16G16B16A16Float` render target of 4 samples, and a `Depth` render target of 1. These are `InvalidArgument` naming
+  the field: a `TextureCube` render target (`renderTarget`), a `Depth` texture that is no render target (`format`), a render target of 3
+  samples and an ordinary texture of 4 (`sampleCount`)."
+- **Add** (Descriptions, Acceptance): "- An entry naming a `Depth` texture of 4 samples is `InvalidArgument` naming its binding; one of 1
+  sample is valid."
+- **Replace** (rhi › Device, Interface): "the texture starts as transparent black (every byte 0), ready to be sampled." with "the texture
+  starts as transparent black (every byte 0; depth 0 for a `Depth` one), ready to be sampled."
+- **Add** (rhi › Device, Interface, after `writeTexture`): "- `std::optional<TextureDescription> textureDescription(TextureHandle) const`: what
+  the texture was created from; none for a null or stale handle."
+- **Replace** (rhi › Device, Requirements): "or to a null or stale handle, returns `InvalidArgument` and changes nothing." with "or to a null
+  or stale handle or a render target, returns `InvalidArgument` and changes nothing."
+- **Add** (rhi › Device, Requirements): "- `createTexture` returns `Unsupported` for a render target of a `sampleCount` the device cannot
+  draw with. Every device can draw with 1, with 4 and with its own `sampleCount()`."
+- **Add** (rhi-fake › FakeDevice, Interface, after `sampleCount()`): "- It can draw to textures of every valid `sampleCount`."
+- **Add** (rhi-fake › Acceptance): "- `textureDescription` gives the description a render target was created from, and none once it is
+  destroyed. `writeTexture` to it returns `InvalidArgument`."
+- **Replace** (rhi › Device, Requirements): "It is the only depth image, used by every frame." with "It is the only depth image the
+  device makes for itself, used by every frame."
+- **Add** (rhi-vulkan › DeviceResourcePools, Interface): "- `textureDescription(TextureHandle) const`, as `Device`'s."
+- **Replace** (rhi-vulkan-context › Constraints): "the physical device supports as an optimal-tiling depth attachment," with "the physical
+  device supports, with optimal tiling, both as a depth attachment and for sampling,".
+- **Replace** (rhi-vulkan › Constraints): "both are mandatory sampled formats, so no format check is made." with "`R16G16B16A16Float` is
+  `VK_FORMAT_R16G16B16A16_SFLOAT`, and `Depth` is the context's depth format. The three colour formats are mandatory for sampling, drawing to
+  and blending, so no format check is made."
+- **Add** (rhi-vulkan › Constraints, after the item on textures): "- A render target's image has `COLOR_ATTACHMENT` or
+  `DEPTH_STENCIL_ATTACHMENT` usage besides. With more than one sample, a colour one also owns a multisampled image of the same format and
+  extent, which is drawn to and resolved into the sampled one. A `Depth` one is a single image of that sample count, without `SAMPLED`
+  usage. `createTexture` clears both images. Between frames a multisampled image is in its attachment layout, and every other image in
+  `SHADER_READ_ONLY_OPTIMAL`."
+- **Add** (rhi-vulkan › VulkanDevice, Requirements): "- `createTexture` returns `Unsupported` for a `sampleCount` not in both
+  `framebufferColorSampleCounts` and `framebufferDepthSampleCounts`."
+- **Add** (rhi-vulkan › Acceptance, smoke test): "- Creating and destroying a render target of each format, with 1 and with 4 samples, sends
+  no `Warning` or `Error` message to the sink."
+- **Add** (rhi-vulkan › Acceptance, reading the image back): "- A 1 × 1 `R16G16B16A16Float` texture written with (4, 2, 1, 1), drawn by a
+  shader that samples it and multiplies by 0.25, gives (1, 0.5, 0.25, 0.25) within 2 of 255. Drawn by the same shader, a colour render
+  target just created gives (0, 0, 0, 0), with 1 and with 4 samples. No `Warning` or `Error` message is sent."
+
+**Read first:** `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp`, `ngen_rhi/include/ngen/rhi/device.h`,
+`ngen_rhi_vulkan/source/texture.{h,cpp}`, `ngen_rhi_vulkan/source/vulkan_context.cpp` (its depth formats),
+`ngen_rhi_vulkan/source/device_selection.{h,cpp}`, `ngen_rhi_vulkan/tests/texture_dimension_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi/include/ngen/rhi/device.h`, `fake_device.h`, `ngen_rhi/source/fake_device.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/texture.h`, `texture.cpp`, `device_resource_pools.h`, `device_resource_pools.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/device_impl.h`, `device_impl.cpp`, `vulkan_device.cpp`, `vulkan_context.cpp` | modify | code |
+| `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h` | modify | code |
+| `ngen_rhi_vulkan/tests/shaders/` (a scaling shader), `ngen_rhi_vulkan/tests/CMakeLists.txt` | create, modify | code, config |
+| `ngen_renderer/tests/forwarding_device.h` | modify | code |
+
+**Fixed:** the names and defaults above. The new fields go last in `TextureDescription`, so existing initialisers keep their meaning.
+**Free:** private helpers, and how the uploader is told which images to clear.
+**Guardrails:**
+- A clear of a multisampled image ends in its attachment layout, never in `SHADER_READ_ONLY_OPTIMAL`, which its usage does not allow.
+- A depth image is cleared with `vkCmdClearDepthStencilImage`, and its barriers and view use the depth aspect.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
+  in use, existing tests each checking what they checked.
+- *Human check:* run `example_materials`, and see that it looks as before and prints nothing. Drawing to these textures is proven by
+  `Rendering to textures`.
+
+**Delegation:** Sonnet implementer, full review: a public interface and both devices.
+
+### Pipelines for each target they draw to  [ready]
+
+**Blocked by:** [RHI descriptions](descriptions.md) › `Render target textures`, [RHI](../rhi.md), [RHI binding state](../binding_state/binding_state.md), [RHI command state](../../rhi_command_state.md), [RHI Vulkan backend](../../rhi_vulkan/rhi_vulkan.md), [RHI Vulkan rendering](../../rhi_vulkan/rendering/rendering.md), [RHI Vulkan swap chain](../../rhi_vulkan/swap_chain/swap_chain.md)
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** A pipeline description lists the targets the pipeline draws to: the swap chain, by default, and textures by their format and
+sample count. `createPipeline` makes a variant for each, so none is made while drawing, and a pipeline bound in a pass it was not made for
+is refused. The render pass cache serves any sample count. Every pass still draws to the swap chain.
+
+**Changes:**
+- **Add** (Descriptions, Interface, before `GraphicsPipelineDescription`): "- `struct SwapChainTarget {}`,
+  `struct TextureTarget { TextureFormat format; uint32_t sampleCount = 1; }` and
+  `using PipelineTarget = std::variant<SwapChainTarget, TextureTarget>`, each comparable with `==`: what a pipeline draws to: the swap chain,
+  whatever its format and sample count, or any render target texture of a format and sample count."
+- **Replace** (Descriptions, Interface): "uint32_t pushConstantSize = 0; DepthState depth; }`: the pipeline renders to the swap chain's colour
+  format; viewport and scissor are set while recording." with
+  "uint32_t pushConstantSize = 0; DepthState depth; std::vector<PipelineTarget> targets = {SwapChainTarget{}}; }`: the pipeline draws to each
+  of its `targets`; viewport and scissor are set while recording."
+- **Add** (Descriptions, Requirements): "- A pipeline has at least one target, each listed once. A `TextureTarget`'s `format` is not `Depth`
+  and its `sampleCount` is 1, 2, 4 or 8. The error names `targets`."
+- **Add** (Descriptions, Acceptance): "- A pipeline description with no `targets`, with `SwapChainTarget` twice, with a `TextureTarget` of
+  `Depth`, and with one of 3 samples are each `InvalidArgument` naming `targets`; `R16G16B16A16Float` with 1 sample and with 4 beside
+  `SwapChainTarget` is valid."
+- **Add** (rhi › Device, Requirements): "- `createPipeline` returns `Unsupported` for a `TextureTarget` whose `sampleCount` `createTexture`
+  refuses as such."
+- **Replace** (rhi › CommandList, Requirements): "including a `bindPipeline` whose depth use does not match the pass's," with "including a
+  `bindPipeline` of a pipeline not made for the pass's target, or whose depth use does not match the pass's,".
+- **Replace** (rhi-binding-state › Binding state, Interface): "`void beginPass(bool hasDepth)`: no pipeline is bound in the pass, and no
+  group, push constants or index buffer are set; the frame's pipeline and vertex buffers stay bound. `hasDepth` says whether the pass has
+  depth." with "`void beginPass(const PassTarget&)`: no pipeline is bound in the pass, and no group, push constants or index buffer are set;
+  the frame's pipeline and vertex buffers stay bound. `struct PassTarget { PipelineTarget color; bool hasDepth = false; }` says what the pass
+  draws to and whether it has depth."
+- **Replace** (rhi-binding-state › Binding state, Requirements): "`bindPipeline` fails when the pipeline uses depth and the pass has none, or
+  the pass has depth and the pipeline does not use it; the message says which." with "`bindPipeline` fails when the pass's target is not one
+  of the pipeline's `targets` (the message names the target), then when the pipeline uses depth and the pass has none, or the pass has depth
+  and the pipeline does not use it; the message says which."
+- **Replace** (rhi-binding-state › Binding state, Requirements): "and `draw` checks its depth use" with "and `draw` checks its targets and
+  depth use".
+- **Replace** (rhi-binding-state › Binding state, Requirements): "while the bound pipeline's depth use does not match the pass's, which a
+  pipeline bound in an earlier pass can cause," with "while the bound pipeline has no target that is the pass's, or its depth use does not
+  match the pass's, which a pipeline bound in an earlier pass can cause,".
+- **Replace** (rhi-binding-state › Binding state, Requirements): "when the pass's depth use matches the refused pipeline's," with "when the
+  pass's target and depth use match the refused pipeline's,".
+- **Add** (rhi-binding-state › Binding state, Acceptance): "- In a pass drawing to `TextureTarget{R16G16B16A16Float, 1}`, `bindPipeline` of a
+  pipeline with the default `targets`, and of one made for that format with 4 samples, each fail naming the target; one listing the
+  pass's target beside `SwapChainTarget` is bound, there and in a swap chain pass."
+- **Replace** (rhi-command-state › Command state, Interface): "`struct PassBegin { std::optional<Barrier> color; std::optional<Barrier> depth; }`: the
+  transitions a pass makes for itself, colour first." with
+  "`struct PassBegin { PassTarget target; std::optional<Barrier> color; std::optional<Barrier> depth; }`: what a pass draws to, and the
+  transitions it makes for itself, colour first."
+- **Replace** (rhi-command-state › Command state, Interface): "`void beginRendering(const PassBegin&, bool hasDepth)`: makes them, opens the pass
+  and calls `bindings().beginPass(hasDepth)`." with "`void beginRendering(const PassBegin&)`: makes them, opens the pass and calls
+  `bindings().beginPass` with its `target`."
+- **Replace** (rhi-vulkan-rendering › Goal): "pipelines that keep a variant per colour format they are used with, so a pipeline handle
+  survives a swap chain whose format changes," with "pipelines that keep a variant per colour format and sample count they draw with, so
+  one handle serves several targets and survives a swap chain whose format changes,".
+- **Replace** (rhi-vulkan-rendering › RenderPassCache, Interface): "`RenderPassCache(VkDevice, VkFormat depthFormat, uint32_t sampleCount)`,
+  and `sampleCount()`: the samples of every pass it makes." with "`RenderPassCache(VkDevice, VkFormat depthFormat)`.
+  `struct AttachmentKind { VkFormat format; uint32_t sampleCount; }`, comparable with `==`, is a pass's colour format and the samples of its
+  attachments."
+- **Replace** (rhi-vulkan-rendering › RenderPassCache, Interface): "`get(colourFormat, LoadOp, StoreOp," with
+  "`get(AttachmentKind, LoadOp, StoreOp,", and "`compatible(colourFormat, withDepth)" with "`compatible(AttachmentKind, withDepth)".
+- **Replace** (rhi-vulkan-rendering › RenderPassCache, Requirements): "per distinct (colour format, colour `LoadOp`," with "per distinct
+  (`AttachmentKind`, colour `LoadOp`,", and "Every pass of a colour format and depth use" with "Every pass of an `AttachmentKind` and depth
+  use".
+- **Replace** (rhi-vulkan-rendering › Pipeline): "its layout and one `VkPipeline` per colour format it has been used with," with "its layout
+  and one `VkPipeline` per `AttachmentKind` it draws with,".
+- **Replace** (rhi-vulkan-rendering › Pipeline, Interface): "VkPipelineCache, initialFormat) → std::expected<Pipeline, ngen::Error>`: makes the
+  layout and the variant for `initialFormat`." with
+  "VkPipelineCache, std::span<const AttachmentKind> kinds) → std::expected<Pipeline, ngen::Error>`: makes the layout and a variant for each of
+  `kinds`."
+- **Replace** (rhi-vulkan-rendering › Pipeline, Interface): "`variant(RenderPassCache&, VkFormat) → std::expected<VkPipeline, ngen::Error>`: the
+  variant for the colour format," with "`variant(RenderPassCache&, AttachmentKind) → std::expected<VkPipeline, ngen::Error>`: the variant for
+  it,", and "`hasVariant(VkFormat) → bool`: whether the pipeline has a variant for the colour format." with
+  "`hasVariant(AttachmentKind) → bool`: whether the pipeline has a variant for it."
+- **Replace** (rhi-vulkan-rendering › Pipeline, Requirements): "against the cache's compatible pass of its format," with "against the cache's
+  compatible pass of its `AttachmentKind`,", and "so it works with every cached pass of that format and depth use." with "so it works with
+  every cached pass of that kind and depth use."
+- **Replace** (rhi-vulkan-rendering › Pipeline, Requirements): "Each variant has the cache's sample count. `alphaToCoverage` enables" with
+  "Each variant has its `AttachmentKind`'s sample count. `alphaToCoverage` enables".
+- **Replace** (rhi-vulkan-rendering › Pipeline, Acceptance): "A pipeline created for `B8G8R8A8_UNORM` has a variant for it and none for
+  `R8G8B8A8_UNORM`; after `variant` of the second format it has both." with "A pipeline created for `B8G8R8A8_UNORM` and
+  `R16G16B16A16_SFLOAT`, each with 1 sample, has a variant for both and none for `R8G8B8A8_UNORM` or for `R16G16B16A16_SFLOAT` with 4; after
+  `variant` of either it has that one too."
+- **Replace** (rhi-vulkan › Constraints): "`createPipeline` creates the variant for the swap chain's current format, or for `B8G8R8A8_UNORM`
+  when there is no swap chain; after a recreation changes the format, binding a pipeline creates the new format's variant if it has none,
+  and its handle stays valid." with "`createPipeline` creates a variant for each of the description's `targets`. `SwapChainTarget`'s has the
+  swap chain's current format, or `B8G8R8A8_UNORM` when there is no swap chain, and the device's sample count; a `TextureTarget`'s has its
+  own. After a recreation changes the swap chain's format, binding a pipeline with a `SwapChainTarget` in a pass that draws to the swap chain
+  creates the new format's variant if it has none, and its handle stays valid."
+- **Replace** (rhi-vulkan › Constraints): "A pass uses the cached render pass for the swap chain's format and its ops." with "A pass uses the
+  cached render pass for its target's format and sample count and its ops."
+- **Add** (rhi-vulkan › Acceptance, smoke test): "- A pipeline whose `targets` are the swap chain and `R16G16B16A16Float` with 1 and with 4
+  samples is created and destroyed with no `Warning` or `Error` message to the sink."
+- **Replace** (rhi-vulkan-swap-chain › SwapChain, Requirements): "made against the render pass cache's compatible passes," with "made against
+  the render pass cache's compatible passes for its format and the context's sample count,".
+
+**Read first:** `ngen_rhi/source/binding_state.cpp`, `ngen_rhi/source/command_state.cpp`, `ngen_rhi_vulkan/source/pipeline.{h,cpp}`,
+`ngen_rhi_vulkan/source/render_pass_cache.{h,cpp}`, `ngen_rhi_vulkan/source/command_list.cpp` (`beginRendering`, `bindPipeline`),
+`ngen_rhi_vulkan/tests/pipeline_state_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h`, `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi/include/ngen/rhi/binding_state.h`, `command_state.h` | modify | code |
+| `ngen_rhi/source/binding_state.cpp`, `command_state.cpp`, `fake_device.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/pipeline.h`, `pipeline.cpp`, `render_pass_cache.h`, `render_pass_cache.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/swap_chain.cpp`, `command_list.cpp`, `device_impl.cpp`, `device_resource_pools.cpp` | modify | code |
+| `ngen_rhi_vulkan/tests/offscreen_test.h` | modify | code |
+
+**Fixed:** the public names above. `targets` goes last in `GraphicsPipelineDescription`, so existing descriptions draw to the swap chain as
+they do.
+**Free:** how a refused target is worded, beyond naming it.
+**Guardrails:**
+- `bindPipeline` in the Vulkan command list makes a missing variant only when the pass's target is one of the pipeline's `targets`, so a
+  refused bind makes no pipeline.
+- The `Warning` for a variant made while recording stays only for the swap chain's changed format, the one case left that makes one.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
+  in use, existing tests each checking what they checked.
+- *Human check:* run `example_mesh`, `example_materials` and `example_instances` (4 samples per pixel), and see that they look as before and
+  print nothing.
+
+**Delegation:** deep implementer, full review: shared binding rules, and the format and sample count of every render pass and pipeline.
+
+### Rendering to textures  (in [RHI](../rhi.md))

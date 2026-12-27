@@ -183,3 +183,9 @@ code built on the RHI.
   `{b, 1024, 16}`, `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A 16-byte range of a buffer made with only
   `BufferUsage::Vertex` is refused likewise. A group over a range of b is refused by `bindGroup` once b is
   destroyed.
+
+## Pending changes
+
+### Render target textures  (in [RHI descriptions](rhi/descriptions/descriptions.md))
+
+### Rendering to textures  (in [RHI](rhi/rhi.md))

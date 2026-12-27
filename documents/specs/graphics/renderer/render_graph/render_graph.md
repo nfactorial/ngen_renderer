@@ -185,3 +185,67 @@ with every barrier and load op decided.
   `TestImage{1}` and `TestImage{2}` imported once each compile, and `TestImage{1}` imported twice
   returns `InvalidArgument` naming `TestImage{1}`. `execute` onto a `FakeDevice` frame of the
   first graph records no command.
+
+## Pending changes
+
+### Barrier target traits  (in [RHI barriers](../../rhi/barriers/barriers.md))
+
+### Texture targets  [ready]
+
+**Blocked by:** [RHI](../../rhi/rhi.md) › `Rendering to textures`
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** The graph's passes draw to render target textures and read them, with every barrier worked out as for the swap chain's images.
+A pass can ask for its depth to be cleared even when an earlier pass used the same depth image, so two views in one frame can share one.
+
+**Changes:**
+- **Replace** (RenderGraph, Interface): "`struct DepthWrite { ResourceId target; float clearDepth = 0; }`: the pass's depth attachment, cleared to
+  `clearDepth` when the pass is the first in the frame to use `target` as depth." with
+  "`struct DepthWrite { ResourceId target; float clearDepth = 0; bool clear = false; }`: the pass's depth attachment, cleared to `clearDepth`
+  when `clear` is set or the pass is the first in the frame to use `target` as depth."
+- **Replace** (RenderGraph, Requirements): "`Clear` with the pass's `clearDepth` when no earlier pass in run order used the target as depth,
+  whatever state it was imported in; otherwise `Load`." with "`Clear` with the pass's `clearDepth` when its `clear` is set, or when no
+  earlier pass in run order used the target as depth, whatever state it was imported in; otherwise `Load`."
+- **Replace** (RenderGraph, Requirements): "`Store` when a later pass in run order uses the same target as depth, reads it, or has it as colour
+  target with load `Load`; otherwise `DontCare`, because no depth contents outlive the frame." with "`Store` when the next pass in run order
+  to use the same target loads it as depth, reads it, or has it as colour target with load `Load`; otherwise `DontCare`, because no depth
+  contents outlive the frame."
+- **Replace** (RenderGraph, Requirements): "A `TestImage` import may be read by a pass's shaders and rendered to as colour or as depth; the swap
+  chain image may be rendered to as colour only, and the depth image as depth only." with "A `TestImage` or texture import may be read by a
+  pass's shaders and rendered to as colour or as depth; the swap chain image may be rendered to as colour only, and the depth image as depth
+  only. A pass's `ColorTarget` and `DepthTarget` hold the texture its target names. That a texture is a render target of the right kind, and
+  that a pass's two targets match, is checked by the command list."
+- **Replace** (RenderGraph, Requirements): "because no device has an image behind a `TestImage`; the swap chain image and its depth image both
+  have one." with "because no device has an image behind a `TestImage`; every other target has one."
+- **Add** (RenderGraph, Acceptance): with t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its size:
+
+  "- With t and d imported as `ShaderRead` and the swap chain image as `Undefined`, a pass "view" writing t with `clear` and depth `{d, 0}`, then
+    a pass "main" writing the swap chain image and reading t, compiles to: "view" with barriers `{t, ShaderRead, ColorAttachment}` then
+    `{d, ShaderRead, DepthAttachment}`, colour target `Clear`, `Store` of texture t, and depth target `{Clear, DontCare, 0}` of texture d;
+    "main" with barriers `{SwapChainImage, Undefined, ColorAttachment}` then `{t, ColorAttachment, ShaderRead}`. `execute` onto a `FakeDevice`
+    frame records them with no `Warning` or `Error` message.
+  - Two passes with depth d, the second with `clear` set, give the first depth `{Clear, DontCare, 0}` and the second `{Clear, DontCare, 0}` after
+    the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear` they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
+  - t imported twice makes `compile` return `InvalidArgument` naming its spelling."
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`,
+`ngen_renderer/tests/render_graph_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/render_graph.h` `DepthWrite` | modify | code |
+| `ngen_renderer/source/render_graph.cpp` | modify | code |
+
+**Fixed:** `clear` goes last in `DepthWrite`, so existing passes keep their meaning.
+**Free:** private helpers.
+**Guardrails:**
+- Finding the texture a target names is a visit of its own, one case per alternative: it is a value, no trait.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
+  in use, existing tests each checking what they checked.
+- *Human check:* none: nothing the examples draw changes. The tests prove it, and then the mesh example's die on a sprite.
+
+**Delegation:** Sonnet implementer, full review: barriers every frame relies on.

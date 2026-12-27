@@ -282,3 +282,80 @@ Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen
   `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
   `R32G32Float` at 40.
 - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
+
+## Pending changes
+
+### Materials for each stage list  [ready]
+
+**Blocked by:** [RHI descriptions](../../rhi/descriptions/descriptions.md) › `Pipelines for each target they draw to`, [Renderer](../renderer.md)
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** A material's description names the stage lists it is drawn in, the main one by default. `create` makes a pipeline for the targets of
+those lists and no others, and a draw finds the pipeline by list. The renderer has only its main list so far, so nothing it draws changes.
+
+**Changes:**
+- **Replace** (Constraints): "Every pipeline a material is drawn with is made by `create`, so the store makes none while drawing." with "Every
+  pipeline a material is drawn with is made by `create`, one variant for the target of each stage list its description names, so the store
+  makes none while drawing."
+- **Replace** (MaterialStore, Interface): "std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:" with
+  "std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; std::vector<StageListId> stageLists = {StageListId{}}; }`:".
+- **Replace** (MaterialStore, Interface): "`alphaToCoverage` smooths a `Masked` material's edges on a device with several samples per pixel;"
+  with "`alphaToCoverage` smooths a `Masked` material's edges where it is drawn with several samples per pixel;".
+- **Replace** (MaterialStore, Interface): "`depth` says the material is drawn in a stage with depth." with "`stageLists` are the stage lists it is
+  drawn in, the main one unless given, as the renderer's configuration numbers them. `depth` says the material is drawn in stages with
+  depth, in every one of them."
+- **Replace** (MaterialStore, Interface): "`MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`: the
+  device it creates on (not owned; it must outlive the store), and the layouts" with
+  "`MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout, std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}})`:
+  the device it creates on (not owned; it must outlive the store), what each stage list draws to, by its index, and the layouts".
+- **Replace** (MaterialStore, Interface): "`const MaterialBinding *find(MaterialHandle) const`: null for a null or stale handle." with
+  "`const MaterialBinding *find(MaterialHandle, StageListId = {}) const`: what a draw of it in that stage list binds; null for a null or stale
+  handle, and for a list the material doesn't name."
+- **Replace** (MaterialStore, Requirements): "`cutoff` is finite and from 0 to 1; `alphaToCoverage` is set only with `Masked`." with "`cutoff` is
+  finite and from 0 to 1; `alphaToCoverage` is set only with `Masked`; `stageLists` is not empty, names each list once, and names only lists
+  the store has a target for."
+- **Replace** (MaterialStore, Requirements): "`create` then creates, in order: the shader; the pipeline (entry points" with "`create` then creates,
+  in order: the shader; the pipeline, or two as below (entry points", and "`pushConstantSize` 112, and the depth state below); a place" with
+  "`pushConstantSize` 112, the depth state below, and as `targets` those of its `stageLists`, each distinct one once); a place".
+- **Replace** (MaterialStore, Requirements): "and for `Masked` 2 when `alphaToCoverage` is set and the device's `sampleCount()` is above 1, else
+  1;" with "and for `Masked` 2 when `alphaToCoverage` is set and the target has more than one sample, else 1, a `SwapChainTarget` having the
+  device's `sampleCount()`;".
+- **Add** (MaterialStore, Requirements, after that item): "- A material whose `stageLists` give targets of both `alphaTest` 1 and 2 has two
+  pipelines, one for the targets of each; every other material has one."
+- **Replace** (MaterialStore, Requirements): "`find` gives an instance the pipeline handle of its base, and its own group." with "`find` gives an
+  instance, for each of its base's stage lists, the pipeline handle of its base, and its own group."
+- **Add** (MaterialStore, Acceptance): with a store on a device of 4 samples whose targets are `{SwapChainTarget}`,
+  `{R16G16B16A16Float, 4}`, `{R8G8B8A8Unorm, 1}` and `{R16G16B16A16Float, 4}`:
+
+  "- A default description makes one pipeline whose `targets` are `{SwapChainTarget}`; `find` for list 1 is null. One naming lists 0 to 3 makes
+    one pipeline whose `targets` are the first three, and `find` gives its handle for every list. An instance of it is found for every list too.
+  - A `Masked` one with `alphaToCoverage` naming lists 0 to 3 makes two: one of `alphaTest` 2 for `{SwapChainTarget, {R16G16B16A16Float, 4}}`, and one
+    of `alphaTest` 1, with no `alphaToCoverage`, for `{{R8G8B8A8Unorm, 1}}`. `find` gives the second for list 2 and the first for the others.
+  - `stageLists` that are empty, name list 1 twice or name list 4 each return `InvalidArgument` naming `stageLists` and create nothing."
+- **Add** (renderer › Configuration, Interface): "- `struct StageListId { uint32_t index = 0; }`, comparable with `==`: a stage list of the
+  configuration; 0 is the main one, `stages`."
+
+**Read first:** `ngen_renderer/include/ngen/renderer/material.h`, `ngen_renderer/source/material.cpp`,
+`ngen_renderer/include/ngen/renderer/configuration.h`, `ngen_renderer/tests/material_pipeline_tests.cpp`,
+`ngen_renderer/tests/material_instance_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/material.h`, `ngen_renderer/source/material.cpp` | modify | code |
+| `ngen_renderer/include/ngen/renderer/configuration.h` `StageListId` | modify | code |
+
+**Fixed:** the public names above. `stageLists` goes last in `MaterialDescription`, and the constructor's and `find`'s new parameters have
+the defaults given, so existing callers keep their meaning.
+**Free:** how a material keeps its pipeline for each list.
+**Guardrails:**
+- When the second pipeline fails, the first and the shader are destroyed, as for any failed step.
+- `find` returns a pointer that stays valid as it does for one list: until the material is destroyed or another is made.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
+  in use, existing tests each checking what they checked.
+- *Human check:* run `example_materials` and see that it looks as before and prints nothing.
+
+**Delegation:** Sonnet implementer, full review: a public interface games make every material through.

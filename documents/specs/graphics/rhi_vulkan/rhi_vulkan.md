@@ -275,3 +275,121 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   `TextureCubeArray` is skipped where creating it returns `Unsupported`.
 - A `Texture2DArray` in a group whose layout says `Texture2D` returns `InvalidArgument` naming the binding, on
   this device and on a `FakeDevice` alike.
+
+## Pending changes
+
+### Images owned by one class  [ready]
+
+**Blocked by:** [RHI Vulkan image](image/image.md), [RHI Vulkan swap chain](swap_chain/swap_chain.md)
+**Milestone:** [Render to texture](../../README.md)
+
+**Brief:** `Texture` and the swap chain's depth and multisampled images hold an `Image` in place of their own image, allocation and
+view, their near-identical creation code and their hand-written release. Nothing public changes and no image is made differently.
+
+**Changes:**
+- **Replace** (header, *Blocked by*): "[RHI Vulkan context](context/context.md)," with "[RHI Vulkan context](context/context.md),
+  [RHI Vulkan image](image/image.md),".
+- **Replace** (Constraints): "usage `SAMPLED | TRANSFER_DST`, in device-local memory from VMA, with one image view, of the view type its
+  dimension names, over every layer." with "usage `SAMPLED | TRANSFER_DST`, held in an [Image](image/image.md) whose view is of the view
+  type its dimension names."
+- **Replace** (rhi-vulkan-swap-chain › header, *Blocked by*): "[RHI Vulkan context](../context/context.md)," with "[RHI Vulkan
+  context](../context/context.md), [RHI Vulkan image](../image/image.md),".
+- **Replace** (rhi-vulkan-swap-chain › SwapChain, Requirements): "The depth image is a device-local VMA image in the context's depth format,
+  with `DEPTH_STENCIL_ATTACHMENT` usage and a depth-aspect view," with "The depth image is an [Image](../image/image.md) in the context's
+  depth format, with `DEPTH_STENCIL_ATTACHMENT` usage and the depth aspect,".
+- **Replace** (rhi-vulkan-swap-chain › SwapChain, Requirements): "one multisampled colour image of its format and extent: device-local, from
+  VMA, with `COLOR_ATTACHMENT` usage and a view, made and destroyed with it." with "one multisampled colour `Image` of its format and
+  extent, with `COLOR_ATTACHMENT` usage, made and destroyed with it."
+
+**Read first:** `ngen_rhi_vulkan/source/image.h`, `ngen_rhi_vulkan/source/texture.{h,cpp}`, `ngen_rhi_vulkan/source/swap_chain.{h,cpp}`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/source/texture.h`, `texture.cpp` `Texture` | modify | code |
+| `ngen_rhi_vulkan/source/swap_chain.h`, `swap_chain.cpp` `SwapChain` | modify | code |
+
+**Fixed:** `Texture`'s and `SwapChain`'s public functions, and every image's format, extent, usage and sample count.
+**Free:** how each builds its `ImageDescription`.
+**Guardrails:**
+- `Texture` follows the rule of zero once its `Image` owns everything: its hand-written moves, destructor and `release` go.
+- The swap chain's framebuffers are destroyed before the images whose views they name.
+
+**Done when:**
+- *Agent-checkable:* in `ngen_rhi_vulkan/source/`, `vmaCreateImage` and `vmaDestroyImage` are called only in `image.cpp` · CLAUDE.md's checks pass for the machine in
+  use, existing tests each checking what they checked.
+- *Human check:* run `example_mesh` and `example_instances` (4 samples per pixel), resize each, and see that they look as before and print
+  nothing.
+
+**Delegation:** Sonnet implementer, full review: resource lifetimes every draw relies on.
+
+### Resources in a class of their own  [ready]
+
+**Blocked by:** [RHI Vulkan backend](rhi_vulkan.md) › `Images owned by one class`
+**Milestone:** [Render to texture](../../README.md)
+
+**Brief:** `DeviceImpl` hands the device's resources to a class of its own, in its own file: the resource pools with their create, write,
+find and destroy code, the set-layout cache, the descriptor pools and the uploader. `DeviceImpl` keeps frames, the window, the GPU waits
+and device loss. Nothing public changes.
+
+**Changes:**
+- **Replace** (Constraints): "Buffers, pipelines, textures, samplers and bind groups are each held in a `RetiringPool`, so a destroyed one is
+  freed by the same rule." with "Buffers, pipelines, textures, samplers and bind groups are each held in a `RetiringPool` of
+  `DeviceResourcePools`, so a destroyed one is freed by the same rule."
+- **Replace** (VulkanDevice, Requirements): "the members that own the rest (the resource pools with their retired resources, the uploader,
+  the descriptor pools, the set-layout and render-pass caches, the pipeline cache and the context)" with "the members that own the rest (the
+  resource pools with what they hold, the render-pass cache, the pipeline cache and the context)".
+- **Add** (Modules and interfaces, after VulkanDevice):
+
+  "### DeviceResourcePools  (ngen_rhi_vulkan/source/device_resource_pools.h)
+
+  Owns every resource a device's handles name, and what they are made with: the pools, the set-layout cache, the descriptor pools and the
+  uploader. It makes, finds, writes, retires and frees them. It knows no frame: it is told the frame counts it needs.
+
+  **Interface:**
+  - `static create(const VulkanContext&, RenderPassCache&, VkPipelineCache) → std::expected<std::unique_ptr<DeviceResourcePools>, ngen::Error>`:
+    what it is given outlives it.
+  - `createBuffer`, `writeBuffer`, `createShader`, `createTexture`, `createSampler` and `createBindGroup`, as `Device`'s, and
+    `createPipeline(description, VkFormat swapChainFormat)`.
+  - `checkTextureWrite(TextureHandle, size_t bytes) const → std::expected<void, ngen::Error>`: `writeTexture`'s refusals, and
+    `writeTexture(TextureHandle, pixels)`: the upload, once that has passed and the GPU has finished every submitted frame.
+  - `retire(handle, uint64_t framesBegun)` for each kind of handle, and `freeRetired(uint64_t framesFinished)`.
+  - `find(BufferHandle)`, `find(PipelineHandle)` and `find(BindGroupHandle)`: the resource, null for a null or stale handle.
+  - It is the device's `ResourceLiveness`.
+
+  **Requirements:**
+  - A `VK_ERROR_DEVICE_LOST` from an upload is returned as `DeviceLost`; recording that the device is lost is the caller's.
+  - Destroying it frees every resource, live or retired, bind groups before the descriptor pools; the caller has waited for the GPU."
+
+**Read first:** `ngen_rhi_vulkan/source/device_impl.{h,cpp}`, `ngen_rhi_vulkan/source/command_list.cpp` (its uses of `DeviceImpl`),
+`ngen_rhi/include/ngen/rhi/retiring_pool.h`, `ngen_rhi/include/ngen/rhi/binding_state.h` (`ResourceLiveness`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi_vulkan/source/device_resource_pools.h`, `device_resource_pools.cpp` | create | code |
+| `ngen_rhi_vulkan/source/device_impl.h`, `device_impl.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/command_list.cpp` | modify | code |
+| `ngen_rhi_vulkan/CMakeLists.txt` | modify | config |
+
+**Fixed:** the class name and paths; both created files open with `// Spec: rhi-vulkan. Behaviour changes go through it.` The frame number,
+`waitForGpu` and the lost flag stay in `DeviceImpl`. Every error message keeps its text.
+**Free:** whether `DeviceImpl` forwards `findBuffer` and the like to the command list or gives it the class.
+**Guardrails:**
+- `DeviceImpl::writeTexture` checks, then waits for the GPU, then writes, so a refused write waits for nothing.
+- A failed clear or write still goes through `frameFailure`, so a lost device is remembered.
+
+**Done when:**
+- *Agent-checkable:* `device_impl.h` declares no `RetiringPool`, `SetLayoutCache`, `DescriptorPools` or `Uploader` member · CLAUDE.md's
+  checks pass for the machine in use, existing tests each checking what they checked.
+- *Human check:* run `example_materials` and `example_instances`, resize and close them, and see that they look as before and print nothing.
+
+**Delegation:** Sonnet implementer, full review: a move of code every resource goes through, with destruction order to keep.
+
+### Render target textures  (in [RHI descriptions](../rhi/descriptions/descriptions.md))
+
+### Pipelines for each target they draw to  (in [RHI descriptions](../rhi/descriptions/descriptions.md))
+
+### Rendering to textures  (in [RHI](../rhi/rhi.md))

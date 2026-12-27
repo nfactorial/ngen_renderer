@@ -15,7 +15,7 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material and a grid of material instances drawn through ngen, the visual checks.
+- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances and a scene with bloom and tone mapping of its own drawn through ngen, the visual checks.
 - [Android example](example_android.md): the Gradle project that packages the triangle example as an APK, with the validation layer in debug builds.
 
 ## Not yet planned
@@ -23,14 +23,6 @@ backend) and renderer.
 ### Milestone: Render to texture
 
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
-
-- Vulkan image owner (change to `rhi-vulkan` and `rhi-vulkan-swap-chain`; before render targets): one move-only internal class owns an image, its VMA allocation and its view, used by `Texture` and by the swap chain's depth and multisampled images in place of their near-identical creation and hand-written release; nothing public changes.
-- Device resources class (change to `rhi-vulkan`; before render targets): `DeviceImpl`'s resource pools, with their create, write, find and destroy code, its set-layout cache, descriptor pools and uploader move to a class and file of their own; the frame number, the GPU wait before a texture write and device-loss recording stay in `DeviceImpl`, and nothing public changes.
-- Barrier target traits (change to `rhi-barriers` and `render-graph`; before render targets, which add a third target): one description per `BarrierTarget` alternative (shader-readable, has a device image) in place of the per-alternative visits in the RHI, its backends and the render graph; `validatePass`'s two messages that assume the swap chain's image or depth image name the target that failed.
-- Render targets (change to `rhi`, `rhi-descriptions`, `rhi-vulkan` and `render-graph`): colour and depth images a pass draws to and a later pass samples, each with its own size, sample count and format, a 16-bit float colour format (`RGBA16F`) for high dynamic range among them, apart from the swap chain's; pipelines get a variant for each target's format and sample count, made when the pipeline is created.
-- Render-to-texture stage lists (change to `renderer`; needs render targets): the configuration holds named stage lists beside the main one, each fixed at creation with its target's format, sample count and depth use; each frame the game submits render-to-texture actions, each a stage list, a target and a render list, drawn in the order submitted and before the main list, all in one render graph, with no pre-rotation when drawing to a texture. Open questions: whether each action has its own light pool or the frame shares one, since lights belong to the render list and a second view of the same scene would upload them twice; how a material says which stage lists it is used with, so its pipeline variants are made when it is created; and who recreates a texture sized to the window when the window is resized, and when.
-- Draw item resources (change to `renderer`): a `DrawItem` carries a bind group and push constants of the game's own, so a full-screen draw with the game's pipeline can sample a texture an earlier action drew.
-- Post effects example (new spec in `examples/`; needs render-to-texture stage lists and draw item resources): a scene drawn into a high-dynamic-range texture, then bloom and tone mapping as full-screen draws in the example's own code, with the UI over them, showing a game how to make its own effects.
 
 ### Milestone: Photometric lighting
 

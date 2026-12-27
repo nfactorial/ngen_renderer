@@ -11,9 +11,10 @@ The examples are ngen's visual checks: small executables, each a window that dra
 through ngen and keeps drawing it as the window is resized, minimised and restored. This spec is
 what they share: the static library `example_support` in `example/support/`, which creates the SDL
 window, the Vulkan device and the renderer and ties them to a scene, and the rules every example
-keeps. It mounts five scenes, each with its own spec and executable: the
+keeps. It mounts six scenes, each with its own spec and executable: the
 [triangle](triangle/triangle.md), the [sprites](sprites/sprites.md), the [mesh](mesh/mesh.md), the
-[materials](materials/materials.md) and the [instances](instances/instances.md).
+[materials](materials/materials.md), the [instances](instances/instances.md) and the
+[post effects](post_effects/post_effects.md).
 
 ## Scope
 
@@ -168,3 +169,86 @@ share.
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
 - `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
   gives the same eight values.
+
+## Pending changes
+
+### Scenes that draw to textures  [ready]
+
+**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Render-to-texture stage lists`
+**Milestone:** [Render to texture](../README.md)
+
+**Brief:** A scene can submit render-to-texture actions with its frame, and can remake what depends on the window's size before the frame is
+drawn. `draw` gets a frame to fill in place of a render list, may change the scene, and can fail.
+
+**Changes:**
+- **Replace** (Constraints): "`void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and sprites to a cleared list,
+  `size` being the window's `pixelSize()` when the frame is drawn;" with
+  "`std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items and sprites to a cleared frame, `size` being the
+  window's `pixelSize()` when the frame is drawn, and first remakes any resource of the scene that depends on `size` when it has changed;
+  `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }` holds the main stage list's request and
+  the frame's actions;".
+- **Replace** (Constraints): "creating a scene's resources or materials, reading" with "creating a scene's resources or materials, a scene's `draw`
+  returning an error, reading".
+- **Replace** (Constraints): "its frame callback clears the list, has the scene draw into it, renders it and returns" with "its frame callback clears
+  the frame, has the scene draw into it, renders its list and actions and returns".
+
+**Read first:** `example/support/scene.h`, `example/support/run.cpp`, `example/tests/scene_fixture.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/scene.h` `Scene`, `SceneFrame` | modify | code |
+| `example/support/run.cpp` | modify | code |
+| `example/triangle/`, `example/sprites/`, `example/mesh/`, `example/materials/`, `example/instances/`: each scene's `draw` | modify | code |
+| `example/tests/scene_fixture.h`, and the scenes' tests that call `draw` | modify | code |
+
+**Fixed:** `SceneFrame` and `draw`'s signature.
+**Free:** how the fixture gives its tests what a scene drew.
+**Guardrails:**
+- The five scenes add to `frame.list` what they add now, and return success.
+- The Android example builds the triangle's scene too.
+
+**Done when:**
+- *Agent-checkable:* CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking what they checked.
+- *Human check:* run all five examples, resize one, and see that they look as before and print nothing.
+
+**Delegation:** Sonnet implementer, light review: the examples' own code, with nothing outside them relying on it.
+
+### Shaders with several fragment entries  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../README.md)
+
+**Brief:** The build can compile a Slang module that has fragment entries of other names, and an example can load both a shader and a material. Neither
+changes what is built now.
+
+**Changes:**
+- **Add** (Constraints, after the item on `shaders/` beside the executable): "- `ngen_compile_slang` and `example_add_shader` take the names of the module's
+  fragment entries as `FRAGMENT_ENTRIES`, `fragmentMain` alone when not given; its vertex entry is always `vertexMain`. All are in the one `.spv`,
+  under their own names. An example can have any number of shaders and materials, each with a copy target of its own."
+
+**Read first:** `cmake/shaders.cmake`, `example/CMakeLists.txt` (`example_add_shader`, `example_add_material`, `example_install_shader`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `cmake/shaders.cmake` `ngen_compile_slang` | modify | config |
+| `example/CMakeLists.txt` `example_add_shader`, `example_install_shader` | modify | config |
+| `ngen_rhi_vulkan/tests/shaders/` (a module with two fragment entries), `ngen_rhi_vulkan/tests/CMakeLists.txt` | create, modify | code, config |
+| `ngen_rhi_vulkan/tests/pipeline_state_tests.cpp` | modify | code |
+
+**Fixed:** the argument's name. Existing calls stay as they are written.
+**Free:** the copy targets' names.
+**Guardrails:**
+- `example_install_shader` makes the custom target `<target>_shaders` once per call today, so a second call for one example fails to configure: its
+  name includes the shader's.
+
+**Done when:**
+- *Agent-checkable:* a `gpu` test draws with each of the two fragment entries of one compiled module and reads back a different colour for each · every
+  `.spv` built before is still built and copied · CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking
+  what they checked.
+- *Human check:* run `example_triangle` and `example_mesh`, and see that they look as before and print nothing.
+
+**Delegation:** Sonnet implementer, light review: two build functions with defaults that keep every caller as it is.
