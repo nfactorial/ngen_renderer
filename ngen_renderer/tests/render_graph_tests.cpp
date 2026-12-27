@@ -11,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -1049,4 +1050,88 @@ TEST(RenderGraphDepthTest, DepthStoreFollowsOnlyTheNextPassThatUsesTheImage)
     ASSERT_TRUE(compiled.has_value());
     EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
     EXPECT_EQ(compiled->passes[2].depthTarget, (DepthTarget{LoadOp::Load, StoreOp::DontCare, 0}));
+}
+
+namespace
+{
+    constexpr std::string_view kNullTextureMessage = "compile: a null texture is imported";
+
+    void expectCompileMessage(const RenderGraph &graph, const std::string_view message)
+    {
+        const auto result = graph.compile();
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_EQ(result.error().message, message);
+    }
+} // namespace
+
+TEST(RenderGraphTextureTest, ImportingANullTextureIsInvalidArgumentHoweverItIsUsedAndRecordsNothing)
+{
+    enum class Use
+    {
+        Color,
+        Depth,
+        Read,
+        None
+    };
+
+    // A handle is null by its isNull(), whatever its index.
+    for (const TextureHandle null : {TextureHandle{}, TextureHandle{3, 0}})
+    {
+        ASSERT_TRUE(null.isNull());
+        for (const Use use : {Use::Color, Use::Depth, Use::Read, Use::None})
+        {
+            SCOPED_TRACE(static_cast<int>(use));
+            RenderGraph graph;
+            const ResourceId texture = graph.importTarget(null, ResourceState::ShaderRead);
+            const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+            PassDescription p = pass("p", 0, use == Use::Color ? texture : swapChain);
+            if (use == Use::Depth)
+            {
+                p.depth = DepthWrite{texture, 0};
+            }
+            if (use == Use::Read)
+            {
+                p.reads = {texture};
+            }
+            graph.addPass(std::move(p));
+            expectCompileMessage(graph, kNullTextureMessage);
+
+            CheckedFakeDevice checked;
+            const auto frame = checked.device.beginFrame();
+            ASSERT_TRUE(frame.has_value());
+            const auto result = graph.execute(**frame);
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().message, kNullTextureMessage);
+            ASSERT_TRUE(checked.device.endFrame().has_value());
+            ASSERT_EQ(checked.device.frames().size(), 1u);
+            EXPECT_TRUE(checked.device.frames()[0].empty());
+            EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
+        }
+    }
+}
+
+TEST(RenderGraphTextureTest, TheFirstFailingImportIsReportedAheadOfAPassError)
+{
+    RenderGraph nullTwice;
+    nullTwice.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    nullTwice.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    expectCompileMessage(nullTwice, kNullTextureMessage);
+
+    RenderGraph repeatFirst;
+    repeatFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    repeatFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    repeatFirst.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    expectInvalidNaming(repeatFirst, "TestImage{1}", "imported twice");
+
+    RenderGraph nullFirst;
+    nullFirst.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    nullFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    nullFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    expectCompileMessage(nullFirst, kNullTextureMessage);
+
+    RenderGraph badPass;
+    badPass.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    badPass.addPass(pass("", 0, ResourceId{7}));
+    expectCompileMessage(badPass, kNullTextureMessage);
 }

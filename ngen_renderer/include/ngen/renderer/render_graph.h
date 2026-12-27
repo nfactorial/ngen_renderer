@@ -73,7 +73,8 @@ namespace ngen::renderer
         ResourceId importTarget(rhi::BarrierTarget target, rhi::ResourceState current);
         void addPass(PassDescription pass);
 
-        // Pure: compiling twice gives equal results.
+        // Pure: compiling twice gives equal results. An import that is a null texture, used by a pass or not, or that
+        // repeats an earlier one is InvalidArgument.
         [[nodiscard]] std::expected<CompiledGraph, ngen::Error> compile() const;
 
         // Compiles, then records each pass's barriers, beginRendering, its callback and endRendering. When

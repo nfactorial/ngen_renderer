@@ -180,11 +180,19 @@ namespace ngen::renderer
 
     std::expected<CompiledGraph, ngen::Error> RenderGraph::compile() const
     {
-        // One image has one state track, so an image imported twice is refused before any pass is looked at.
+        // Imports are checked before any pass is looked at. A null texture is refused, because a null texture in a
+        // compiled target means the swap chain's image, and so is a second import, because one image has one state
+        // track.
         std::vector<ResourceTrack> tracks;
         tracks.reserve(resources_.size());
         for (const Resource &resource : resources_)
         {
+            const auto *const texture = std::get_if<rhi::TextureHandle>(&resource.target);
+            if (texture && texture->isNull())
+            {
+                return std::unexpected(ngen::makeError(ngen::ErrorCode::InvalidArgument,
+                                                       "compile: a null texture is imported"));
+            }
             const auto imported = [&resource](const ResourceTrack &track) { return track.target == resource.target; };
             if (std::ranges::any_of(tracks, imported))
             {
