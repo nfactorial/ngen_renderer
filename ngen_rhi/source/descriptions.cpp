@@ -47,39 +47,57 @@ namespace ngen::rhi
             return "an unknown state";
         }
 
-        // The target's name in a message, and whether it ever takes the state. One overload of each per
-        // BarrierTarget alternative, named apart from the visit that calls them so a target added later has no
-        // viable overload and fails to compile here.
-        std::string_view alternativeName(const SwapChainImage &)
+        // The traits of each kind of target. One overload per BarrierTarget alternative, named apart from the visit
+        // that calls them so a target added later has no viable overload and fails to compile here.
+        BarrierTargetTraits alternativeTraits(const SwapChainImage &)
         {
-            return "the swap chain image";
+            return {.name = "the swap chain image",
+                    .spelling = "SwapChainImage",
+                    .shaderReadable = false,
+                    .deviceImage = true,
+                    .colorRenderable = true,
+                    .depthRenderable = false,
+                    .presentable = true};
         }
 
-        std::string_view alternativeName(const SwapChainDepth &)
+        BarrierTargetTraits alternativeTraits(const SwapChainDepth &)
         {
-            return "the swap chain depth image";
+            return {.name = "the swap chain's depth image",
+                    .spelling = "SwapChainDepth",
+                    .shaderReadable = false,
+                    .deviceImage = true,
+                    .colorRenderable = false,
+                    .depthRenderable = true,
+                    .presentable = false};
         }
 
-        std::string_view alternativeName(const TestImage &)
+        BarrierTargetTraits alternativeTraits(const TestImage &image)
         {
-            return "a TestImage";
+            return {.name = "a TestImage",
+                    .spelling = "TestImage{" + std::to_string(image.id) + "}",
+                    .shaderReadable = true,
+                    .deviceImage = false,
+                    .colorRenderable = true,
+                    .depthRenderable = true,
+                    .presentable = true};
         }
 
-        // The swap chain image is only ever rendered to and presented.
-        bool alternativeTakes(const SwapChainImage &, const ResourceState state)
+        // Whether a target with these traits ever takes the state.
+        bool takes(const BarrierTargetTraits &traits, const ResourceState state)
         {
-            return state != ResourceState::ShaderRead && state != ResourceState::DepthAttachment;
-        }
-
-        // The depth image is only ever rendered to.
-        bool alternativeTakes(const SwapChainDepth &, const ResourceState state)
-        {
-            return state != ResourceState::ColorAttachment && state != ResourceState::ShaderRead &&
-                   state != ResourceState::Present;
-        }
-
-        bool alternativeTakes(const TestImage &, ResourceState)
-        {
+            switch (state)
+            {
+            case ResourceState::ColorAttachment:
+                return traits.colorRenderable;
+            case ResourceState::DepthAttachment:
+                return traits.depthRenderable;
+            case ResourceState::ShaderRead:
+                return traits.shaderReadable;
+            case ResourceState::Present:
+                return traits.presentable;
+            case ResourceState::Undefined:
+                break;
+            }
             return true;
         }
 
@@ -733,18 +751,19 @@ namespace ngen::rhi
             entry.resource);
     }
 
+    BarrierTargetTraits barrierTargetTraits(const BarrierTarget &target)
+    {
+        return std::visit([](const auto &alternative) { return alternativeTraits(alternative); }, target);
+    }
+
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)
     {
-        const auto takes = [&barrier](const ResourceState state) {
-            return std::visit([state](const auto &target) { return alternativeTakes(target, state); }, barrier.target);
-        };
-        if (!takes(barrier.before) || !takes(barrier.after))
+        const BarrierTargetTraits traits = barrierTargetTraits(barrier.target);
+        if (!takes(traits, barrier.before) || !takes(traits, barrier.after))
         {
-            const ResourceState refused = takes(barrier.before) ? barrier.after : barrier.before;
-            return invalid("barrier: " +
-                           std::string(std::visit([](const auto &target) { return alternativeName(target); },
-                                                  barrier.target)) +
-                           " never takes the state " + std::string(name(refused)));
+            const ResourceState refused = takes(traits, barrier.before) ? barrier.after : barrier.before;
+            return invalid("barrier: " + std::string(traits.name) + " never takes the state " +
+                           std::string(name(refused)));
         }
         if (barrier.after == ResourceState::Undefined)
         {

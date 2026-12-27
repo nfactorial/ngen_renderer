@@ -216,7 +216,7 @@ TEST(RenderGraphTest, SwapChainDepthAsColorTargetIsInvalidArgumentNamingPass)
     RenderGraph graph;
     const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
     graph.addPass(pass("depthAsColor", 0, depth));
-    expectInvalidNaming(graph, "depthAsColor", "color.target");
+    expectInvalidNaming(graph, "depthAsColor", "color.target is the swap chain's depth image");
 }
 
 TEST(RenderGraphTest, ReadingOwnColorTargetIsInvalidArgumentNamingPass)
@@ -676,7 +676,7 @@ TEST(RenderGraphDepthTest, SwapChainImageAsDepthTargetIsInvalidArgumentNamingPas
     const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
     const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
     graph.addPass(depthPass("p", 0, test, image, 0));
-    expectInvalidNaming(graph, "p", "depth.target");
+    expectInvalidNaming(graph, "p", "depth.target is the swap chain image");
 }
 
 TEST(RenderGraphDepthTest, OneImageAsColorAndDepthTargetIsInvalidArgumentNamingPass)

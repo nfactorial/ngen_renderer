@@ -239,6 +239,16 @@ TEST(Barrier, TheSwapChainImageNeverTakesDepthAttachment)
                         "DepthAttachment");
 }
 
+TEST(Barrier, ARefusedStateNamesTheTargetByItsTraitsName)
+{
+    expectInvalidNaming(validate(Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ShaderRead},
+                                 ResourceState::Undefined),
+                        "the swap chain image never takes the state ShaderRead");
+    expectInvalidNaming(validate(Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::Present},
+                                 ResourceState::Undefined),
+                        "the swap chain's depth image never takes the state Present");
+}
+
 TEST(Barrier, TheStateCheckComesBeforeTheAfterAndBeforeChecks)
 {
     // after is Undefined and before is wrong, but the refused state is named first.
@@ -314,6 +324,53 @@ TEST(Barrier, ATestImageHasTheBeforeAndAfterRulesOfAnyTarget)
     expectInvalidNaming(validate(Barrier{TestImage{1}, ResourceState::ColorAttachment, ResourceState::Undefined},
                                  ResourceState::ColorAttachment),
                         "Undefined");
+}
+
+TEST(Barrier, ATestImageTakesEveryState)
+{
+    for (const ResourceState state : {ResourceState::ColorAttachment, ResourceState::DepthAttachment,
+                                      ResourceState::ShaderRead, ResourceState::Present})
+    {
+        EXPECT_TRUE(validate(Barrier{TestImage{1}, ResourceState::Undefined, state}, ResourceState::Undefined)
+                        .has_value());
+        EXPECT_TRUE(validate(Barrier{TestImage{1}, state, state}, state).has_value());
+    }
+}
+
+TEST(BarrierTargetTraits, TheSwapChainImageIsRenderedToAsColorAndPresented)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(SwapChainImage{});
+    EXPECT_STREQ(traits.name, "the swap chain image");
+    EXPECT_EQ(traits.spelling, "SwapChainImage");
+    EXPECT_FALSE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_FALSE(traits.depthRenderable);
+    EXPECT_TRUE(traits.presentable);
+}
+
+TEST(BarrierTargetTraits, TheDepthImageIsOnlyRenderedToAsDepth)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(SwapChainDepth{});
+    EXPECT_STREQ(traits.name, "the swap chain's depth image");
+    EXPECT_EQ(traits.spelling, "SwapChainDepth");
+    EXPECT_FALSE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_FALSE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_FALSE(traits.presentable);
+}
+
+TEST(BarrierTargetTraits, ATestImageHasNoDeviceImageAndIsSpelledWithItsId)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(TestImage{7});
+    EXPECT_STREQ(traits.name, "a TestImage");
+    EXPECT_EQ(traits.spelling, "TestImage{7}");
+    EXPECT_TRUE(traits.shaderReadable);
+    EXPECT_FALSE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_TRUE(traits.presentable);
 }
 
 TEST(TestImageTarget, ComparesByIdAndIsDistinctFromTheSwapChainImage)

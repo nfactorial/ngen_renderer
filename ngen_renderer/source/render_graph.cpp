@@ -8,7 +8,6 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
-#include <variant>
 
 namespace ngen::renderer
 {
@@ -23,133 +22,6 @@ namespace ngen::renderer
             // The index (in compiled passes) of the last pass that used it as depth; none when no earlier pass did.
             std::optional<size_t> lastDepthPass;
         };
-
-        // Whether a pass's shaders may read the target. A different name from the variant entry point, so a
-        // target added to the variant has no viable overload and is a compile error here.
-        bool alternativeShaderReadable(const rhi::SwapChainImage &)
-        {
-            return false;
-        }
-
-        bool alternativeShaderReadable(const rhi::SwapChainDepth &)
-        {
-            return false;
-        }
-
-        bool alternativeShaderReadable(const rhi::TestImage &)
-        {
-            return true;
-        }
-
-        bool shaderReadable(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeShaderReadable(alternative); }, target);
-        }
-
-        // What an error message calls the target.
-        const char *alternativeName(const rhi::SwapChainImage &)
-        {
-            return "the swap chain image";
-        }
-
-        const char *alternativeName(const rhi::SwapChainDepth &)
-        {
-            return "the swap chain's depth image";
-        }
-
-        const char *alternativeName(const rhi::TestImage &)
-        {
-            return "a test image";
-        }
-
-        const char *targetName(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeName(alternative); }, target);
-        }
-
-        // How a duplicate-import error spells the target: the type's name, with a test image's id.
-        std::string alternativeSpelling(const rhi::SwapChainImage &)
-        {
-            return "SwapChainImage";
-        }
-
-        std::string alternativeSpelling(const rhi::SwapChainDepth &)
-        {
-            return "SwapChainDepth";
-        }
-
-        std::string alternativeSpelling(const rhi::TestImage &image)
-        {
-            return "TestImage{" + std::to_string(image.id) + "}";
-        }
-
-        std::string targetSpelling(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeSpelling(alternative); }, target);
-        }
-
-        // Whether a device has an image behind the target, so a pass may record against it.
-        bool alternativeHasDeviceImage(const rhi::SwapChainImage &)
-        {
-            return true;
-        }
-
-        bool alternativeHasDeviceImage(const rhi::SwapChainDepth &)
-        {
-            return true;
-        }
-
-        bool alternativeHasDeviceImage(const rhi::TestImage &)
-        {
-            return false;
-        }
-
-        bool hasDeviceImage(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeHasDeviceImage(alternative); }, target);
-        }
-
-        // Whether a pass may render to the target as its colour target.
-        bool alternativeColorRenderable(const rhi::SwapChainImage &)
-        {
-            return true;
-        }
-
-        bool alternativeColorRenderable(const rhi::SwapChainDepth &)
-        {
-            return false;
-        }
-
-        bool alternativeColorRenderable(const rhi::TestImage &)
-        {
-            return true;
-        }
-
-        bool colorRenderable(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeColorRenderable(alternative); }, target);
-        }
-
-        // Whether a pass may render to the target as its depth target.
-        bool alternativeDepthRenderable(const rhi::SwapChainImage &)
-        {
-            return false;
-        }
-
-        bool alternativeDepthRenderable(const rhi::SwapChainDepth &)
-        {
-            return true;
-        }
-
-        bool alternativeDepthRenderable(const rhi::TestImage &)
-        {
-            return true;
-        }
-
-        bool depthRenderable(const rhi::BarrierTarget &target)
-        {
-            return std::visit([](const auto &alternative) { return alternativeDepthRenderable(alternative); }, target);
-        }
 
         bool hasDefinedContents(const ResourceTrack &track)
         {
@@ -191,10 +63,11 @@ namespace ngen::renderer
             {
                 return invalid(pass.name, "color.target is not a resource of this graph");
             }
-            if (!colorRenderable(tracks[pass.color.target.index].target))
+            const rhi::BarrierTargetTraits color = rhi::barrierTargetTraits(tracks[pass.color.target.index].target);
+            if (!color.colorRenderable)
             {
-                return invalid(pass.name,
-                               "color.target is the swap chain depth image, which cannot be rendered to as colour");
+                return invalid(pass.name, std::string("color.target is ") + color.name +
+                                              ", which cannot be rendered to as colour");
             }
             if (pass.depth)
             {
@@ -203,10 +76,11 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "depth.target is not a resource of this graph");
                 }
-                if (!depthRenderable(tracks[depth.target.index].target))
+                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[depth.target.index].target);
+                if (!traits.depthRenderable)
                 {
-                    return invalid(pass.name,
-                                   "depth.target is the swap chain image, which cannot be rendered to as depth");
+                    return invalid(pass.name, std::string("depth.target is ") + traits.name +
+                                                  ", which cannot be rendered to as depth");
                 }
                 if (depth.target == pass.color.target)
                 {
@@ -235,10 +109,11 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "reads a resource with no defined contents");
                 }
-                if (!shaderReadable(tracks[read.index].target))
+                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[read.index].target);
+                if (!traits.shaderReadable)
                 {
-                    return invalid(pass.name, std::string("reads ") + targetName(tracks[read.index].target) +
-                                                  ", which shaders cannot read");
+                    return invalid(pass.name,
+                                   std::string("reads ") + traits.name + ", which shaders cannot read");
                 }
             }
             return {};
@@ -283,7 +158,7 @@ namespace ngen::renderer
             {
                 return std::unexpected(ngen::makeError(
                     ngen::ErrorCode::InvalidArgument,
-                    "compile: " + targetSpelling(resource.target) + " is imported twice"));
+                    "compile: " + rhi::barrierTargetTraits(resource.target).spelling + " is imported twice"));
             }
             tracks.push_back({resource.target, resource.state});
         }
@@ -375,7 +250,9 @@ namespace ngen::renderer
 
         // Nothing is recorded unless every pass can be: no device has an image behind a TestImage.
         const std::vector<size_t> order = runOrder();
-        const auto onDeviceImage = [this](const ResourceId id) { return hasDeviceImage(resources_[id.index].target); };
+        const auto onDeviceImage = [this](const ResourceId id) {
+            return rhi::barrierTargetTraits(resources_[id.index].target).deviceImage;
+        };
         for (const size_t index : order)
         {
             const PassDescription &pass = passes_[index];
