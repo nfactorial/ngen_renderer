@@ -25,6 +25,8 @@ backend) and renderer.
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
 
 - Null texture imports refused (change to `render-graph`): `compile` returns `InvalidArgument` for an import of a null `TextureHandle`, beside its imported-twice check, in place of drawing that pass to the swap chain; decided *refuse it* by the answerer for Render to texture item 9.D1.
+- Image state mappings in their own files (change to `rhi-vulkan`): `ImageStateUse` and the four functions that map a resource state to an image's layout, stages and accesses move from `command_list.h` and `command_list.cpp` into a header and source of their own, so `texture.cpp` no longer includes the command list for them; the user chose to plan it into this milestone, for Render to texture item 5.F1.
+- One sample count check (change to `rhi-vulkan` and `rhi-descriptions`): the rule that a sample count is 1, 2, 4 or 8 is written once, so `device_impl.cpp`'s check of `DeviceDescription` uses the one `descriptions.cpp` has as `isSampleCount`; the user chose to plan it into this milestone, for Render to texture item 6.F1.
 
 ### Milestone: Photometric lighting
 
