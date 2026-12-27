@@ -4,6 +4,7 @@
 #include <ngen/error.h>
 
 #include <array>
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <vector>
@@ -13,6 +14,14 @@ namespace ngen::renderer
     enum class LightingPath
     {
         Forward,
+    };
+
+    // A stage list of the configuration; 0 is the main one, `stages`.
+    struct StageListId
+    {
+        uint32_t index = 0;
+
+        friend bool operator==(const StageListId &, const StageListId &) = default;
     };
 
     // A stage with `depth` draws with the swap chain's depth image.
