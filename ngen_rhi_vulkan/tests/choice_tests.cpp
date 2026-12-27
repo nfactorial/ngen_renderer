@@ -1,13 +1,14 @@
 // Spec: rhi-vulkan-context, rhi-vulkan-swap-chain, rhi-vulkan-rendering, rhi-vulkan. Behaviour changes go through
 // them.
-// The backend's selection rules, barrier mapping, render pass attachments and pipeline multisample state, checked
-// without a device.
+// The backend's selection rules, barrier mapping, render pass attachments, pipeline multisample state and Vulkan
+// error mapping, checked without a device.
 #include "command_list.h"
 #include "device_selection.h"
 #include "pipeline.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
 #include "vulkan_context.h"
+#include "vulkan_result.h"
 
 #include <gtest/gtest.h>
 
@@ -536,4 +537,12 @@ TEST(CubeArraySupport, WithoutTheFeatureOtherDimensionsAreSupported)
 
     EXPECT_TRUE(checkCubeArraySupport(cube, false).has_value());
     EXPECT_TRUE(checkCubeArraySupport(layouts, false).has_value());
+}
+
+// DeviceResourcePools: a VK_ERROR_DEVICE_LOST from an upload is returned as DeviceLost.
+TEST(VulkanResult, ADeviceLostResultIsADeviceLostErrorNamingTheCall)
+{
+    const ngen::Error error = vulkanError("vkQueueSubmit", VK_ERROR_DEVICE_LOST);
+    EXPECT_EQ(error.code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(error.message, "vkQueueSubmit failed: VK_ERROR_DEVICE_LOST (-4)");
 }

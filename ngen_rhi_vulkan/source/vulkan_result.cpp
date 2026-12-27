@@ -2,6 +2,7 @@
 #include "vulkan_result.h"
 
 #include <string>
+#include <utility>
 
 namespace ngen::rhi::vulkan
 {
@@ -90,5 +91,10 @@ namespace ngen::rhi::vulkan
         }
         return makeError(code, std::string(what) + " failed: " + resultName(result) + " (" +
                                    std::to_string(static_cast<int>(result)) + ")");
+    }
+
+    std::unexpected<ngen::Error> invalid(std::string message)
+    {
+        return std::unexpected(makeError(ErrorCode::InvalidArgument, std::move(message)));
     }
 } // namespace ngen::rhi::vulkan

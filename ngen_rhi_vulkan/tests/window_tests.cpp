@@ -1025,6 +1025,21 @@ TEST_F(VulkanDeviceWindowTest, FramesBegunAndFinishedCountTheFramesTheGpuIsDoneW
         ASSERT_TRUE(device_->endFrame().has_value());
     }
 
+    // A refused write waits for nothing. Only beginFrame and a wait move framesFinished(), so just after endFrame it
+    // is below n however fast the GPU is, and a wait would make it n.
+    const uint64_t finishedAfterEndFrame = device_->framesFinished();
+    EXPECT_LT(finishedAfterEndFrame, device_->framesBegun());
+    const auto shortWrite = device_->writeTexture(*texture, std::span(pixels).first(63));
+    ASSERT_FALSE(shortWrite.has_value());
+    EXPECT_EQ(shortWrite.error().code, ngen::ErrorCode::InvalidArgument);
+    const auto stale = device_->createTexture({4, 4});
+    ASSERT_TRUE(stale.has_value()) << stale.error().message;
+    device_->destroy(*stale);
+    const auto staleWrite = device_->writeTexture(*stale, pixels);
+    ASSERT_FALSE(staleWrite.has_value());
+    EXPECT_EQ(staleWrite.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_EQ(device_->framesFinished(), finishedAfterEndFrame);
+
     ASSERT_NO_FATAL_FAILURE(record());
     expectCountsWhileRecording(++n);
     device_->waitIdle();

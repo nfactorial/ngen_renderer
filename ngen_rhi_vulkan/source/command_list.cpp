@@ -3,6 +3,7 @@
 
 #include "bind_group.h"
 #include "device_impl.h"
+#include "device_resource_pools.h"
 
 #include <algorithm>
 #include <array>
@@ -291,7 +292,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        Pipeline *const target = device_.findPipeline(pipeline);
+        Pipeline *const target = device_.resources().find(pipeline);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
@@ -328,8 +329,9 @@ namespace ngen::rhi::vulkan
         }
         // A group whose resource was destroyed is rejected: its set still names that resource's Vulkan object, which
         // may already be freed.
-        const BindGroup *const target = device_.findBindGroup(group);
-        if (!passes(state_.bindings().bindGroup(slot, target != nullptr ? &target->description() : nullptr, device_)))
+        DeviceResourcePools &resources = device_.resources();
+        const BindGroup *const target = resources.find(group);
+        if (!passes(state_.bindings().bindGroup(slot, target != nullptr ? &target->description() : nullptr, resources)))
         {
             return;
         }
@@ -359,7 +361,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        const Buffer *const target = device_.findBuffer(buffer);
+        const Buffer *const target = device_.resources().find(buffer);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindVertexBuffer: the buffer handle is null or stale");
@@ -392,7 +394,7 @@ namespace ngen::rhi::vulkan
         {
             return;
         }
-        const Buffer *const target = device_.findBuffer(buffer);
+        const Buffer *const target = device_.resources().find(buffer);
         if (target == nullptr)
         {
             device_.report(Severity::Error, "bindIndexBuffer: the buffer handle is null or stale");

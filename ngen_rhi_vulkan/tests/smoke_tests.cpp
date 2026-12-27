@@ -2,6 +2,7 @@
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
 #include "device_impl.h"
+#include "device_resource_pools.h"
 #include "render_pass_cache.h"
 #include "test_support.h"
 #include "vulkan_context.h"
@@ -110,7 +111,7 @@ TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
         const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
         ASSERT_TRUE(handle.has_value()) << handle.error().message;
-        Pipeline *const pipeline = (*device)->findPipeline(*handle);
+        Pipeline *const pipeline = (*device)->resources().find(*handle);
         ASSERT_NE(pipeline, nullptr);
 
         EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
@@ -374,6 +375,80 @@ TEST(VulkanDeviceSmoke, StaleAndNullHandlesAreIgnoredOrRejected)
     const auto written = device->writeBuffer(*buffer, 0, data);
     ASSERT_FALSE(written.has_value());
     EXPECT_EQ(written.error().code, ErrorCode::InvalidArgument);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// DeviceResourcePools: a destroyed handle's resource is not found and not live, and destroying the device frees every
+// resource, live or retired, bind groups before the descriptor pools, with no Warning or Error.
+TEST(VulkanDeviceSmoke, TheDeviceFreesLiveAndRetiredResourcesWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        DeviceResourcePools &resources = (*device)->resources();
+
+        const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
+        const auto shader = (*device)->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        // Two of everything: the first is destroyed, the second left alive for the device's destructor.
+        struct Made
+        {
+            BufferHandle buffer;
+            TextureHandle texture;
+            SamplerHandle sampler;
+            PipelineHandle pipeline;
+            BindGroupHandle group;
+        };
+        std::vector<Made> made;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto buffer = (*device)->createBuffer({256, BufferUsage::Uniform});
+            ASSERT_TRUE(buffer.has_value()) << buffer.error().message;
+            const auto texture = (*device)->createTexture({4, 4, TextureFormat::R8G8B8A8Unorm});
+            ASSERT_TRUE(texture.has_value()) << texture.error().message;
+            const auto sampler = (*device)->createSampler({});
+            ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+            const auto pipeline = (*device)->createPipeline(test_support::texturedPipelineDescription(*shader));
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            const auto group = (*device)->createBindGroup(
+                {test_support::texturedMaterialLayout(), {{0, *texture}, {1, *sampler}}});
+            ASSERT_TRUE(group.has_value()) << group.error().message;
+            made.push_back(Made{*buffer, *texture, *sampler, *pipeline, *group});
+        }
+
+        const Made &destroyed = made[0];
+        (*device)->destroy(destroyed.group);
+        (*device)->destroy(destroyed.pipeline);
+        (*device)->destroy(destroyed.sampler);
+        (*device)->destroy(destroyed.texture);
+        (*device)->destroy(destroyed.buffer);
+
+        EXPECT_EQ(resources.find(destroyed.buffer), nullptr);
+        EXPECT_EQ(resources.find(destroyed.pipeline), nullptr);
+        EXPECT_EQ(resources.find(destroyed.group), nullptr);
+        EXPECT_FALSE(resources.isLive(destroyed.buffer));
+        EXPECT_FALSE(resources.isLive(destroyed.texture));
+        EXPECT_FALSE(resources.isLive(destroyed.sampler));
+
+        const Made &kept = made[1];
+        EXPECT_NE(resources.find(kept.buffer), nullptr);
+        EXPECT_NE(resources.find(kept.pipeline), nullptr);
+        EXPECT_NE(resources.find(kept.group), nullptr);
+        EXPECT_TRUE(resources.isLive(kept.buffer));
+        EXPECT_TRUE(resources.isLive(kept.texture));
+        EXPECT_TRUE(resources.isLive(kept.sampler));
+
+        const std::vector<std::byte> pixels(64);
+        const auto stale = (*device)->writeTexture(destroyed.texture, pixels);
+        ASSERT_FALSE(stale.has_value());
+        EXPECT_EQ(stale.error().message, "writeTexture: the texture handle is null or stale");
+        const auto shortWrite = (*device)->writeTexture(kept.texture, std::span(pixels).first(63));
+        ASSERT_FALSE(shortWrite.has_value());
+        EXPECT_EQ(shortWrite.error().message, "writeTexture: pixels is 63 bytes, but the texture's textureBytes is 64");
+    }
     EXPECT_EQ(log.problems(), "");
 }
 
