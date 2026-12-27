@@ -33,6 +33,11 @@ foreach(TEST_SHADER test_triangle test_textured test_coverage test_constants tes
     ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${TEST_SHADER}.slang ${TEST_SHADER_OUTPUT})
     list(APPEND TEST_SHADER_OUTPUTS ${TEST_SHADER_OUTPUT})
 endforeach()
+# A module with two fragment entries, neither of them fragmentMain.
+set(TEST_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_fragment_entries.spv)
+ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_fragment_entries.slang ${TEST_SHADER_OUTPUT}
+    FRAGMENT_ENTRIES fragmentOrange fragmentBlue)
+list(APPEND TEST_SHADER_OUTPUTS ${TEST_SHADER_OUTPUT})
 add_custom_target(ngen_rhi_vulkan_test_shaders DEPENDS ${TEST_SHADER_OUTPUTS})
 add_dependencies(ngen_rhi_vulkan_tests ngen_rhi_vulkan_test_shaders)
 

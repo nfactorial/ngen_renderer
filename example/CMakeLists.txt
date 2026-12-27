@@ -12,10 +12,11 @@ add_library(example_support STATIC support/run.cpp support/failure.cpp support/s
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
-# example loads it from (shaders/<name>.spv, relative to the working directory).
+# example loads it from (shaders/<name>.spv, relative to the working directory). Arguments after <name> are
+# ngen_compile_slang's: [FRAGMENT_ENTRIES <name>...].
 function(example_add_shader target name)
     set(output ${CMAKE_CURRENT_BINARY_DIR}/${target}_shaders/${name}.spv)
-    ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang ${output})
+    ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang ${output} ${ARGN})
     example_install_shader(${target} ${name} ${output})
 endfunction()
 
@@ -62,8 +63,8 @@ function(example_install_shader target name output)
         DEPENDS ${output}
         VERBATIM
     )
-    add_custom_target(${target}_shaders DEPENDS ${copy})
-    add_dependencies(${target} ${target}_shaders)
+    add_custom_target(${target}_${name}_shader DEPENDS ${copy})
+    add_dependencies(${target} ${target}_${name}_shader)
 endfunction()
 
 # A shared SDL3 needs its DLL next to the executable on Windows.

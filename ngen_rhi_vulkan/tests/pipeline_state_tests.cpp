@@ -1,5 +1,5 @@
-// Spec: rhi-descriptions, rhi-vulkan, rhi-vulkan-rendering. Behaviour changes go through them.
-// What a pipeline's specialization constants and blend mode leave in the image it draws to, and what binding one says.
+// Spec: rhi-descriptions, rhi-vulkan, rhi-vulkan-rendering, example. Behaviour changes go through them.
+// What a pipeline's fragment entry, specialization constants and blend mode leave in the image it draws to, and what binding one says.
 #include "offscreen_test.h"
 #include "test_support.h"
 
@@ -61,6 +61,32 @@ TEST_F(VulkanDeviceOffscreenTest, EachStagesConstantsReachItAndThoseLeftOutKeepT
         GraphicsPipelineDescription description = base;
         description.vertex.constants = current.vertex;
         description.fragment.constants = current.fragment;
+        const PipelineHandle pipeline = makePipeline(description);
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) { drawOverBlack(commands, pipeline); });
+        expectColor(pixels, current.want, 1);
+    }
+}
+
+// Both pipelines are over one shader, so only the fragment entry each names tells them apart.
+TEST_F(VulkanDeviceOffscreenTest, APipelineDrawsWithTheFragmentEntryItNamesOfAModuleWithSeveral)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const std::vector<std::byte> code = test_support::loadTestShader("test_fragment_entries");
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+
+    struct Case
+    {
+        const char *entryPoint;
+        Color want;
+    };
+    const std::array<Case, 2> cases = {{
+        {"fragmentOrange", {1.0, 0.5, 0.0, 1.0}},
+        {"fragmentBlue", {0.0, 0.0, 1.0, 1.0}},
+    }};
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.entryPoint);
+        description.fragment.entryPoint = current.entryPoint;
         const PipelineHandle pipeline = makePipeline(description);
         const std::vector<Pixel> pixels = render([&](CommandList &commands) { drawOverBlack(commands, pipeline); });
         expectColor(pixels, current.want, 1);
