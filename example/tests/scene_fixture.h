@@ -24,7 +24,7 @@
 
 namespace example::tests
 {
-    // A fixture derives from this, and calls makeRenderer and then makeScene before its test runs.
+    // A fixture derives from this, and calls makeRenderer and then makeScene, or takeScene, before its test runs.
     template <typename Scene> class SceneFixture : public ::testing::Test
     {
     protected:
@@ -42,13 +42,18 @@ namespace example::tests
             renderer = std::move(*created);
         }
 
-        // Makes the scene with the compiled material at `materialPath`, notes what is live before it is created and
-        // forgets the device calls made so far.
+        // Makes the scene with the compiled material at `materialPath`, then takes it.
         void makeScene(const char *const materialPath)
         {
             auto bytes = example::loadShader(materialPath);
             ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            scene = std::make_unique<Scene>(std::move(*bytes));
+            takeScene(std::make_unique<Scene>(std::move(*bytes)));
+        }
+
+        // Keeps the scene, notes what is live before it is created and forgets the device calls made so far.
+        void takeScene(std::unique_ptr<Scene> made)
+        {
+            scene = std::move(made);
             buffersBefore = device.liveBuffers();
             shadersBefore = device.liveShaders();
             pipelinesBefore = device.livePipelines();

@@ -12,18 +12,24 @@ The examples: small applications that each draw one scene through ngen, as ngen'
     Android.
   - `example_instances` (`instances/`): a grid of turning cubes, each an instance of one material with its own colour,
     roughness and texture. Not built for Android.
+  - `example_post_effects` (`post_effects/`): turning cubes, two of them glowing brighter than the display shows,
+    drawn to a high-dynamic-range texture, then bloomed and tone mapped by the example's own full-screen draws, with
+    the sprites over the result. The pattern a game copies to make effects of its own. Not built for Android.
   - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading,
     the cube, material parameters, textures, matrices, projection and the pipeline cache file).
     Each executable supplies a `Scene`.
-- **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's is in `shaders/`, and the mesh's,
-  materials' and instances' materials are beside their examples. The build compiles them to SPIR-V with `slangc`
+- **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's and the post effects' are in
+  `shaders/`, and the mesh's, materials', instances' and post effects' materials are beside their
+  examples. The build compiles them to SPIR-V with `slangc`
   (shipped with the Vulkan SDK) and copies them beside the executable that loads them.
-- **Tests:** `example_missing_shader`, `example_mesh_missing_material`, `example_materials_missing_material` and
-  `example_instances_missing_material` (`tests/missing_shader.cmake`), which run an example without its shader or
+- **Tests:** `example_missing_shader`, `example_mesh_missing_material`, `example_materials_missing_material`,
+  `example_instances_missing_material`, `example_post_effects_missing_material` and
+  `example_post_effects_missing_shader` (`tests/missing_shader.cmake`), which run an example without its shader or
   material; `example_support_tests` (the frame step, the projection and the parameter bytes);
   `example_draw_frame_tests` (one frame of the frame loop on the fake device);
   `example_triangle_tests` (the triangle scene on the fake device);
   `example_mesh_tests` (the mesh scene on the fake device and, labelled `gpu`, its material's output);
   `example_materials_tests` (the materials scene on the fake device, its cache file and messages, and, labelled `gpu`,
-  its material's output); and `example_instances_tests` (the instances scene on the fake device and, labelled
-  `gpu`, its material's output).
+  its material's output); `example_instances_tests` (the instances scene on the fake device and, labelled
+  `gpu`, its material's output); and `example_post_effects_tests` (the post effects scene on the fake device and,
+  labelled `gpu`, its effects' shaders' and its material's output).

@@ -106,7 +106,8 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites, mesh, materials and instances examples are not built for Android: the APK packages the triangle only.
+# The sprites, mesh, materials, instances and post effects examples are not built for Android: the APK packages the
+# triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
@@ -123,10 +124,16 @@ if (NOT ANDROID)
     add_executable(example_instances instances/main.cpp instances/instances.cpp)
     example_configure(example_instances)
     example_add_material(example_instances cube instances/cube_material.slang)
+
+    # The post effects example draws the sprites over its result, so it compiles the sprites' scene too.
+    add_executable(example_post_effects post_effects/main.cpp post_effects/post_effects.cpp sprites/sprites.cpp)
+    example_configure(example_post_effects)
+    example_add_material(example_post_effects glow post_effects/glow_material.slang)
+    example_add_shader(example_post_effects post_effects FRAGMENT_ENTRIES brightMain blurMain toneMapMain)
 endif()
 
-# With the compiled shader (the triangle's) or material (the mesh's, the materials' or the instances') missing, the example reports it
-# and exits with status 1, printing nothing to stdout.
+# With a compiled shader (the triangle's or the post effects') or material (the mesh's, the materials', the instances' or
+# the post effects') missing, the example reports it and exits with status 1, printing nothing to stdout.
 # Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
 # running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
@@ -251,5 +258,40 @@ if (NGEN_BUILD_TESTS)
         example_copy_runtime_dlls(example_instances_tests)
         gtest_discover_tests(example_instances_tests TEST_FILTER "CubeMaterial*" PROPERTIES LABELS gpu)
         gtest_discover_tests(example_instances_tests TEST_FILTER "-CubeMaterial*")
+
+        # Each of the post effects example's two files missing while the other is beside it.
+        foreach (entry IN ITEMS "material;glow;post_effects" "shader;post_effects;glow")
+            list(GET entry 0 kind)
+            list(GET entry 1 missing)
+            list(GET entry 2 present)
+            add_test(NAME example_post_effects_missing_${kind}
+                COMMAND ${CMAKE_COMMAND}
+                    -DEXAMPLE=$<TARGET_FILE:example_post_effects>
+                    -DMISSING_FILE=shaders/${missing}.spv
+                    -DPRESENT_FILE=$<TARGET_FILE_DIR:example_post_effects>/shaders/${present}.spv
+                    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_post_effects_${kind}_cwd
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
+            )
+        endforeach()
+
+        # The post effects example's scene on the fake device and, on a real device and labelled gpu, what its effects'
+        # shaders and its material output.
+        add_executable(example_post_effects_tests tests/post_effects_tests.cpp tests/post_effects_shader_tests.cpp
+            post_effects/post_effects.cpp sprites/sprites.cpp)
+        # The material, its layout header and the shader are example_post_effects' build outputs.
+        add_dependencies(example_post_effects_tests example_post_effects)
+        target_include_directories(example_post_effects_tests PRIVATE
+            post_effects
+            ${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_layout
+        )
+        target_link_libraries(example_post_effects_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        target_compile_definitions(example_post_effects_tests PRIVATE
+            NGEN_TEST_GLOW_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/glow.spv"
+            NGEN_TEST_POST_EFFECTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/post_effects.spv"
+        )
+        example_copy_runtime_dlls(example_post_effects_tests)
+        gtest_discover_tests(example_post_effects_tests TEST_FILTER "PostEffectsShader*" PROPERTIES LABELS gpu)
+        gtest_discover_tests(example_post_effects_tests TEST_FILTER "-PostEffectsShader*")
     endif()
 endif()
