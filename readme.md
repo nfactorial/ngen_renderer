@@ -8,7 +8,7 @@ interface (the RHI).
 - [`ngen_platform`](ngen_platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
 - [`ngen_rhi`](ngen_rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
 - [`ngen_rhi_vulkan`](ngen_rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
-- [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit cube, a tile of each material blend mode
+- [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with glowing spots, a tile of each material blend mode
   and a grid of cubes that are instances of one material through the above.
 
 See [documents/design/renderer.md](documents/design/renderer.md) for the planned structure.

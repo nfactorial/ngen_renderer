@@ -15,17 +15,19 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning cube, a scene of every kind of material and a grid of material instances drawn through ngen, the visual checks.
+- [Example application](examples/example.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material and a grid of material instances drawn through ngen, the visual checks.
 
 ## Not yet planned
 
 ### Milestone: Standard to glTF
 
-Check: the example's lit cube shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
+Check: the example's lit die shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
+
+- Shared vertex layout function (change to `material-store`): one internal function gives the pipeline bindings and attributes for a `VertexLayout`, used by `MaterialStore` and by the shading tests that describe their pipelines themselves (`ngen_renderer/tests/material_shading_tests.cpp`), in place of the copy written out there; nothing public changes; decided plan into this milestone by the user for Standard to glTF item 4.F1.
 
 ### Milestone: Render to texture
 
-Check: the example draws its lit cube into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
+Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
 
 - Vulkan image owner (change to `rhi-vulkan` and `rhi-vulkan-swap-chain`; before render targets): one move-only internal class owns an image, its VMA allocation and its view, used by `Texture` and by the swap chain's depth and multisampled images in place of their near-identical creation and hand-written release; nothing public changes.
 - Device resources class (change to `rhi-vulkan`; before render targets): `DeviceImpl`'s resource pools, with their create, write, find and destroy code, its set-layout cache, descriptor pools and uploader move to a class and file of their own; the frame number, the GPU wait before a texture write and device-loss recording stay in `DeviceImpl`, and nothing public changes.
@@ -37,7 +39,7 @@ Check: the example draws its lit cube into a texture and shows that texture on a
 
 ### Milestone: Photometric lighting
 
-Check: the example's lit cube, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
+Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
 
 - Photometric lights and exposure (change to `lighting` and `renderer`; needs render targets): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target. Review this line and the milestone's check with the user before planning it: tone mapping may have a default, but a game must be able to replace it or leave it out, so what the renderer does itself and what it leaves to the game is still to be settled.
 
