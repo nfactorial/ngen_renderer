@@ -6,7 +6,6 @@
 #include "vulkan_result.h"
 
 #include <algorithm>
-#include <array>
 #include <string>
 #include <utility>
 
@@ -26,8 +25,7 @@ namespace ngen::rhi::vulkan
     std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> DeviceImpl::create(const DeviceDescription &description,
                                                                                const WindowSupport windowSupport)
     {
-        constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
-        if (std::ranges::find(sampleCounts, description.sampleCount) == sampleCounts.end())
+        if (!isSampleCount(description.sampleCount))
         {
             return invalid("DeviceDescription.sampleCount is " + std::to_string(description.sampleCount) +
                            ", not 1, 2, 4 or 8");

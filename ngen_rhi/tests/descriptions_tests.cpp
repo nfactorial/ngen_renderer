@@ -169,6 +169,18 @@ TEST(GraphicsPipelineDescription, TheSwapChainAndTexturesOfOneFormatAndTwoSample
     EXPECT_TRUE(validate(description).has_value());
 }
 
+TEST(SampleCount, Is1Or2Or4Or8)
+{
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        EXPECT_TRUE(isSampleCount(samples)) << samples;
+    }
+    for (const uint32_t samples : {0u, 3u, 5u, 6u, 7u, 9u, 16u})
+    {
+        EXPECT_FALSE(isSampleCount(samples)) << samples;
+    }
+}
+
 TEST(PipelineTarget, ComparesByKindFormatAndSampleCount)
 {
     const PipelineTarget texture = TextureTarget{TextureFormat::R8G8B8A8Unorm};

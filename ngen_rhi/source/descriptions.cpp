@@ -22,6 +22,11 @@ namespace ngen::rhi
         return size;
     }
 
+    bool isSampleCount(const uint32_t samples)
+    {
+        return samples == 1 || samples == 2 || samples == 4 || samples == 8;
+    }
+
     namespace
     {
         std::unexpected<ngen::Error> invalid(std::string message)
@@ -111,12 +116,6 @@ namespace ngen::rhi
                 break;
             }
             return true;
-        }
-
-        // Whether a texture or a pipeline's target can have this many samples per pixel.
-        bool isSampleCount(const uint32_t samples)
-        {
-            return samples == 1 || samples == 2 || samples == 4 || samples == 8;
         }
 
         // The push-constant size every Vulkan device supports.

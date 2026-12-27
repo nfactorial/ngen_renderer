@@ -246,6 +246,10 @@ namespace ngen::rhi
         Depth,
     };
 
+    // Whether samples is a number of samples per pixel that can be asked for: 1, 2, 4 or 8. Whether a device can draw
+    // with it is the device's to say.
+    [[nodiscard]] bool isSampleCount(uint32_t samples);
+
     // The swap chain, whatever its format and sample count.
     struct SwapChainTarget
     {
