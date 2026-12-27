@@ -9,19 +9,6 @@ namespace
 {
     constexpr Barrier kDepthInitial{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment};
     const DepthTarget kDepthClear{LoadOp::Clear, StoreOp::DontCare, 0};
-
-    // The group the renderer bound at that slot first in the frame; null when it bound none.
-    BindGroupHandle firstGroupAt(const std::vector<RecordedCommand> &frame, const BindingSlot slot)
-    {
-        for (const RecordedCommand &command : frame)
-        {
-            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr && bind->slot == slot)
-            {
-                return bind->group;
-            }
-        }
-        return {};
-    }
 } // namespace
 
 TEST_F(RendererTest, PassGroupLayoutIsOneUniformBufferAtBindingZero)
@@ -49,8 +36,12 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
     EXPECT_EQ(*result, FrameResult::Presented);
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    const BindGroupHandle f = firstGroupAt(frame, BindingSlot::Frame);
-    const BindGroupHandle c = firstGroupAt(frame, BindingSlot::Pass);
+    const std::vector<BindGroupHandle> frameGroups = groupsAt(frame, BindingSlot::Frame);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(frame, BindingSlot::Pass);
+    ASSERT_FALSE(frameGroups.empty());
+    ASSERT_FALSE(passGroups.empty());
+    const BindGroupHandle f = frameGroups.front();
+    const BindGroupHandle c = passGroups.front();
     EXPECT_FALSE(f.isNull());
     EXPECT_FALSE(c.isNull());
     EXPECT_NE(f, c);
@@ -138,8 +129,12 @@ TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHolding
 
     EXPECT_EQ(device.liveBuffers(), buffers + 3);   // the frame's rotation and light pool, and the camera's
     EXPECT_EQ(device.liveBindGroups(), groups + 2); // the frame group and the camera group
-    EXPECT_FALSE(firstGroupAt(onlyFrame(), BindingSlot::Frame).isNull());
-    EXPECT_FALSE(firstGroupAt(onlyFrame(), BindingSlot::Pass).isNull());
+    const std::vector<BindGroupHandle> frameGroups = groupsAt(onlyFrame(), BindingSlot::Frame);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(onlyFrame(), BindingSlot::Pass);
+    ASSERT_FALSE(frameGroups.empty());
+    ASSERT_FALSE(passGroups.empty());
+    EXPECT_FALSE(frameGroups.front().isNull());
+    EXPECT_FALSE(passGroups.front().isNull());
     EXPECT_EQ(commandsOf<DrawIndexedCommand>(onlyFrame()).size(), 1u);
     // TearDown checks that no warning or error reached the sink.
 }
@@ -224,8 +219,12 @@ TEST_F(RendererTest, RenderBindsThePipelineAndAllThreeGroupsAgainWhenTheMeshMate
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    const BindGroupHandle f = firstGroupAt(frame, BindingSlot::Frame);
-    const BindGroupHandle c = firstGroupAt(frame, BindingSlot::Pass);
+    const std::vector<BindGroupHandle> frameGroups = groupsAt(frame, BindingSlot::Frame);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(frame, BindingSlot::Pass);
+    ASSERT_FALSE(frameGroups.empty());
+    ASSERT_FALSE(passGroups.empty());
+    const BindGroupHandle f = frameGroups.front();
+    const BindGroupHandle c = passGroups.front();
     ASSERT_EQ(frame.size(), 20u);
     EXPECT_EQ(frame[3], RecordedCommand(BindPipelineCommand{first.pipeline}));
     EXPECT_EQ(frame[4], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
@@ -258,8 +257,12 @@ TEST_F(RendererTest, RenderBindsAMeshItemsMaterialAgainAfterADrawItemBoundItsPip
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    const BindGroupHandle f = firstGroupAt(frame, BindingSlot::Frame);
-    const BindGroupHandle c = firstGroupAt(frame, BindingSlot::Pass);
+    const std::vector<BindGroupHandle> frameGroups = groupsAt(frame, BindingSlot::Frame);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(frame, BindingSlot::Pass);
+    ASSERT_FALSE(frameGroups.empty());
+    ASSERT_FALSE(passGroups.empty());
+    const BindGroupHandle f = frameGroups.front();
+    const BindGroupHandle c = passGroups.front();
     const std::vector<RecordedCommand> expected{
         kInitial,
         kDepthInitial,

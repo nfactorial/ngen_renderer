@@ -5,24 +5,6 @@ using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
 using namespace ngen::rhi;
 
-namespace
-{
-    // The groups bound at BindingSlot::Material, in order.
-    std::vector<BindGroupHandle> materialGroups(const std::vector<RecordedCommand> &frame)
-    {
-        std::vector<BindGroupHandle> groups;
-        for (const RecordedCommand &command : frame)
-        {
-            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr &&
-                                                                          bind->slot == BindingSlot::Material)
-            {
-                groups.push_back(bind->group);
-            }
-        }
-        return groups;
-    }
-} // namespace
-
 TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextureAndSampler)
 {
     const TextureHandle t = makeTexture();
@@ -41,7 +23,7 @@ TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextur
     const std::vector<RecordedCommand> &frame = onlyFrame();
     const BindGroupHandle f = frameGroupIn(frame);
     EXPECT_FALSE(f.isNull());
-    const std::vector<BindGroupHandle> groups = materialGroups(frame);
+    const std::vector<BindGroupHandle> groups = groupsAt(frame, BindingSlot::Material);
     ASSERT_EQ(groups.size(), 3u);
     EXPECT_EQ(groups[0], groups[2]); // t+s is one group, reused
     EXPECT_NE(groups[0], groups[1]);
@@ -102,7 +84,7 @@ TEST_F(RendererTest, RenderDrawsNeighboursSharingATextureAndSamplerAsOneBatch)
     list.add(sprite("UI", t, s));
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
-    EXPECT_EQ(materialGroups(onlyFrame()).size(), 1u);
+    EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Material).size(), 1u);
     EXPECT_EQ(onlyFrame().back(), RecordedCommand(EndRenderingCommand{}));
     EXPECT_EQ(onlyFrame()[onlyFrame().size() - 2], RecordedCommand(DrawCommand{4, 3, 0, 0}));
 }
@@ -480,7 +462,7 @@ TEST_F(RendererTest, RenderCreatesOneBindGroupForAPairUsedInTwoStages)
     ASSERT_TRUE(renderer->render(list).has_value());
 
     EXPECT_EQ(device.liveBindGroups(), groups + 2); // the pair's group, and the frame group
-    const std::vector<BindGroupHandle> bound = materialGroups(onlyFrame());
+    const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Material);
     ASSERT_EQ(bound.size(), 2u);
     EXPECT_EQ(bound[0], bound[1]);
 }
