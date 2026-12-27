@@ -5,7 +5,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
 - **Targets**, built when `NGEN_BUILD_EXAMPLE` is on; run each from its build folder, as the root readme says:
   - `example_triangle` (`triangle/`): a vertex-coloured triangle. The Android APK packages this one.
   - `example_sprites` (`sprites/`): textured sprites. Not built for Android.
-  - `example_mesh` (`mesh/`): a lit, turning die with glowing spots and the sprites over it. Not built for Android.
+  - `example_mesh` (`mesh/`): a lit, turning die with glowing spots, the sprites over it, and a square showing the same
+    die from another camera, drawn to a texture each frame. Not built for Android.
   - `example_materials` (`materials/`): a tile of each material blend mode in front of a wall. `--verbose` shows the
     device's info messages; it saves its pipeline cache when it closes and starts from it next time. Not built for
     Android.

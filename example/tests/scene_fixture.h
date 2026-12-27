@@ -64,12 +64,19 @@ namespace example::tests
             ASSERT_TRUE(created.has_value()) << created.error().message;
         }
 
-        // The list the scene drew into a frame of that size. The draw succeeds and adds no action.
-        [[nodiscard]] ngen::renderer::RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
+        // The frame of that size the scene drew. The draw succeeds.
+        [[nodiscard]] example::SceneFrame drawnFrame(const ngen::platform::PixelSize size = {640, 480})
         {
             example::SceneFrame frame;
             const auto result = scene->draw(frame, size);
             EXPECT_TRUE(result.has_value()) << result.error().message;
+            return frame;
+        }
+
+        // The list of the frame the scene drew, for a scene that adds no action.
+        [[nodiscard]] ngen::renderer::RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
+        {
+            example::SceneFrame frame = drawnFrame(size);
             EXPECT_TRUE(frame.actions.empty());
             return std::move(frame.list);
         }

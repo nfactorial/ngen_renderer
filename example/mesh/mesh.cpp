@@ -26,10 +26,16 @@ namespace
 {
     using ngen::renderer::Matrix4;
 
+    // The stage list the die's second view is drawn in, and the size and samples of the textures it is drawn to.
+    constexpr const char *kViewListName = "Die view";
+    constexpr ngen::platform::PixelSize kViewSize{256, 256};
+    constexpr uint32_t kViewSampleCount = 4;
+
     // Tunables.
     constexpr float kTurnSpeed = 0.6f; // rad/s about Y
     constexpr float kTilt = 0.5f;      // rad about X
     constexpr float kLightIntensity = 3.0f;
+    constexpr std::array<float, 4> kViewClearColor = {0.15f, 0.15f, 0.2f, 1.0f};
 
     // The bytes of the material's parameter block, checked against the layout ngen_compile_material wrote for it, as
     // are the block's texture and sampler, so changing the block in mesh_material.slang without this fails the build.
@@ -154,10 +160,27 @@ namespace
 
     // The camera sits at (0, 0, 3) looking down -Z with +Y up.
     constexpr Matrix4 kView = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -3, 1};
+
+    // The second view's camera, 3 from the die's centre, looks down on it from one side.
+    Matrix4 sideView()
+    {
+        return example::multiply(example::translation({0, 0, -3}),
+                                 example::multiply(example::rotationX(0.6f), example::rotationY(-0.8f)));
+    }
 } // namespace
 
 namespace example
 {
+    ngen::renderer::RendererConfiguration meshConfiguration()
+    {
+        ngen::renderer::RendererConfiguration configuration = opaqueDepthConfiguration();
+        configuration.textureLists = {{kViewListName,
+                                       {ngen::rhi::TextureFormat::R8G8B8A8Unorm, kViewSampleCount},
+                                       {{"Opaque", true}},
+                                       kViewClearColor}};
+        return configuration;
+    }
+
     Mesh::Mesh(std::vector<std::byte> materialBytes) : materialBytes_(std::move(materialBytes))
     {
     }
@@ -181,6 +204,22 @@ namespace example
             return std::unexpected(ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no Opaque stage"));
         }
         opaque_ = *opaque;
+
+        const auto view = renderer.stageList(kViewListName);
+        if (!view)
+        {
+            return std::unexpected(
+                ngen::makeError(ngen::ErrorCode::Internal, "the renderer has no Die view stage list"));
+        }
+        view_ = *view;
+
+        const auto viewOpaque = renderer.stage("Opaque", view_);
+        if (!viewOpaque)
+        {
+            return std::unexpected(
+                ngen::makeError(ngen::ErrorCode::Internal, "the renderer's Die view has no Opaque stage"));
+        }
+        viewOpaque_ = *viewOpaque;
 
         const auto vertices = dieVertices();
         auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
@@ -215,12 +254,31 @@ namespace example
         }
         sampler_ = *sampler;
 
+        TextureDescription viewDescription{kViewSize.width, kViewSize.height, TextureFormat::R8G8B8A8Unorm};
+        viewDescription.renderTarget = true;
+        viewDescription.sampleCount = kViewSampleCount;
+        auto viewColor = device.createTexture(viewDescription);
+        if (!viewColor)
+        {
+            return std::unexpected(std::move(viewColor.error()));
+        }
+        viewColor_ = *viewColor;
+
+        viewDescription.format = TextureFormat::Depth;
+        auto viewDepth = device.createTexture(viewDescription);
+        if (!viewDepth)
+        {
+            return std::unexpected(std::move(viewDepth.error()));
+        }
+        viewDepth_ = *viewDepth;
+
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
         description.parameters = parameterBytes(kParameters);
         // The block's resources, in declaration order.
         description.resources = {{.elements = {spots_}}, {.elements = {sampler_}}};
         description.vertexLayout = ngen::renderer::VertexLayout::TwoUvSets;
+        description.stageLists = {ngen::renderer::StageListId{}, view_};
         auto material = renderer.materials().create(description);
         if (!material)
         {
@@ -228,7 +286,13 @@ namespace example
         }
         material_ = *material;
 
-        return sprites_.create(device, renderer);
+        if (auto sprites = sprites_.create(device, renderer); !sprites)
+        {
+            return sprites;
+        }
+        // The sprites draw in the UI stage, so it is there once they are created.
+        ui_ = *renderer.stage("UI");
+        return {};
     }
 
     std::expected<void, ngen::Error> Mesh::draw(SceneFrame &frame, const ngen::platform::PixelSize size)
@@ -236,8 +300,10 @@ namespace example
         auto &list = frame.list;
         list.setCamera(opaque_, {kView, example::makeProjection(size)});
 
-        list.setAmbient({0.05f, 0.05f, 0.05f});
-        const uint32_t light = list.addLight(ngen::renderer::DirectionalLight{{-0.4f, -1.0f, -0.6f}, {1, 1, 1}, kLightIntensity});
+        constexpr std::array<float, 3> ambient = {0.05f, 0.05f, 0.05f};
+        const ngen::renderer::DirectionalLight sun{{-0.4f, -1.0f, -0.6f}, {1, 1, 1}, kLightIntensity};
+        list.setAmbient(ambient);
+        const uint32_t light = list.addLight(sun);
 
         const float seconds = static_cast<float>(SDL_GetTicksNS() - startNs_) * 1e-9f;
         ngen::renderer::MeshItem item;
@@ -250,9 +316,32 @@ namespace example
         item.world = multiply(rotationX(kTilt), rotationY(kTurnSpeed * seconds));
         item.lights.indices[0] = light;
         item.lights.count = 1;
-        list.add(std::move(item));
+        list.add(item);
 
-        return sprites_.draw(frame, size);
+        // The same die at the same moment from the side, in a list with its own camera and light pool.
+        ngen::renderer::RenderToTextureAction action{view_, viewColor_, viewDepth_, {}};
+        action.list.setCamera(viewOpaque_, {sideView(), example::makeProjection(kViewSize)});
+        action.list.setAmbient(ambient);
+        item.stage = viewOpaque_;
+        item.lights.indices[0] = action.list.addLight(sun);
+        action.list.add(std::move(item));
+        frame.actions.push_back(std::move(action));
+
+        if (auto sprites = sprites_.draw(frame, size); !sprites)
+        {
+            return sprites;
+        }
+
+        // The view's sprite, on a layer over the sprites'.
+        ngen::renderer::Sprite viewSprite;
+        viewSprite.stage = ui_;
+        viewSprite.layer = 2;
+        viewSprite.texture = viewColor_;
+        viewSprite.sampler = sampler_;
+        viewSprite.position = {416, 256};
+        viewSprite.size = {192, 192};
+        list.add(viewSprite);
+        return {};
     }
 
     void Mesh::destroy() noexcept
@@ -266,11 +355,15 @@ namespace example
         // Destroying a null handle is ignored, so this also cleans up after a failed create.
         renderer_->materials().destroy(material_);
         device_->destroy(spots_);
+        device_->destroy(viewColor_);
+        device_->destroy(viewDepth_);
         device_->destroy(sampler_);
         device_->destroy(indexBuffer_);
         device_->destroy(vertexBuffer_);
         material_ = {};
         spots_ = {};
+        viewColor_ = {};
+        viewDepth_ = {};
         sampler_ = {};
         indexBuffer_ = {};
         vertexBuffer_ = {};
