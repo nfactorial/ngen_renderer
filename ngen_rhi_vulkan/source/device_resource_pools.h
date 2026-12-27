@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -54,7 +55,7 @@ namespace ngen::rhi::vulkan
             const GraphicsPipelineDescription &description, VkFormat swapChainFormat);
 
         // As the Device's.
-        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const;
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const override;
 
         // writeTexture's refusals: a null or stale handle, a render target, or a byte count that is not the texture's
         // textureBytes.
@@ -81,12 +82,29 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] Buffer *find(BufferHandle buffer);
         [[nodiscard]] Pipeline *find(PipelineHandle pipeline);
         [[nodiscard]] BindGroup *find(BindGroupHandle group);
+        [[nodiscard]] Texture *find(TextureHandle texture);
+
+        // The framebuffer a pass to the textures, which checkBeginRendering has accepted, draws through; depth is null
+        // for none. It is made the first time the two are asked for together, kept, and freed when either texture is.
+        [[nodiscard]] std::expected<VkFramebuffer, ngen::Error> framebuffer(TextureHandle color, TextureHandle depth);
+
+        // Those kept, and those of a retired texture not yet freed (for tests).
+        [[nodiscard]] size_t framebufferCount() const;
 
         [[nodiscard]] bool isLive(BufferHandle buffer) const override;
         [[nodiscard]] bool isLive(TextureHandle texture) const override;
         [[nodiscard]] bool isLive(SamplerHandle sampler) const override;
 
     private:
+        // The framebuffer of a pair of textures, depth being null for none.
+        struct PairFramebuffer
+        {
+            TextureHandle color;
+            TextureHandle depth;
+            TextureFramebuffer framebuffer;
+            std::optional<uint64_t> retiredAt; // the frames begun when the first of its textures was retired
+        };
+
         DeviceResourcePools(const VulkanContext &context, RenderPassCache &renderPasses, VkPipelineCache pipelineCache,
                             Uploader uploader);
 
@@ -121,14 +139,15 @@ namespace ngen::rhi::vulkan
         RenderPassCache &renderPasses_;
         VkPipelineCache pipelineCache_; // not owned; every pipeline is made with it
 
-        // Members are destroyed in reverse: the bind groups go before the descriptor pools, and the pipelines before
-        // the set layouts.
+        // Members are destroyed in reverse: the bind groups go before the descriptor pools, the pipelines before the set
+        // layouts, and the framebuffers before the textures.
         SetLayoutCache setLayouts_;
         DescriptorPools descriptorPools_;
         RetiringPool<BufferTag, Buffer> buffers_;
         HandlePool<ShaderTag, VulkanShader> shaders_;
         RetiringPool<PipelineTag, Pipeline> pipelines_;
         RetiringPool<TextureTag, Texture> textures_;
+        std::vector<PairFramebuffer> framebuffers_;
         RetiringPool<SamplerTag, Sampler> samplers_;
         RetiringPool<BindGroupTag, BindGroup> bindGroups_;
         Uploader uploader_; // the device's own upload batch, apart from the frame slots

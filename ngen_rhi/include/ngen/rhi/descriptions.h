@@ -424,21 +424,24 @@ namespace ngen::rhi
         DontCare,
     };
 
+    // The colour image a pass renders to.
     struct ColorTarget
     {
         LoadOp load = LoadOp::Clear;
         StoreOp store = StoreOp::Store;
         std::array<float, 4> clearColor = {0, 0, 0, 1};
+        TextureHandle texture = {}; // the render target drawn to; null for the swap chain image
 
         friend bool operator==(const ColorTarget &, const ColorTarget &) = default;
     };
 
-    // The swap chain's depth image as a pass renders to it. clearDepth is finite and from 0 to 1.
+    // The depth image a pass renders to. clearDepth is finite and from 0 to 1.
     struct DepthTarget
     {
         LoadOp load = LoadOp::Clear;
         StoreOp store = StoreOp::DontCare;
         float clearDepth = 0;
+        TextureHandle texture = {}; // the Depth render target drawn to; null for the swap chain's depth image
 
         friend bool operator==(const DepthTarget &, const DepthTarget &) = default;
     };
@@ -489,12 +492,13 @@ namespace ngen::rhi
         friend bool operator==(const TestImage &, const TestImage &) = default;
     };
 
-    // What a barrier applies to (textures join it later). What is true of every target of a kind is asked of
-    // barrierTargetTraits; any other std::visit has one case per alternative, so a target added later is a compile
-    // error wherever it is unhandled.
-    using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>;
+    // What a barrier applies to. A TextureHandle names a render target texture, with its multisampled image when it has
+    // one. What is true of every target of a kind is asked of barrierTargetTraits; any other std::visit has one case per
+    // alternative, so a target added later is a compile error wherever it is unhandled.
+    using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TextureHandle, TestImage>;
 
-    // What holds for a barrier target.
+    // What holds for a barrier target. A TextureHandle's hold for every render target texture: that a colour one never
+    // takes DepthAttachment, nor a Depth one ColorAttachment, is CommandState's to check, as it knows the description.
     struct BarrierTargetTraits
     {
         const char *name = "";       // what a message calls the target

@@ -6,6 +6,7 @@
 #include "swap_chain.h"
 #include "test_support.h"
 #include "vulkan_context.h"
+#include "vulkan_device_test_access.h"
 
 #include <ngen/platform/sdl_window.h>
 #include <ngen/rhi/fake_device.h>
@@ -1509,7 +1510,39 @@ namespace
         BindGroupHandle materialGroup;
         BindGroupHandle staleGroup;
         BindGroupHandle orphanedGroup; // a Material group whose texture has been destroyed
+
+        TextureHandle ordinaryTexture; // no render target
+        TextureHandle staleTexture;
+        TextureHandle renderTarget;      // 16 x 16, 4 samples, as texturePipeline draws to
+        TextureHandle depthTexture;      // a Depth one of its size and sample count
+        TextureHandle widerDepth;        // 32 x 16
+        TextureHandle tallerDepth;       // 16 x 32
+        TextureHandle singleSampleDepth; // 16 x 16 with one sample
+        BindGroupHandle renderTargetGroup; // a Material group sampling renderTarget
     };
+
+    TextureDescription renderTargetDescription(const TextureFormat format, const uint32_t width, const uint32_t height,
+                                               const uint32_t sampleCount)
+    {
+        TextureDescription description{width, height, format};
+        description.renderTarget = true;
+        description.sampleCount = sampleCount;
+        return description;
+    }
+
+    ColorTarget colorTo(const TextureHandle texture)
+    {
+        ColorTarget target;
+        target.texture = texture;
+        return target;
+    }
+
+    DepthTarget depthTo(const TextureHandle texture)
+    {
+        DepthTarget target;
+        target.texture = texture;
+        return target;
+    }
 
     template <typename T>
     T made(std::expected<T, ngen::Error> result, const char *const what)
@@ -1564,6 +1597,23 @@ namespace
             device.createBindGroup({test_support::texturedMaterialLayout(), {{0, doomed}, {1, sampler}}}),
             "orphaned group");
         device.destroy(doomed);
+
+        resources.ordinaryTexture = texture;
+        resources.staleTexture = doomed;
+        const auto makeTarget = [&device](const TextureFormat format, const uint32_t width, const uint32_t height,
+                                          const uint32_t sampleCount) {
+            return made(device.createTexture(renderTargetDescription(format, width, height, sampleCount)),
+                        "render target");
+        };
+        resources.renderTarget = makeTarget(TextureFormat::R16G16B16A16Float, 16, 16, 4);
+        resources.depthTexture = makeTarget(TextureFormat::Depth, 16, 16, 4);
+        resources.widerDepth = makeTarget(TextureFormat::Depth, 32, 16, 4);
+        resources.tallerDepth = makeTarget(TextureFormat::Depth, 16, 32, 4);
+        resources.singleSampleDepth = makeTarget(TextureFormat::Depth, 16, 16, 1);
+        resources.renderTargetGroup = made(
+            device.createBindGroup(
+                {test_support::texturedMaterialLayout(), {{0, resources.renderTarget}, {1, sampler}}}),
+            "render target group");
         return resources;
     }
 
@@ -1917,6 +1967,123 @@ namespace
                  c.endRendering();
              }},
 
+            // Textures as render targets. A pass that is refused is not open, so there is none to end.
+            {"beginRendering to a stale texture",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.staleTexture));
+             }},
+            {"beginRendering to a texture that is not a render target",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.ordinaryTexture));
+             }},
+            {"beginRendering to a Depth texture as colour",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.depthTexture));
+             }},
+            {"beginRendering to a stale texture as depth",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.staleTexture);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to a texture that is not a render target as depth",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.ordinaryTexture);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to a colour texture as depth",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.renderTarget);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to a texture with the swap chain's depth image",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(TextureHandle{});
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to the swap chain image with a Depth texture",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.depthTexture);
+                 c.beginRendering(ColorTarget{}, &depth);
+             }},
+            {"beginRendering to textures of different widths",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.widerDepth);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to textures of different heights",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.tallerDepth);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"beginRendering to textures of different sample counts",
+             [](CommandList &c, const ParityResources &r) {
+                 const DepthTarget depth = depthTo(r.singleSampleDepth);
+                 c.beginRendering(colorTo(r.renderTarget), &depth);
+             }},
+            {"barrier on a null texture",
+             [](CommandList &c, const ParityResources &) {
+                 c.barrier({TextureHandle{}, ResourceState::ShaderRead, ResourceState::ColorAttachment});
+             }},
+            {"barrier on a stale texture",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.staleTexture, ResourceState::ShaderRead, ResourceState::ColorAttachment});
+             }},
+            {"barrier on a texture that is not a render target",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.ordinaryTexture, ResourceState::ShaderRead, ResourceState::ColorAttachment});
+             }},
+            {"barrier moving a colour texture to DepthAttachment",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.renderTarget, ResourceState::ShaderRead, ResourceState::DepthAttachment});
+             }},
+            {"barrier moving a Depth texture to ColorAttachment",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.depthTexture, ResourceState::ShaderRead, ResourceState::ColorAttachment});
+             }},
+            {"barrier moving a texture to Present",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.renderTarget, ResourceState::ShaderRead, ResourceState::Present});
+             }},
+            {"barrier from a state the texture is not in",
+             [](CommandList &c, const ParityResources &r) {
+                 c.barrier({r.renderTarget, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+             }},
+            {"bindPipeline of a pipeline not made for the texture",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.renderTarget));
+                 c.bindPipeline(r.pipeline);
+                 c.endRendering();
+             }},
+            // The refused bindPipeline is its own misuse, so this case sends two messages.
+            {"draw after a bindPipeline of a pipeline not made for the texture",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.renderTarget));
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.bindPipeline(r.pipeline);
+                 c.draw(3);
+                 c.endRendering();
+             },
+             false, 2},
+            {"draw to a texture with a swap chain pipeline from an earlier pass",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.pipeline);
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.endRendering();
+                 c.beginRendering(colorTo(r.renderTarget));
+                 c.draw(3);
+                 c.endRendering();
+             }},
+            {"bindGroup with a texture drawn to and not back in ShaderRead",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(colorTo(r.renderTarget));
+                 c.endRendering();
+                 c.beginRendering(ColorTarget{});
+                 bindTextured(c, r);
+                 c.bindGroup(BindingSlot::Material, r.renderTargetGroup);
+                 c.endRendering();
+             }},
+
             // Every command after endFrame.
             {"barrier after endFrame",
              [](CommandList &c, const ParityResources &) {
@@ -2014,6 +2181,193 @@ TEST_F(VulkanDeviceWindowTest, EachMisuseSendsOneErrorEqualToAFakeDevicesMessage
         log_.clear();
     }
 
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+namespace
+{
+    // The window test's window with a device whose resource pools a test can ask, what draws a depth-tested triangle to
+    // a texture of one or four samples, and what shows such a texture on the whole swap chain image.
+    class VulkanDeviceRenderToTextureTest : public VulkanDeviceWindowTest
+    {
+    protected:
+        // A colour texture and a Depth one of its size and sample count, and a group sampling the first.
+        struct Textures
+        {
+            TextureHandle color;
+            TextureHandle depth;
+            BindGroupHandle group;
+        };
+
+        void SetUp() override
+        {
+            VulkanDeviceWindowTest::SetUp();
+            if (HasFatalFailure())
+            {
+                return;
+            }
+            // The window is given to one swap chain at a time.
+            device_.reset();
+            auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log_.sink()},
+                                             WindowSupport::Expected);
+            ASSERT_TRUE(device.has_value()) << device.error().message;
+            impl_ = device->get();
+            device_ = VulkanDeviceTestAccess::wrap(std::move(*device));
+            const auto handles = window_->nativeWindow();
+            ASSERT_TRUE(handles.has_value()) << handles.error().message;
+            const auto attached = device_->attachWindow(*handles, window_->pixelSize());
+            ASSERT_TRUE(attached.has_value()) << attached.error().message;
+
+            const std::vector<std::byte> triangleCode = test_support::loadTestShader("test_triangle");
+            GraphicsPipelineDescription triangle =
+                test_support::testPipelineDescription(made(device_->createShader({triangleCode}), "triangle shader"));
+            triangle.depth = DepthState{true, true};
+            triangle.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, 1},
+                                TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+            trianglePipeline_ = made(device_->createPipeline(triangle), "triangle pipeline");
+
+            const std::vector<std::byte> samplingCode = test_support::loadTestShader("test_sample_2d");
+            GraphicsPipelineDescription sampling =
+                test_support::testPipelineDescription(made(device_->createShader({samplingCode}), "sampling shader"));
+            sampling.groups[static_cast<uint32_t>(BindingSlot::Frame)] = test_support::texturedMaterialLayout();
+            sampling.pushConstantSize = sizeof(kMiddle);
+            samplingPipeline_ = made(device_->createPipeline(sampling), "sampling pipeline");
+
+            vertices_ = made(device_->createBuffer({1024, BufferUsage::Vertex}), "vertices");
+            ASSERT_TRUE(device_->writeBuffer(vertices_, 0, triangleAtDepth(0.5f)).has_value());
+            sampler_ = made(device_->createSampler({}), "sampler");
+            ASSERT_FALSE(HasFailure());
+        }
+
+        [[nodiscard]] TextureHandle makeTexture(const TextureFormat format, const uint32_t sampleCount) const
+        {
+            return made(device_->createTexture(renderTargetDescription(format, 256, 128, sampleCount)), "texture");
+        }
+
+        [[nodiscard]] Textures makeTextures(const uint32_t sampleCount) const
+        {
+            const TextureHandle color = makeTexture(TextureFormat::R16G16B16A16Float, sampleCount);
+            return Textures{color, makeTexture(TextureFormat::Depth, sampleCount),
+                            made(device_->createBindGroup({test_support::texturedMaterialLayout(),
+                                                           {{0, color}, {1, sampler_}}}),
+                                 "group")};
+        }
+
+        // Presents a frame that draws the triangle to the textures and samples the colour one in a swap chain pass, and
+        // calls beforeEnd between the last endRendering and endFrame.
+        template <typename BeforeEnd>
+        void presentThrough(const Textures &textures, const BeforeEnd &beforeEnd) const
+        {
+            (void)pumpEvents();
+            const auto frame = device_->beginFrame();
+            ASSERT_TRUE(frame.has_value()) << frame.error().message;
+            ASSERT_NE(*frame, nullptr);
+            CommandList &commands = **frame;
+            const DepthTarget depth = depthTo(textures.depth);
+            commands.beginRendering(colorTo(textures.color), &depth);
+            commands.bindPipeline(trianglePipeline_);
+            commands.bindVertexBuffer(0, vertices_);
+            commands.draw(3);
+            commands.endRendering();
+            commands.barrier({textures.color, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+            commands.beginRendering(ColorTarget{});
+            commands.bindPipeline(samplingPipeline_);
+            commands.bindVertexBuffer(0, vertices_);
+            commands.bindGroup(BindingSlot::Frame, textures.group);
+            commands.pushConstants(std::as_bytes(std::span(kMiddle)));
+            commands.draw(3);
+            commands.endRendering();
+            beforeEnd();
+            const auto ended = device_->endFrame();
+            ASSERT_TRUE(ended.has_value()) << ended.error().message;
+        }
+
+        void presentThrough(const Textures &textures) const
+        {
+            presentThrough(textures, [] {});
+        }
+
+        static constexpr std::array<float, 4> kMiddle = {0.5f, 0.5f, 0.0f, 0.0f};
+
+        DeviceImpl *impl_ = nullptr; // device_'s implementation
+        PipelineHandle trianglePipeline_;
+        PipelineHandle samplingPipeline_;
+        BufferHandle vertices_;
+        SamplerHandle sampler_;
+    };
+} // namespace
+
+// Acceptance (window test): a depth-tested triangle drawn into a 256 x 128 texture of 1 and then of 4 samples, with a
+// Depth texture of its kind, and sampled in a swap chain pass, presents 3 frames each with no Warning or Error, before
+// and after a resize.
+TEST_F(VulkanDeviceRenderToTextureTest, ATextureDrawnToAndSampledPresentsCleanlyAcrossAResize)
+{
+    const std::array<Textures, 2> kinds = {makeTextures(1), makeTextures(4)};
+    const auto presentEach = [&] {
+        for (const Textures &textures : kinds)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                ASSERT_NO_FATAL_FAILURE(presentThrough(textures));
+            }
+        }
+    };
+    ASSERT_NO_FATAL_FAILURE(presentEach());
+    ASSERT_NO_FATAL_FAILURE(resizeWindow(800, 600));
+    ASSERT_NO_FATAL_FAILURE(presentEach());
+    EXPECT_EQ(device_->swapChainSize(), pixelsFor(800, 600));
+
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// Acceptance (window test): so does a device that destroys the Depth texture between frames and draws with a new one.
+TEST_F(VulkanDeviceRenderToTextureTest, ANewDepthTextureBetweenFramesPresentsCleanly)
+{
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        SCOPED_TRACE(sampleCount);
+        Textures textures = makeTextures(sampleCount);
+        for (int i = 0; i < 4; ++i)
+        {
+            ASSERT_NO_FATAL_FAILURE(presentThrough(textures));
+            device_->destroy(textures.depth);
+            textures.depth = makeTexture(TextureFormat::Depth, sampleCount);
+        }
+        ASSERT_NO_FATAL_FAILURE(presentThrough(textures));
+    }
+    device_.reset();
+    EXPECT_EQ(log_.problems(), "");
+}
+
+// Acceptance (window test): a frame that draws to a texture with a Depth one and destroys both before endFrame, and 4
+// more frames, send no Warning or Error, and once they have finished and another has begun, framebufferCount() is what
+// it was before the first. It is the frame's framebuffer until the frame has finished.
+TEST_F(VulkanDeviceRenderToTextureTest, TexturesDestroyedInTheFrameThatDrawsToThemTakeTheirFramebufferWithThem)
+{
+    const DeviceResourcePools &resources = impl_->resources();
+    const Textures kept = makeTextures(1);
+    ASSERT_NO_FATAL_FAILURE(presentThrough(kept));
+    const size_t before = resources.framebufferCount();
+    ASSERT_EQ(before, 1u);
+
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        SCOPED_TRACE(sampleCount);
+        const Textures doomed = makeTextures(sampleCount);
+        ASSERT_NO_FATAL_FAILURE(presentThrough(doomed, [&] {
+            device_->destroy(doomed.color);
+            device_->destroy(doomed.depth);
+        }));
+        EXPECT_EQ(resources.framebufferCount(), before + 1);
+        for (int i = 0; i < 4; ++i)
+        {
+            ASSERT_NO_FATAL_FAILURE(presentThrough(kept));
+        }
+        device_->waitIdle();
+        ASSERT_NO_FATAL_FAILURE(presentThrough(kept, [&] { EXPECT_EQ(resources.framebufferCount(), before); }));
+    }
     device_.reset();
     EXPECT_EQ(log_.problems(), "");
 }

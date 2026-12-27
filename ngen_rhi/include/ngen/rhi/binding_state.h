@@ -14,8 +14,8 @@
 
 namespace ngen::rhi
 {
-    // Tells whether a handle a bind group was made from still names a live resource. A device implements it over
-    // its own handle pools. One function per kind of handle a BoundResource names.
+    // Tells whether a handle still names a live resource, and what a texture is. A device implements it over its own
+    // handle pools. One isLive per kind of handle a BoundResource names.
     class ResourceLiveness
     {
     public:
@@ -27,6 +27,9 @@ namespace ngen::rhi
         [[nodiscard]] virtual bool isLive(BufferHandle buffer) const = 0;
         [[nodiscard]] virtual bool isLive(TextureHandle texture) const = 0;
         [[nodiscard]] virtual bool isLive(SamplerHandle sampler) const = 0;
+
+        // What the texture was created from; none for a null or stale handle.
+        [[nodiscard]] virtual std::optional<TextureDescription> textureDescription(TextureHandle texture) const = 0;
     };
 
     // Whether the handle the entry's resource names, a range's or a texel buffer's being its buffer, names a live

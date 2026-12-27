@@ -13,27 +13,6 @@
 
 namespace ngen::rhi::vulkan
 {
-    namespace
-    {
-        VkImageMemoryBarrier imageBarrier(const VkImage image, const VkImageAspectFlags aspect,
-                                          const ImageStateUse &from, const ImageStateUse &to)
-        {
-            VkImageMemoryBarrier barrier{};
-            barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-            barrier.srcAccessMask = from.access;
-            barrier.dstAccessMask = to.access;
-            barrier.oldLayout = from.layout;
-            barrier.newLayout = to.layout;
-            barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = image;
-            barrier.subresourceRange.aspectMask = aspect;
-            barrier.subresourceRange.levelCount = 1;
-            barrier.subresourceRange.layerCount = 1;
-            return barrier;
-        }
-    } // namespace
-
     ImageStateUse imageStateUse(const ResourceState state, const bool presents)
     {
         switch (state)
@@ -80,6 +59,21 @@ namespace ngen::rhi::vulkan
                              VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT};
     }
 
+    ImageStateUse textureStateUse(const ResourceState state, const TextureDescription &description)
+    {
+        const bool depth = description.format == TextureFormat::Depth;
+        const bool sampled = !depth || description.sampleCount == 1;
+        if (state == ResourceState::ShaderRead && sampled)
+        {
+            return ImageStateUse{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                 VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                 VK_ACCESS_SHADER_READ_BIT};
+        }
+        // A texture is never Undefined or presented, so its only other state is its attachment's.
+        return depth ? depthImageStateUse(ResourceState::DepthAttachment)
+                     : imageStateUse(ResourceState::ColorAttachment, false);
+    }
+
     LoadOp passLoad(const LoadOp requested, const ResourceState imageState)
     {
         // While the image is Undefined its contents are undefined, so loading them is the same as not caring
@@ -96,26 +90,75 @@ namespace ngen::rhi::vulkan
         target_ = target;
         state_.beginFrame();
         pipelineBarrierCount_ = 0;
+        boundVariants_.clear();
     }
 
-    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::tracked(const BarrierTarget &target) const
+    VkImageMemoryBarrier VulkanCommandList::imageBarrier(const ImageMove &move)
     {
-        return std::visit(
-            [this](const auto &alternative) -> std::optional<TrackedImage> { return alternativeImage(alternative); },
-            target);
+        VkImageMemoryBarrier barrier{};
+        barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        barrier.srcAccessMask = move.from.access;
+        barrier.dstAccessMask = move.to.access;
+        barrier.oldLayout = move.from.layout;
+        barrier.newLayout = move.to.layout;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = move.image;
+        barrier.subresourceRange.aspectMask = move.aspect;
+        barrier.subresourceRange.levelCount = 1;
+        barrier.subresourceRange.layerCount = 1;
+        return barrier;
     }
 
-    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainImage &) const
+    std::optional<VulkanCommandList::TargetMoves> VulkanCommandList::moves(const Barrier &barrier) const
     {
-        return TrackedImage{target_.image->image, VK_IMAGE_ASPECT_COLOR_BIT, target_.multisampledImage};
+        return std::visit([this, &barrier](const auto &alternative) -> std::optional<TargetMoves>
+                          { return alternativeMoves(alternative, barrier); }, barrier.target);
     }
 
-    VulkanCommandList::TrackedImage VulkanCommandList::alternativeImage(const SwapChainDepth &) const
+    VulkanCommandList::TargetMoves VulkanCommandList::alternativeMoves(const SwapChainImage &,
+                                                                       const Barrier &barrier) const
     {
-        return TrackedImage{target_.depthImage, VK_IMAGE_ASPECT_DEPTH_BIT};
+        const bool presents = device_.context().windowExpected();
+        TargetMoves moves{{target_.image->image, VK_IMAGE_ASPECT_COLOR_BIT, imageStateUse(barrier.before, presents),
+                           imageStateUse(barrier.after, presents)},
+                          std::nullopt};
+        if (target_.multisampledImage != VK_NULL_HANDLE)
+        {
+            moves.multisampled =
+                ImageMove{target_.multisampledImage, VK_IMAGE_ASPECT_COLOR_BIT,
+                          multisampledImageStateUse(barrier.before), multisampledImageStateUse(barrier.after)};
+        }
+        return moves;
     }
 
-    std::optional<VulkanCommandList::TrackedImage> VulkanCommandList::alternativeImage(const TestImage &) const
+    VulkanCommandList::TargetMoves VulkanCommandList::alternativeMoves(const SwapChainDepth &,
+                                                                       const Barrier &barrier) const
+    {
+        return TargetMoves{{target_.depthImage, VK_IMAGE_ASPECT_DEPTH_BIT, depthImageStateUse(barrier.before),
+                            depthImageStateUse(barrier.after)},
+                           std::nullopt};
+    }
+
+    VulkanCommandList::TargetMoves VulkanCommandList::alternativeMoves(const TextureHandle &texture,
+                                                                       const Barrier &barrier) const
+    {
+        const Texture &target = *device_.resources().find(texture);
+        const TextureDescription &description = target.description();
+        TargetMoves moves{{target.image().image(), target.image().range().aspectMask,
+                           textureStateUse(barrier.before, description), textureStateUse(barrier.after, description)},
+                          std::nullopt};
+        if (target.multisampled().image() != VK_NULL_HANDLE)
+        {
+            moves.multisampled =
+                ImageMove{target.multisampled().image(), target.multisampled().range().aspectMask,
+                          multisampledImageStateUse(barrier.before), multisampledImageStateUse(barrier.after)};
+        }
+        return moves;
+    }
+
+    std::optional<VulkanCommandList::TargetMoves> VulkanCommandList::alternativeMoves(const TestImage &,
+                                                                                      const Barrier &) const
     {
         return std::nullopt;
     }
@@ -123,27 +166,16 @@ namespace ngen::rhi::vulkan
     void VulkanCommandList::transition(const Barrier &barrier)
     {
         // CommandState accepts transitions only on the images it tracks, and each of those has an image.
-        const TrackedImage image = *tracked(barrier.target);
-        const bool presents = device_.context().windowExpected();
-        const auto useOf = [&image, presents](const ResourceState state) {
-            return image.aspect == VK_IMAGE_ASPECT_DEPTH_BIT ? depthImageStateUse(state)
-                                                             : imageStateUse(state, presents);
-        };
-        const ImageStateUse from = useOf(barrier.before);
-        const ImageStateUse to = useOf(barrier.after);
-
-        std::array<VkImageMemoryBarrier, 2> imageBarriers = {imageBarrier(image.image, image.aspect, from, to)};
+        const TargetMoves target = *moves(barrier);
+        std::array<VkImageMemoryBarrier, 2> imageBarriers = {imageBarrier(target.image)};
         uint32_t imageBarrierCount = 1;
-        VkPipelineStageFlags fromStages = from.stage;
-        VkPipelineStageFlags toStages = to.stage;
-        if (image.multisampled != VK_NULL_HANDLE)
+        VkPipelineStageFlags fromStages = target.image.from.stage;
+        VkPipelineStageFlags toStages = target.image.to.stage;
+        if (target.multisampled)
         {
-            const ImageStateUse multisampledFrom = multisampledImageStateUse(barrier.before);
-            const ImageStateUse multisampledTo = multisampledImageStateUse(barrier.after);
-            imageBarriers[imageBarrierCount++] =
-                imageBarrier(image.multisampled, image.aspect, multisampledFrom, multisampledTo);
-            fromStages |= multisampledFrom.stage;
-            toStages |= multisampledTo.stage;
+            imageBarriers[imageBarrierCount++] = imageBarrier(*target.multisampled);
+            fromStages |= target.multisampled->from.stage;
+            toStages |= target.multisampled->to.stage;
         }
         vkCmdPipelineBarrier(target_.commandBuffer, fromStages, toStages, 0, 0, nullptr, 0, nullptr, imageBarrierCount,
                              imageBarriers.data());
@@ -174,7 +206,7 @@ namespace ngen::rhi::vulkan
 
     void VulkanCommandList::finish()
     {
-        const CommandState::FrameEnd end = state_.endFrame();
+        const CommandState::FrameEnd end = state_.endFrame(device_.resources());
         if (end.openPass)
         {
             device_.report(Severity::Error, end.openPass->message);
@@ -184,39 +216,70 @@ namespace ngen::rhi::vulkan
         {
             transition(*end.present);
         }
+        for (const Barrier &texture : end.textures)
+        {
+            transition(texture);
+        }
     }
 
     void VulkanCommandList::barrier(const Barrier &barrier)
     {
-        if (!passes(state_.barrier(barrier)))
+        if (!passes(state_.barrier(barrier, device_.resources())))
         {
             return;
         }
         transition(barrier);
     }
 
+    std::expected<VulkanCommandList::PassImages, ngen::Error> VulkanCommandList::passImages(
+        const ColorTarget &target, const DepthTarget *const depth) const
+    {
+        if (target.texture.isNull())
+        {
+            return PassImages{target_.kind,
+                              depth != nullptr ? target_.image->depthFramebuffer : target_.image->framebuffer,
+                              target_.extent};
+        }
+        DeviceResourcePools &resources = device_.resources();
+        const auto framebuffer =
+            resources.framebuffer(target.texture, depth != nullptr ? depth->texture : TextureHandle{});
+        if (!framebuffer)
+        {
+            return std::unexpected(framebuffer.error());
+        }
+        const Texture &texture = *resources.find(target.texture);
+        return PassImages{texture.attachmentKind(), *framebuffer, texture.extent()};
+    }
+
     void VulkanCommandList::beginRendering(const ColorTarget &target, const DepthTarget *const depth)
     {
-        const auto pass = state_.checkBeginRendering(depth);
+        const auto pass = state_.checkBeginRendering(target, depth, device_.resources());
         if (!pass)
         {
             device_.report(Severity::Error, pass.error().message);
             return;
         }
 
+        // What the pass draws through and its render pass are found before any state changes, so a pass that cannot
+        // begin leaves every state as it was.
+        const auto images = passImages(target, depth);
+        if (!images)
+        {
+            device_.report(Severity::Error, "beginRendering: " + images.error().message);
+            return;
+        }
+
         // The render pass is chosen from the states the images start the pass in: a transition's before, or the
-        // tracked state of an image that needs none. It is looked up before any state changes, so a pass that
-        // cannot begin leaves every state as it was.
-        const auto startState = [this](const std::optional<Barrier> &transition, const BarrierTarget &image) {
-            return transition ? transition->before : *state_.state(image);
-        };
+        // attachment state of an image that needs none.
         std::optional<DepthOps> depthOps;
         if (depth != nullptr)
         {
-            depthOps = DepthOps{passLoad(depth->load, startState(pass->depth, SwapChainDepth{})), depth->store};
+            const ResourceState start = pass->depth ? pass->depth->before : ResourceState::DepthAttachment;
+            depthOps = DepthOps{passLoad(depth->load, start), depth->store};
         }
-        const auto renderPass = device_.renderPasses().get(
-            target_.kind, passLoad(target.load, startState(pass->color, SwapChainImage{})), target.store, depthOps);
+        const ResourceState start = pass->color ? pass->color->before : ResourceState::ColorAttachment;
+        const auto renderPass =
+            device_.renderPasses().get(images->kind, passLoad(target.load, start), target.store, depthOps);
         if (!renderPass)
         {
             device_.report(Severity::Error, "beginRendering: " + renderPass.error().message);
@@ -233,6 +296,8 @@ namespace ngen::rhi::vulkan
             transition(*pass->depth);
         }
         state_.beginRendering(*pass);
+        passTarget_ = pass->target.color;
+        passKind_ = images->kind;
 
         // Indexed by attachment: colour, then depth. The image a multisampled pass resolves into is never cleared.
         std::array<VkClearValue, 2> clears{};
@@ -245,17 +310,25 @@ namespace ngen::rhi::vulkan
         VkRenderPassBeginInfo beginInfo{};
         beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
         beginInfo.renderPass = *renderPass;
-        beginInfo.framebuffer = depth != nullptr ? target_.image->depthFramebuffer : target_.image->framebuffer;
-        beginInfo.renderArea = VkRect2D{{0, 0}, target_.extent};
+        beginInfo.framebuffer = images->framebuffer;
+        beginInfo.renderArea = VkRect2D{{0, 0}, images->extent};
         beginInfo.clearValueCount = depth != nullptr ? 2 : 1;
         beginInfo.pClearValues = clears.data();
         vkCmdBeginRenderPass(target_.commandBuffer, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
 
         // Every pass starts with the full image as viewport and scissor, whatever an earlier pass (or a call
         // before this one) set: a setViewport or setScissor lasts only until the end of its pass.
-        applyViewport(VkViewport{0.0f, 0.0f, static_cast<float>(target_.extent.width),
-                                 static_cast<float>(target_.extent.height), 0.0f, 1.0f});
-        applyScissor(VkRect2D{{0, 0}, target_.extent});
+        applyViewport(VkViewport{0.0f, 0.0f, static_cast<float>(images->extent.width),
+                                 static_cast<float>(images->extent.height), 0.0f, 1.0f});
+        applyScissor(VkRect2D{{0, 0}, images->extent});
+
+        // A pipeline bound in an earlier pass is still bound, and the draws of a pass to another of its targets need
+        // the variant for that target.
+        const auto bound = std::ranges::find(boundVariants_, passKind_, &Pipeline::Variant::kind);
+        if (bound != boundVariants_.end())
+        {
+            vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, bound->pipeline);
+        }
     }
 
     void VulkanCommandList::endRendering()
@@ -299,26 +372,33 @@ namespace ngen::rhi::vulkan
             return;
         }
         const GraphicsPipelineDescription &description = target->description();
-        // Every pass draws to the swap chain. BindingState refuses a pipeline that does not, for which no variant is
-        // made.
-        if (std::ranges::find(description.targets, PipelineTarget(SwapChainTarget{})) == description.targets.end())
+        const auto drawsTo = [&description](const PipelineTarget &drawnTo) {
+            return std::ranges::find(description.targets, drawnTo) != description.targets.end();
+        };
+        // BindingState refuses a pipeline that does not draw to the pass's target, for which no variant is made.
+        if (!drawsTo(passTarget_))
         {
             (void)passes(state_.bindings().bindPipeline(description));
             return;
         }
-        // A swap chain recreation may have changed the format; the variant for it is made on first use, which can
-        // stall the frame, so it is reported.
-        const bool makesVariant = !target->hasVariant(target_.kind);
-        const auto variant = target->variant(device_.renderPasses(), target_.kind);
+        // createPipeline made a variant for each texture target. A swap chain recreation may have changed the format of
+        // the swap chain's; the variant for it is made on first use, which can stall the frame, so it is reported. A
+        // pass to a texture makes it too, because the pipeline stays bound for a later pass to the swap chain.
+        if (drawsTo(SwapChainTarget{}) && !target->hasVariant(target_.kind))
+        {
+            if (const auto made = target->variant(device_.renderPasses(), target_.kind); !made)
+            {
+                device_.report(Severity::Error, "bindPipeline: " + made.error().message);
+                return;
+            }
+            device_.report(Severity::Warning, "bindPipeline: made a pipeline while recording, because it was not made "
+                                              "for the swap chain's format");
+        }
+        const auto variant = target->variant(device_.renderPasses(), passKind_);
         if (!variant)
         {
             device_.report(Severity::Error, "bindPipeline: " + variant.error().message);
             return;
-        }
-        if (makesVariant)
-        {
-            device_.report(Severity::Warning, "bindPipeline: made a pipeline while recording, because it was not made "
-                                              "for the swap chain's format");
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
         if (!passes(state_.bindings().bindPipeline(description)))
@@ -327,6 +407,8 @@ namespace ngen::rhi::vulkan
         }
         vkCmdBindPipeline(target_.commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, *variant);
         pipelineLayout_ = target->layout();
+        const std::span<const Pipeline::Variant> variants = target->variants();
+        boundVariants_.assign(variants.begin(), variants.end());
     }
 
     void VulkanCommandList::bindGroup(const BindingSlot slot, const BindGroupHandle group)
@@ -339,7 +421,7 @@ namespace ngen::rhi::vulkan
         // may already be freed.
         DeviceResourcePools &resources = device_.resources();
         const BindGroup *const target = resources.find(group);
-        if (!passes(state_.bindings().bindGroup(slot, target != nullptr ? &target->description() : nullptr, resources)))
+        if (!passes(state_.bindGroup(slot, target != nullptr ? &target->description() : nullptr, resources)))
         {
             return;
         }

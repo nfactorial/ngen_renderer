@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include "pipeline.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
 
@@ -16,6 +17,7 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -40,10 +42,17 @@ namespace ngen::rhi::vulkan
     // one depth image serves every frame in flight.
     [[nodiscard]] ImageStateUse depthImageStateUse(ResourceState state);
 
-    // The use a barrier on the swap chain image maps its state to for the multisampled colour image. Undefined's access
-    // orders a frame's first use after every earlier frame's writes, because one multisampled image serves every frame
-    // in flight. The image is never presented, so Present leaves it a colour attachment.
+    // The use a barrier on the swap chain image, or on a colour texture, maps its state to for the multisampled colour
+    // image. Undefined's access orders a frame's first use after every earlier frame's writes, because one multisampled
+    // image serves every frame in flight. The image is never presented or sampled, so Present and ShaderRead leave it a
+    // colour attachment.
     [[nodiscard]] ImageStateUse multisampledImageStateUse(ResourceState state);
+
+    // The use a barrier on a texture of the description maps its state to for the texture's image(). ShaderRead's stages
+    // are both of those a binding is visible to, so a frame's first barrier waits for the draws of earlier frames that
+    // sample the texture, because one image serves every frame in flight. A multisampled Depth texture is never sampled,
+    // so ShaderRead leaves it a depth attachment.
+    [[nodiscard]] ImageStateUse textureStateUse(ResourceState state, const TextureDescription &description);
 
     // The load op of the render pass beginRendering uses: a Load while the image is Undefined is DontCare,
     // because its contents are undefined; every other load op is used as requested.
@@ -72,7 +81,8 @@ namespace ngen::rhi::vulkan
         void begin(const FrameTarget &target);
 
         // Ends a frame's commands: closes a render pass left open (an Error message), and moves the swap chain image
-        // from its tracked state to Present unless it is already there. The depth image is left as it is.
+        // from its tracked state to Present unless it is already there, and each live texture drawn to back to
+        // ShaderRead. The depth image is left as it is.
         void finish();
 
         void barrier(const Barrier &barrier) override;
@@ -108,26 +118,50 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        // A barrier target's image, and the multisampled image the target also names, if any.
-        struct TrackedImage
+        // An image a barrier moves, and its uses before and after.
+        struct ImageMove
         {
             VkImage image;
             VkImageAspectFlags aspect;
-            VkImage multisampled = VK_NULL_HANDLE;
+            ImageStateUse from;
+            ImageStateUse to;
         };
 
-        // The image behind a target, or none for one with no image behind it. One overload of alternativeImage per
+        // The moves of a target's image, and of the multisampled image the target also names, if any.
+        struct TargetMoves
+        {
+            ImageMove image;
+            std::optional<ImageMove> multisampled;
+        };
+
+        // What a pass draws through.
+        struct PassImages
+        {
+            AttachmentKind kind;
+            VkFramebuffer framebuffer;
+            VkExtent2D extent;
+        };
+
+        [[nodiscard]] static VkImageMemoryBarrier imageBarrier(const ImageMove &move);
+
+        // The moves a barrier makes, or none for a target with no image behind it. One overload of alternativeMoves per
         // BarrierTarget alternative, named apart from this entry point so a target added later has no viable
         // overload and fails to compile here.
-        [[nodiscard]] std::optional<TrackedImage> tracked(const BarrierTarget &target) const;
-        [[nodiscard]] TrackedImage alternativeImage(const SwapChainImage &) const;
-        [[nodiscard]] TrackedImage alternativeImage(const SwapChainDepth &) const;
-        [[nodiscard]] std::optional<TrackedImage> alternativeImage(const TestImage &) const;
+        [[nodiscard]] std::optional<TargetMoves> moves(const Barrier &barrier) const;
+        [[nodiscard]] TargetMoves alternativeMoves(const SwapChainImage &, const Barrier &barrier) const;
+        [[nodiscard]] TargetMoves alternativeMoves(const SwapChainDepth &, const Barrier &barrier) const;
+        [[nodiscard]] TargetMoves alternativeMoves(const TextureHandle &texture, const Barrier &barrier) const;
+        [[nodiscard]] std::optional<TargetMoves> alternativeMoves(const TestImage &, const Barrier &barrier) const;
 
         // Records one vkCmdPipelineBarrier with one image barrier moving the target's image from before to after, and
         // a second one when the target also names a multisampled image. The target is one CommandState tracks, which
         // has accepted the transition.
         void transition(const Barrier &barrier);
+
+        // What a pass to the targets, which checkBeginRendering has accepted, draws through: the swap chain's images, or
+        // a framebuffer of the targets' textures.
+        [[nodiscard]] std::expected<PassImages, ngen::Error> passImages(const ColorTarget &target,
+                                                                        const DepthTarget *depth) const;
 
         // Record the state and remember it.
         void applyViewport(const VkViewport &viewport);
@@ -142,9 +176,16 @@ namespace ngen::rhi::vulkan
         VkRect2D scissor_{};
         uint32_t pipelineBarrierCount_ = 0;
 
+        // The target of the pass last begun, and what its attachments are.
+        PipelineTarget passTarget_;
+        AttachmentKind passKind_{VK_FORMAT_UNDEFINED, 1};
+
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-        // Recording and pass state, the images' tracked states, and the bound pipeline, bind groups, push constants,
-        // index buffer and vertex buffers.
+        // The variants of the pipeline last bound in the frame, one for each of its targets: it stays bound for a later
+        // pass to another of them, even once its handle is destroyed.
+        std::vector<Pipeline::Variant> boundVariants_;
+        // Recording and pass state, the images' and textures' tracked states, and the bound pipeline, bind groups, push
+        // constants, index buffer and vertex buffers.
         CommandState state_;
     };
 } // namespace ngen::rhi::vulkan

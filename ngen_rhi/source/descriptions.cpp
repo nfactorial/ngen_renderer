@@ -71,6 +71,18 @@ namespace ngen::rhi
                     .presentable = false};
         }
 
+        BarrierTargetTraits alternativeTraits(const TextureHandle &texture)
+        {
+            return {.name = "a render target texture",
+                    .spelling = "Texture{" + std::to_string(texture.index) + ", " +
+                                std::to_string(texture.generation) + "}",
+                    .shaderReadable = true,
+                    .deviceImage = true,
+                    .colorRenderable = true,
+                    .depthRenderable = true,
+                    .presentable = false};
+        }
+
         BarrierTargetTraits alternativeTraits(const TestImage &image)
         {
             return {.name = "a TestImage",

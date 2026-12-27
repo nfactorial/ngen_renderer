@@ -2,6 +2,7 @@
 #pragma once
 
 #include "image.h"
+#include "render_pass_cache.h"
 
 #include <ngen/error.h>
 #include <ngen/rhi/descriptions.h>
@@ -55,12 +56,54 @@ namespace ngen::rhi::vulkan
             return description_;
         }
 
+        [[nodiscard]] VkExtent2D extent() const
+        {
+            return VkExtent2D{description_.width, description_.height};
+        }
+
+        // What a pass to this colour render target draws with.
+        [[nodiscard]] AttachmentKind attachmentKind() const
+        {
+            return AttachmentKind{image_.format(), description_.sampleCount};
+        }
+
     private:
         Texture(Image image, Image multisampled, const TextureDescription &description);
 
         Image image_;
         Image multisampled_;
         TextureDescription description_{};
+    };
+
+    // The framebuffer a pass to a colour render target, and to a Depth one of its size and sample count when the pass
+    // has depth, draws through. It is destroyed before the textures' views. Move-only; destroying it destroys the
+    // VkFramebuffer.
+    class TextureFramebuffer
+    {
+    public:
+        // renderPass is any pass of the colour texture's attachmentKind and the depth use; depth is null for none.
+        [[nodiscard]] static std::expected<TextureFramebuffer, ngen::Error> create(VkDevice device,
+                                                                                   VkRenderPass renderPass,
+                                                                                   const Texture &color,
+                                                                                   const Texture *depth);
+
+        TextureFramebuffer(TextureFramebuffer &&other) noexcept;
+        TextureFramebuffer &operator=(TextureFramebuffer &&other) noexcept;
+        TextureFramebuffer(const TextureFramebuffer &) = delete;
+        TextureFramebuffer &operator=(const TextureFramebuffer &) = delete;
+        ~TextureFramebuffer();
+
+        [[nodiscard]] VkFramebuffer handle() const
+        {
+            return framebuffer_;
+        }
+
+    private:
+        explicit TextureFramebuffer(VkDevice device);
+        void release();
+
+        VkDevice device_ = VK_NULL_HANDLE;
+        VkFramebuffer framebuffer_ = VK_NULL_HANDLE;
     };
 
     // A sampler handle's resource. Move-only; destroying it destroys the VkSampler.

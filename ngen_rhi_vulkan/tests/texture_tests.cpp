@@ -1,5 +1,6 @@
 // Spec: rhi-descriptions, rhi-vulkan. Behaviour changes go through them.
-// Render target textures and the formats that came with them, on real Vulkan with validation on.
+// Render target textures, passes that draw to them, and the formats that came with them, on real Vulkan with validation
+// on.
 #include "device_impl.h"
 #include "offscreen_test.h"
 #include "test_support.h"
@@ -15,6 +16,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ngen::rhi;
@@ -40,10 +42,15 @@ namespace
         return description;
     }
 
-    // Draws the full-image triangle with the shader, sampling the texture at its middle, over an opaque white clear,
-    // so that what is read back was written by the shader.
-    std::vector<Pixel> drawSampling(VulkanDeviceOffscreenTest &test, const char *const shader,
-                                    const TextureHandle texture, const BufferHandle vertices)
+    // A pipeline and the Frame group it reads.
+    struct Drawing
+    {
+        PipelineHandle pipeline;
+        BindGroupHandle group;
+    };
+
+    // A pipeline of the shader's, for the swap chain, and a group sampling the texture.
+    Drawing makeSampling(VulkanDeviceOffscreenTest &test, const char *const shader, const TextureHandle texture)
     {
         Device &device = test.device();
         const std::vector<std::byte> code = test_support::loadTestShader(shader);
@@ -55,21 +62,122 @@ namespace
         const auto group = device.createBindGroup(BindGroupDescription{
             layout, {{0, texture}, {1, device.createSampler({Filter::Nearest, Filter::Nearest}).value()}}});
         EXPECT_TRUE(group.has_value()) << (group.has_value() ? "" : group.error().message);
-        if (!group)
-        {
-            return {};
-        }
-        const std::array<float, 4> middle = {0.5f, 0.5f, 0.0f, 0.0f};
-        return test.render([&](CommandList &commands) {
-            commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {1.0f, 1.0f, 1.0f, 1.0f}});
-            commands.bindPipeline(pipeline);
-            commands.bindVertexBuffer(0, vertices);
-            commands.bindGroup(BindingSlot::Frame, *group);
-            commands.pushConstants(std::as_bytes(std::span(middle)));
-            commands.draw(3);
-            commands.endRendering();
-        });
+        return Drawing{pipeline, group.value_or(BindGroupHandle{})};
     }
+
+    // A swap chain pass drawing the full-image triangle with the sampling and its push constants, over an opaque white
+    // clear, so that what is read back was written by the shader.
+    void recordSampling(CommandList &commands, const Drawing &sampling, const BufferHandle vertices,
+                        const std::array<float, 4> &push)
+    {
+        commands.beginRendering(ColorTarget{LoadOp::Clear, StoreOp::Store, {1.0f, 1.0f, 1.0f, 1.0f}});
+        commands.bindPipeline(sampling.pipeline);
+        commands.bindVertexBuffer(0, vertices);
+        commands.bindGroup(BindingSlot::Frame, sampling.group);
+        commands.pushConstants(std::as_bytes(std::span(push)));
+        commands.draw(3);
+        commands.endRendering();
+    }
+
+    constexpr std::array<float, 4> kMiddle = {0.5f, 0.5f, 0.0f, 0.0f};
+
+    // A frame that shows the texture's middle with the shader.
+    std::vector<Pixel> drawSampling(VulkanDeviceOffscreenTest &test, const char *const shader,
+                                    const TextureHandle texture, const BufferHandle vertices)
+    {
+        const Drawing sampling = makeSampling(test, shader, texture);
+        return test.render([&](CommandList &commands) { recordSampling(commands, sampling, vertices, kMiddle); });
+    }
+
+    // test_sample_image's push constants, which stretch the texture over the image read back.
+    constexpr std::array<float, 4> kWholeImage = {test_support::kExtent.width, test_support::kExtent.height, 0.0f, 0.0f};
+
+    // A frame that shows the whole texture.
+    std::vector<Pixel> drawWhole(VulkanDeviceOffscreenTest &test, const TextureHandle texture,
+                                 const BufferHandle vertices)
+    {
+        const Drawing sampling = makeSampling(test, "test_sample_image", texture);
+        return test.render([&](CommandList &commands) { recordSampling(commands, sampling, vertices, kWholeImage); });
+    }
+
+    // Draws one colour to each of the targets.
+    Drawing makePaint(VulkanDeviceOffscreenTest &test, const std::array<float, 4> &color,
+                      const std::vector<PipelineTarget> &targets, const DepthState &depth = {})
+    {
+        Device &device = test.device();
+        const std::vector<std::byte> code = test_support::loadTestShader("test_uniform_color");
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(test.makeShader(code));
+        const BindGroupLayout layout = test_support::texturedFrameLayout();
+        description.groups[static_cast<uint32_t>(BindingSlot::Frame)] = layout;
+        description.targets = targets;
+        description.depth = depth;
+        const BufferHandle uniform = device.createBuffer({sizeof(color), BufferUsage::Uniform}).value();
+        EXPECT_TRUE(device.writeBuffer(uniform, 0, std::as_bytes(std::span(color))).has_value());
+        const auto group = device.createBindGroup(BindGroupDescription{layout, {{0, uniform}}});
+        EXPECT_TRUE(group.has_value()) << (group.has_value() ? "" : group.error().message);
+        return Drawing{test.makePipeline(description), group.value_or(BindGroupHandle{})};
+    }
+
+    // Draws a triangle with the paint, inside a pass.
+    void paint(CommandList &commands, const Drawing &paint, const BufferHandle triangle)
+    {
+        commands.bindPipeline(paint.pipeline);
+        commands.bindVertexBuffer(0, triangle);
+        commands.bindGroup(BindingSlot::Frame, paint.group);
+        commands.draw(3);
+    }
+
+    BufferHandle makeTriangle(Device &device, const std::array<float, 9> &positions)
+    {
+        const BufferHandle buffer = device.createBuffer({sizeof(positions), BufferUsage::Vertex}).value();
+        EXPECT_TRUE(device.writeBuffer(buffer, 0, std::as_bytes(std::span(positions))).has_value());
+        return buffer;
+    }
+
+    // One triangle that covers the left half of the target, one its top quarter, and one all of it.
+    BufferHandle makeLeftHalf(Device &device, const float z = 0.0f)
+    {
+        return makeTriangle(device, {0.0f, -5.0f, z, 0.0f, 5.0f, z, -10.0f, 0.0f, z});
+    }
+
+    BufferHandle makeTopQuarter(Device &device)
+    {
+        return makeTriangle(device, {-5.0f, -0.5f, 0.0f, 5.0f, -0.5f, 0.0f, 0.0f, -10.0f, 0.0f});
+    }
+
+    BufferHandle makeWhole(Device &device, const float z)
+    {
+        return makeTriangle(device, {-1.0f, -1.0f, z, 3.0f, -1.0f, z, -1.0f, 3.0f, z});
+    }
+
+    // The image's pixels in columns [left, right) of rows [top, bottom).
+    std::vector<Pixel> region(const std::vector<Pixel> &pixels, const uint32_t left, const uint32_t right,
+                              const uint32_t top = 0, const uint32_t bottom = test_support::kExtent.height)
+    {
+        std::vector<Pixel> found;
+        for (uint32_t y = top; y < bottom; ++y)
+        {
+            for (uint32_t x = left; x < right; ++x)
+            {
+                found.push_back(pixels.at(size_t{y} * test_support::kExtent.width + x));
+            }
+        }
+        return found;
+    }
+
+    constexpr uint32_t kWidth = test_support::kExtent.width;
+    constexpr uint32_t kHeight = test_support::kExtent.height;
+
+    ColorTarget colorTo(const TextureHandle texture, const LoadOp load = LoadOp::Clear,
+                        const std::array<float, 4> &clearColor = {0.0f, 0.0f, 0.0f, 1.0f})
+    {
+        return ColorTarget{load, StoreOp::Store, clearColor, texture};
+    }
+
+    constexpr Color kRed{1.0, 0.0, 0.0, 1.0};
+    constexpr Color kGreen{0.0, 1.0, 0.0, 1.0};
+    constexpr std::array<float, 4> kPaintRed = {1.0f, 0.0f, 0.0f, 1.0f};
+    constexpr std::array<float, 4> kPaintGreen = {0.0f, 1.0f, 0.0f, 1.0f};
 
     // Submits a barrier that takes each image to be in its layout and leaves it there. Validation reports one that is
     // in another layout when the batch is submitted.
@@ -280,4 +388,298 @@ TEST_F(VulkanDeviceOffscreenTest, AShaderReadsANewDepthTargetsDepthOfZeroInTheRe
     {
         ASSERT_EQ(pixel[2], 0); // red; the clear was white
     }
+}
+
+// Passes that draw to textures
+
+TEST_F(VulkanDeviceOffscreenTest, ATextureClearedInOnePassIsSampledInTheNextWithItsValuesAboveOne)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    for (const uint32_t samples : {1u, 4u})
+    {
+        SCOPED_TRACE(samples);
+        const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, samples));
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        const Drawing sampling = makeSampling(*this, "test_scaled", *texture);
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+            commands.beginRendering(colorTo(*texture, LoadOp::Clear, {4.0f, 2.0f, 1.0f, 1.0f}));
+            commands.endRendering();
+            commands.barrier({*texture, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+            recordSampling(commands, sampling, fullImageVertices(), kMiddle);
+        });
+        expectColor(pixels, {1.0, 0.5, 0.25, 0.25}, 2);
+    }
+}
+
+// The texture is wider and shorter than the image, so a viewport, scissor or render area of any other size than its own
+// would move or cut what is drawn to it.
+TEST_F(VulkanDeviceOffscreenTest, WhatIsDrawnToATextureIsWhereItWouldBeInTheImageThatSamplesIt)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const BufferHandle leftHalf = makeLeftHalf(device());
+    const BufferHandle topQuarter = makeTopQuarter(device());
+    for (const uint32_t samples : {1u, 4u})
+    {
+        SCOPED_TRACE(samples);
+        TextureDescription description = renderTarget(TextureFormat::R16G16B16A16Float, samples);
+        description.width = 3 * kWidth;
+        description.height = kHeight / 2;
+        const auto texture = device().createTexture(description);
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        const std::vector<PipelineTarget> targets = {SwapChainTarget{},
+                                                     TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        const Drawing red = makePaint(*this, kPaintRed, targets);
+        const Drawing green = makePaint(*this, kPaintGreen, targets);
+        const Drawing sampling = makeSampling(*this, "test_sample_image", *texture);
+        const auto draw = [&](CommandList &commands, const ColorTarget &target) {
+            commands.beginRendering(target);
+            paint(commands, red, leftHalf);
+            paint(commands, green, topQuarter);
+            commands.endRendering();
+        };
+
+        const std::vector<Pixel> sampled = render([&](CommandList &commands) {
+            draw(commands, colorTo(*texture));
+            commands.barrier({*texture, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+            recordSampling(commands, sampling, fullImageVertices(), kWholeImage);
+        });
+
+        expectColor(region(sampled, 0, kWidth, 0, kHeight / 4), kGreen, 2);
+        expectColor(region(sampled, 0, kWidth / 2, kHeight / 4), kRed, 2);
+        expectColor(region(sampled, kWidth / 2, kWidth, kHeight / 4), {0.0, 0.0, 0.0, 1.0}, 2);
+        const std::vector<Pixel> direct =
+            render([&](CommandList &commands) { draw(commands, ColorTarget{}); });
+        EXPECT_EQ(sampled, direct);
+    }
+}
+
+// Reversed-Z: the nearer triangle, on the left half, has the greater depth.
+TEST_F(VulkanDeviceOffscreenTest, ATextureShowsTheNearerTriangleInEitherOrderAndItsDepthTextureIsSampled)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const std::vector<PipelineTarget> targets = {TextureTarget{TextureFormat::R16G16B16A16Float}};
+    const Drawing red = makePaint(*this, kPaintRed, targets, DepthState{true, true});
+    const Drawing green = makePaint(*this, kPaintGreen, targets, DepthState{true, true});
+    const BufferHandle near = makeLeftHalf(device(), 0.75f);
+    const BufferHandle far = makeWhole(device(), 0.25f);
+    for (const bool nearFirst : {true, false})
+    {
+        SCOPED_TRACE(nearFirst);
+        const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, 1, kWidth));
+        const auto depth = device().createTexture(renderTarget(TextureFormat::Depth, 1, kWidth));
+        ASSERT_TRUE(texture.has_value() && depth.has_value());
+        const std::vector<Pixel> colors = render([&](CommandList &commands) {
+            const DepthTarget depthTarget{LoadOp::Clear, StoreOp::Store, 0.0f, *depth};
+            commands.beginRendering(colorTo(*texture), &depthTarget);
+            if (nearFirst)
+            {
+                paint(commands, red, near);
+            }
+            paint(commands, green, far);
+            if (!nearFirst)
+            {
+                paint(commands, red, near);
+            }
+            commands.endRendering();
+            commands.barrier({*texture, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+            recordSampling(commands, makeSampling(*this, "test_sample_image", *texture), fullImageVertices(),
+                           kWholeImage);
+        });
+        expectColor(region(colors, 0, kWidth / 2), kRed, 2);
+        expectColor(region(colors, kWidth / 2, kWidth), kGreen, 2);
+
+        // Only the red channel of a Depth texture is its depth.
+        const std::vector<Pixel> depths = drawWhole(*this, *depth, fullImageVertices());
+        for (const Pixel &pixel : region(depths, 0, kWidth / 2))
+        {
+            ASSERT_NEAR(pixel[2] / 255.0, 0.75, 2 / 255.0);
+        }
+        for (const Pixel &pixel : region(depths, kWidth / 2, kWidth))
+        {
+            ASSERT_NEAR(pixel[2] / 255.0, 0.25, 2 / 255.0);
+        }
+    }
+}
+
+TEST_F(VulkanDeviceOffscreenTest, ATexturesContentsAreKeptFromFrameToFrameWithNoBarrierRecorded)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const BufferHandle leftHalf = makeLeftHalf(device());
+    for (const uint32_t samples : {1u, 4u})
+    {
+        SCOPED_TRACE(samples);
+        const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, samples, kWidth));
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        const Drawing red =
+            makePaint(*this, kPaintRed, {TextureTarget{TextureFormat::R16G16B16A16Float, samples}});
+
+        (void)render([&](CommandList &commands) {
+            commands.beginRendering(colorTo(*texture, LoadOp::Clear, kPaintGreen));
+            commands.endRendering();
+        });
+        (void)render([&](CommandList &commands) {
+            commands.beginRendering(colorTo(*texture, LoadOp::Load));
+            paint(commands, red, leftHalf);
+            commands.endRendering();
+        });
+        const std::vector<Pixel> pixels = drawWhole(*this, *texture, fullImageVertices());
+        expectColor(region(pixels, 0, kWidth / 2), kRed, 2);
+        expectColor(region(pixels, kWidth / 2, kWidth), kGreen, 2);
+    }
+}
+
+TEST_F(VulkanDeviceOffscreenTest, ADepthTexturesContentsAreKeptFromFrameToFrameWhateverItsSampleCount)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const BufferHandle near = makeLeftHalf(device(), 0.75f);
+    const BufferHandle far = makeWhole(device(), 0.25f);
+    for (const uint32_t samples : {1u, 4u})
+    {
+        SCOPED_TRACE(samples);
+        const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, samples, kWidth));
+        const auto depth = device().createTexture(renderTarget(TextureFormat::Depth, samples, kWidth));
+        ASSERT_TRUE(texture.has_value() && depth.has_value());
+        const std::vector<PipelineTarget> targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        const Drawing red = makePaint(*this, kPaintRed, targets, DepthState{true, true});
+        const Drawing green = makePaint(*this, kPaintGreen, targets, DepthState{true, true});
+        const auto drawFrame = [&](const LoadOp load, const Drawing &with, const BufferHandle triangle) {
+            (void)render([&](CommandList &commands) {
+                const DepthTarget depthTarget{load, StoreOp::Store, 0.0f, *depth};
+                commands.beginRendering(colorTo(*texture, load), &depthTarget);
+                paint(commands, with, triangle);
+                commands.endRendering();
+            });
+        };
+        drawFrame(LoadOp::Clear, red, near);
+        drawFrame(LoadOp::Load, green, far); // hidden where the frame before drew nearer
+        const std::vector<Pixel> pixels = drawWhole(*this, *texture, fullImageVertices());
+        expectColor(region(pixels, 0, kWidth / 2), kRed, 2);
+        expectColor(region(pixels, kWidth / 2, kWidth), kGreen, 2);
+    }
+}
+
+// A new target's multisampled image is zero too: a pass that loads it and draws nothing resolves it into the image that
+// is sampled.
+TEST_F(VulkanDeviceOffscreenTest, ANewMultisampledTargetLoadedByAPassResolvesToZero)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const auto texture =
+        createOverUsedMemory(device(), renderTarget(TextureFormat::R8G8B8A8Unorm, 4, 64), TextureDescription{512, 512});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    (void)render([&](CommandList &commands) {
+        commands.beginRendering(colorTo(*texture, LoadOp::Load));
+        commands.endRendering();
+    });
+    expectColor(drawWhole(*this, *texture, fullImageVertices()), {0.0, 0.0, 0.0, 0.0}, 0);
+}
+
+// A pipeline that needs no group or push constants draws in a later pass without being bound again, and needs the
+// variant for that pass's target, whichever of the two comes first and though its handle has been destroyed.
+TEST_F(VulkanDeviceOffscreenTest, APipelineBoundInAnEarlierPassDrawsInALaterPassToAnotherOfItsTargets)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1));
+    const Color orange{1.0, 0.5, 0.0, 1.0}; // what test_triangle draws
+    const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, 4));
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+    description.targets = {SwapChainTarget{}, TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+
+    for (const bool textureFirst : {true, false})
+    {
+        SCOPED_TRACE(textureFirst);
+        const PipelineHandle pipeline = makePipeline(description);
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+            commands.beginRendering(textureFirst ? colorTo(*texture) : ColorTarget{});
+            commands.bindPipeline(pipeline);
+            commands.bindVertexBuffer(0, fullImageVertices());
+            commands.draw(3);
+            commands.endRendering();
+            device().destroy(pipeline);
+            commands.beginRendering(textureFirst ? ColorTarget{} : colorTo(*texture));
+            commands.draw(3);
+            commands.endRendering();
+        });
+        expectColor(pixels, orange, 2);
+        expectColor(drawSampling(*this, "test_sample_2d", *texture, fullImageVertices()), orange, 2);
+    }
+}
+
+// The variant a changed swap chain format needs is made, with its warning, where the pipeline is bound, because a later
+// pass may draw with it there.
+TEST_F(VulkanDeviceOffscreenTest, APipelineBoundInAPassToATextureWarnsOfTheSwapChainVariantItMakes)
+{
+    ASSERT_NO_FATAL_FAILURE(create(1, VK_FORMAT_R8G8B8A8_UNORM));
+    const auto texture = device().createTexture(renderTarget(TextureFormat::R16G16B16A16Float, 1));
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+    GraphicsPipelineDescription description = test_support::testPipelineDescription(makeShader(code));
+    description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float}};
+    const PipelineHandle textureOnly = makePipeline(description);
+    description.targets.push_back(SwapChainTarget{});
+    const PipelineHandle both = makePipeline(description);
+
+    const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+        commands.beginRendering(colorTo(*texture));
+        commands.bindVertexBuffer(0, fullImageVertices());
+        commands.bindPipeline(textureOnly);
+        commands.draw(3);
+        EXPECT_EQ(log().problems(), "");
+        commands.bindPipeline(both);
+        commands.draw(3);
+        commands.endRendering();
+        commands.beginRendering(ColorTarget{});
+        commands.draw(3);
+        commands.endRendering();
+    });
+    EXPECT_EQ(log().problems(), "[warning] bindPipeline: made a pipeline while recording, because it was not made for "
+                                "the swap chain's format\n");
+    log().clear();
+    // The image's bytes are red first, so its red and blue change places here.
+    expectColor(pixels, {0.0, 0.5, 1.0, 1.0}, 2);
+}
+
+TEST(VulkanDeviceRenderTarget, AFramebufferIsKeptForEachPairOfTexturesUntilEitherIsFreed)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        DeviceResourcePools &resources = (*device)->resources();
+        const TextureHandle color = (*device)->createTexture(renderTarget(TextureFormat::R16G16B16A16Float, 4)).value();
+        const TextureHandle first = (*device)->createTexture(renderTarget(TextureFormat::Depth, 4)).value();
+        const TextureHandle second = (*device)->createTexture(renderTarget(TextureFormat::Depth, 4)).value();
+        EXPECT_EQ(resources.framebufferCount(), 0u);
+
+        std::vector<VkFramebuffer> made;
+        for (const TextureHandle depth : {TextureHandle{}, first, second})
+        {
+            const auto framebuffer = resources.framebuffer(color, depth);
+            ASSERT_TRUE(framebuffer.has_value()) << framebuffer.error().message;
+            made.push_back(*framebuffer);
+            EXPECT_EQ(resources.framebuffer(color, depth).value(), *framebuffer);
+            EXPECT_EQ(resources.framebufferCount(), made.size());
+        }
+        EXPECT_NE(made[0], made[1]);
+        EXPECT_NE(made[1], made[2]);
+
+        // With no frame begun, the next beginFrame frees what was destroyed. A null handle destroys nothing, though a
+        // pair without depth holds one.
+        const auto countAfterDestroying = [&](const TextureHandle texture) {
+            (*device)->destroy(texture);
+            EXPECT_TRUE((*device)->beginFrame().has_value());
+            return resources.framebufferCount();
+        };
+        EXPECT_EQ(countAfterDestroying(TextureHandle{}), 3u);
+        EXPECT_EQ(countAfterDestroying(first), 2u);
+        EXPECT_EQ(countAfterDestroying(first), 2u); // stale by now
+        EXPECT_EQ(resources.framebuffer(color, second).value(), made[2]);
+        EXPECT_EQ(countAfterDestroying(color), 0u);
+
+        // Left for the device's destructor to free, before the textures.
+        const TextureHandle left = (*device)->createTexture(renderTarget(TextureFormat::R16G16B16A16Float, 4)).value();
+        EXPECT_TRUE(resources.framebuffer(left, second).has_value());
+    }
+    EXPECT_EQ(log.problems(), "");
 }

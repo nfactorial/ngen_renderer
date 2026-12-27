@@ -61,6 +61,12 @@ namespace ngen::rhi::vulkan
     class Pipeline
     {
     public:
+        struct Variant
+        {
+            AttachmentKind kind;
+            VkPipeline pipeline;
+        };
+
         // Makes the layout, from the set layouts of description.groups (indexed by BindingSlot, so set numbers
         // match the slots) and one push-constant range when pushConstantSize is above 0, and a variant for
         // each of kinds. vertex and fragment are the stages' SPIR-V; description names each stage's entry point and
@@ -84,6 +90,12 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<VkPipeline, ngen::Error> variant(RenderPassCache &renderPasses,
                                                                      AttachmentKind kind);
 
+        // Every variant made so far.
+        [[nodiscard]] std::span<const Variant> variants() const
+        {
+            return variants_;
+        }
+
         [[nodiscard]] const GraphicsPipelineDescription &description() const
         {
             return description_;
@@ -95,12 +107,6 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        struct Variant
-        {
-            AttachmentKind kind;
-            VkPipeline pipeline;
-        };
-
         Pipeline(VkDevice device, GraphicsPipelineDescription description, VulkanShader vertex, VulkanShader fragment,
                  VkPipelineCache cache);
         void release();

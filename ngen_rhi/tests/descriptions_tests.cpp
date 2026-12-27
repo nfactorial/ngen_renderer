@@ -424,6 +424,18 @@ TEST(BarrierTargetTraits, TheDepthImageIsOnlyRenderedToAsDepth)
     EXPECT_FALSE(traits.presentable);
 }
 
+TEST(BarrierTargetTraits, ATextureIsRenderedToEitherWayAndSampledButNeverPresented)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(TextureHandle{7, 3});
+    EXPECT_STREQ(traits.name, "a render target texture");
+    EXPECT_EQ(traits.spelling, "Texture{7, 3}");
+    EXPECT_TRUE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_FALSE(traits.presentable);
+}
+
 TEST(BarrierTargetTraits, ATestImageHasNoDeviceImageAndIsSpelledWithItsId)
 {
     const BarrierTargetTraits traits = barrierTargetTraits(TestImage{7});

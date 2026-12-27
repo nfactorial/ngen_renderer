@@ -411,6 +411,72 @@ TEST(BarrierMapping, TheDepthImageMapsUndefinedAndDepthAttachment)
               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 }
 
+namespace
+{
+    // The uses a colour attachment and a depth attachment have in every barrier.
+    void expectColorAttachmentUse(const ImageStateUse &use)
+    {
+        EXPECT_EQ(use.layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        EXPECT_EQ(use.stage, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+        EXPECT_EQ(use.access, VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+
+    void expectDepthAttachmentUse(const ImageStateUse &use)
+    {
+        EXPECT_EQ(use.layout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+        EXPECT_EQ(use.stage, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
+        EXPECT_EQ(use.access,
+                  VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    }
+
+    // Every binding is visible to both shader stages, so a texture's ShaderRead waits for both.
+    void expectSampledUse(const ImageStateUse &use)
+    {
+        EXPECT_EQ(use.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        EXPECT_EQ(use.stage, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        EXPECT_EQ(use.access, VK_ACCESS_SHADER_READ_BIT);
+    }
+
+    ngen::rhi::TextureDescription renderTarget(const ngen::rhi::TextureFormat format, const uint32_t sampleCount)
+    {
+        ngen::rhi::TextureDescription description{64, 32, format};
+        description.renderTarget = true;
+        description.sampleCount = sampleCount;
+        return description;
+    }
+} // namespace
+
+TEST(BarrierMapping, AColorTextureIsAColorAttachmentAndIsSampledWhateverItsSampleCount)
+{
+    using ngen::rhi::ResourceState;
+    for (const uint32_t sampleCount : {1u, 4u})
+    {
+        SCOPED_TRACE(sampleCount);
+        const auto description = renderTarget(ngen::rhi::TextureFormat::R16G16B16A16Float, sampleCount);
+        expectColorAttachmentUse(textureStateUse(ResourceState::ColorAttachment, description));
+        expectSampledUse(textureStateUse(ResourceState::ShaderRead, description));
+    }
+}
+
+TEST(BarrierMapping, ADepthTextureIsADepthAttachmentAndIsSampledOnlyWithOneSample)
+{
+    using ngen::rhi::ResourceState;
+    const auto single = renderTarget(ngen::rhi::TextureFormat::Depth, 1);
+    expectDepthAttachmentUse(textureStateUse(ResourceState::DepthAttachment, single));
+    expectSampledUse(textureStateUse(ResourceState::ShaderRead, single));
+
+    const auto multisampled = renderTarget(ngen::rhi::TextureFormat::Depth, 4);
+    expectDepthAttachmentUse(textureStateUse(ResourceState::DepthAttachment, multisampled));
+    expectDepthAttachmentUse(textureStateUse(ResourceState::ShaderRead, multisampled));
+}
+
+TEST(BarrierMapping, ATexturesMultisampledImageStaysAColorAttachmentInShaderRead)
+{
+    using ngen::rhi::ResourceState;
+    expectColorAttachmentUse(multisampledImageStateUse(ResourceState::ColorAttachment));
+    expectColorAttachmentUse(multisampledImageStateUse(ResourceState::ShaderRead));
+}
+
 TEST(RenderPassChoice, ALoadDepthPassWhileTheDepthImageIsUndefinedUsesTheDontCarePass)
 {
     using ngen::rhi::LoadOp;

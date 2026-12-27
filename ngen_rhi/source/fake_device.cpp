@@ -35,6 +35,11 @@ namespace ngen::rhi
             return device_.samplers_.get(sampler) != nullptr;
         }
 
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(const TextureHandle texture) const override
+        {
+            return device_.textureDescription(texture);
+        }
+
     private:
         const FakeDevice &device_;
     };
@@ -43,7 +48,7 @@ namespace ngen::rhi
     class FakeCommandList final : public CommandList
     {
     public:
-        explicit FakeCommandList(FakeDevice &device) : device_(device)
+        explicit FakeCommandList(FakeDevice &device) : device_(device), resources_(device)
         {
         }
 
@@ -53,11 +58,11 @@ namespace ngen::rhi
             state_.beginFrame();
         }
 
-        // Hands over the recorded commands; reports a rendering pass left open. The image's move to Present is
+        // Hands over the recorded commands; reports a rendering pass left open. The moves the frame's end makes are
         // not recorded.
         std::vector<RecordedCommand> finish()
         {
-            if (const CommandState::FrameEnd end = state_.endFrame(); end.openPass)
+            if (const CommandState::FrameEnd end = state_.endFrame(resources_); end.openPass)
             {
                 device_.report(Severity::Error, end.openPass->message);
             }
@@ -73,7 +78,7 @@ namespace ngen::rhi
 
         void barrier(const Barrier &barrier) override
         {
-            if (!passes(state_.barrier(barrier)))
+            if (!passes(state_.barrier(barrier, resources_)))
             {
                 return;
             }
@@ -82,7 +87,7 @@ namespace ngen::rhi
 
         void beginRendering(const ColorTarget &target, const DepthTarget *const depth) override
         {
-            const auto pass = state_.checkBeginRendering(depth);
+            const auto pass = state_.checkBeginRendering(target, depth, resources_);
             if (!pass)
             {
                 device_.report(Severity::Error, pass.error().message);
@@ -190,7 +195,7 @@ namespace ngen::rhi
         void bindGroup(const BindingSlot slot, const BindGroupHandle group) override
         {
             if (!passes(state_.require("bindGroup", true)) ||
-                !passes(state_.bindings().bindGroup(slot, device_.bindGroups_.get(group), FakeResourceLiveness(device_))))
+                !passes(state_.bindGroup(slot, device_.bindGroups_.get(group), resources_)))
             {
                 return;
             }
@@ -241,6 +246,7 @@ namespace ngen::rhi
         }
 
         FakeDevice &device_;
+        FakeResourceLiveness resources_;
         std::vector<RecordedCommand> commands_;
         CommandState state_;
     };

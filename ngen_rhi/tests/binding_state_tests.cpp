@@ -1,4 +1,6 @@
 // Spec: rhi-binding-state. Behaviour changes go through it.
+#include "test_liveness.h"
+
 #include <ngen/rhi/binding_state.h>
 
 #include <gtest/gtest.h>
@@ -10,40 +12,10 @@
 #include <vector>
 
 using namespace ngen::rhi;
+using test_support::TestLiveness;
 
 namespace
 {
-    // Every handle is live except those named dead.
-    class TestLiveness final : public ResourceLiveness
-    {
-    public:
-        [[nodiscard]] bool isLive(const BufferHandle buffer) const override
-        {
-            return !contains(deadBuffers, buffer);
-        }
-
-        [[nodiscard]] bool isLive(const TextureHandle texture) const override
-        {
-            return !contains(deadTextures, texture);
-        }
-
-        [[nodiscard]] bool isLive(const SamplerHandle sampler) const override
-        {
-            return !contains(deadSamplers, sampler);
-        }
-
-        std::vector<BufferHandle> deadBuffers;
-        std::vector<TextureHandle> deadTextures;
-        std::vector<SamplerHandle> deadSamplers;
-
-    private:
-        template <typename Tag>
-        static bool contains(const std::vector<Handle<Tag>> &handles, const Handle<Tag> handle)
-        {
-            return std::ranges::find(handles, handle) != handles.end();
-        }
-    };
-
     constexpr TextureHandle kTexture{0, 1};
     constexpr SamplerHandle kSampler{0, 1};
     constexpr BufferHandle kUniform{0, 1};

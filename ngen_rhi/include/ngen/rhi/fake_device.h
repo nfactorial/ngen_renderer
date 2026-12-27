@@ -18,8 +18,8 @@ namespace ngen::rhi
 {
     // One struct per CommandList call, holding its arguments. A barrier is recorded as the Barrier it was given;
     // the transitions beginRendering makes for itself are recorded as Barriers just before its
-    // BeginRenderingCommand (the colour image's first, then the depth image's), and endFrame's transition to
-    // Present is not recorded.
+    // BeginRenderingCommand (the colour image's first, then the depth image's), and the transitions endFrame makes
+    // are not recorded.
     struct BeginRenderingCommand
     {
         ColorTarget target;

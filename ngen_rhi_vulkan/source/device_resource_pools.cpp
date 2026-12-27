@@ -392,7 +392,19 @@ namespace ngen::rhi::vulkan
 
     void DeviceResourcePools::retire(const TextureHandle texture, const uint64_t framesBegun)
     {
+        // A null handle, which is ignored, is also what a pair with no depth holds.
+        if (textures_.get(texture) == nullptr)
+        {
+            return;
+        }
         textures_.retire(texture, framesBegun);
+        for (PairFramebuffer &pair : framebuffers_)
+        {
+            if ((pair.color == texture || pair.depth == texture) && !pair.retiredAt)
+            {
+                pair.retiredAt = framesBegun;
+            }
+        }
     }
 
     void DeviceResourcePools::retire(const SamplerHandle sampler, const uint64_t framesBegun)
@@ -410,6 +422,9 @@ namespace ngen::rhi::vulkan
         bindGroups_.freeFinished(framesFinished);
         pipelines_.freeFinished(framesFinished);
         buffers_.freeFinished(framesFinished);
+        std::erase_if(framebuffers_, [framesFinished](const PairFramebuffer &pair) {
+            return pair.retiredAt && *pair.retiredAt <= framesFinished;
+        });
         textures_.freeFinished(framesFinished);
         samplers_.freeFinished(framesFinished);
     }
@@ -427,6 +442,44 @@ namespace ngen::rhi::vulkan
     BindGroup *DeviceResourcePools::find(const BindGroupHandle group)
     {
         return bindGroups_.get(group);
+    }
+
+    Texture *DeviceResourcePools::find(const TextureHandle texture)
+    {
+        return textures_.get(texture);
+    }
+
+    std::expected<VkFramebuffer, ngen::Error> DeviceResourcePools::framebuffer(const TextureHandle color,
+                                                                               const TextureHandle depth)
+    {
+        const auto kept = std::ranges::find_if(framebuffers_, [color, depth](const PairFramebuffer &pair) {
+            return pair.color == color && pair.depth == depth;
+        });
+        if (kept != framebuffers_.end())
+        {
+            return kept->framebuffer.handle();
+        }
+
+        const Texture &colorTexture = *textures_.get(color);
+        const Texture *const depthTexture = textures_.get(depth);
+        const auto renderPass = renderPasses_.compatible(colorTexture.attachmentKind(), depthTexture != nullptr);
+        if (!renderPass)
+        {
+            return std::unexpected(renderPass.error());
+        }
+        auto made = TextureFramebuffer::create(context_.device(), *renderPass, colorTexture, depthTexture);
+        if (!made)
+        {
+            return std::unexpected(std::move(made.error()));
+        }
+        const VkFramebuffer handle = made->handle();
+        framebuffers_.push_back(PairFramebuffer{color, depth, std::move(*made), std::nullopt});
+        return handle;
+    }
+
+    size_t DeviceResourcePools::framebufferCount() const
+    {
+        return framebuffers_.size();
     }
 
     bool DeviceResourcePools::isLive(const BufferHandle buffer) const

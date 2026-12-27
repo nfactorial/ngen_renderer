@@ -7,6 +7,7 @@
 #include <cstring>
 #include <expected>
 #include <utility>
+#include <vector>
 
 namespace ngen::rhi::vulkan
 {
@@ -79,10 +80,6 @@ namespace ngen::rhi::vulkan
             return mode == AddressMode::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT
                                                : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         }
-
-        // Bind groups make a texture visible to both shader stages, so a write waits for both.
-        constexpr VkPipelineStageFlags kShaderStages =
-            VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 
         VkImageMemoryBarrier imageBarrier(const Image &image, const VkImageLayout oldLayout,
                                           const VkImageLayout newLayout, const VkAccessFlags srcAccess,
@@ -282,6 +279,78 @@ namespace ngen::rhi::vulkan
     Texture::Texture(Image image, Image multisampled, const TextureDescription &description)
         : image_(std::move(image)), multisampled_(std::move(multisampled)), description_(description)
     {
+    }
+
+    // TextureFramebuffer
+
+    std::expected<TextureFramebuffer, ngen::Error> TextureFramebuffer::create(const VkDevice device,
+                                                                              const VkRenderPass renderPass,
+                                                                              const Texture &color,
+                                                                              const Texture *const depth)
+    {
+        // In the order of the pass's attachments: the image drawn to, the depth, and the image resolved into.
+        const bool multisampled = color.multisampled().image() != VK_NULL_HANDLE;
+        std::vector<VkImageView> attachments = {multisampled ? color.multisampled().view() : color.view()};
+        if (depth != nullptr)
+        {
+            attachments.push_back(depth->view());
+        }
+        if (multisampled)
+        {
+            attachments.push_back(color.view());
+        }
+
+        VkFramebufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        info.renderPass = renderPass;
+        info.attachmentCount = static_cast<uint32_t>(attachments.size());
+        info.pAttachments = attachments.data();
+        info.width = color.extent().width;
+        info.height = color.extent().height;
+        info.layers = 1;
+        TextureFramebuffer framebuffer(device);
+        if (const VkResult result = vkCreateFramebuffer(device, &info, nullptr, &framebuffer.framebuffer_);
+            result != VK_SUCCESS)
+        {
+            framebuffer.framebuffer_ = VK_NULL_HANDLE;
+            return std::unexpected(vulkanError("vkCreateFramebuffer (textures)", result));
+        }
+        return framebuffer;
+    }
+
+    TextureFramebuffer::TextureFramebuffer(const VkDevice device) : device_(device)
+    {
+    }
+
+    TextureFramebuffer::TextureFramebuffer(TextureFramebuffer &&other) noexcept
+        : device_(std::exchange(other.device_, VK_NULL_HANDLE)),
+          framebuffer_(std::exchange(other.framebuffer_, VK_NULL_HANDLE))
+    {
+    }
+
+    TextureFramebuffer &TextureFramebuffer::operator=(TextureFramebuffer &&other) noexcept
+    {
+        if (this != &other)
+        {
+            release();
+            device_ = std::exchange(other.device_, VK_NULL_HANDLE);
+            framebuffer_ = std::exchange(other.framebuffer_, VK_NULL_HANDLE);
+        }
+        return *this;
+    }
+
+    TextureFramebuffer::~TextureFramebuffer()
+    {
+        release();
+    }
+
+    void TextureFramebuffer::release()
+    {
+        if (framebuffer_ != VK_NULL_HANDLE)
+        {
+            vkDestroyFramebuffer(device_, framebuffer_, nullptr);
+            framebuffer_ = VK_NULL_HANDLE;
+        }
     }
 
     // Sampler
@@ -491,15 +560,9 @@ namespace ngen::rhi::vulkan
         if (texture.multisampled().image() != VK_NULL_HANDLE)
         {
             recordClear(commandBuffer_, texture.multisampled(),
-                        multisampledImageStateUse(ResourceState::ColorAttachment));
+                        multisampledImageStateUse(ResourceState::ShaderRead));
         }
-        // A multisampled Depth texture's one image rests as an attachment; every other image() is sampled.
-        const TextureDescription &description = texture.description();
-        const bool attachment = description.format == TextureFormat::Depth && description.sampleCount > 1;
-        recordClear(commandBuffer_, texture.image(),
-                    attachment ? depthImageStateUse(ResourceState::DepthAttachment)
-                               : ImageStateUse{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kShaderStages,
-                                               VK_ACCESS_SHADER_READ_BIT});
+        recordClear(commandBuffer_, texture.image(), textureStateUse(ResourceState::ShaderRead, texture.description()));
         return submitAndWait();
     }
 
@@ -514,23 +577,22 @@ namespace ngen::rhi::vulkan
         {
             return begun;
         }
-        recordBarrier(commandBuffer_, kShaderStages, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      imageBarrier(texture.image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
-                                   VK_ACCESS_TRANSFER_WRITE_BIT));
+        const TextureDescription &description = texture.description();
+        const ImageStateUse sampled = textureStateUse(ResourceState::ShaderRead, description);
+        recordBarrier(commandBuffer_, sampled.stage, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                      imageBarrier(texture.image(), sampled.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   sampled.access, VK_ACCESS_TRANSFER_WRITE_BIT));
 
         VkBufferImageCopy region{};
         // Tightly packed in the staging buffer: layer by layer, and in each depth slice by slice.
-        const TextureDescription &description = texture.description();
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, description.layers};
         region.imageExtent = {description.width, description.height, description.depth};
         vkCmdCopyBufferToImage(commandBuffer_, staging->handle(), texture.image().image(),
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-        recordBarrier(commandBuffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, kShaderStages,
-                      imageBarrier(texture.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                   VK_ACCESS_SHADER_READ_BIT));
+        recordBarrier(commandBuffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, sampled.stage,
+                      imageBarrier(texture.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, sampled.layout,
+                                   VK_ACCESS_TRANSFER_WRITE_BIT, sampled.access));
         // The staging buffer is destroyed when this returns, after the fence has signalled.
         return submitAndWait();
     }
