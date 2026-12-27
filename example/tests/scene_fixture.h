@@ -3,6 +3,7 @@
 // renderer and the scene on it, and what was live before the scene was created.
 #pragma once
 
+#include "../support/scene.h"
 #include "../support/shader.h"
 #include "checked_fake_device.h"
 #include "forwarding_device.h"
@@ -23,7 +24,7 @@
 
 namespace example::tests
 {
-    // A fixture derives from this, and calls makeRenderer and then makeScene before its test runs.
+    // A fixture derives from this, and calls makeRenderer and then makeScene, or takeScene, before its test runs.
     template <typename Scene> class SceneFixture : public ::testing::Test
     {
     protected:
@@ -41,13 +42,18 @@ namespace example::tests
             renderer = std::move(*created);
         }
 
-        // Makes the scene with the compiled material at `materialPath`, notes what is live before it is created and
-        // forgets the device calls made so far.
+        // Makes the scene with the compiled material at `materialPath`, then takes it.
         void makeScene(const char *const materialPath)
         {
             auto bytes = example::loadShader(materialPath);
             ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            scene = std::make_unique<Scene>(std::move(*bytes));
+            takeScene(std::make_unique<Scene>(std::move(*bytes)));
+        }
+
+        // Keeps the scene, notes what is live before it is created and forgets the device calls made so far.
+        void takeScene(std::unique_ptr<Scene> made)
+        {
+            scene = std::move(made);
             buffersBefore = device.liveBuffers();
             shadersBefore = device.liveShaders();
             pipelinesBefore = device.livePipelines();
@@ -63,11 +69,21 @@ namespace example::tests
             ASSERT_TRUE(created.has_value()) << created.error().message;
         }
 
+        // The frame of that size the scene drew. The draw succeeds.
+        [[nodiscard]] example::SceneFrame drawnFrame(const ngen::platform::PixelSize size = {640, 480})
+        {
+            example::SceneFrame frame;
+            const auto result = scene->draw(frame, size);
+            EXPECT_TRUE(result.has_value()) << result.error().message;
+            return frame;
+        }
+
+        // The list of the frame the scene drew, for a scene that adds no action.
         [[nodiscard]] ngen::renderer::RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
         {
-            ngen::renderer::RenderList list;
-            scene->draw(list, size);
-            return list;
+            example::SceneFrame frame = drawnFrame(size);
+            EXPECT_TRUE(frame.actions.empty());
+            return std::move(frame.list);
         }
 
         // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.

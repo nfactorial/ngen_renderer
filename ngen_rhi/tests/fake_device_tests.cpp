@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -1446,6 +1448,35 @@ TEST_F(FakeDeviceTest, ADepthlessPipelineBoundInAPassWithDepthRecordsNothingAndS
     }
 }
 
+TEST_F(FakeDeviceTest, APipelineNotMadeForTheSwapChainRecordsNothingAndSendsOneErrorAndDrawsAreSkipped)
+{
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        EXPECT_TRUE(device.createPipeline(description).has_value()) << samples;
+    }
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_TRUE(pipeline.has_value());
+
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(*pipeline);
+    ASSERT_EQ(errorCount(), 1u);
+    EXPECT_NE(messages.back().text.find("SwapChainTarget"), std::string::npos) << messages.back().text;
+    commands->draw(3);
+    EXPECT_EQ(errorCount(), 2u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+    // The image's barrier, beginRendering and endRendering.
+    ASSERT_EQ(device.frames().size(), 1u);
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+}
+
 TEST_F(FakeDeviceTest, ADrawAfterARefusedPipelineIsSkippedEvenWhenAMatchingPipelineWasBoundBefore)
 {
     attach();
@@ -2800,4 +2831,295 @@ TEST_F(FakeDeviceTest, AGroupOverARangeOfADestroyedBufferIsRefusedByBindGroup)
     {
         EXPECT_FALSE(std::holds_alternative<BindGroupCommand>(command));
     }
+}
+
+TEST_F(FakeDeviceTest, ARenderTargetsDescriptionIsGivenUntilItIsDestroyedAndItCannotBeWritten)
+{
+    TextureDescription description{8, 4, TextureFormat::R16G16B16A16Float};
+    description.renderTarget = true;
+    description.sampleCount = 4;
+    const auto texture = device.createTexture(description);
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+
+    const auto found = device.textureDescription(*texture);
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(found->width, 8u);
+    EXPECT_EQ(found->height, 4u);
+    EXPECT_EQ(found->format, TextureFormat::R16G16B16A16Float);
+    EXPECT_TRUE(found->renderTarget);
+    EXPECT_EQ(found->sampleCount, 4u);
+
+    attach();
+    ASSERT_NE(begin(), nullptr);
+    ASSERT_TRUE(device.endFrame().has_value());
+    const auto written = device.writeTexture(*texture, std::vector<std::byte>(textureBytes(description)));
+    ASSERT_FALSE(written.has_value());
+    EXPECT_EQ(written.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(written.error().message.find("render target"), std::string::npos) << written.error().message;
+    // A refused write changes nothing: the frame is not waited for.
+    EXPECT_EQ(device.framesFinished(), 0u);
+
+    device.destroy(*texture);
+    EXPECT_FALSE(device.textureDescription(*texture).has_value());
+    EXPECT_FALSE(device.textureDescription(TextureHandle{}).has_value());
+}
+
+TEST_F(FakeDeviceTest, ItDrawsToTexturesOfEveryValidSampleCount)
+{
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        TextureDescription description{4, 4, TextureFormat::Depth};
+        description.renderTarget = true;
+        description.sampleCount = samples;
+        EXPECT_TRUE(device.createTexture(description).has_value()) << samples;
+    }
+}
+
+namespace
+{
+    // Render target textures: a colour one and a Depth one of its size, and a material group sampling the colour one.
+    class FakeDeviceRenderToTextureTest : public FakeDeviceBindGroupTest
+    {
+    protected:
+        FakeDeviceRenderToTextureTest()
+        {
+            color = makeRenderTarget(TextureFormat::R16G16B16A16Float);
+            depth = makeRenderTarget(TextureFormat::Depth);
+            const auto created =
+                device.createBindGroup(BindGroupDescription{textureAndSampler(), {{0, color}, {1, sampler}}});
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            sampling = created.value_or(BindGroupHandle{});
+            GraphicsPipelineDescription description = materialPipeline();
+            description.pushConstantSize = 0;
+            samplingPipeline = makePipeline(description);
+            attach();
+        }
+
+        TextureHandle makeRenderTarget(const TextureFormat format, const uint32_t width = 64, const uint32_t height = 32,
+                                       const uint32_t sampleCount = 1)
+        {
+            TextureDescription description{width, height, format};
+            description.renderTarget = true;
+            description.sampleCount = sampleCount;
+            const auto created = device.createTexture(description);
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            return created.value_or(TextureHandle{});
+        }
+
+        static ColorTarget colorTo(const TextureHandle target)
+        {
+            ColorTarget to;
+            to.texture = target;
+            return to;
+        }
+
+        static DepthTarget depthTo(const TextureHandle target)
+        {
+            DepthTarget to;
+            to.texture = target;
+            return to;
+        }
+
+        // A swap chain pass that draws with the group sampling the colour texture.
+        void sample(CommandList &commands) const
+        {
+            commands.beginRendering(ColorTarget{});
+            commands.bindPipeline(samplingPipeline);
+            commands.bindGroup(BindingSlot::Material, sampling);
+            commands.draw(3);
+            commands.endRendering();
+        }
+
+        // What sample records in a frame that has not yet drawn to the swap chain.
+        std::vector<RecordedCommand> sampled() const
+        {
+            return {Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+                    BeginRenderingCommand{ColorTarget{}},
+                    BindPipelineCommand{samplingPipeline},
+                    BindGroupCommand{BindingSlot::Material, sampling},
+                    DrawCommand{3, 1, 0, 0},
+                    EndRenderingCommand{}};
+        }
+
+        TextureHandle color;
+        TextureHandle depth;
+        BindGroupHandle sampling;
+        PipelineHandle samplingPipeline;
+    };
+} // namespace
+
+TEST_F(FakeDeviceRenderToTextureTest, AFrameThatDrawsToATextureAndSamplesItRecordsEveryCommandWithItsArguments)
+{
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(colorTo(color));
+    commands->endRendering();
+    commands->barrier({color, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+    sample(*commands);
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    std::vector<RecordedCommand> expected{
+        Barrier{color, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+        BeginRenderingCommand{colorTo(color)},
+        EndRenderingCommand{},
+        Barrier{color, ResourceState::ColorAttachment, ResourceState::ShaderRead},
+    };
+    std::ranges::copy(sampled(), std::back_inserter(expected));
+    ASSERT_EQ(device.frames().size(), 1u);
+    EXPECT_EQ(device.frames()[0], expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, BindGroupOfATextureStillDrawnToRecordsNothingAndSendsOneErrorNamingItsBinding)
+{
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(colorTo(color));
+    commands->endRendering();
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(samplingPipeline);
+    commands->bindGroup(BindingSlot::Material, sampling);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{color, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+        BeginRenderingCommand{colorTo(color)},
+        EndRenderingCommand{},
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        BeginRenderingCommand{ColorTarget{}},
+        BindPipelineCommand{samplingPipeline},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames().at(0), expected);
+    ASSERT_EQ(messages.size(), 1u);
+    EXPECT_EQ(messages[0].severity, Severity::Error);
+    EXPECT_EQ(messages[0].text, "bindGroup: binding 0's texture is drawn to in this frame and not back in ShaderRead");
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, TheNextFrameSamplesATextureWithNoBarrierHoweverTheFrameBeforeEnded)
+{
+    enum class LeftIn
+    {
+        ShaderRead,
+        ColorAttachment,
+        FailedEndFrame,
+    };
+    for (const LeftIn leftIn : {LeftIn::ShaderRead, LeftIn::ColorAttachment, LeftIn::FailedEndFrame})
+    {
+        SCOPED_TRACE(static_cast<int>(leftIn));
+        CommandList *const drawing = begin();
+        ASSERT_NE(drawing, nullptr);
+        drawing->beginRendering(colorTo(color));
+        drawing->endRendering();
+        if (leftIn == LeftIn::ShaderRead)
+        {
+            drawing->barrier({color, ResourceState::ColorAttachment, ResourceState::ShaderRead});
+        }
+        if (leftIn == LeftIn::FailedEndFrame)
+        {
+            device.failNextEndFrame(ngen::makeError(ngen::ErrorCode::Internal, "endFrame failed"));
+        }
+        EXPECT_EQ(device.endFrame().has_value(), leftIn != LeftIn::FailedEndFrame);
+
+        CommandList *const next = begin();
+        ASSERT_NE(next, nullptr);
+        sample(*next);
+        ASSERT_TRUE(device.endFrame().has_value());
+        EXPECT_EQ(device.frames().back(), sampled());
+        EXPECT_TRUE(messages.empty());
+    }
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, APassToAColorAndADepthTextureRecordsBothMovesColourFirstThenTheCommand)
+{
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    const DepthTarget depthTarget = depthTo(depth);
+    commands->beginRendering(colorTo(color), &depthTarget);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{color, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+        Barrier{depth, ResourceState::ShaderRead, ResourceState::DepthAttachment},
+        BeginRenderingCommand{colorTo(color), depthTarget},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames().at(0), expected);
+    EXPECT_TRUE(messages.empty());
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, BeginRenderingToTexturesAPassCannotDrawToRecordsNothingAndSendsOneErrorEach)
+{
+    const TextureHandle taller = makeRenderTarget(TextureFormat::Depth, 64, 64);
+    const TextureHandle multisampled = makeRenderTarget(TextureFormat::Depth, 64, 32, 4);
+    const TextureHandle destroyed = makeRenderTarget(TextureFormat::R16G16B16A16Float);
+    device.destroy(destroyed);
+
+    struct Case
+    {
+        const char *name;
+        TextureHandle color;
+        std::optional<TextureHandle> depth;
+    };
+    const std::vector<Case> cases = {
+        {"colour an ordinary texture", texture, std::nullopt},
+        {"colour a Depth texture", depth, std::nullopt},
+        {"depth a colour texture", color, color},
+        {"a texture with the swap chain's depth", color, TextureHandle{}},
+        {"the swap chain with a Depth texture", TextureHandle{}, depth},
+        {"textures of different heights", color, taller},
+        {"textures of different sample counts", color, multisampled},
+        {"colour a destroyed texture", destroyed, std::nullopt},
+    };
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    for (const Case &refused : cases)
+    {
+        SCOPED_TRACE(refused.name);
+        messages.clear();
+        const DepthTarget depthTarget = depthTo(refused.depth.value_or(TextureHandle{}));
+        commands->beginRendering(colorTo(refused.color), refused.depth ? &depthTarget : nullptr);
+        EXPECT_EQ(messages.size(), 1u);
+        EXPECT_EQ(errorCount(), 1u);
+    }
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames().at(0).empty());
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, BarriersATextureNeverTakesRecordNothingAndSendOneErrorEach)
+{
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    for (const Barrier &refused : {Barrier{color, ResourceState::ShaderRead, ResourceState::DepthAttachment},
+                                   Barrier{color, ResourceState::ShaderRead, ResourceState::Present},
+                                   Barrier{texture, ResourceState::ShaderRead, ResourceState::ColorAttachment}})
+    {
+        messages.clear();
+        commands->barrier(refused);
+        EXPECT_EQ(messages.size(), 1u);
+        EXPECT_EQ(errorCount(), 1u);
+    }
+    ASSERT_TRUE(device.endFrame().has_value());
+    EXPECT_TRUE(device.frames().at(0).empty());
+}
+
+TEST_F(FakeDeviceRenderToTextureTest, APipelineMadeForTheSwapChainIsRefusedInAPassToATexture)
+{
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(colorTo(color));
+    commands->bindPipeline(samplingPipeline);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        Barrier{color, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+        BeginRenderingCommand{colorTo(color)},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(device.frames().at(0), expected);
+    EXPECT_EQ(messages.size(), 1u);
+    EXPECT_EQ(errorCount(), 1u);
 }

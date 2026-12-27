@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <memory>
 #include <span>
 #include <utility>
@@ -51,6 +52,26 @@ namespace ngen::rhi::vulkan::test_support
             ASSERT_NEAR(pixel[0] / 255.0, want.blue, tolerance);
             ASSERT_NEAR(pixel[3] / 255.0, want.alpha, tolerance);
         }
+    }
+
+    // A new texture made just after `used` was filled with `fill` and destroyed, so that it is likely to take that
+    // memory, where anything its creation leaves uncleared reads as other than zero. Where it takes other memory, a
+    // zero check on it may prove nothing.
+    inline std::expected<TextureHandle, ngen::Error> createOverUsedMemory(Device &device,
+                                                                          const TextureDescription &description,
+                                                                          const TextureDescription &used,
+                                                                          const std::byte fill = std::byte{0xff})
+    {
+        const auto dirtied = device.createTexture(used);
+        if (!dirtied)
+        {
+            return dirtied;
+        }
+        EXPECT_TRUE(device.writeTexture(*dirtied, std::vector<std::byte>(textureBytes(used), fill)).has_value());
+        device.destroy(*dirtied);
+        // With no window there is no frame to record, but beginFrame still frees what has been destroyed.
+        EXPECT_TRUE(device.beginFrame().has_value());
+        return device.createTexture(description);
     }
 
     class VulkanDeviceOffscreenTest : public ::testing::Test
@@ -115,7 +136,7 @@ namespace ngen::rhi::vulkan::test_support
             frame.commandBuffer = commandBuffer;
             frame.image = &image;
             frame.multisampledImage = multisampled_.image;
-            frame.format = format_;
+            frame.kind = {format_, device_->sampleCount()};
             frame.extent = kExtent;
             VulkanCommandList commands(*impl_);
             commands.begin(frame);
@@ -184,7 +205,7 @@ namespace ngen::rhi::vulkan::test_support
                 attachments.insert(attachments.begin(), multisampled_.view);
             }
 
-            const auto renderPass = impl_->renderPasses().compatible(format_, false);
+            const auto renderPass = impl_->renderPasses().compatible({format_, sampleCount}, false);
             ASSERT_TRUE(renderPass.has_value()) << renderPass.error().message;
             VkFramebufferCreateInfo framebufferInfo{};
             framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -243,6 +264,14 @@ namespace ngen::rhi::vulkan::test_support
         [[nodiscard]] const MessageLog &log() const
         {
             return log_;
+        }
+
+        // Whether the pipeline has a variant for the kind; a null or stale handle fails the test.
+        [[nodiscard]] bool hasVariant(const PipelineHandle pipeline, const AttachmentKind kind) const
+        {
+            const Pipeline *const found = impl_->resources().find(pipeline);
+            EXPECT_NE(found, nullptr);
+            return found != nullptr && found->hasVariant(kind);
         }
 
         // The full-image triangle's three float3 positions, for a test that records its own pass.

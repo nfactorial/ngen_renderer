@@ -2,6 +2,7 @@
 #include <ngen/renderer/render_graph.h>
 #include <ngen/rhi/fake_device.h>
 
+#include "checked_fake_device.h"
 #include "error_mentions.h"
 
 #include <gtest/gtest.h>
@@ -10,6 +11,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -18,6 +20,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using ngen::platform::NativeWindow;
 using ngen::platform::Win32Handles;
+using ngen::renderer::tests::CheckedFakeDevice;
 using ngen::renderer::tests::mentions;
 
 namespace
@@ -216,7 +219,7 @@ TEST(RenderGraphTest, SwapChainDepthAsColorTargetIsInvalidArgumentNamingPass)
     RenderGraph graph;
     const ResourceId depth = graph.importTarget(SwapChainDepth{}, ResourceState::Undefined);
     graph.addPass(pass("depthAsColor", 0, depth));
-    expectInvalidNaming(graph, "depthAsColor", "color.target");
+    expectInvalidNaming(graph, "depthAsColor", "color.target is the swap chain's depth image");
 }
 
 TEST(RenderGraphTest, ReadingOwnColorTargetIsInvalidArgumentNamingPass)
@@ -676,7 +679,7 @@ TEST(RenderGraphDepthTest, SwapChainImageAsDepthTargetIsInvalidArgumentNamingPas
     const ResourceId image = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
     const ResourceId test = graph.importTarget(TestImage{1}, ResourceState::Undefined);
     graph.addPass(depthPass("p", 0, test, image, 0));
-    expectInvalidNaming(graph, "p", "depth.target");
+    expectInvalidNaming(graph, "p", "depth.target is the swap chain image");
 }
 
 TEST(RenderGraphDepthTest, OneImageAsColorAndDepthTargetIsInvalidArgumentNamingPass)
@@ -885,4 +888,250 @@ TEST(RenderGraphDepthTest, DepthImageClearedAsColorByALaterPassIsNotStored)
     const auto compiled = graph.compile();
     ASSERT_TRUE(compiled.has_value());
     EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
+}
+
+namespace
+{
+    // A 64 x 32 R16G16B16A16Float render target and a Depth one of its size.
+    struct TextureTargets
+    {
+        TextureHandle color;
+        TextureHandle depth;
+    };
+
+    TextureTargets createTextureTargets(FakeDevice &device)
+    {
+        TextureDescription description{64, 32, TextureFormat::R16G16B16A16Float};
+        description.renderTarget = true;
+        const auto color = device.createTexture(description);
+        description.format = TextureFormat::Depth;
+        const auto depth = device.createTexture(description);
+        EXPECT_TRUE(color.has_value());
+        EXPECT_TRUE(depth.has_value());
+        return {color.value_or(TextureHandle{}), depth.value_or(TextureHandle{})};
+    }
+
+    // "view" (order 1) writes t with a clear and depth {d, 0}; "main" (order 2) writes the swap chain image and reads t.
+    RenderGraph textureGraph(const TextureTargets &targets)
+    {
+        RenderGraph graph;
+        const ResourceId t = graph.importTarget(targets.color, ResourceState::ShaderRead);
+        const ResourceId d = graph.importTarget(targets.depth, ResourceState::ShaderRead);
+        const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+        PassDescription view = pass("view", 1, t, kBlack);
+        view.depth = DepthWrite{d, 0};
+        graph.addPass(std::move(view));
+        PassDescription main = pass("main", 2, swapChain);
+        main.reads = {t};
+        graph.addPass(std::move(main));
+        return graph;
+    }
+} // namespace
+
+TEST(RenderGraphTextureTest, DrawingToTexturesThenReadingOneHasItsBarriersAndTargets)
+{
+    CheckedFakeDevice checked;
+    const TextureTargets targets = createTextureTargets(checked.device);
+    const TextureHandle t = targets.color;
+    const TextureHandle d = targets.depth;
+    const RenderGraph graph = textureGraph(targets);
+
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value());
+    ASSERT_EQ(compiled->passes.size(), 2u);
+
+    const std::vector<Barrier> viewBarriers{{t, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+                                            {d, ResourceState::ShaderRead, ResourceState::DepthAttachment}};
+    const ColorTarget viewColor{LoadOp::Clear, StoreOp::Store, kBlack, t};
+    const DepthTarget viewDepth{LoadOp::Clear, StoreOp::DontCare, 0, d};
+    EXPECT_EQ(compiled->passes[0].name, "view");
+    EXPECT_EQ(compiled->passes[0].barriers, viewBarriers);
+    EXPECT_EQ(compiled->passes[0].colorTarget, viewColor);
+    EXPECT_EQ(compiled->passes[0].depthTarget, viewDepth);
+
+    const std::vector<Barrier> mainBarriers{
+        {SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        {t, ResourceState::ColorAttachment, ResourceState::ShaderRead}};
+    EXPECT_EQ(compiled->passes[1].name, "main");
+    EXPECT_EQ(compiled->passes[1].barriers, mainBarriers);
+    const ColorTarget mainColor{LoadOp::DontCare, StoreOp::Store};
+    EXPECT_EQ(compiled->passes[1].colorTarget, mainColor);
+    EXPECT_FALSE(compiled->passes[1].depthTarget.has_value());
+
+    const auto frame = checked.device.beginFrame();
+    ASSERT_TRUE(frame.has_value());
+    ASSERT_TRUE(graph.execute(**frame).has_value());
+    ASSERT_TRUE(checked.device.endFrame().has_value());
+
+    const std::vector<RecordedCommand> expected{
+        viewBarriers[0],
+        viewBarriers[1],
+        BeginRenderingCommand{viewColor, viewDepth},
+        EndRenderingCommand{},
+        mainBarriers[0],
+        mainBarriers[1],
+        BeginRenderingCommand{mainColor},
+        EndRenderingCommand{},
+    };
+    ASSERT_EQ(checked.device.frames().size(), 1u);
+    EXPECT_EQ(checked.device.frames()[0], expected);
+    EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
+}
+
+TEST(RenderGraphTextureTest, ImportingATextureTwiceIsInvalidArgumentNamingItsSpelling)
+{
+    CheckedFakeDevice checked;
+    const TextureHandle t = createTextureTargets(checked.device).color;
+
+    RenderGraph graph;
+    graph.importTarget(t, ResourceState::ShaderRead);
+    graph.importTarget(t, ResourceState::ShaderRead);
+    expectInvalidNaming(graph, "Texture{" + std::to_string(t.index) + ", " + std::to_string(t.generation) + "}",
+                        "imported twice");
+    EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
+}
+
+TEST(RenderGraphTextureTest, ASecondDepthPassThatClearsLeavesTheFirstNotStoring)
+{
+    CheckedFakeDevice checked;
+    const TextureHandle d = createTextureTargets(checked.device).depth;
+
+    for (const bool clear : {true, false})
+    {
+        RenderGraph graph;
+        const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+        const ResourceId depth = graph.importTarget(d, ResourceState::ShaderRead);
+        graph.addPass(depthPass("a", 1, swapChain, depth, 0));
+        PassDescription second = depthPass("b", 2, swapChain, depth, 0);
+        second.depth->clear = clear;
+        graph.addPass(std::move(second));
+
+        const auto compiled = graph.compile();
+        ASSERT_TRUE(compiled.has_value());
+        EXPECT_EQ(compiled->passes[0].depthTarget,
+                  (DepthTarget{LoadOp::Clear, clear ? StoreOp::DontCare : StoreOp::Store, 0, d}));
+        EXPECT_EQ(compiled->passes[1].depthTarget,
+                  (DepthTarget{clear ? LoadOp::Clear : LoadOp::Load, StoreOp::DontCare, 0, d}));
+        EXPECT_EQ(compiled->passes[1].barriers.back(),
+                  (Barrier{d, ResourceState::DepthAttachment, ResourceState::DepthAttachment}));
+    }
+    EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
+}
+
+TEST(RenderGraphDepthTest, DepthStoreFollowsOnlyTheNextPassThatUsesTheImage)
+{
+    // The next user clears the image as depth, and only a pass after that reads it: the reader needs the second
+    // pass's depth, not the first's.
+    RenderGraph clearedThenRead;
+    const ResourceId image = clearedThenRead.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId test = clearedThenRead.importTarget(TestImage{1}, ResourceState::Undefined);
+    clearedThenRead.addPass(depthPass("a", 1, image, test, 0));
+    PassDescription b = depthPass("b", 2, image, test, 0);
+    b.depth->clear = true;
+    clearedThenRead.addPass(std::move(b));
+    PassDescription reader = pass("reader", 3, image);
+    reader.reads = {test};
+    clearedThenRead.addPass(std::move(reader));
+
+    auto compiled = clearedThenRead.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
+    EXPECT_EQ(compiled->passes[1].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::Store, 0}));
+
+    // The next user clears the image as a colour target, and a later pass loads it as depth.
+    RenderGraph overwrittenThenLoaded;
+    const ResourceId swapChain = overwrittenThenLoaded.importTarget(SwapChainImage{}, ResourceState::Undefined);
+    const ResourceId shared = overwrittenThenLoaded.importTarget(TestImage{1}, ResourceState::Undefined);
+    overwrittenThenLoaded.addPass(depthPass("a", 1, swapChain, shared, 0));
+    overwrittenThenLoaded.addPass(pass("overwrite", 2, shared, kBlack));
+    overwrittenThenLoaded.addPass(depthPass("c", 3, swapChain, shared, 0));
+
+    compiled = overwrittenThenLoaded.compile();
+    ASSERT_TRUE(compiled.has_value());
+    EXPECT_EQ(compiled->passes[0].depthTarget, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0}));
+    EXPECT_EQ(compiled->passes[2].depthTarget, (DepthTarget{LoadOp::Load, StoreOp::DontCare, 0}));
+}
+
+namespace
+{
+    constexpr std::string_view kNullTextureMessage = "compile: a null texture is imported";
+
+    void expectCompileMessage(const RenderGraph &graph, const std::string_view message)
+    {
+        const auto result = graph.compile();
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_EQ(result.error().message, message);
+    }
+} // namespace
+
+TEST(RenderGraphTextureTest, ImportingANullTextureIsInvalidArgumentHoweverItIsUsedAndRecordsNothing)
+{
+    enum class Use
+    {
+        Color,
+        Depth,
+        Read,
+        None
+    };
+
+    // A handle is null by its isNull(), whatever its index.
+    for (const TextureHandle null : {TextureHandle{}, TextureHandle{3, 0}})
+    {
+        ASSERT_TRUE(null.isNull());
+        for (const Use use : {Use::Color, Use::Depth, Use::Read, Use::None})
+        {
+            SCOPED_TRACE(static_cast<int>(use));
+            RenderGraph graph;
+            const ResourceId texture = graph.importTarget(null, ResourceState::ShaderRead);
+            const ResourceId swapChain = graph.importTarget(SwapChainImage{}, ResourceState::Undefined);
+            PassDescription p = pass("p", 0, use == Use::Color ? texture : swapChain);
+            if (use == Use::Depth)
+            {
+                p.depth = DepthWrite{texture, 0};
+            }
+            if (use == Use::Read)
+            {
+                p.reads = {texture};
+            }
+            graph.addPass(std::move(p));
+            expectCompileMessage(graph, kNullTextureMessage);
+
+            CheckedFakeDevice checked;
+            const auto frame = checked.device.beginFrame();
+            ASSERT_TRUE(frame.has_value());
+            const auto result = graph.execute(**frame);
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().message, kNullTextureMessage);
+            ASSERT_TRUE(checked.device.endFrame().has_value());
+            ASSERT_EQ(checked.device.frames().size(), 1u);
+            EXPECT_TRUE(checked.device.frames()[0].empty());
+            EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
+        }
+    }
+}
+
+TEST(RenderGraphTextureTest, TheFirstFailingImportIsReportedAheadOfAPassError)
+{
+    RenderGraph nullTwice;
+    nullTwice.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    nullTwice.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    expectCompileMessage(nullTwice, kNullTextureMessage);
+
+    RenderGraph repeatFirst;
+    repeatFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    repeatFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    repeatFirst.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    expectInvalidNaming(repeatFirst, "TestImage{1}", "imported twice");
+
+    RenderGraph nullFirst;
+    nullFirst.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    nullFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    nullFirst.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    expectCompileMessage(nullFirst, kNullTextureMessage);
+
+    RenderGraph badPass;
+    badPass.importTarget(TextureHandle{}, ResourceState::ShaderRead);
+    badPass.addPass(pass("", 0, ResourceId{7}));
+    expectCompileMessage(badPass, kNullTextureMessage);
 }

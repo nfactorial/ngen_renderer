@@ -5,11 +5,13 @@
 // set 2.
 
 struct PushData {
-    float2 targetSize; // the window's width and height in pixels, 8 bytes
+    float2 targetSize; // the target's width and height in pixels, or the window's for the main stage list, 8 bytes
 };
 
 struct FrameData {
-    float4 rotation; // (a, b, c, d): clip (x, y) is drawn at (a*x + b*y, c*x + d*y), pre-rotating to the swap chain
+    // (a, b, c, d): clip (x, y) is drawn at (a*x + b*y, c*x + d*y), pre-rotating to the swap chain, or the identity when
+    // drawing to a texture.
+    float4 rotation;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushData> push;

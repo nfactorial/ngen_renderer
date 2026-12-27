@@ -150,21 +150,12 @@ namespace example
         }
         opaque_ = *opaque;
 
-        const auto vertices = cubeVertices();
-        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
-        if (!vertexBuffer)
+        auto cube = createCubeBuffers(device);
+        if (!cube)
         {
-            return std::unexpected(std::move(vertexBuffer.error()));
+            return std::unexpected(std::move(cube.error()));
         }
-        vertexBuffer_ = *vertexBuffer;
-
-        const auto indices = cubeIndices();
-        auto indexBuffer = createFilledBuffer(device, BufferUsage::Index, std::as_bytes(std::span(indices)));
-        if (!indexBuffer)
-        {
-            return std::unexpected(std::move(indexBuffer.error()));
-        }
-        indexBuffer_ = *indexBuffer;
+        cube_ = *cube;
 
         for (size_t i = 0; i < patterns_.size(); ++i)
         {
@@ -219,8 +210,9 @@ namespace example
         return {};
     }
 
-    void Instances::draw(ngen::renderer::RenderList &list, const ngen::platform::PixelSize size) const
+    std::expected<void, ngen::Error> Instances::draw(SceneFrame &frame, const ngen::platform::PixelSize size)
     {
+        auto &list = frame.list;
         list.setCamera(opaque_, {kView, makeProjection(size)});
 
         list.setAmbient({0.1f, 0.1f, 0.1f});
@@ -233,14 +225,15 @@ namespace example
             ngen::renderer::MeshItem item;
             item.stage = opaque_;
             item.material = cubes_[i];
-            item.vertexBuffers = {{0, vertexBuffer_}};
-            item.indexBuffer = {indexBuffer_, ngen::rhi::IndexType::Uint32};
+            item.vertexBuffers = {{0, cube_.vertices}};
+            item.indexBuffer = {cube_.indices, ngen::rhi::IndexType::Uint32};
             item.indexCount = kCubeIndexCount;
             item.world = instanceWorld(i, seconds);
             item.lights.indices[0] = light;
             item.lights.count = 1;
             list.add(std::move(item));
         }
+        return {};
     }
 
     void Instances::destroy() noexcept
@@ -262,10 +255,9 @@ namespace example
             device_->destroy(pattern);
             pattern = {};
         }
-        device_->destroy(indexBuffer_);
-        device_->destroy(vertexBuffer_);
-        indexBuffer_ = {};
-        vertexBuffer_ = {};
+        device_->destroy(cube_.indices);
+        device_->destroy(cube_.vertices);
+        cube_ = {};
         device_ = nullptr;
         renderer_ = nullptr;
     }

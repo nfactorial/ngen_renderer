@@ -40,6 +40,18 @@ namespace ngen::renderer
             bool writesDepth = true;
         };
 
+        // The samples per pixel of a target, the swap chain's being the device's. One overload each, so an alternative
+        // added to the RHI is a compile error here.
+        uint32_t samplesOf(const rhi::SwapChainTarget &, const uint32_t swapChainSamples)
+        {
+            return swapChainSamples;
+        }
+
+        uint32_t samplesOf(const rhi::TextureTarget &target, const uint32_t)
+        {
+            return target.sampleCount;
+        }
+
         BlendState blendState(const MaterialDescription &description, const uint32_t sampleCount)
         {
             BlendState state;
@@ -147,7 +159,31 @@ namespace ngen::renderer
             return layout;
         }
 
-        [[nodiscard]] std::expected<void, ngen::Error> validate(const MaterialDescription &description)
+        // `stageLists` is not empty, names each list once, and names only lists there is a target for.
+        [[nodiscard]] std::expected<void, ngen::Error> validate(const std::span<const StageListId> stageLists,
+                                                                const size_t targetCount)
+        {
+            if (stageLists.empty())
+            {
+                return invalid("create: stageLists is empty");
+            }
+            for (size_t i = 0; i < stageLists.size(); ++i)
+            {
+                const std::string name = "create: stageLists names list " + std::to_string(stageLists[i].index);
+                if (std::ranges::find(stageLists.first(i), stageLists[i]) != stageLists.first(i).end())
+                {
+                    return invalid(name + " twice");
+                }
+                if (stageLists[i].index >= targetCount)
+                {
+                    return invalid(name + ", which the store has no target for");
+                }
+            }
+            return {};
+        }
+
+        [[nodiscard]] std::expected<void, ngen::Error> validate(const MaterialDescription &description,
+                                                                const size_t targetCount)
         {
             if (description.spirv.empty() || description.spirv.size() % 4 != 0)
             {
@@ -172,7 +208,45 @@ namespace ngen::renderer
             {
                 return invalid("create: alphaToCoverage is set for a blend other than Masked");
             }
-            return {};
+            return validate(description.stageLists, targetCount);
+        }
+
+        // One pipeline a material is drawn with: its blend state, the targets it draws to, each once, and the stage
+        // lists drawn with it.
+        struct PipelineVariant
+        {
+            BlendState state;
+            std::vector<rhi::PipelineTarget> targets;
+            std::vector<StageListId> stageLists;
+        };
+
+        // The pipelines the description's stage lists need. Lists share one unless their targets' sample counts give
+        // different alphaTests. The description has passed validate.
+        std::vector<PipelineVariant> pipelineVariants(const MaterialDescription &description,
+                                                      const std::span<const rhi::PipelineTarget> targets,
+                                                      const uint32_t swapChainSamples)
+        {
+            std::vector<PipelineVariant> variants;
+            for (const StageListId list : description.stageLists)
+            {
+                const rhi::PipelineTarget &target = targets[list.index];
+                const uint32_t samples = std::visit(
+                    [swapChainSamples](const auto &drawn) { return samplesOf(drawn, swapChainSamples); }, target);
+                const BlendState state = blendState(description, samples);
+                auto variant = std::ranges::find_if(variants, [&state](const PipelineVariant &made) {
+                    return made.state.alphaTest == state.alphaTest;
+                });
+                if (variant == variants.end())
+                {
+                    variant = variants.insert(variant, {state, {}, {}});
+                }
+                if (std::ranges::find(variant->targets, target) == variant->targets.end())
+                {
+                    variant->targets.push_back(target);
+                }
+                variant->stageLists.push_back(list);
+            }
+            return variants;
         }
 
         rhi::GraphicsPipelineDescription pipelineDescription(const rhi::ShaderHandle shader,
@@ -180,9 +254,9 @@ namespace ngen::renderer
                                                              const rhi::BindGroupLayout &frameLayout,
                                                              const rhi::BindGroupLayout &passLayout,
                                                              const rhi::BindGroupLayout &materialLayout,
-                                                             const uint32_t sampleCount)
+                                                             const PipelineVariant &variant)
         {
-            const BlendState state = blendState(description, sampleCount);
+            const BlendState &state = variant.state;
             rhi::GraphicsPipelineDescription pipeline;
             pipeline.vertex = {shader, "vertexMain"};
             pipeline.fragment = {shader,
@@ -208,6 +282,7 @@ namespace ngen::renderer
                 pipeline.depth = {true, description.depthWrite.value_or(state.writesDepth),
                                   description.depthTest ? rhi::CompareOp::Greater : rhi::CompareOp::Always};
             }
+            pipeline.targets = variant.targets;
             return pipeline;
         }
 
@@ -262,30 +337,34 @@ namespace ngen::renderer
 
     struct MaterialStore::Impl
     {
-        // What a material and its instances share: the shader and pipeline, the shape of each one's group and the vertex
-        // layout the pipeline reads.
+        // What a material and its instances share: the shader and pipelines, the shape of each one's group and the
+        // vertex layout the pipelines read.
         struct Program
         {
             DeviceResources resources;
-            rhi::PipelineHandle pipeline;
+            // By stage list index; null for a list the material doesn't name.
+            std::vector<rhi::PipelineHandle> pipelines;
             rhi::BindGroupLayout layout;
             size_t parameterBytes = 0;
             VertexLayout vertexLayout = VertexLayout::OneUvSet;
         };
 
         // One material: its place in the parameter storage, its share of a program, its group on the device and the
-        // handles a draw binds. Given up in the reverse order: the group, the program when it was the last to share
-        // it, then the place.
+        // handles a draw in each stage list binds. Given up in the reverse order: the group, the program when it was the
+        // last to share it, then the place.
         struct Material
         {
             ParameterPlace parameters;
             std::shared_ptr<const Program> program;
             DeviceResources group;
-            MaterialBinding binding;
+            // By stage list index, as the program's pipelines are.
+            std::vector<MaterialBinding> bindings;
         };
 
-        Impl(rhi::Device &owner, rhi::BindGroupLayout frame, rhi::BindGroupLayout pass)
-            : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass)), parameters(owner)
+        Impl(rhi::Device &owner, rhi::BindGroupLayout frame, rhi::BindGroupLayout pass,
+             std::vector<rhi::PipelineTarget> drawnTo)
+            : device(owner), frameLayout(std::move(frame)), passLayout(std::move(pass)), targets(std::move(drawnTo)),
+              parameters(owner)
         {
         }
 
@@ -296,9 +375,12 @@ namespace ngen::renderer
                                                                      const std::span<const std::byte> values,
                                                                      const std::span<const MaterialResource> resources)
         {
-            const MaterialBinding binding{program->pipeline, {}, program->vertexLayout};
             // The material owns what it takes and creates, so an early return gives it all up.
-            Material material{{}, std::move(program), DeviceResources(device), binding};
+            Material material{{}, std::move(program), DeviceResources(device), {}};
+            for (const rhi::PipelineHandle pipeline : material.program->pipelines)
+            {
+                material.bindings.push_back({pipeline, {}, material.program->vertexLayout});
+            }
             material.group.reserve({.groups = 1});
 
             const bool hasParameters = !values.empty();
@@ -335,7 +417,10 @@ namespace ngen::renderer
                     return std::unexpected(std::move(created.error()));
                 }
                 material.group.add(*created);
-                material.binding.group = *created;
+                for (MaterialBinding &binding : material.bindings)
+                {
+                    binding.group = *created;
+                }
             }
 
             return materials.insert(std::move(material));
@@ -344,14 +429,16 @@ namespace ngen::renderer
         rhi::Device &device;
         rhi::BindGroupLayout frameLayout;
         rhi::BindGroupLayout passLayout;
+        // What each stage list draws to, by its index.
+        std::vector<rhi::PipelineTarget> targets;
         // Declared before the materials, so it outlives their places and its pages outlive their groups.
         ParameterStorage parameters;
         rhi::HandlePool<MaterialTag, Material> materials;
     };
 
     MaterialStore::MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout,
-                                 rhi::BindGroupLayout passLayout)
-        : impl_(std::make_unique<Impl>(device, std::move(frameLayout), std::move(passLayout)))
+                                 rhi::BindGroupLayout passLayout, std::vector<rhi::PipelineTarget> targets)
+        : impl_(std::make_unique<Impl>(device, std::move(frameLayout), std::move(passLayout), std::move(targets)))
     {
     }
 
@@ -361,7 +448,7 @@ namespace ngen::renderer
 
     std::expected<MaterialHandle, ngen::Error> MaterialStore::create(const MaterialDescription &description)
     {
-        if (auto valid = validate(description); !valid)
+        if (auto valid = validate(description, impl_->targets.size()); !valid)
         {
             return std::unexpected(std::move(valid.error()));
         }
@@ -370,9 +457,11 @@ namespace ngen::renderer
         // is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
         const auto program = std::make_shared<Impl::Program>(Impl::Program{
-            DeviceResources(device), {}, groupLayout(description), description.parameters.size(),
-            description.vertexLayout});
-        program->resources.reserve({.pipelines = 1, .shaders = 1});
+            DeviceResources(device), std::vector<rhi::PipelineHandle>(impl_->targets.size()), groupLayout(description),
+            description.parameters.size(), description.vertexLayout});
+        const std::vector<PipelineVariant> variants =
+            pipelineVariants(description, impl_->targets, device.sampleCount());
+        program->resources.reserve({.pipelines = variants.size(), .shaders = 1});
 
         auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
         if (!shader)
@@ -381,14 +470,20 @@ namespace ngen::renderer
         }
         program->resources.add(*shader);
 
-        auto pipeline = device.createPipeline(pipelineDescription(
-            *shader, description, impl_->frameLayout, impl_->passLayout, program->layout, device.sampleCount()));
-        if (!pipeline)
+        for (const PipelineVariant &variant : variants)
         {
-            return std::unexpected(std::move(pipeline.error()));
+            auto pipeline = device.createPipeline(pipelineDescription(
+                *shader, description, impl_->frameLayout, impl_->passLayout, program->layout, variant));
+            if (!pipeline)
+            {
+                return std::unexpected(std::move(pipeline.error()));
+            }
+            program->resources.add(*pipeline);
+            for (const StageListId list : variant.stageLists)
+            {
+                program->pipelines[list.index] = *pipeline;
+            }
         }
-        program->resources.add(*pipeline);
-        program->pipeline = *pipeline;
 
         return impl_->add(program, description.parameters, description.resources);
     }
@@ -427,10 +522,15 @@ namespace ngen::renderer
         impl_->materials.remove(material);
     }
 
-    const MaterialBinding *MaterialStore::find(const MaterialHandle material) const
+    const MaterialBinding *MaterialStore::find(const MaterialHandle material, const StageListId stageList) const
     {
         const Impl::Material *const found = impl_ != nullptr ? impl_->materials.get(material) : nullptr;
-        return found != nullptr ? &found->binding : nullptr;
+        if (found == nullptr || stageList.index >= found->bindings.size() ||
+            found->bindings[stageList.index].pipeline.isNull())
+        {
+            return nullptr;
+        }
+        return &found->bindings[stageList.index];
     }
 
     size_t MaterialStore::size() const

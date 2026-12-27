@@ -116,6 +116,81 @@ TEST(GraphicsPipelineDescription, TheSameConstantIdInTheVertexAndFragmentEntries
     EXPECT_TRUE(validate(description).has_value());
 }
 
+TEST(GraphicsPipelineDescription, ByDefaultItDrawsToTheSwapChain)
+{
+    EXPECT_EQ(GraphicsPipelineDescription{}.targets, (std::vector<PipelineTarget>{SwapChainTarget{}}));
+}
+
+TEST(GraphicsPipelineDescription, NoTargetsOrARepeatedOneIsInvalidNamingTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.targets.clear();
+    expectInvalidNaming(validate(description), "targets");
+    description.targets = {SwapChainTarget{}, SwapChainTarget{}};
+    expectInvalidNaming(validate(description), "targets[1]");
+    const TextureTarget texture{TextureFormat::R8G8B8A8Unorm, 4};
+    description.targets = {texture, SwapChainTarget{}, texture};
+    expectInvalidNaming(validate(description), "targets[2]");
+}
+
+TEST(GraphicsPipelineDescription, ATextureTargetOfDepthOrOfAnUnknownFormatIsInvalidNamingTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    for (const int format : {static_cast<int>(TextureFormat::Depth), static_cast<int>(TextureFormat::Depth) + 1, -1})
+    {
+        SCOPED_TRACE(format);
+        description.targets = {TextureTarget{static_cast<TextureFormat>(format)}};
+        expectInvalidNaming(validate(description), "targets[0]");
+    }
+}
+
+TEST(GraphicsPipelineDescription, ATextureTargetsSampleCountIs1Or2Or4Or8)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    for (const uint32_t samples : {0u, 3u, 5u, 16u})
+    {
+        SCOPED_TRACE(samples);
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        expectInvalidNaming(validate(description), "targets[0]");
+    }
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        SCOPED_TRACE(samples);
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        EXPECT_TRUE(validate(description).has_value());
+    }
+}
+
+TEST(GraphicsPipelineDescription, TheSwapChainAndTexturesOfOneFormatAndTwoSampleCountsAreValidTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.targets = {SwapChainTarget{}, TextureTarget{TextureFormat::R16G16B16A16Float},
+                           TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+    EXPECT_TRUE(validate(description).has_value());
+}
+
+TEST(SampleCount, Is1Or2Or4Or8)
+{
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        EXPECT_TRUE(isSampleCount(samples)) << samples;
+    }
+    for (const uint32_t samples : {0u, 3u, 5u, 6u, 7u, 9u, 16u})
+    {
+        EXPECT_FALSE(isSampleCount(samples)) << samples;
+    }
+}
+
+TEST(PipelineTarget, ComparesByKindFormatAndSampleCount)
+{
+    const PipelineTarget texture = TextureTarget{TextureFormat::R8G8B8A8Unorm};
+    EXPECT_EQ(PipelineTarget(SwapChainTarget{}), PipelineTarget(SwapChainTarget{}));
+    EXPECT_NE(PipelineTarget(SwapChainTarget{}), texture);
+    EXPECT_EQ(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Unorm, 1}));
+    EXPECT_NE(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Srgb, 1}));
+    EXPECT_NE(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Unorm, 4}));
+}
+
 TEST(ShaderConstant, ComparesByIdAndValue)
 {
     EXPECT_EQ((ShaderConstant{1, 2}), (ShaderConstant{1, 2}));
@@ -239,6 +314,16 @@ TEST(Barrier, TheSwapChainImageNeverTakesDepthAttachment)
                         "DepthAttachment");
 }
 
+TEST(Barrier, ARefusedStateNamesTheTargetByItsTraitsName)
+{
+    expectInvalidNaming(validate(Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ShaderRead},
+                                 ResourceState::Undefined),
+                        "the swap chain image never takes the state ShaderRead");
+    expectInvalidNaming(validate(Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::Present},
+                                 ResourceState::Undefined),
+                        "the swap chain's depth image never takes the state Present");
+}
+
 TEST(Barrier, TheStateCheckComesBeforeTheAfterAndBeforeChecks)
 {
     // after is Undefined and before is wrong, but the refused state is named first.
@@ -314,6 +399,65 @@ TEST(Barrier, ATestImageHasTheBeforeAndAfterRulesOfAnyTarget)
     expectInvalidNaming(validate(Barrier{TestImage{1}, ResourceState::ColorAttachment, ResourceState::Undefined},
                                  ResourceState::ColorAttachment),
                         "Undefined");
+}
+
+TEST(Barrier, ATestImageTakesEveryState)
+{
+    for (const ResourceState state : {ResourceState::ColorAttachment, ResourceState::DepthAttachment,
+                                      ResourceState::ShaderRead, ResourceState::Present})
+    {
+        EXPECT_TRUE(validate(Barrier{TestImage{1}, ResourceState::Undefined, state}, ResourceState::Undefined)
+                        .has_value());
+        EXPECT_TRUE(validate(Barrier{TestImage{1}, state, state}, state).has_value());
+    }
+}
+
+TEST(BarrierTargetTraits, TheSwapChainImageIsRenderedToAsColorAndPresented)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(SwapChainImage{});
+    EXPECT_STREQ(traits.name, "the swap chain image");
+    EXPECT_EQ(traits.spelling, "SwapChainImage");
+    EXPECT_FALSE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_FALSE(traits.depthRenderable);
+    EXPECT_TRUE(traits.presentable);
+}
+
+TEST(BarrierTargetTraits, TheDepthImageIsOnlyRenderedToAsDepth)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(SwapChainDepth{});
+    EXPECT_STREQ(traits.name, "the swap chain's depth image");
+    EXPECT_EQ(traits.spelling, "SwapChainDepth");
+    EXPECT_FALSE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_FALSE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_FALSE(traits.presentable);
+}
+
+TEST(BarrierTargetTraits, ATextureIsRenderedToEitherWayAndSampledButNeverPresented)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(TextureHandle{7, 3});
+    EXPECT_STREQ(traits.name, "a render target texture");
+    EXPECT_EQ(traits.spelling, "Texture{7, 3}");
+    EXPECT_TRUE(traits.shaderReadable);
+    EXPECT_TRUE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_FALSE(traits.presentable);
+}
+
+TEST(BarrierTargetTraits, ATestImageHasNoDeviceImageAndIsSpelledWithItsId)
+{
+    const BarrierTargetTraits traits = barrierTargetTraits(TestImage{7});
+    EXPECT_STREQ(traits.name, "a TestImage");
+    EXPECT_EQ(traits.spelling, "TestImage{7}");
+    EXPECT_TRUE(traits.shaderReadable);
+    EXPECT_FALSE(traits.deviceImage);
+    EXPECT_TRUE(traits.colorRenderable);
+    EXPECT_TRUE(traits.depthRenderable);
+    EXPECT_TRUE(traits.presentable);
 }
 
 TEST(TestImageTarget, ComparesByIdAndIsDistinctFromTheSwapChainImage)
@@ -920,4 +1064,102 @@ TEST(RotateSize, RotatingTwiceByTheSameTransformRestoresTheSize)
     {
         EXPECT_EQ(rotateSize(rotateSize({640, 480}, transform), transform), (PixelSize{640, 480}));
     }
+}
+
+namespace
+{
+    TextureDescription renderTarget(const TextureFormat format, const uint32_t sampleCount = 1,
+                                    const uint32_t size = 8)
+    {
+        TextureDescription description{size, size, format};
+        description.renderTarget = true;
+        description.sampleCount = sampleCount;
+        return description;
+    }
+} // namespace
+
+TEST(TextureDescription, IsNoRenderTargetAndHasOneSampleByDefault)
+{
+    const TextureDescription description{4, 4};
+    EXPECT_FALSE(description.renderTarget);
+    EXPECT_EQ(description.sampleCount, 1u);
+}
+
+TEST(TextureFormatSize, IsTheBytesOfAPixelOfEachFormatAndNoneForDepth)
+{
+    EXPECT_EQ(texelSize(TextureFormat::R8G8B8A8Unorm), 4u);
+    EXPECT_EQ(texelSize(TextureFormat::R8G8B8A8Srgb), 4u);
+    EXPECT_EQ(texelSize(TextureFormat::R16G16B16A16Float), 8u);
+    EXPECT_EQ(texelSize(TextureFormat::Depth), 0u);
+    EXPECT_EQ(texelSize(static_cast<TextureFormat>(4)), 0u);
+}
+
+TEST(TextureBytes, FollowsTheFormatsTexelSize)
+{
+    EXPECT_EQ(textureBytes(TextureDescription{8, 4, TextureFormat::R16G16B16A16Float}), 256u);
+    EXPECT_EQ(textureBytes(TextureDescription{8, 4, TextureFormat::Depth}), 0u);
+}
+
+TEST(TextureDescription, ARenderTargetOfEveryFormatAndSampleCountIsValid)
+{
+    for (const TextureFormat format : {TextureFormat::R8G8B8A8Unorm, TextureFormat::R8G8B8A8Srgb,
+                                       TextureFormat::R16G16B16A16Float, TextureFormat::Depth})
+    {
+        for (const uint32_t samples : {1u, 2u, 4u, 8u})
+        {
+            EXPECT_TRUE(validate(renderTarget(format, samples)).has_value()) << samples;
+        }
+    }
+    EXPECT_TRUE(validate(renderTarget(TextureFormat::R16G16B16A16Float, 4, 4096)).has_value());
+    EXPECT_TRUE(validate(renderTarget(TextureFormat::Depth)).has_value());
+}
+
+TEST(TextureDescription, ARenderTargetThatIsNotATexture2DIsInvalidNamingRenderTarget)
+{
+    using Shape = TextureDimension;
+    for (TextureDescription description :
+         {shaped(Shape::Texture1D, 8, 1), shaped(Shape::Texture1DArray, 8, 1, 1, 2),
+          shaped(Shape::Texture2DArray, 8, 8, 1, 2), shaped(Shape::Texture3D, 8, 8, 8),
+          shaped(Shape::TextureCube, 8, 8, 1, 6), shaped(Shape::TextureCubeArray, 8, 8, 1, 6)})
+    {
+        description.renderTarget = true;
+        expectInvalidNaming(validate(description), "TextureDescription.renderTarget");
+    }
+}
+
+TEST(TextureDescription, ADepthTextureThatIsNoRenderTargetIsInvalidNamingFormat)
+{
+    expectInvalidNaming(validate(TextureDescription{8, 8, TextureFormat::Depth}), "TextureDescription.format");
+}
+
+TEST(TextureDescription, AFormatOutsideTheEnumIsInvalidNamingFormat)
+{
+    expectInvalidNaming(validate(TextureDescription{8, 8, static_cast<TextureFormat>(4)}),
+                        "TextureDescription.format");
+}
+
+TEST(TextureDescription, ASampleCountNotAllowedIsInvalidNamingSampleCount)
+{
+    for (const uint32_t samples : {0u, 3u, 16u})
+    {
+        expectInvalidNaming(validate(renderTarget(TextureFormat::R8G8B8A8Unorm, samples)),
+                            "TextureDescription.sampleCount");
+    }
+    TextureDescription ordinary{8, 8};
+    ordinary.sampleCount = 4;
+    expectInvalidNaming(validate(ordinary), "TextureDescription.sampleCount");
+}
+
+TEST(BindGroupEntryCheck, AMultisampledDepthTextureIsInvalidNamingTheBinding)
+{
+    const auto check = [](const TextureDescription &texture) {
+        return checkEntry(BindingKind::SampledTexture, TextureHandle{0, 1}, texture);
+    };
+    for (const uint32_t samples : {2u, 4u, 8u})
+    {
+        expectInvalidNaming(check(renderTarget(TextureFormat::Depth, samples)), "binding 3");
+    }
+    EXPECT_TRUE(check(renderTarget(TextureFormat::Depth)).has_value());
+    // A colour target of several samples is sampled as its resolved colour.
+    EXPECT_TRUE(check(renderTarget(TextureFormat::R8G8B8A8Unorm, 4)).has_value());
 }

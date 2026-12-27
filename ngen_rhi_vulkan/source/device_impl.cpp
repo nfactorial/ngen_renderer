@@ -6,25 +6,15 @@
 #include "vulkan_result.h"
 
 #include <algorithm>
-#include <array>
-#include <cstring>
 #include <string>
 #include <utility>
-#include <variant>
 
 namespace ngen::rhi::vulkan
 {
     namespace
     {
-        constexpr uint32_t kSpirvMagic = 0x07230203;
-
         // Used for pipelines created while there is no swap chain.
         constexpr VkFormat kDefaultColorFormat = VK_FORMAT_B8G8R8A8_UNORM;
-
-        std::unexpected<ngen::Error> invalid(std::string message)
-        {
-            return std::unexpected(makeError(ErrorCode::InvalidArgument, std::move(message)));
-        }
 
         bool isZero(const ngen::platform::PixelSize size)
         {
@@ -35,8 +25,7 @@ namespace ngen::rhi::vulkan
     std::expected<std::unique_ptr<DeviceImpl>, ngen::Error> DeviceImpl::create(const DeviceDescription &description,
                                                                                const WindowSupport windowSupport)
     {
-        constexpr std::array<uint32_t, 4> sampleCounts = {1, 2, 4, 8};
-        if (std::ranges::find(sampleCounts, description.sampleCount) == sampleCounts.end())
+        if (!isSampleCount(description.sampleCount))
         {
             return invalid("DeviceDescription.sampleCount is " + std::to_string(description.sampleCount) +
                            ", not 1, 2, 4 or 8");
@@ -61,19 +50,19 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(created.error()));
         }
-        if (auto created = device->createUploader(); !created)
+        auto resources =
+            DeviceResourcePools::create(*device->context_, *device->renderPasses_, device->pipelineCache_.get());
+        if (!resources)
         {
-            return std::unexpected(std::move(created.error()));
+            return std::unexpected(std::move(resources.error()));
         }
+        device->resources_ = std::move(*resources);
         return device;
     }
 
     DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context, PipelineCache pipelineCache)
         : context_(std::move(context)), pipelineCache_(std::move(pipelineCache)),
-          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()),
-                                                          context_->sampleCount())),
-          setLayouts_(std::make_unique<SetLayoutCache>(context_->device())),
-          descriptorPools_(std::make_unique<DescriptorPools>(context_->device())),
+          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()))),
           commandList_(std::make_unique<VulkanCommandList>(*this))
     {
     }
@@ -141,18 +130,6 @@ namespace ngen::rhi::vulkan
         return {};
     }
 
-    std::expected<void, ngen::Error> DeviceImpl::createUploader()
-    {
-        auto uploader =
-            Uploader::create(context_->device(), context_->queue(), context_->queueFamily(), context_->allocator());
-        if (!uploader)
-        {
-            return std::unexpected(std::move(uploader.error()));
-        }
-        uploader_.emplace(std::move(*uploader));
-        return {};
-    }
-
     void DeviceImpl::destroyFrameSlots()
     {
         const VkDevice device = context_->device();
@@ -190,150 +167,49 @@ namespace ngen::rhi::vulkan
         return *renderPasses_;
     }
 
-    Buffer *DeviceImpl::findBuffer(const BufferHandle buffer)
+    DeviceResourcePools &DeviceImpl::resources()
     {
-        return buffers_.get(buffer);
-    }
-
-    Pipeline *DeviceImpl::findPipeline(const PipelineHandle pipeline)
-    {
-        return pipelines_.get(pipeline);
-    }
-
-    BindGroup *DeviceImpl::findBindGroup(const BindGroupHandle group)
-    {
-        return bindGroups_.get(group);
+        return *resources_;
     }
 
     std::expected<BufferHandle, ngen::Error> DeviceImpl::createBuffer(const BufferDescription &description)
     {
-        if (auto valid = validate(description); !valid)
-        {
-            return std::unexpected(std::move(valid.error()));
-        }
-        auto buffer = Buffer::create(context_->allocator(), description);
-        if (!buffer)
-        {
-            return std::unexpected(std::move(buffer.error()));
-        }
-        return buffers_.insert(std::move(*buffer));
+        return resources_->createBuffer(description);
     }
 
     std::expected<void, ngen::Error> DeviceImpl::writeBuffer(const BufferHandle buffer, const uint64_t offset,
                                                              const std::span<const std::byte> data)
     {
-        Buffer *const target = buffers_.get(buffer);
-        if (target == nullptr)
-        {
-            return invalid("writeBuffer: the buffer handle is null or stale");
-        }
-        return target->write(offset, data);
+        return resources_->writeBuffer(buffer, offset, data);
     }
 
     std::expected<ShaderHandle, ngen::Error> DeviceImpl::createShader(const ShaderDescription &description)
     {
-        if (auto valid = validate(description); !valid)
-        {
-            return std::unexpected(std::move(valid.error()));
-        }
-
-        const std::span<const std::byte> bytecode = description.bytecode;
-        if (bytecode.size() % sizeof(uint32_t) != 0)
-        {
-            return invalid("ShaderDescription.bytecode is not SPIR-V: its size is not a multiple of 4 bytes");
-        }
-        std::vector<uint32_t> code(bytecode.size() / sizeof(uint32_t));
-        std::memcpy(code.data(), bytecode.data(), bytecode.size());
-        if (code.front() != kSpirvMagic)
-        {
-            return invalid("ShaderDescription.bytecode is not SPIR-V: it does not start with the SPIR-V magic number");
-        }
-        return shaders_.insert(VulkanShader{std::move(code)});
+        return resources_->createShader(description);
     }
 
     std::expected<PipelineHandle, ngen::Error> DeviceImpl::createPipeline(const GraphicsPipelineDescription &description)
     {
-        if (auto valid = validate(description); !valid)
-        {
-            return std::unexpected(std::move(valid.error()));
-        }
-        const VulkanShader *const vertex = shaders_.get(description.vertex.shader);
-        if (vertex == nullptr)
-        {
-            return invalid("GraphicsPipelineDescription.vertex.shader is a null or stale handle");
-        }
-        const VulkanShader *const fragment = shaders_.get(description.fragment.shader);
-        if (fragment == nullptr)
-        {
-            return invalid("GraphicsPipelineDescription.fragment.shader is a null or stale handle");
-        }
-        if (description.polygonMode == PolygonMode::Line && !context_->fillModeNonSolid())
-        {
-            return std::unexpected(makeError(ErrorCode::Unsupported,
-                                             "GraphicsPipelineDescription.polygonMode Line needs the "
-                                             "fillModeNonSolid feature, which this device lacks"));
-        }
-        if (auto supported = checkCubeArraySupport(description.groups, context_->imageCubeArray()); !supported)
-        {
-            return std::unexpected(std::move(supported.error()));
-        }
-
-        std::array<VkDescriptorSetLayout, kBindingSlotCount> setLayouts{};
-        for (size_t slot = 0; slot < setLayouts.size(); ++slot)
-        {
-            const auto setLayout = setLayouts_->get(description.groups[slot]);
-            if (!setLayout)
-            {
-                return std::unexpected(setLayout.error());
-            }
-            setLayouts[slot] = *setLayout;
-        }
-
         const VkFormat format = swapChain_ != nullptr ? swapChain_->format() : kDefaultColorFormat;
-        auto pipeline = Pipeline::create(context_->device(), *renderPasses_, description, *vertex, *fragment,
-                                         setLayouts, pipelineCache_.get(), format);
-        if (!pipeline)
-        {
-            return std::unexpected(std::move(pipeline.error()));
-        }
-        return pipelines_.insert(std::move(*pipeline));
+        return resources_->createPipeline(description, format);
     }
 
     std::expected<TextureHandle, ngen::Error> DeviceImpl::createTexture(const TextureDescription &description)
     {
-        if (auto valid = validate(description); !valid)
-        {
-            return std::unexpected(std::move(valid.error()));
-        }
-        if (auto supported = checkCubeArraySupport(description, context_->imageCubeArray()); !supported)
-        {
-            return std::unexpected(std::move(supported.error()));
-        }
-        auto texture = Texture::create(context_->device(), context_->allocator(), description);
+        auto texture = resources_->createTexture(description);
         if (!texture)
         {
-            return std::unexpected(std::move(texture.error()));
+            return frameFailure(std::move(texture.error()));
         }
-        // Frames being recorded are not submitted yet, so this upload's submit comes first on the queue.
-        if (auto cleared = uploader_->clear(*texture); !cleared)
-        {
-            return frameFailure(std::move(cleared.error()));
-        }
-        return textures_.insert(std::move(*texture));
+        return texture;
     }
 
     std::expected<void, ngen::Error> DeviceImpl::writeTexture(const TextureHandle texture,
                                                               const std::span<const std::byte> pixels)
     {
-        const Texture *const target = textures_.get(texture);
-        if (target == nullptr)
+        if (auto checked = resources_->checkTextureWrite(texture, pixels.size()); !checked)
         {
-            return invalid("writeTexture: the texture handle is null or stale");
-        }
-        if (const uint64_t expected = textureBytes(target->description()); pixels.size() != expected)
-        {
-            return invalid("writeTexture: pixels is " + std::to_string(pixels.size()) +
-                           " bytes, but the texture's textureBytes is " + std::to_string(expected));
+            return checked;
         }
 
         // No frame in flight may sample the texture while it is in TRANSFER_DST_OPTIMAL.
@@ -341,205 +217,56 @@ namespace ngen::rhi::vulkan
         {
             return frameFailure(std::move(waited.error()));
         }
-        if (auto written = uploader_->write(*target, pixels); !written)
+        if (auto written = resources_->writeTexture(texture, pixels); !written)
         {
             return frameFailure(std::move(written.error()));
         }
         return {};
     }
 
+    std::optional<TextureDescription> DeviceImpl::textureDescription(const TextureHandle texture) const
+    {
+        return resources_->textureDescription(texture);
+    }
+
     std::expected<SamplerHandle, ngen::Error> DeviceImpl::createSampler(const SamplerDescription &description)
     {
-        auto sampler = Sampler::create(context_->device(), description);
-        if (!sampler)
-        {
-            return std::unexpected(std::move(sampler.error()));
-        }
-        return samplers_.insert(std::move(*sampler));
+        return resources_->createSampler(description);
     }
 
     std::expected<BindGroupHandle, ngen::Error> DeviceImpl::createBindGroup(const BindGroupDescription &description)
     {
-        if (auto valid = validate(description); !valid)
-        {
-            return std::unexpected(std::move(valid.error()));
-        }
-
-        std::vector<DescriptorWrite> writes;
-        writes.reserve(description.entries.size());
-        for (const BindGroupEntry &entry : description.entries)
-        {
-            // validate has found the entry's binding in the layout.
-            const auto binding =
-                std::ranges::find(description.layout.bindings, entry.binding, &LayoutBinding::binding);
-            const BoundDescription found =
-                std::visit([this](const auto &resource) { return findBound(resource); }, entry.resource);
-            if (auto valid = validate(entry, *binding, found, bufferOffsetAlignment()); !valid)
-            {
-                return std::unexpected(std::move(valid.error()));
-            }
-            auto write = std::visit(
-                [this, &binding](const auto &resource) { return descriptorWrite(*binding, resource); },
-                entry.resource);
-            if (!write)
-            {
-                return std::unexpected(std::move(write.error()));
-            }
-            write->element = entry.element;
-            writes.push_back(std::move(*write));
-        }
-
-        const auto setLayout = setLayouts_->get(description.layout);
-        if (!setLayout)
-        {
-            return std::unexpected(setLayout.error());
-        }
-        // Nothing being recorded can use the new set yet, so it is written at once, whether or not a frame is open.
-        auto group = BindGroup::create(context_->device(), *descriptorPools_, *setLayout, description,
-                                       std::move(writes));
-        if (!group)
-        {
-            return std::unexpected(std::move(group.error()));
-        }
-        return bindGroups_.insert(std::move(*group));
-    }
-
-    BoundDescription DeviceImpl::findBound(const BufferHandle buffer) const
-    {
-        const Buffer *const target = buffers_.get(buffer);
-        return target != nullptr ? BoundDescription(BufferDescription{target->size(), target->usage()})
-                                 : BoundDescription();
-    }
-
-    BoundDescription DeviceImpl::findBound(const BufferRange &range) const
-    {
-        return findBound(range.buffer);
-    }
-
-    BoundDescription DeviceImpl::findBound(const TexelBuffer &texels) const
-    {
-        return findBound(texels.range.buffer);
-    }
-
-    BoundDescription DeviceImpl::findBound(const TextureHandle texture) const
-    {
-        const Texture *const target = textures_.get(texture);
-        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
-    }
-
-    BoundDescription DeviceImpl::findBound(const SamplerHandle sampler) const
-    {
-        const Sampler *const target = samplers_.get(sampler);
-        return target != nullptr ? BoundDescription(target->description()) : BoundDescription();
-    }
-
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
-                                                                            const BufferHandle buffer) const
-    {
-        return descriptorWrite(binding, BufferRange{buffer, 0, buffers_.get(buffer)->size()});
-    }
-
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
-                                                                            const BufferRange &range) const
-    {
-        // The limit is on what the descriptor covers, not on the buffer it lies in. A storage buffer's is
-        // kMaxStorageRange, which the entry's validate has checked.
-        if (binding.kind == BindingKind::UniformBuffer && range.size > context_->limits().maxUniformBufferRange)
-        {
-            return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) + " binds " +
-                           std::to_string(range.size) + " bytes, past the device's maxUniformBufferRange of " +
-                           std::to_string(context_->limits().maxUniformBufferRange));
-        }
-        DescriptorWrite write;
-        write.binding = binding.binding;
-        write.type = toDescriptorType(binding.kind);
-        write.buffer = VkDescriptorBufferInfo{buffers_.get(range.buffer)->handle(), range.offset, range.size};
-        return write;
-    }
-
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
-                                                                            const TexelBuffer &texels) const
-    {
-        auto view = BufferView::create(context_->device(), buffers_.get(texels.range.buffer)->handle(), texels.format,
-                                       texels.range.offset, texels.range.size);
-        if (!view)
-        {
-            return std::unexpected(std::move(view.error()));
-        }
-        DescriptorWrite write;
-        write.binding = binding.binding;
-        write.type = toDescriptorType(binding.kind);
-        write.view = std::move(*view);
-        return write;
-    }
-
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
-                                                                            const TextureHandle texture) const
-    {
-        const Texture *const target = textures_.get(texture);
-        // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
-        DescriptorWrite write;
-        write.binding = binding.binding;
-        write.type = toDescriptorType(binding.kind);
-        write.image = VkDescriptorImageInfo{VK_NULL_HANDLE, target->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        return write;
-    }
-
-    std::expected<DescriptorWrite, ngen::Error> DeviceImpl::descriptorWrite(const LayoutBinding &binding,
-                                                                            const SamplerHandle sampler) const
-    {
-        const Sampler *const target = samplers_.get(sampler);
-        DescriptorWrite write;
-        write.binding = binding.binding;
-        write.type = toDescriptorType(binding.kind);
-        write.image = VkDescriptorImageInfo{target->handle(), VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
-        return write;
-    }
-
-    bool DeviceImpl::isLive(const BufferHandle buffer) const
-    {
-        return buffers_.get(buffer) != nullptr;
-    }
-
-    bool DeviceImpl::isLive(const TextureHandle texture) const
-    {
-        return textures_.get(texture) != nullptr;
-    }
-
-    bool DeviceImpl::isLive(const SamplerHandle sampler) const
-    {
-        return samplers_.get(sampler) != nullptr;
+        return resources_->createBindGroup(description);
     }
 
     void DeviceImpl::destroy(const BindGroupHandle group)
     {
-        bindGroups_.retire(group, framesBegun_);
+        resources_->retire(group, framesBegun_);
     }
 
     void DeviceImpl::destroy(const TextureHandle texture)
     {
-        textures_.retire(texture, framesBegun_);
+        resources_->retire(texture, framesBegun_);
     }
 
     void DeviceImpl::destroy(const SamplerHandle sampler)
     {
-        samplers_.retire(sampler, framesBegun_);
+        resources_->retire(sampler, framesBegun_);
     }
 
     void DeviceImpl::destroy(const BufferHandle buffer)
     {
-        buffers_.retire(buffer, framesBegun_);
+        resources_->retire(buffer, framesBegun_);
     }
 
     void DeviceImpl::destroy(const ShaderHandle shader)
     {
-        // A shader is only bytecode, which no frame uses (pipelines keep their own copy), so it goes at once.
-        (void)shaders_.remove(shader);
+        resources_->retire(shader, framesBegun_);
     }
 
     void DeviceImpl::destroy(const PipelineHandle pipeline)
     {
-        pipelines_.retire(pipeline, framesBegun_);
+        resources_->retire(pipeline, framesBegun_);
     }
 
     std::expected<void, ngen::Error> DeviceImpl::waitForGpu()
@@ -586,11 +313,7 @@ namespace ngen::rhi::vulkan
         }
         // A slot submitted again after a failed beginFrame holds the number of a frame already seen to finish.
         framesFinished_ = std::max(framesFinished_, finishedThrough);
-        bindGroups_.freeFinished(framesFinished_);
-        pipelines_.freeFinished(framesFinished_);
-        buffers_.freeFinished(framesFinished_);
-        textures_.freeFinished(framesFinished_);
-        samplers_.freeFinished(framesFinished_);
+        resources_->freeRetired(framesFinished_);
     }
 
     std::expected<VkSurfaceKHR, ngen::Error> DeviceImpl::createPresentableSurface(
@@ -876,7 +599,9 @@ namespace ngen::rhi::vulkan
         slot.frameNumber = framesBegun_;
         recording_ = true;
         commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->multisampledImage(),
-                                        swapChain_->depthImage(), swapChain_->format(), swapChain_->extent()});
+                                        swapChain_->depthImage(),
+                                        AttachmentKind{swapChain_->format(), context_->sampleCount()},
+                                        swapChain_->extent()});
         return commandList_.get();
     }
 
@@ -1039,11 +764,7 @@ namespace ngen::rhi::vulkan
 
     uint32_t DeviceImpl::bufferOffsetAlignment() const
     {
-        // Each limit is a power of two, so the largest is a multiple of all three.
-        const VkPhysicalDeviceLimits &limits = context_->limits();
-        return static_cast<uint32_t>(std::max({limits.minUniformBufferOffsetAlignment,
-                                               limits.minStorageBufferOffsetAlignment,
-                                               limits.minTexelBufferOffsetAlignment}));
+        return vulkan::bufferOffsetAlignment(context_->limits());
     }
 
     uint64_t DeviceImpl::framesBegun() const

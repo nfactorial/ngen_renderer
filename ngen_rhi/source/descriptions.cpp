@@ -22,6 +22,11 @@ namespace ngen::rhi
         return size;
     }
 
+    bool isSampleCount(const uint32_t samples)
+    {
+        return samples == 1 || samples == 2 || samples == 4 || samples == 8;
+    }
+
     namespace
     {
         std::unexpected<ngen::Error> invalid(std::string message)
@@ -47,39 +52,69 @@ namespace ngen::rhi
             return "an unknown state";
         }
 
-        // The target's name in a message, and whether it ever takes the state. One overload of each per
-        // BarrierTarget alternative, named apart from the visit that calls them so a target added later has no
-        // viable overload and fails to compile here.
-        std::string_view alternativeName(const SwapChainImage &)
+        // The traits of each kind of target. One overload per BarrierTarget alternative, named apart from the visit
+        // that calls them so a target added later has no viable overload and fails to compile here.
+        BarrierTargetTraits alternativeTraits(const SwapChainImage &)
         {
-            return "the swap chain image";
+            return {.name = "the swap chain image",
+                    .spelling = "SwapChainImage",
+                    .shaderReadable = false,
+                    .deviceImage = true,
+                    .colorRenderable = true,
+                    .depthRenderable = false,
+                    .presentable = true};
         }
 
-        std::string_view alternativeName(const SwapChainDepth &)
+        BarrierTargetTraits alternativeTraits(const SwapChainDepth &)
         {
-            return "the swap chain depth image";
+            return {.name = "the swap chain's depth image",
+                    .spelling = "SwapChainDepth",
+                    .shaderReadable = false,
+                    .deviceImage = true,
+                    .colorRenderable = false,
+                    .depthRenderable = true,
+                    .presentable = false};
         }
 
-        std::string_view alternativeName(const TestImage &)
+        BarrierTargetTraits alternativeTraits(const TextureHandle &texture)
         {
-            return "a TestImage";
+            return {.name = "a render target texture",
+                    .spelling = "Texture{" + std::to_string(texture.index) + ", " +
+                                std::to_string(texture.generation) + "}",
+                    .shaderReadable = true,
+                    .deviceImage = true,
+                    .colorRenderable = true,
+                    .depthRenderable = true,
+                    .presentable = false};
         }
 
-        // The swap chain image is only ever rendered to and presented.
-        bool alternativeTakes(const SwapChainImage &, const ResourceState state)
+        BarrierTargetTraits alternativeTraits(const TestImage &image)
         {
-            return state != ResourceState::ShaderRead && state != ResourceState::DepthAttachment;
+            return {.name = "a TestImage",
+                    .spelling = "TestImage{" + std::to_string(image.id) + "}",
+                    .shaderReadable = true,
+                    .deviceImage = false,
+                    .colorRenderable = true,
+                    .depthRenderable = true,
+                    .presentable = true};
         }
 
-        // The depth image is only ever rendered to.
-        bool alternativeTakes(const SwapChainDepth &, const ResourceState state)
+        // Whether a target with these traits ever takes the state.
+        bool takes(const BarrierTargetTraits &traits, const ResourceState state)
         {
-            return state != ResourceState::ColorAttachment && state != ResourceState::ShaderRead &&
-                   state != ResourceState::Present;
-        }
-
-        bool alternativeTakes(const TestImage &, ResourceState)
-        {
+            switch (state)
+            {
+            case ResourceState::ColorAttachment:
+                return traits.colorRenderable;
+            case ResourceState::DepthAttachment:
+                return traits.depthRenderable;
+            case ResourceState::ShaderRead:
+                return traits.shaderReadable;
+            case ResourceState::Present:
+                return traits.presentable;
+            case ResourceState::Undefined:
+                break;
+            }
             return true;
         }
 
@@ -323,6 +358,40 @@ namespace ngen::rhi
             return {};
         }
 
+        // What a pipeline draws to: at least one target, each listed once, and a texture's of a colour format and a
+        // number of samples a texture can have.
+        std::expected<void, ngen::Error> validateTargets(const std::span<const PipelineTarget> targets)
+        {
+            if (targets.empty())
+            {
+                return invalid("GraphicsPipelineDescription.targets must not be empty");
+            }
+            for (size_t i = 0; i < targets.size(); ++i)
+            {
+                const std::string prefix = "GraphicsPipelineDescription.targets[" + std::to_string(i) + "]";
+                const std::span<const PipelineTarget> earlier = targets.first(i);
+                if (std::ranges::find(earlier, targets[i]) != earlier.end())
+                {
+                    return invalid(prefix + " is listed more than once");
+                }
+                const TextureTarget *const texture = std::get_if<TextureTarget>(&targets[i]);
+                if (texture == nullptr)
+                {
+                    continue;
+                }
+                if (texture->format < TextureFormat::R8G8B8A8Unorm || texture->format >= TextureFormat::Depth)
+                {
+                    return invalid(prefix + ".format is not a colour TextureFormat");
+                }
+                if (!isSampleCount(texture->sampleCount))
+                {
+                    return invalid(prefix + ".sampleCount is " + std::to_string(texture->sampleCount) +
+                                   ", but must be 1, 2, 4 or 8");
+                }
+            }
+            return {};
+        }
+
         // The binding a bind group entry's message names, with the element when the binding is an array.
         std::string elementName(const LayoutBinding &binding, const uint32_t element)
         {
@@ -441,6 +510,12 @@ namespace ngen::rhi
                                " takes a " + std::string(name(binding.dimension)) + ", but the texture is a " +
                                std::string(name(texture->dimension)));
             }
+            if (texture->format == TextureFormat::Depth && texture->sampleCount > 1)
+            {
+                return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
+                               " is a Depth texture of " + std::to_string(texture->sampleCount) +
+                               " samples, which shaders cannot read because depth is not resolved");
+            }
             return {};
         }
 
@@ -481,6 +556,21 @@ namespace ngen::rhi
             return 8;
         case TexelFormat::R32G32B32A32Float:
             return 16;
+        }
+        return 0;
+    }
+
+    uint32_t texelSize(const TextureFormat format)
+    {
+        switch (format)
+        {
+        case TextureFormat::R8G8B8A8Unorm:
+        case TextureFormat::R8G8B8A8Srgb:
+            return 4;
+        case TextureFormat::R16G16B16A16Float:
+            return 8;
+        case TextureFormat::Depth:
+            break;
         }
         return 0;
     }
@@ -587,7 +677,7 @@ namespace ngen::rhi
             return invalid("GraphicsPipelineDescription.depth.write needs depth.test, because depth is written only by "
                            "fragments that pass the test");
         }
-        return {};
+        return validateTargets(description.targets);
     }
 
     std::expected<void, ngen::Error> validate(const DepthTarget &target)
@@ -601,8 +691,8 @@ namespace ngen::rhi
 
     uint64_t textureBytes(const TextureDescription &description)
     {
-        // 4 bytes per pixel in both formats.
-        return uint64_t{description.width} * description.height * description.depth * description.layers * 4;
+        return uint64_t{description.width} * description.height * description.depth * description.layers *
+               texelSize(description.format);
     }
 
     std::expected<void, ngen::Error> validate(const TextureDescription &description)
@@ -612,6 +702,10 @@ namespace ngen::rhi
         if (dimension < TextureDimension::Texture1D || dimension > TextureDimension::TextureCubeArray)
         {
             return invalid("TextureDescription.dimension is not a TextureDimension");
+        }
+        if (description.format < TextureFormat::R8G8B8A8Unorm || description.format > TextureFormat::Depth)
+        {
+            return invalid("TextureDescription.format is not a TextureFormat");
         }
 
         const bool volume = dimension == TextureDimension::Texture3D;
@@ -655,6 +749,25 @@ namespace ngen::rhi
         {
             return invalid("TextureDescription.layers makes " + std::to_string(textureBytes(description)) +
                            " bytes of pixels, above kMaxTextureBytes (" + std::to_string(kMaxTextureBytes) + ")");
+        }
+        if (description.renderTarget && dimension != TextureDimension::Texture2D)
+        {
+            return invalid("TextureDescription.renderTarget is set on a " + dimensionName +
+                           ", but a render target is a Texture2D");
+        }
+        if (description.format == TextureFormat::Depth && !description.renderTarget)
+        {
+            return invalid("TextureDescription.format is Depth, which only a renderTarget can have");
+        }
+        const uint32_t samples = description.sampleCount;
+        if (!isSampleCount(samples))
+        {
+            return invalid("TextureDescription.sampleCount is " + std::to_string(samples) + ", but must be 1, 2, 4 or 8");
+        }
+        if (samples != 1 && !description.renderTarget)
+        {
+            return invalid("TextureDescription.sampleCount is " + std::to_string(samples) +
+                           ", but only a renderTarget has more than 1");
         }
         return {};
     }
@@ -733,18 +846,19 @@ namespace ngen::rhi
             entry.resource);
     }
 
+    BarrierTargetTraits barrierTargetTraits(const BarrierTarget &target)
+    {
+        return std::visit([](const auto &alternative) { return alternativeTraits(alternative); }, target);
+    }
+
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)
     {
-        const auto takes = [&barrier](const ResourceState state) {
-            return std::visit([state](const auto &target) { return alternativeTakes(target, state); }, barrier.target);
-        };
-        if (!takes(barrier.before) || !takes(barrier.after))
+        const BarrierTargetTraits traits = barrierTargetTraits(barrier.target);
+        if (!takes(traits, barrier.before) || !takes(traits, barrier.after))
         {
-            const ResourceState refused = takes(barrier.before) ? barrier.after : barrier.before;
-            return invalid("barrier: " +
-                           std::string(std::visit([](const auto &target) { return alternativeName(target); },
-                                                  barrier.target)) +
-                           " never takes the state " + std::string(name(refused)));
+            const ResourceState refused = takes(traits, barrier.before) ? barrier.after : barrier.before;
+            return invalid("barrier: " + std::string(traits.name) + " never takes the state " +
+                           std::string(name(refused)));
         }
         if (barrier.after == ResourceState::Undefined)
         {

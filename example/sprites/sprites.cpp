@@ -100,7 +100,7 @@ namespace example
         return {};
     }
 
-    void Sprites::draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize) const
+    std::expected<void, ngen::Error> Sprites::draw(SceneFrame &frame, ngen::platform::PixelSize)
     {
         ngen::renderer::Sprite sprite;
         sprite.stage = ui_;
@@ -112,7 +112,7 @@ namespace example
         sprite.position = {64, 64};
         sprite.size = {192, 192};
         sprite.uv = {0, 0, 2, 2};
-        list.add(sprite);
+        frame.list.add(sprite);
 
         // S2 and S3: the checkerboard on layer 0, the right one half-transparent.
         sprite.layer = 0;
@@ -120,11 +120,12 @@ namespace example
         sprite.position = {32, 32};
         sprite.size = {128, 128};
         sprite.uv = {0, 0, 1, 1};
-        list.add(sprite);
+        frame.list.add(sprite);
 
         sprite.position = {480, 32};
         sprite.tint = {1, 1, 1, 0.5f};
-        list.add(sprite);
+        frame.list.add(sprite);
+        return {};
     }
 
     void Sprites::destroy() noexcept

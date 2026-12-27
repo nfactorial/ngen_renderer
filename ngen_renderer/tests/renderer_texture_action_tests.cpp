@@ -1,0 +1,471 @@
+// Spec: renderer. Behaviour changes go through it.
+#include "renderer_test_fixture.h"
+
+#include <algorithm>
+#include <functional>
+#include <string>
+
+using namespace ngen::renderer;
+using namespace ngen::renderer::tests;
+using namespace ngen::rhi;
+
+namespace
+{
+    // The renderer is made from withView() on a forwarding device.
+    class RendererTextureActionTest : public RendererTest
+    {
+    protected:
+        explicit RendererTextureActionTest(const uint32_t sampleCount = 1) : RendererTest(sampleCount)
+        {
+            recreate(withView());
+        }
+
+        // The renderer uses the forwarding device, which goes before the base's members do.
+        ~RendererTextureActionTest() override
+        {
+            renderer.reset();
+        }
+
+        void recreate(const RendererConfiguration &configuration)
+        {
+            renderer = Renderer::create(forwarding, configuration).value();
+        }
+
+        // A list holding one mesh item of that material in "View"'s Opaque stage, and its camera.
+        RenderList viewMeshList(const MaterialHandle material)
+        {
+            RenderList list;
+            list.setCamera(kViewOpaque, camera());
+            list.add(mesh(kViewOpaque, material, makeBuffer(), makeIndexBuffer()));
+            return list;
+        }
+
+        MaterialHandle makeViewMaterial()
+        {
+            return makeMaterial(*renderer, true, 16, {kView});
+        }
+
+        // The list with one sprite of the texture in that stage.
+        RenderList spriteList(const StageId stage, const TextureHandle texture)
+        {
+            RenderList list;
+            list.add(sprite(stage, texture, sampler));
+            return list;
+        }
+
+        // The render is refused with a message that starts with `start` and holds `mention`, and begins no frame.
+        void expectRefused(const RenderList &list, const std::vector<RenderToTextureAction> &actions,
+                           const std::string &start, const std::string &mention)
+        {
+            const auto result = renderer->render(list, actions);
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+            EXPECT_TRUE(result.error().message.starts_with(start)) << result.error().message;
+            EXPECT_TRUE(mentions(result.error(), mention)) << result.error().message;
+            EXPECT_EQ(device.framesBegun(), 0u);
+        }
+
+        ForwardingDevice forwarding{device};
+        const SamplerHandle sampler = makeSampler();
+    };
+
+    class RendererTextureActionMultisampledTest : public RendererTextureActionTest
+    {
+    protected:
+        RendererTextureActionMultisampledTest() : RendererTextureActionTest(4) {}
+    };
+
+    Barrier barrier(const TextureHandle texture, const ResourceState before, const ResourceState after)
+    {
+        return {texture, before, after};
+    }
+
+    constexpr ResourceState kRead = ResourceState::ShaderRead;
+    constexpr ResourceState kColor = ResourceState::ColorAttachment;
+    constexpr ResourceState kDepth = ResourceState::DepthAttachment;
+} // namespace
+
+TEST_F(RendererTextureActionTest, RenderDrawsAnActionIntoItsTexturesThenTheMainListThatSamplesIt)
+{
+    const MaterialHandle m = makeViewMaterial();
+    const MaterialBinding material = *renderer->materials().find(m, kView);
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const TextureHandle u = makeTexture();
+    const BufferHandle v = makeBuffer();
+    const BufferHandle i = makeIndexBuffer();
+    forwarding.forgetResourceCalls();
+
+    RenderToTextureAction action{kView, t, d, {}};
+    action.list.setCamera(kViewOpaque, camera());
+    action.list.add(mesh(kViewOpaque, m, v, i));
+    action.list.add(sprite(kViewUi, u, sampler));
+    const auto result = renderer->render(spriteList(StageId{4}, t), {&action, 1});
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(*result, FrameResult::Presented);
+
+    // The action's frame group, camera group and sprite group, then the main list's frame group and sprite group.
+    const std::vector<BindGroupHandle> &groups = forwarding.createdBindGroups;
+    ASSERT_EQ(groups.size(), 5u);
+    EXPECT_EQ(forwarding.bindGroupDescriptions[2].entries[0].resource, BoundResource(u));
+    EXPECT_EQ(forwarding.bindGroupDescriptions[4].entries[0].resource, BoundResource(t));
+    const std::vector<RecordedCommand> &frame = onlyFrame();
+    const std::vector<BindVertexBufferCommand> vertexBuffers = commandsOf<BindVertexBufferCommand>(frame);
+    ASSERT_EQ(vertexBuffers.size(), 3u);
+    const PipelineHandle spritePipeline = forwarding.createdPipelines[0];
+
+    const std::vector<RecordedCommand> expected{
+        barrier(t, kRead, kColor),
+        barrier(d, kRead, kDepth),
+        BeginRenderingCommand{ColorTarget{LoadOp::Clear, StoreOp::Store, {0, 0, 1, 1}, t},
+                              DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0, d}},
+        BindPipelineCommand{material.pipeline},
+        BindGroupCommand{BindingSlot::Frame, groups[0]},
+        BindGroupCommand{BindingSlot::Pass, groups[1]},
+        BindGroupCommand{BindingSlot::Material, material.group},
+        BindVertexBufferCommand{0, v, 0},
+        BindIndexBufferCommand{i, IndexType::Uint16, 0},
+        PushConstantsCommand{meshPushBytes(countingMatrix(33), {})},
+        DrawIndexedCommand{36, 1, 0, 0, 0},
+        EndRenderingCommand{},
+        barrier(t, kColor, kColor),
+        BeginRenderingCommand{ColorTarget{LoadOp::Load, StoreOp::Store, {0, 0, 0, 1}, t}},
+        BindPipelineCommand{spritePipeline},
+        BindGroupCommand{BindingSlot::Frame, groups[0]},
+        BindVertexBufferCommand{0, vertexBuffers[1].buffer, 0},
+        PushConstantsCommand{floatBytes({64, 32})},
+        BindGroupCommand{BindingSlot::Material, groups[2]},
+        DrawCommand{4, 1, 0, 0},
+        EndRenderingCommand{},
+        kInitial,
+        barrier(t, kColor, kRead),
+        BeginRenderingCommand{kClear},
+        BindPipelineCommand{spritePipeline},
+        BindGroupCommand{BindingSlot::Frame, groups[3]},
+        BindVertexBufferCommand{0, vertexBuffers[2].buffer, 0},
+        PushConstantsCommand{floatBytes({640, 480})},
+        BindGroupCommand{BindingSlot::Material, groups[4]},
+        DrawCommand{4, 1, 0, 0},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(frame, expected);
+    EXPECT_NE(vertexBuffers[1].buffer, vertexBuffers[2].buffer);
+    // TearDown checks that no warning or error reached the sink.
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsAnActionUnrotatedWithItsOwnLightPool)
+{
+    device.setSurfaceTransform(SurfaceTransform::Rotate90);
+    const TextureHandle t = makeViewColor();
+    forwarding.forgetResourceCalls();
+
+    RenderToTextureAction action{kView, t, makeViewDepth(), spriteList(kViewUi, makeTexture())};
+    action.list.setAmbient({0.1f, 0.2f, 0.3f});
+    action.list.addLight(PointLight{});
+    ASSERT_TRUE(renderer->render(spriteList(StageId{4}, t), {&action, 1}).has_value());
+
+    // Each list's rotation, light pool and sprite instances, the action's first.
+    ASSERT_EQ(forwarding.bufferWrites.size(), 6u);
+    EXPECT_EQ(floatsOf(forwarding.bufferWrites[0]), (std::vector<float>{1, 0, 0, 1}));
+    EXPECT_EQ(floatsOf(forwarding.bufferWrites[3]), (std::vector<float>{0, -1, 1, 0}));
+    EXPECT_EQ(forwarding.bufferWrites[1], packLightPool({0.1f, 0.2f, 0.3f}, action.list.lights()).value());
+    EXPECT_EQ(forwarding.bufferWrites[4], packLightPool({0, 0, 0}, {}).value());
+    // Each list's draws bind its own frame group, made in that order.
+    EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Frame),
+              (std::vector<BindGroupHandle>{forwarding.createdBindGroups[0], forwarding.createdBindGroups[2]}));
+}
+
+TEST_F(RendererTextureActionTest, RenderBindsAFrameGroupOverItsOwnPoolForEachActionOfOneStageList)
+{
+    const TextureHandle u = makeTexture();
+    std::vector<RenderToTextureAction> actions{
+        {kView, makeViewColor(), makeViewDepth(), spriteList(kViewUi, u)},
+        {kView, makeViewColor(), makeViewDepth(), spriteList(kViewUi, u)},
+    };
+    actions[0].list.setAmbient({1, 0, 0});
+    actions[1].list.setAmbient({0, 1, 0});
+    forwarding.forgetResourceCalls();
+    ASSERT_TRUE(renderer->render(RenderList{}, actions).has_value());
+
+    const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Frame);
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_NE(bound[0], bound[1]);
+    ASSERT_EQ(forwarding.createdBindGroups.size(), 4u); // each action's frame group and sprite group
+    EXPECT_EQ(bound[0], forwarding.createdBindGroups[0]);
+    EXPECT_EQ(bound[1], forwarding.createdBindGroups[2]);
+    EXPECT_NE(forwarding.bindGroupDescriptions[0].entries[1].resource,
+              forwarding.bindGroupDescriptions[2].entries[1].resource);
+    ASSERT_EQ(forwarding.bufferWrites.size(), 6u);
+    EXPECT_EQ(forwarding.bufferWrites[1], packLightPool({1, 0, 0}, {}).value());
+    EXPECT_EQ(forwarding.bufferWrites[4], packLightPool({0, 1, 0}, {}).value());
+}
+
+TEST_F(RendererTextureActionTest, RenderClearsTheDepthOfEachActionThatDrawsToOnePairOfTextures)
+{
+    const MaterialHandle m = makeViewMaterial();
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const std::vector<RenderToTextureAction> actions{{kView, t, d, viewMeshList(m)}, {kView, t, d, viewMeshList(m)}};
+    ASSERT_TRUE(renderer->render(RenderList{}, actions).has_value());
+
+    const std::vector<BeginRenderingCommand> begins = commandsOf<BeginRenderingCommand>(onlyFrame());
+    ASSERT_EQ(begins.size(), 3u); // the two actions' passes, then the main list's
+    for (size_t i = 0; i < 2; ++i)
+    {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(begins[i].target, (ColorTarget{LoadOp::Clear, StoreOp::Store, {0, 0, 1, 1}, t}));
+        EXPECT_EQ(begins[i].depth, (DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0, d}));
+    }
+    EXPECT_EQ(commandsOf<DrawIndexedCommand>(onlyFrame()).size(), 2u);
+}
+
+TEST_F(RendererTextureActionTest, RenderClearsTheTextureOfAnActionWhoseListIsEmpty)
+{
+    const TextureHandle t = makeViewColor();
+    forwarding.forgetResourceCalls();
+    const RenderToTextureAction action{kView, t, makeViewDepth(), {}};
+    ASSERT_TRUE(renderer->render(RenderList{}, {&action, 1}).has_value());
+
+    const std::vector<RecordedCommand> expected{
+        barrier(t, kRead, kColor),
+        BeginRenderingCommand{ColorTarget{LoadOp::Clear, StoreOp::Store, {0, 0, 1, 1}, t}},
+        EndRenderingCommand{},
+        kInitial,
+        barrier(t, kColor, kRead),
+        BeginRenderingCommand{kClear},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(onlyFrame(), expected);
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
+}
+
+TEST_F(RendererTextureActionTest, RenderReadiesWhatAnActionDrewBeforeThePassesThatMaySampleIt)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle v = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const std::vector<RenderToTextureAction> actions{
+        {kView, t, d, spriteList(kViewUi, makeTexture())},
+        {kView, v, d, spriteList(kViewUi, t)},
+    };
+    RenderList list = spriteList(StageId{4}, t);
+    list.add(sprite(StageId{4}, v, sampler));
+    ASSERT_TRUE(renderer->render(list, actions).has_value());
+
+    EXPECT_EQ(commandsOf<Barrier>(onlyFrame()),
+              (std::vector<Barrier>{barrier(t, kRead, kColor), barrier(v, kRead, kColor), barrier(t, kColor, kRead),
+                                    kInitial, barrier(v, kColor, kRead)}));
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 4u);
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsAgainToTheTextureOfAnEarlierActionWithoutReadingIt)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle v = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const std::vector<RenderToTextureAction> actions{
+        {kView, t, d, spriteList(kViewUi, makeTexture())},
+        {kView, v, d, spriteList(kViewUi, t)},
+        {kView, t, d, spriteList(kViewUi, v)},
+    };
+    ASSERT_TRUE(renderer->render(spriteList(StageId{4}, t), actions).has_value());
+
+    EXPECT_EQ(commandsOf<Barrier>(onlyFrame()),
+              (std::vector<Barrier>{barrier(t, kRead, kColor), barrier(v, kRead, kColor), barrier(t, kColor, kRead),
+                                    barrier(t, kRead, kColor), barrier(v, kColor, kRead), kInitial,
+                                    barrier(t, kColor, kRead)}));
+}
+
+TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsStageListOrTexturesAreWrong)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const auto texture = [this](const TextureFormat format, const uint32_t samples) {
+        TextureDescription description{64, 32, format};
+        description.renderTarget = true;
+        description.sampleCount = samples;
+        return device.createTexture(description).value();
+    };
+    const TextureHandle destroyed = makeViewColor();
+    device.destroy(destroyed);
+    const TextureHandle notDrawnTo =
+        device.createTexture(TextureDescription{64, 32, TextureFormat::R16G16B16A16Float}).value();
+
+    struct Case
+    {
+        const char *name;
+        RenderToTextureAction action;
+        const char *mention;
+    };
+    const std::vector<Case> cases{
+        {"the main stage list", {StageListId{0}, t, d, {}}, "stageList 0"},
+        {"a stage list past the last", {StageListId{2}, t, d, {}}, "stageList 2"},
+        {"no color", {kView, {}, d, {}}, "color is a null or destroyed texture"},
+        {"a destroyed color", {kView, destroyed, d, {}}, "color is a null or destroyed texture"},
+        {"a color that is no render target", {kView, notDrawnTo, d, {}}, "color is not a render target"},
+        {"a color of another format", {kView, texture(TextureFormat::R8G8B8A8Unorm, 1), d, {}}, "color does not have"},
+        {"a color of 4 samples", {kView, texture(kViewTarget.format, 4), d, {}}, "color does not have"},
+        {"no depth", {kView, t, {}, {}}, "depth is a null or destroyed texture"},
+        {"a depth of another size", {kView, t, makeViewDepth(64, 64), {}}, "depth does not have"},
+        {"a depth of another width", {kView, t, makeViewDepth(32, 32), {}}, "depth does not have"},
+        {"a depth of 4 samples", {kView, t, texture(TextureFormat::Depth, 4), {}}, "depth does not have"},
+        {"a depth that is a colour texture", {kView, t, makeViewColor(), {}}, "depth is not a Depth texture"},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        expectRefused(RenderList{}, {current.action}, "render: action 0: ", current.mention);
+    }
+    // The action at fault is the one named.
+    expectRefused(RenderList{}, {{kView, t, d, {}}, {kView, t, {}, {}}}, "render: action 1: ", "depth");
+
+    RendererConfiguration flat = withView();
+    flat.textureLists[0].stages = {{"UI"}};
+    recreate(flat);
+    expectRefused(RenderList{}, {{kView, t, d, {}}}, "render: action 0: ", "depth is given");
+    EXPECT_TRUE(renderer->render(RenderList{}, std::vector<RenderToTextureAction>{{kView, t, {}, {}}}).has_value());
+}
+
+TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsListIsNotForItsStageList)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    // In range for "View"'s two stages too, so only its list is wrong.
+    const StageId mainOpaque{1};
+    DrawItem draw;
+    draw.stage = mainOpaque;
+    draw.pipeline = makePipeline();
+    draw.vertexCount = 3;
+    const MeshItem strayMesh = mesh(mainOpaque, makeViewMaterial(), makeBuffer(), makeIndexBuffer());
+    const MaterialHandle mainOnly = makeMaterial(*renderer);
+    const MaterialHandle destroyed = makeViewMaterial();
+    renderer->materials().destroy(destroyed);
+    const TextureHandle u = makeTexture();
+    PointLight unreaching;
+    unreaching.range = 0;
+
+    struct Case
+    {
+        const char *name;
+        std::function<void(RenderList &)> fill;
+        const char *mention;
+    };
+    const std::vector<Case> cases{
+        {"draw item", [&](RenderList &list) { list.add(draw); }, "draw item 0"},
+        {"camera", [&](RenderList &list) { list.setCamera(mainOpaque, camera()); }, "a camera is set for stage 1"},
+        {"mesh item", [&](RenderList &list) { list.add(strayMesh); }, "mesh item 0 names stage 1"},
+        {"sprite", [&](RenderList &list) { list.add(sprite(mainOpaque, u, sampler)); }, "sprite 0"},
+        {"material of the main list alone", [&](RenderList &list) { list = viewMeshList(mainOnly); },
+         "mesh item 0 has a material that does not name the stage list"},
+        {"destroyed material", [&](RenderList &list) { list = viewMeshList(destroyed); }, "not live"},
+        {"light", [&](RenderList &list) { list.addLight(unreaching); }, "light 0"},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        RenderToTextureAction action{kView, t, d, {}};
+        current.fill(action.list);
+        expectRefused(RenderList{}, {action}, "render: action 0: ", current.mention);
+    }
+}
+
+TEST_F(RendererTextureActionTest, RenderNamesTheSpriteOfAMainListInATextureStageListsStageAfterCheckingTheActions)
+{
+    const TextureHandle t = makeViewColor();
+    const RenderList stray = spriteList(kViewUi, makeTexture());
+    expectRefused(stray, {{kView, t, makeViewDepth(), {}}}, "render: sprite 0", "stage list 1");
+    expectRefused(stray, {{kView, t, {}, {}}}, "render: action 0: ", "depth");
+}
+
+TEST_F(RendererTextureActionMultisampledTest, RenderDrawsAMaterialOfTwoStageListsWithItsPipelineForEach)
+{
+    RendererConfiguration configuration = withView();
+    configuration.stages[1].depth = true;
+    recreate(configuration);
+    MaterialDescription description;
+    description.spirv = kBytecode;
+    description.blend = MaterialBlend::Masked;
+    description.alphaToCoverage = true;
+    description.stageLists = {StageListId{}, kView};
+    const MaterialHandle m = renderer->materials().create(description).value();
+    const PipelineHandle inMain = renderer->materials().find(m)->pipeline;
+    const PipelineHandle inView = renderer->materials().find(m, kView)->pipeline;
+    ASSERT_NE(inMain, inView);
+
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), viewMeshList(m)};
+    RenderList list;
+    list.setCamera(StageId{1}, camera());
+    list.add(mesh(StageId{1}, m, makeBuffer(), makeIndexBuffer()));
+    ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
+
+    EXPECT_EQ(pipelinesBoundIn(onlyFrame()), (std::vector<PipelineHandle>{inView, inMain}));
+    EXPECT_EQ(commandsOf<DrawIndexedCommand>(onlyFrame()).size(), 2u);
+}
+
+TEST_F(RendererTextureActionTest, CreateMakesItsSpritePipelinesForEachDistinctTargetOfTheStageLists)
+{
+    RendererConfiguration twoAlike = withView();
+    twoAlike.textureLists.push_back(twoAlike.textureLists[0]);
+    twoAlike.textureLists[1].name = "Mirror";
+    RendererConfiguration flatToo = withView();
+    const TextureTarget flatTarget{TextureFormat::R8G8B8A8Unorm, 4};
+    flatToo.stages[1].depth = true;
+    flatToo.textureLists.push_back({"Flat", flatTarget});
+
+    struct Case
+    {
+        const char *name;
+        RendererConfiguration configuration;
+        std::vector<PipelineTarget> targets;
+        std::vector<PipelineTarget> depthTargets;
+    };
+    const std::vector<Case> cases{
+        {"one texture list", withView(), {SwapChainTarget{}, kViewTarget}, {kViewTarget}},
+        {"two alike", twoAlike, {SwapChainTarget{}, kViewTarget}, {kViewTarget}},
+        {"one more without depth", flatToo, {SwapChainTarget{}, kViewTarget, flatTarget}, {SwapChainTarget{}, kViewTarget}},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        ForwardingDevice watched(device);
+        const auto created = Renderer::create(watched, current.configuration);
+        ASSERT_TRUE(created.has_value());
+        ASSERT_EQ(watched.pipelineDescriptions.size(), 2u);
+        EXPECT_FALSE(watched.pipelineDescriptions[0].depth.test);
+        EXPECT_EQ(watched.pipelineDescriptions[0].targets, current.targets);
+        EXPECT_TRUE(watched.pipelineDescriptions[1].depth.test);
+        EXPECT_EQ(watched.pipelineDescriptions[1].targets, current.depthTargets);
+    }
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsASpriteInAnActionsStageWithDepthWithTheDepthSpritePipeline)
+{
+    ASSERT_EQ(forwarding.createdPipelines.size(), 2u);
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), spriteList(kViewOpaque, makeTexture())};
+    ASSERT_TRUE(renderer->render(RenderList{}, {&action, 1}).has_value());
+
+    EXPECT_EQ(pipelinesBoundIn(onlyFrame()), std::vector<PipelineHandle>{forwarding.createdPipelines[1]});
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 1u);
+    // TearDown checks that no warning or error reached the sink.
+}
+
+TEST_F(RendererTextureActionTest, RenderFreesWhatItMadeForEveryListOnceTheFrameHasFinished)
+{
+    const MaterialHandle m = makeViewMaterial();
+    const TextureHandle t = makeViewColor();
+    RenderToTextureAction action{kView, t, makeViewDepth(), viewMeshList(m)};
+    action.list.add(sprite(kViewUi, makeTexture(), sampler));
+    const RenderList list = spriteList(StageId{4}, t);
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+    ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
+    // In flight: a rotation, a light pool and sprite instances for each list, and the action's camera; then a frame
+    // group and a sprite group for each, and the action's camera group.
+    EXPECT_EQ(device.liveBuffers(), buffers + 7);
+    EXPECT_EQ(device.liveBindGroups(), groups + 5);
+
+    finishFrames();
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups);
+}

@@ -2,6 +2,7 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/renderer/configuration.h>
 #include <ngen/renderer/material_bindings.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
@@ -81,12 +82,13 @@ namespace ngen::renderer
         MaterialBlend blend = MaterialBlend::Opaque;
         // Masked's cutoff, finite and from 0 to 1.
         float cutoff = 0.5f;
-        // Smooths a Masked material's edges on a device with several samples per pixel. Set only with Masked.
+        // Smooths a Masked material's edges where it is drawn with several samples per pixel. Set only with Masked.
         bool alphaToCoverage = false;
         // CullMode::None makes a two-sided material, whose back faces are lit with their normals reversed.
         rhi::CullMode cull = rhi::CullMode::Back;
         rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise;
-        // The material is drawn in a stage with depth. Without it depthTest and depthWrite have no effect.
+        // The material is drawn in stages with depth, in every one of its stage lists. Without it depthTest and
+        // depthWrite have no effect.
         bool depth = true;
         // In a stage with depth, hides the material behind nearer surfaces.
         bool depthTest = true;
@@ -95,6 +97,8 @@ namespace ngen::renderer
         std::optional<bool> depthWrite;
         // The layout of the meshes it is drawn on, whether or not it reads the second UV set.
         VertexLayout vertexLayout = VertexLayout::OneUvSet;
+        // The stage lists it is drawn in, the main one unless given, as the renderer's configuration numbers them.
+        std::vector<StageListId> stageLists = {StageListId{}};
     };
 
     // An instance's own values and resources, given in full, as MaterialDescription's are.
@@ -104,8 +108,8 @@ namespace ngen::renderer
         std::vector<MaterialResource> resources;
     };
 
-    // What a draw with the material binds. `group` is null for a material with no parameters and no resources.
-    // `vertexLayout` is the material's, an instance's being its base's.
+    // What a draw with the material in one stage list binds. `group` is null for a material with no parameters and no
+    // resources. `vertexLayout` is the material's, an instance's being its base's.
     struct MaterialBinding
     {
         rhi::PipelineHandle pipeline;
@@ -113,8 +117,8 @@ namespace ngen::renderer
         VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
-    // Owns the materials made on a device: for each, its shader, pipeline, place in the parameter storage and bind
-    // group, named by a handle. An instance shares another material's shader and pipeline, which live until the last
+    // Owns the materials made on a device: for each, its shader, pipelines, place in the parameter storage and bind
+    // group, named by a handle. An instance shares another material's shader and pipelines, which live until the last
     // material sharing them is destroyed. A material's parameters keep the same place, and its bind group is written
     // once, for the material's life. Destroying the store destroys every material still live.
     class MaterialStore
@@ -123,8 +127,9 @@ namespace ngen::renderer
         // `device` is not owned and must outlive the store. `frameLayout` and `passLayout` are the layouts of the
         // groups bound at BindingSlot::Frame and BindingSlot::Pass with its materials: {0: UniformBuffer,
         // 1: UniformBuffer} over the forward shader's frame block and the light pool, and {0: UniformBuffer} over its
-        // camera block.
-        MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout);
+        // camera block. `targets` is what each stage list draws to, by its index.
+        MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout,
+                      std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}});
 
         // A moved-from store holds no device and no materials: its size() is 0 and its find() null, and otherwise it
         // may only be destroyed or assigned to.
@@ -134,28 +139,30 @@ namespace ngen::renderer
         MaterialStore(MaterialStore &&other) noexcept;
         MaterialStore &operator=(MaterialStore &&other) noexcept;
 
-        // Checks the description, then creates the shader and the pipeline, stores the parameters (when there are
-        // any) and creates the bind group (when the material's layout is not empty). InvalidArgument naming the field
-        // for a bad description, creating nothing; a step that fails returns the device's error and leaves nothing
-        // of the material live, a page of the parameter storage aside.
+        // Checks the description, then creates the shader and a pipeline for the targets of its stage lists (two when a
+        // Masked material with alphaToCoverage has targets of one sample and of several), stores the parameters (when
+        // there are any) and creates the bind group (when the material's layout is not empty). InvalidArgument naming
+        // the field for a bad description, creating nothing; a step that fails returns the device's error and leaves
+        // nothing of the material live, a page of the parameter storage aside.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription &description);
 
-        // Makes a material that shares `base`'s shader and pipeline, with its own parameter values and resources:
-        // blend, culling, depth, vertex layout and the rest are its base's. `base` may itself be an instance, and the
-        // handle is used as one from create is. InvalidArgument naming `base` when it is not live, `parameters` when
-        // their size differs from base's, or `resources` when an entry would fail create's checks or they give another
-        // group layout than base's, creating nothing; a step that fails returns the device's error, as create does,
-        // and leaves `base` as it was.
+        // Makes a material that shares `base`'s shader and pipelines, with its own parameter values and resources:
+        // blend, culling, depth, vertex layout, stage lists and the rest are its base's. `base` may itself be an
+        // instance, and the handle is used as one from create is. InvalidArgument naming `base` when it is not live,
+        // `parameters` when their size differs from base's, or `resources` when an entry would fail create's checks or
+        // they give another group layout than base's, creating nothing; a step that fails returns the device's error,
+        // as create does, and leaves `base` as it was.
         [[nodiscard]] std::expected<MaterialHandle, ngen::Error> createInstance(
             MaterialHandle base, const MaterialInstanceDescription &description);
 
-        // Destroys the material's bind group and, when no other live material shares them, its pipeline and then its
+        // Destroys the material's bind group and, when no other live material shares them, its pipelines and then its
         // shader, which the device frees once the frames using them have finished; and releases its place in the
         // parameter storage. A null or stale handle is ignored.
         void destroy(MaterialHandle material);
 
-        // Null for a null or stale handle.
-        [[nodiscard]] const MaterialBinding *find(MaterialHandle material) const;
+        // What a draw of the material in that stage list binds. Null for a null or stale handle, and for a list the
+        // material doesn't name. Valid until the material is destroyed or another is made.
+        [[nodiscard]] const MaterialBinding *find(MaterialHandle material, StageListId stageList = {}) const;
 
         // The number of live materials.
         [[nodiscard]] size_t size() const;
@@ -166,7 +173,7 @@ namespace ngen::renderer
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:
-        // Holds the device, the layouts and the materials.
+        // Holds the device, the layouts, what each stage list draws to and the materials.
         struct Impl;
 
         std::unique_ptr<Impl> impl_;

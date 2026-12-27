@@ -81,14 +81,15 @@ namespace ngen::rhi::vulkan
             return limits_;
         }
 
-        // The depth image's format: chosen with the physical device, fixed for the context's life.
+        // The device's depth format, of the depth image and of Depth textures: chosen with the physical device, fixed for
+        // the context's life.
         [[nodiscard]] ngen::rhi::DepthFormat depthFormat() const
         {
             return depthFormat_;
         }
 
-        // The samples per pixel passes render with: the largest count not above the one asked for that colour and
-        // depth framebuffer attachments both support, fixed for the context's life.
+        // The samples per pixel passes that draw to the swap chain render with: the largest count not above the one
+        // asked for that colour and depth framebuffer attachments both support, fixed for the context's life.
         [[nodiscard]] uint32_t sampleCount() const
         {
             return sampleCount_;

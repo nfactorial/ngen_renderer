@@ -48,4 +48,14 @@ namespace example
     // A buffer of that usage holding `data`. On failure nothing is left on the device.
     [[nodiscard]] std::expected<ngen::rhi::BufferHandle, ngen::Error> createFilledBuffer(
         ngen::rhi::Device &device, ngen::rhi::BufferUsage usage, std::span<const std::byte> data);
+
+    // The shared cube's vertex and index buffers. It owns neither: whoever is given them destroys both.
+    struct CubeBuffers
+    {
+        ngen::rhi::BufferHandle vertices;
+        ngen::rhi::BufferHandle indices;
+    };
+
+    // Buffers holding cubeVertices() and cubeIndices(). On failure nothing is left on the device.
+    [[nodiscard]] std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device);
 } // namespace example

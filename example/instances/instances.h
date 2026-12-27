@@ -1,6 +1,7 @@
 // Spec: example-instances. Behaviour changes go through it.
 #pragma once
 
+#include "../support/geometry.h"
 #include "../support/scene.h"
 
 #include <ngen/renderer/material.h>
@@ -38,7 +39,8 @@ namespace example
         // Creates the cube's vertex and index buffers, the patterns and their sampler, then the cubes' materials.
         [[nodiscard]] std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                               ngen::renderer::Renderer &renderer) override;
-        void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const override;
+        [[nodiscard]] std::expected<void, ngen::Error> draw(SceneFrame &frame,
+                                                            ngen::platform::PixelSize size) override;
         void destroy() noexcept override;
 
     private:
@@ -49,8 +51,7 @@ namespace example
         ngen::rhi::Device *device_ = nullptr;
         ngen::renderer::Renderer *renderer_ = nullptr;
         ngen::renderer::StageId opaque_{};
-        ngen::rhi::BufferHandle vertexBuffer_;
-        ngen::rhi::BufferHandle indexBuffer_;
+        CubeBuffers cube_;
         std::array<ngen::rhi::TextureHandle, kPatternCount> patterns_;
         ngen::rhi::SamplerHandle sampler_;
         std::array<ngen::renderer::MaterialHandle, kInstanceCount> cubes_;

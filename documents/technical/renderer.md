@@ -161,8 +161,8 @@ the link rule, which keeps its explicit `DEPENDS`.
 
 ## Lighting: a frame light pool, with light sets the meshes name
 
-**Selected:** the render list holds the frame's light pool (ambient is a frame colour; directional
-and point lights are pool entries), uploaded once a frame into the `Frame` group. It also holds
+**Selected:** each render list holds its own light pool (ambient is one colour for the list; directional
+and point lights are pool entries), uploaded once a frame into its `Frame` group. It also holds
 light sets, each a list of at most 8 pool indices. Each mesh item names a light set. When it
 records a mesh, the renderer pushes its set's count and indices beside the world matrix, and the
 shader loops over that count only, so a mesh with no lights pays one failed loop test.

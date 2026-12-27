@@ -3,6 +3,7 @@
 #include "mesh.h"
 
 #include "../support/geometry.h"
+#include "../support/projection.h"
 #include "../support/scene.h"
 #include "scene_fixture.h"
 
@@ -37,7 +38,7 @@ namespace
     protected:
         void SetUp() override
         {
-            ASSERT_NO_FATAL_FAILURE(createRenderer(example::opaqueDepthConfiguration()));
+            ASSERT_NO_FATAL_FAILURE(createRenderer(example::meshConfiguration()));
         }
 
         // Makes a renderer of that configuration and a scene, and notes what is live before the scene is created.
@@ -49,6 +50,15 @@ namespace
             // Frees what an earlier renderer left for the frames to finish with.
             ASSERT_NO_FATAL_FAILURE(finishFrames());
             makeScene(NGEN_TEST_MESH_MATERIAL_PATH);
+        }
+
+        // Renders what the scene draws, actions and all.
+        void renderFrame()
+        {
+            const example::SceneFrame frame = drawnFrame();
+            const auto rendered = renderer->render(frame.list, frame.actions);
+            ASSERT_TRUE(rendered.has_value()) << rendered.error().message;
+            EXPECT_EQ(*rendered, FrameResult::Presented);
         }
 
         // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps.
@@ -89,6 +99,27 @@ namespace
         }
     };
 } // namespace
+
+TEST(MeshConfiguration, IsTheOpaqueDepthConfigurationWithTheDieViewList)
+{
+    const RendererConfiguration configuration = example::meshConfiguration();
+    const RendererConfiguration base = example::opaqueDepthConfiguration();
+    ASSERT_EQ(configuration.stages.size(), base.stages.size());
+    for (size_t i = 0; i < base.stages.size(); ++i)
+    {
+        EXPECT_EQ(configuration.stages[i].name, base.stages[i].name);
+        EXPECT_EQ(configuration.stages[i].depth, base.stages[i].depth);
+    }
+    EXPECT_EQ(configuration.clearColor, base.clearColor);
+    ASSERT_EQ(configuration.textureLists.size(), 1u);
+    const TextureStageList &view = configuration.textureLists[0];
+    EXPECT_EQ(view.name, "Die view");
+    EXPECT_EQ(view.target, (TextureTarget{TextureFormat::R8G8B8A8Unorm, 4}));
+    ASSERT_EQ(view.stages.size(), 1u);
+    EXPECT_EQ(view.stages[0].name, "Opaque");
+    EXPECT_TRUE(view.stages[0].depth);
+    EXPECT_EQ(view.clearColor, (std::array{0.15f, 0.15f, 0.2f, 1.0f}));
+}
 
 TEST_F(MeshScene, TheVertexBufferIsTheSharedCubeWithASecondUvSetOfStride56)
 {
@@ -188,11 +219,16 @@ TEST_F(MeshScene, TheSpotsTextureHasEachNumbersSpotsInItsCell)
 TEST_F(MeshScene, TheDiesMaterialHasItsValuesTextureSamplerAndTwoUvSets)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    const RenderList list = drawn();
+    const RenderList list = drawnFrame().list;
     ASSERT_EQ(list.meshes().size(), 1u);
-    const MaterialBinding *const binding = renderer->materials().find(list.meshes()[0].material);
-    ASSERT_NE(binding, nullptr);
-    EXPECT_EQ(binding->vertexLayout, VertexLayout::TwoUvSets);
+    // It is drawn in the main stage list and in "Die view".
+    for (const StageListId stageList : {StageListId{}, renderer->stageList("Die view").value()})
+    {
+        SCOPED_TRACE(stageList.index);
+        const MaterialBinding *const binding = renderer->materials().find(list.meshes()[0].material, stageList);
+        ASSERT_NE(binding, nullptr);
+        EXPECT_EQ(binding->vertexLayout, VertexLayout::TwoUvSets);
+    }
 
     // The die's two buffers are written first, then its material's parameters.
     ASSERT_GE(forwarding.bufferWrites.size(), 3u);
@@ -224,7 +260,8 @@ TEST_F(MeshScene, TheDiesMaterialHasItsValuesTextureSamplerAndTwoUvSets)
 TEST_F(MeshScene, AFrameDrawsTheTurningDieAsBeforeWithTheSpritesOverIt)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    const RenderList list = drawn();
+    const example::SceneFrame frame = drawnFrame();
+    const RenderList &list = frame.list;
 
     ASSERT_EQ(list.cameras().size(), 1u);
     EXPECT_EQ(list.cameras()[0].stage, renderer->stage("Opaque").value());
@@ -242,9 +279,150 @@ TEST_F(MeshScene, AFrameDrawsTheTurningDieAsBeforeWithTheSpritesOverIt)
     EXPECT_EQ(item.indexCount, 36u);
     EXPECT_EQ(item.indexBuffer.type, IndexType::Uint32);
     EXPECT_EQ(item.lights.count, 1u);
-    EXPECT_EQ(list.sprites().size(), 3u);
 
-    EXPECT_EQ(renderer->render(list).value(), FrameResult::Presented);
+    // The sprites example's three sprites, then the view's.
+    ASSERT_EQ(list.sprites().size(), 4u);
+    EXPECT_EQ(list.sprites()[0].position, (std::array{64.0f, 64.0f}));
+    EXPECT_EQ(list.sprites()[1].position, (std::array{32.0f, 32.0f}));
+    EXPECT_EQ(list.sprites()[2].position, (std::array{480.0f, 32.0f}));
+    const Sprite &view = list.sprites()[3];
+    EXPECT_EQ(view.stage, renderer->stage("UI").value());
+    EXPECT_EQ(view.layer, 2);
+    EXPECT_EQ(view.position, (std::array{416.0f, 256.0f}));
+    EXPECT_EQ(view.size, (std::array{192.0f, 192.0f}));
+    EXPECT_EQ(view.uv, (std::array{0.0f, 0.0f, 1.0f, 1.0f}));
+    EXPECT_EQ(view.tint, (std::array{1.0f, 1.0f, 1.0f, 1.0f}));
+    ASSERT_EQ(frame.actions.size(), 1u);
+    EXPECT_EQ(view.texture, frame.actions[0].color);
+    // The spots' sampler, which the die's material holds.
+    const auto &entries = forwarding.bindGroupDescriptions.at(0).entries;
+    EXPECT_EQ(view.sampler, std::get<SamplerHandle>(entries.at(2).resource));
+
+    ASSERT_NO_FATAL_FAILURE(renderFrame());
+}
+
+TEST_F(MeshScene, AFramesActionDrawsTheSameDieFromTheSideIntoTheViewsTextures)
+{
+    ASSERT_NO_FATAL_FAILURE(createScene());
+    const example::SceneFrame frame = drawnFrame();
+
+    ASSERT_EQ(frame.actions.size(), 1u);
+    const RenderToTextureAction &action = frame.actions[0];
+    const StageListId viewList = renderer->stageList("Die view").value();
+    const StageId viewOpaque = renderer->stage("Opaque", viewList).value();
+    EXPECT_EQ(action.stageList, viewList);
+    for (const auto &[texture, format] : {std::pair{action.color, TextureFormat::R8G8B8A8Unorm},
+                                          std::pair{action.depth, TextureFormat::Depth}})
+    {
+        const auto description = device.textureDescription(texture);
+        ASSERT_TRUE(description.has_value());
+        EXPECT_EQ(description->width, 256u);
+        EXPECT_EQ(description->height, 256u);
+        EXPECT_EQ(description->format, format);
+        EXPECT_EQ(description->sampleCount, 4u);
+        EXPECT_TRUE(description->renderTarget);
+    }
+
+    ASSERT_EQ(action.list.cameras().size(), 1u);
+    EXPECT_EQ(action.list.cameras()[0].stage, viewOpaque);
+    // translation(0, 0, -3) * Rx(0.6) * Ry(-0.8), column by column.
+    const float cx = std::cos(0.6f);
+    const float sx = std::sin(0.6f);
+    const float cy = std::cos(-0.8f);
+    const float sy = std::sin(-0.8f);
+    const Matrix4 expectedView = {cy, sx * sy, -cx * sy, 0, 0, cx, sx, 0, sy, -sx * cy, cx * cy, 0, 0, 0, -3, 1};
+    for (size_t i = 0; i < expectedView.size(); ++i)
+    {
+        EXPECT_NEAR(action.list.cameras()[0].camera.view[i], expectedView[i], 1e-6f) << i;
+    }
+    EXPECT_EQ(action.list.cameras()[0].camera.projection, example::makeProjection({256, 256}));
+
+    EXPECT_EQ(action.list.ambient(), (std::array{0.05f, 0.05f, 0.05f}));
+    ASSERT_EQ(action.list.lights().size(), 1u);
+    const auto *const light = std::get_if<DirectionalLight>(&action.list.lights()[0]);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(light->direction, (std::array{-0.4f, -1.0f, -0.6f}));
+    EXPECT_EQ(light->color, (std::array{1.0f, 1.0f, 1.0f}));
+    EXPECT_EQ(light->intensity, 3.0f);
+
+    ASSERT_EQ(action.list.meshes().size(), 1u);
+    ASSERT_EQ(frame.list.meshes().size(), 1u);
+    const MeshItem &item = action.list.meshes()[0];
+    const MeshItem &inWindow = frame.list.meshes()[0];
+    EXPECT_EQ(item.stage, viewOpaque);
+    EXPECT_EQ(item.world, inWindow.world);
+    EXPECT_EQ(item.material, inWindow.material);
+    ASSERT_EQ(item.vertexBuffers.size(), 1u);
+    EXPECT_EQ(item.vertexBuffers[0].buffer, inWindow.vertexBuffers.at(0).buffer);
+    EXPECT_EQ(item.indexBuffer.buffer, inWindow.indexBuffer.buffer);
+    EXPECT_EQ(item.indexCount, 36u);
+    EXPECT_EQ(item.vertexLayout, VertexLayout::TwoUvSets);
+    EXPECT_EQ(item.lights.count, 1u);
+    EXPECT_EQ(item.lights.indices[0], 0u);
+    EXPECT_TRUE(action.list.sprites().empty());
+}
+
+TEST_F(MeshScene, AFrameHasThePassOfTheViewWithDepthThenTheMainPasses)
+{
+    ASSERT_NO_FATAL_FAILURE(createScene());
+    const example::SceneFrame frame = drawnFrame();
+    ASSERT_EQ(frame.actions.size(), 1u);
+    // The fixture ran frames of its own before the scene's.
+    const size_t before = device.frames().size();
+    ASSERT_EQ(renderer->render(frame.list, frame.actions).value(), FrameResult::Presented);
+    ASSERT_EQ(device.frames().size(), before + 1);
+
+    // Each pass: what it draws to, and what it draws.
+    struct Pass
+    {
+        BeginRenderingCommand begin;
+        std::vector<uint32_t> indexCounts;
+        uint32_t sprites = 0;
+    };
+    std::vector<Pass> passes;
+    for (const RecordedCommand &command : device.frames().back())
+    {
+        if (const auto *const begin = std::get_if<BeginRenderingCommand>(&command))
+        {
+            passes.push_back({*begin, {}, 0});
+        }
+        else if (const auto *const indexed = std::get_if<DrawIndexedCommand>(&command))
+        {
+            ASSERT_FALSE(passes.empty());
+            passes.back().indexCounts.push_back(indexed->indexCount);
+        }
+        else if (const auto *const draw = std::get_if<DrawCommand>(&command))
+        {
+            ASSERT_FALSE(passes.empty());
+            passes.back().sprites += draw->instanceCount;
+        }
+    }
+    ASSERT_EQ(passes.size(), 3u);
+
+    EXPECT_EQ(passes[0].begin.target.texture, frame.actions[0].color);
+    EXPECT_EQ(passes[0].begin.target.load, LoadOp::Clear);
+    EXPECT_EQ(passes[0].begin.target.store, StoreOp::Store);
+    EXPECT_EQ(passes[0].begin.target.clearColor, (std::array{0.15f, 0.15f, 0.2f, 1.0f}));
+    ASSERT_TRUE(passes[0].begin.depth.has_value());
+    EXPECT_EQ(passes[0].begin.depth->texture, frame.actions[0].depth);
+    EXPECT_EQ(passes[0].indexCounts, std::vector<uint32_t>{36});
+    EXPECT_EQ(passes[0].sprites, 0u);
+
+    EXPECT_EQ(passes[1].begin.target.texture, TextureHandle{});
+    EXPECT_TRUE(passes[1].begin.depth.has_value());
+    EXPECT_EQ(passes[1].indexCounts, std::vector<uint32_t>{36});
+    EXPECT_EQ(passes[1].sprites, 0u);
+
+    EXPECT_EQ(passes[2].begin.target.texture, TextureHandle{});
+    EXPECT_TRUE(passes[2].indexCounts.empty());
+    EXPECT_EQ(passes[2].sprites, 4u);
+    // TearDown checks that no warning or error reached the sink.
+}
+
+TEST_F(MeshScene, CreateFailsWithoutTheDieViewStageList)
+{
+    ASSERT_NO_FATAL_FAILURE(createRenderer(example::opaqueDepthConfiguration()));
+    failToCreateAndDestroy(ngen::ErrorCode::Internal, 0);
 }
 
 TEST_F(MeshScene, DestroyLeavesNothingOfTheSceneAndCanBeRepeated)
@@ -260,7 +438,7 @@ TEST_F(MeshScene, DestroyLeavesNothingOfTheSceneAndCanBeRepeated)
 TEST_F(MeshScene, DestroyAfterAFrameLeavesNoMaterialTextureSamplerOrPipelineOfTheScene)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_EQ(renderer->render(drawn()).value(), FrameResult::Presented);
+    ASSERT_NO_FATAL_FAILURE(renderFrame());
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(renderer->materials().size(), 0u);
@@ -270,7 +448,7 @@ TEST_F(MeshScene, DestroyAfterAFrameLeavesNoMaterialTextureSamplerOrPipelineOfTh
     EXPECT_EQ(device.liveShaders(), shadersBefore);
 }
 
-TEST_F(MeshScene, DestroyTakesTheSpritesThenTheMaterialThenTheTextureAndSamplerThenTheBuffers)
+TEST_F(MeshScene, DestroyTakesTheSpritesThenTheMaterialThenTheTexturesAndSamplerThenTheBuffers)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     forwarding.destroyed.clear();
@@ -278,7 +456,8 @@ TEST_F(MeshScene, DestroyTakesTheSpritesThenTheMaterialThenTheTextureAndSamplerT
     EXPECT_EQ(forwarding.destroyed,
               (std::vector{Destroyed::Sampler, Destroyed::Texture, Destroyed::Texture, // the sprites'
                            Destroyed::BindGroup, Destroyed::Pipeline, Destroyed::Shader,
-                           Destroyed::Texture, Destroyed::Sampler, Destroyed::Buffer, Destroyed::Buffer}));
+                           Destroyed::Texture, Destroyed::Texture, Destroyed::Texture, // the spots' and the view's
+                           Destroyed::Sampler, Destroyed::Buffer, Destroyed::Buffer}));
 }
 
 TEST_F(MeshScene, DestroyCleansUpAfterACreateThatFailedAtTheIndexBuffer)
@@ -289,7 +468,7 @@ TEST_F(MeshScene, DestroyCleansUpAfterACreateThatFailedAtTheIndexBuffer)
 
 TEST_F(MeshScene, DestroyCleansUpAfterACreateThatFailedAtTheMaterial)
 {
-    // The vertex and index buffers, the texture and the sampler are made by then.
+    // The vertex and index buffers, the textures, the view's two among them, and the sampler are made by then.
     forwarding.bindGroupsAllowed = 0;
     failToCreateAndDestroy(ngen::ErrorCode::DeviceLost, 1);
 }
@@ -297,7 +476,7 @@ TEST_F(MeshScene, DestroyCleansUpAfterACreateThatFailedAtTheMaterial)
 // Everything of the die is made before the sprites look up their stage.
 TEST_F(MeshScene, DestroyCleansUpAfterACreateThatFailedAtTheSprites)
 {
-    RendererConfiguration configuration = example::opaqueDepthConfiguration();
+    RendererConfiguration configuration = example::meshConfiguration();
     std::erase_if(configuration.stages, [](const StageDescription &stage) { return stage.name == "UI"; });
     ASSERT_NO_FATAL_FAILURE(createRenderer(configuration));
     failToCreateAndDestroy(ngen::ErrorCode::Internal, 1);
@@ -314,7 +493,7 @@ TEST_F(MeshScene, DrawTurnsTheDieByTheSecondsSinceCreate)
     const uint64_t afterCreate = SDL_GetTicksNS();
     SDL_Delay(50);
     const uint64_t beforeDraw = SDL_GetTicksNS();
-    const RenderList list = drawn();
+    const RenderList list = drawnFrame().list;
     const uint64_t afterDraw = SDL_GetTicksNS();
     ASSERT_EQ(list.meshes().size(), 1u);
 

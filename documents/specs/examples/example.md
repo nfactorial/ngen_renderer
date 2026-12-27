@@ -33,8 +33,11 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   copies and a virtual destructor:
   - `std::expected<void, ngen::Error> create(rhi::Device&, renderer::Renderer&)` creates the
     scene's resources and looks up the renderer's stages it draws in;
-  - `void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and
-    sprites to a cleared list, `size` being the window's `pixelSize()` when the frame is drawn;
+  - `std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items
+    and sprites to a cleared frame, `size` being the window's `pixelSize()` when the frame is drawn, and
+    first remakes any resource of the scene that depends on `size` when it has changed;
+    `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }`
+    holds the main stage list's request and the frame's actions;
   - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
     made before it failed, and does nothing after a missing `create` or when called again. `run`
     calls it before destroying the renderer and device, because the scene is owned by the caller
@@ -65,7 +68,7 @@ keeps. It mounts six scenes, each with its own spec and executable: the
 - An example prints nothing when all is well (without `verbose`), and exits with status 0 when the window is
   closed. Any failure, at start-up or after it (starting SDL, fetching the window's handles,
   creating the renderer, the renderer lacking a stage the scene draws in, creating a scene's
-  resources or materials, reading or writing the pipeline cache file, `onResumed`
+  resources or materials, a scene's `draw` returning an error, reading or writing the pipeline cache file, `onResumed`
   or `render` returning an error), is printed once to `stderr`;
   the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
@@ -74,9 +77,9 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   `SDL_ShowSimpleMessageBox` (an error box titled "nGen - Vulkan Test", no parent window), which
   returns once the user dismisses it.
 - The frame loop is `ngen::platform::runEventLoop` on the example's window: its events callback
-  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the list,
-  has the scene draw into it, renders it and returns `Wait` for `frameStep`'s `Wait`, `Continue`
-  for `Continue`, and the render error for `Fail`; `Suspended` reaches the device through the window's suspend
+  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the frame,
+  has the scene draw into it, renders its list and actions and returns `Wait` for `frameStep`'s `Wait`,
+  `Continue` for `Continue`, and the render error for `Fail`, or the error of a `draw` that failed; `Suspended` reaches the device through the window's suspend
   handler, which calls `onSuspended`, so the queued `Suspended` event is not forwarded again. The
   suspend handler is set once the device has a window attached, and cleared before the device is
   destroyed. The handler logs `suspend handler: calling onSuspended` with `SDL_Log` before calling
@@ -101,6 +104,11 @@ keeps. It mounts six scenes, each with its own spec and executable: the
 - Each compiled shader or material is loaded from `shaders/` beside the executable. The copy there (or in
   `NGEN_ANDROID_ASSETS_DIR/shaders/` on Android) is a build output that depends on the compiled `.spv` and
   is part of the example's build, so it is remade exactly when the `.spv` changes.
+- `ngen_compile_slang` and `example_add_shader` take the names of the module's fragment entries as
+  `FRAGMENT_ENTRIES`, `fragmentMain` alone when not given; its vertex entry is always `vertexMain`. All are in the
+  one `.spv`, under their own names. `FRAGMENT_ENTRIES` needs at least one name, and an argument
+  `ngen_compile_slang` doesn't know stops configure with its usage message. An example can have any number of
+  shaders and materials, each with a copy target of its own.
 - `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step, the shared
   projection and the parameter bytes with GoogleTest, without SDL or a device.
 - The fixtures of the scenes' tests on the fake device share one base fixture, from a test header of the
@@ -108,6 +116,17 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   and the scene, and gives its tests the names that spec gives for a fixture that holds the class. The tests of a
   material's output, labelled `gpu`, draw it through that spec's `ngen_renderer_test_support`, with
   parameters made by `parameterBytes`.
+- `example/CMakeLists.txt` sets up every scene's test program with `example_add_scene_tests`, and every test that runs
+  an example with a compiled file missing with `example_add_missing_file_test`. Each is given only what differs between
+  scenes:
+  - `example_add_scene_tests(<target> EXAMPLE <example> SOURCES <file>... DEFINITIONS <definition>... [GPU_TESTS <pattern>])`:
+    a GoogleTest program of those sources, built after `<example>`, whose compiled files it reads, with the example's own
+    folder and its material layout headers on its include path. The tests matching `GPU_TESTS` are labelled `gpu` and the
+    others are not; without it, none is.
+  - `example_add_missing_file_test(<name> EXAMPLE <example> MISSING <file> [PRESENT <file>])`: a test of that name that
+    runs `<example>` in a folder of the test's own without `shaders/<MISSING>.spv`, holding `shaders/<PRESENT>.spv` when
+    given, and passes when the example prints an error naming the missing file, prints nothing to `stdout` and exits with
+    status 1.
 
 ## Modules and interfaces
 
@@ -125,6 +144,11 @@ share.
   `Continue`; `Skipped` and a `SurfaceLost` error are `Wait`; any other error is `Fail`. The frame
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
+- `drawFrame(Scene&, renderer::Renderer&, SceneFrame&, platform::PixelSize) → std::expected<FrameStep, ngen::Error>`,
+  in `example/support/draw_frame.h`: one frame of the frame loop: it clears the frame, has the scene draw
+  into it for a window of that size, and renders its list and actions. It returns `Continue` or `Wait`, as
+  `frameStep` says of the render, and never `Fail`: the render's error is returned in its place, as is the
+  scene's when its `draw` fails, and then nothing is rendered.
 - `loadShader(path)`, in `example/support/shader.h`: a compiled shader's bytes, the path being relative to the
   working directory, or on Android to the APK's assets; `NotFound`, naming the path, when it cannot be read.
 - `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
@@ -137,6 +161,9 @@ share.
   that usage holding `data`; on failure nothing is left on the device.
 - `cubeVertices()` and `cubeIndices()`, in `example/support/geometry.h`: the shared cube, 24
   `Vertex` values and 36 `uint32_t` indices.
+- `createCubeBuffers(device)`, in `example/support/geometry.h`: the shared cube in two buffers, a
+  `CubeBuffers { rhi::BufferHandle vertices; rhi::BufferHandle indices; }`, which the caller destroys; on failure
+  nothing is left on the device.
 - `createFilledTexture(device, description, pixels)`, in `example/support/texture.h`: a texture of that
   description holding `pixels`; on failure nothing is left on the device.
 - `parameterBytes(parameters)`, in `example/support/parameters.h`: the bytes of a trivially copyable struct or class
@@ -169,86 +196,7 @@ share.
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
 - `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
   gives the same eight values.
-
-## Pending changes
-
-### Scenes that draw to textures  [ready]
-
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Render-to-texture stage lists`
-**Milestone:** [Render to texture](../README.md)
-
-**Brief:** A scene can submit render-to-texture actions with its frame, and can remake what depends on the window's size before the frame is
-drawn. `draw` gets a frame to fill in place of a render list, may change the scene, and can fail.
-
-**Changes:**
-- **Replace** (Constraints): "`void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and sprites to a cleared list,
-  `size` being the window's `pixelSize()` when the frame is drawn;" with
-  "`std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items and sprites to a cleared frame, `size` being the
-  window's `pixelSize()` when the frame is drawn, and first remakes any resource of the scene that depends on `size` when it has changed;
-  `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }` holds the main stage list's request and
-  the frame's actions;".
-- **Replace** (Constraints): "creating a scene's resources or materials, reading" with "creating a scene's resources or materials, a scene's `draw`
-  returning an error, reading".
-- **Replace** (Constraints): "its frame callback clears the list, has the scene draw into it, renders it and returns" with "its frame callback clears
-  the frame, has the scene draw into it, renders its list and actions and returns".
-
-**Read first:** `example/support/scene.h`, `example/support/run.cpp`, `example/tests/scene_fixture.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/scene.h` `Scene`, `SceneFrame` | modify | code |
-| `example/support/run.cpp` | modify | code |
-| `example/triangle/`, `example/sprites/`, `example/mesh/`, `example/materials/`, `example/instances/`: each scene's `draw` | modify | code |
-| `example/tests/scene_fixture.h`, and the scenes' tests that call `draw` | modify | code |
-
-**Fixed:** `SceneFrame` and `draw`'s signature.
-**Free:** how the fixture gives its tests what a scene drew.
-**Guardrails:**
-- The five scenes add to `frame.list` what they add now, and return success.
-- The Android example builds the triangle's scene too.
-
-**Done when:**
-- *Agent-checkable:* CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking what they checked.
-- *Human check:* run all five examples, resize one, and see that they look as before and print nothing.
-
-**Delegation:** Sonnet implementer, light review: the examples' own code, with nothing outside them relying on it.
-
-### Shaders with several fragment entries  [ready]
-
-**Blocked by:** none
-**Milestone:** [Render to texture](../README.md)
-
-**Brief:** The build can compile a Slang module that has fragment entries of other names, and an example can load both a shader and a material. Neither
-changes what is built now.
-
-**Changes:**
-- **Add** (Constraints, after the item on `shaders/` beside the executable): "- `ngen_compile_slang` and `example_add_shader` take the names of the module's
-  fragment entries as `FRAGMENT_ENTRIES`, `fragmentMain` alone when not given; its vertex entry is always `vertexMain`. All are in the one `.spv`,
-  under their own names. An example can have any number of shaders and materials, each with a copy target of its own."
-
-**Read first:** `cmake/shaders.cmake`, `example/CMakeLists.txt` (`example_add_shader`, `example_add_material`, `example_install_shader`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `cmake/shaders.cmake` `ngen_compile_slang` | modify | config |
-| `example/CMakeLists.txt` `example_add_shader`, `example_install_shader` | modify | config |
-| `ngen_rhi_vulkan/tests/shaders/` (a module with two fragment entries), `ngen_rhi_vulkan/tests/CMakeLists.txt` | create, modify | code, config |
-| `ngen_rhi_vulkan/tests/pipeline_state_tests.cpp` | modify | code |
-
-**Fixed:** the argument's name. Existing calls stay as they are written.
-**Free:** the copy targets' names.
-**Guardrails:**
-- `example_install_shader` makes the custom target `<target>_shaders` once per call today, so a second call for one example fails to configure: its
-  name includes the shader's.
-
-**Done when:**
-- *Agent-checkable:* a `gpu` test draws with each of the two fragment entries of one compiled module and reads back a different colour for each · every
-  `.spv` built before is still built and copied · CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking
-  what they checked.
-- *Human check:* run `example_triangle` and `example_mesh`, and see that they look as before and print nothing.
-
-**Delegation:** Sonnet implementer, light review: two build functions with defaults that keep every caller as it is.
+- On a forwarding device over a `FakeDevice`, `createCubeBuffers` makes a `Vertex` buffer of 1152 bytes holding
+  `cubeVertices()` and an `Index` buffer of 144 bytes holding `cubeIndices()`, and nothing else. When creating or writing
+  either buffer fails, it returns that error and, once the pending frames are finished, `liveBuffers()` is what it was
+  before the call.

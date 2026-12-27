@@ -1,52 +1,24 @@
 // Spec: rhi-binding-state. Behaviour changes go through it.
+#include "test_liveness.h"
+
 #include <ngen/rhi/binding_state.h>
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
 
 using namespace ngen::rhi;
+using test_support::TestLiveness;
 
 namespace
 {
-    // Every handle is live except those named dead.
-    class TestLiveness final : public ResourceLiveness
-    {
-    public:
-        [[nodiscard]] bool isLive(const BufferHandle buffer) const override
-        {
-            return !contains(deadBuffers, buffer);
-        }
-
-        [[nodiscard]] bool isLive(const TextureHandle texture) const override
-        {
-            return !contains(deadTextures, texture);
-        }
-
-        [[nodiscard]] bool isLive(const SamplerHandle sampler) const override
-        {
-            return !contains(deadSamplers, sampler);
-        }
-
-        std::vector<BufferHandle> deadBuffers;
-        std::vector<TextureHandle> deadTextures;
-        std::vector<SamplerHandle> deadSamplers;
-
-    private:
-        template <typename Tag>
-        static bool contains(const std::vector<Handle<Tag>> &handles, const Handle<Tag> handle)
-        {
-            return std::ranges::find(handles, handle) != handles.end();
-        }
-    };
-
     constexpr TextureHandle kTexture{0, 1};
     constexpr SamplerHandle kSampler{0, 1};
     constexpr BufferHandle kUniform{0, 1};
+    constexpr PassTarget kDepthPass{SwapChainTarget{}, true}; // draws to the swap chain and has depth
 
     BindGroupLayout textureAndSampler()
     {
@@ -78,11 +50,54 @@ namespace
     {
         BindingState state;
         state.beginFrame();
-        state.beginPass(false);
+        state.beginPass(PassTarget{});
         EXPECT_TRUE(state.bindPipeline(pipeline).has_value());
         return state;
     }
 } // namespace
+
+TEST(BindingState, APipelineDrawsToThePassTargetWhenItListsItWhateverItsDepthUse)
+{
+    constexpr TextureTarget texture{TextureFormat::R16G16B16A16Float, 4};
+    GraphicsPipelineDescription toSwapChain;
+    toSwapChain.targets = {SwapChainTarget{}};
+    GraphicsPipelineDescription toTexture;
+    toTexture.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, 1}, texture};
+    BindingState state;
+    state.beginFrame();
+
+    state.beginPass(PassTarget{SwapChainTarget{}});
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+
+    state.beginPass(PassTarget{texture, true});
+    EXPECT_FALSE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_TRUE(state.drawsToPassTarget(toTexture));
+
+    // It asks about the pipeline given, whichever is bound, and binds nothing.
+    EXPECT_FALSE(state.pipelineBound());
+    EXPECT_FALSE(state.bindPipeline(toSwapChain).has_value());
+    EXPECT_TRUE(state.drawsToPassTarget(toTexture));
+}
+
+TEST(BindingState, BeforeAFramesFirstPassAPipelineIsAskedAboutTheSwapChain)
+{
+    constexpr TextureTarget texture{TextureFormat::R16G16B16A16Float, 4};
+    GraphicsPipelineDescription toSwapChain;
+    toSwapChain.targets = {SwapChainTarget{}};
+    GraphicsPipelineDescription toTexture;
+    toTexture.targets = {texture};
+    BindingState state;
+    state.beginFrame();
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+
+    // The last pass of the frame before is forgotten.
+    state.beginPass(PassTarget{texture});
+    state.beginFrame();
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+}
 
 TEST(BindingState, WithEverythingBoundADrawIsAccepted)
 {
@@ -98,7 +113,7 @@ TEST(BindingState, ADrawWithNoPipelineBoundInTheFrameIsRejected)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     EXPECT_FALSE(state.pipelineBound());
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: no pipeline is bound");
 }
@@ -108,7 +123,7 @@ TEST(BindingState, BeginFrameUnbindsThePipeline)
     BindingState state = boundTo(framedMaterialPipeline());
     EXPECT_TRUE(state.pipelineBound());
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     EXPECT_FALSE(state.pipelineBound());
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: no pipeline is bound");
 }
@@ -118,14 +133,14 @@ TEST(BindingState, BindGroupAndPushConstantsNeedAPipelineBoundInThisPass)
     const TestLiveness resources;
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
                         "bindGroup: no pipeline is bound in this pass");
     expectInvalidSaying(state.pushConstants(8), "pushConstants: no pipeline is bound in this pass");
 
     // A pipeline bound in an earlier pass stays bound for the frame, but not in this pass.
     ASSERT_TRUE(state.bindPipeline(framedMaterialPipeline()).has_value());
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     EXPECT_TRUE(state.pipelineBound());
     expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
                         "bindGroup: no pipeline is bound in this pass");
@@ -245,7 +260,7 @@ TEST(BindingState, BeginPassClearsTheGroupsAndThePushConstants)
     ASSERT_TRUE(state.bindGroup(BindingSlot::Frame, &kFrameGroup, resources).has_value());
     ASSERT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
     ASSERT_TRUE(state.pushConstants(8).has_value());
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     expectInvalidSaying(state.draw(0, 0, 0, 0),
                         "draw: the bound pipeline's layout at slot 0 has bindings, but no group is bound there in this "
                         "pass");
@@ -256,7 +271,7 @@ TEST(BindingState, BeginPassClearsTheGroupsAndThePushConstants)
     BindingState pushState = boundTo(pushOnly);
     ASSERT_TRUE(pushState.pushConstants(8).has_value());
     EXPECT_TRUE(pushState.draw(0, 0, 0, 0).has_value());
-    pushState.beginPass(false);
+    pushState.beginPass(PassTarget{});
     expectInvalidSaying(pushState.draw(0, 0, 0, 0),
                         "draw: the bound pipeline has push constants, but none were set in this pass since it was bound");
 }
@@ -279,7 +294,7 @@ TEST(BindingState, DrawIndexedNeedsAnIndexBufferBoundInThePass)
     EXPECT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
     EXPECT_TRUE(state.drawIndexed(0, 0, 0, 0).has_value());
 
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     expectInvalidSaying(state.drawIndexed(0, 0, 0, 0), "drawIndexed: no index buffer is bound in this pass");
 }
 
@@ -363,11 +378,11 @@ TEST(BindingState, ADepthPipelineIsBoundInAPassWithDepthAndRefusedInAPassWithout
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     EXPECT_TRUE(state.bindPipeline(depthPipeline()).has_value());
     EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
 
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     expectInvalidSaying(state.bindPipeline(depthPipeline()),
                         "bindPipeline: the pipeline uses depth, but the pass has no depth target");
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: the pipeline uses depth, but the pass has no depth target");
@@ -377,7 +392,7 @@ TEST(BindingState, ADepthlessPipelineIsRefusedInAPassWithDepth)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     expectInvalidSaying(state.bindPipeline(GraphicsPipelineDescription{}),
                         "bindPipeline: the pipeline does not use depth, but the pass has a depth target");
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: the pipeline does not use depth, but the pass has a depth target");
@@ -389,7 +404,7 @@ TEST(BindingState, ARefusedPipelineIsNotBoundInThePassSoGroupsAndPushConstantsAr
     const TestLiveness resources;
     BindingState state;
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     ASSERT_FALSE(state.bindPipeline(framedMaterialPipeline()).has_value());
     expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
                         "bindGroup: no pipeline is bound in this pass");
@@ -400,7 +415,7 @@ TEST(BindingState, ABindThatMatchesAfterARefusedOneAllowsDrawsAgain)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     ASSERT_FALSE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
     ASSERT_TRUE(state.bindPipeline(depthPipeline()).has_value());
     EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
@@ -410,10 +425,10 @@ TEST(BindingState, BeginFrameForgetsTheDepthUseOfThePassAndPipeline)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     ASSERT_FALSE(state.bindPipeline(GraphicsPipelineDescription{}).has_value());
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     // The depth mismatch is forgotten: all that is left to say is that no pipeline is bound.
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: no pipeline is bound");
 }
@@ -422,17 +437,17 @@ TEST(BindingState, ARefusedPipelineStillRefusesDrawsInALaterPassThatWouldHaveMat
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     ASSERT_FALSE(state.bindPipeline(depthPipeline()).has_value());
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     EXPECT_FALSE(state.draw(0, 0, 0, 0).has_value());
 
     // The mirror: a depthless pipeline refused in a pass with depth, then a pass without depth.
     BindingState mirror;
     mirror.beginFrame();
-    mirror.beginPass(true);
+    mirror.beginPass(kDepthPass);
     ASSERT_FALSE(mirror.bindPipeline(GraphicsPipelineDescription{}).has_value());
-    mirror.beginPass(false);
+    mirror.beginPass(PassTarget{});
     EXPECT_FALSE(mirror.draw(0, 0, 0, 0).has_value());
 
     // A successful bind clears the refusal.
@@ -440,14 +455,106 @@ TEST(BindingState, ARefusedPipelineStillRefusesDrawsInALaterPassThatWouldHaveMat
     EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
 }
 
+namespace
+{
+    constexpr TextureTarget kFloatTexture{TextureFormat::R16G16B16A16Float, 1};
+    constexpr TextureTarget kFloatTextureOf4{TextureFormat::R16G16B16A16Float, 4};
+
+    GraphicsPipelineDescription pipelineDrawingTo(const std::vector<PipelineTarget> &targets)
+    {
+        GraphicsPipelineDescription pipeline;
+        pipeline.targets = targets;
+        return pipeline;
+    }
+} // namespace
+
+TEST(BindingState, APipelineIsRefusedInAPassDrawingToATargetItIsNotMadeFor)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(PassTarget{kFloatTexture});
+    expectInvalidSaying(state.bindPipeline(GraphicsPipelineDescription{}),
+                        "bindPipeline: the pass draws to TextureTarget{R16G16B16A16Float, 1}, which is not one of the "
+                        "pipeline's targets");
+    expectInvalidSaying(state.draw(0, 0, 0, 0),
+                        "draw: the pass draws to TextureTarget{R16G16B16A16Float, 1}, which is not one of the "
+                        "pipeline's targets");
+    // The format is the pass's, but not the sample count.
+    expectInvalidSaying(state.bindPipeline(pipelineDrawingTo({kFloatTextureOf4})),
+                        "bindPipeline: the pass draws to TextureTarget{R16G16B16A16Float, 1}, which is not one of the "
+                        "pipeline's targets");
+
+    state.beginPass(PassTarget{});
+    expectInvalidSaying(state.bindPipeline(pipelineDrawingTo({kFloatTexture, kFloatTextureOf4})),
+                        "bindPipeline: the pass draws to SwapChainTarget, which is not one of the pipeline's targets");
+}
+
+TEST(BindingState, APipelineListingSeveralTargetsIsBoundInAPassDrawingToEach)
+{
+    const GraphicsPipelineDescription pipeline = pipelineDrawingTo({SwapChainTarget{}, kFloatTexture});
+    BindingState state;
+    state.beginFrame();
+    for (const PassTarget &pass : {PassTarget{kFloatTexture}, PassTarget{SwapChainTarget{}}})
+    {
+        state.beginPass(pass);
+        EXPECT_TRUE(state.bindPipeline(pipeline).has_value());
+        EXPECT_TRUE(state.pushConstants(0).has_value()); // bound in the pass, not only in the frame
+        EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
+    }
+    // Bound in the pass before, it still draws in one whose target it lists, and not in one whose target it does not.
+    state.beginPass(PassTarget{kFloatTexture});
+    EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
+    state.beginPass(PassTarget{kFloatTextureOf4});
+    expectInvalidSaying(state.draw(0, 0, 0, 0),
+                        "draw: the pass draws to TextureTarget{R16G16B16A16Float, 4}, which is not one of the "
+                        "pipeline's targets");
+}
+
+TEST(BindingState, APipelineOfAnotherTargetAndDepthUseIsRefusedForItsTargetsFirst)
+{
+    BindingState state;
+    state.beginFrame();
+    state.beginPass(PassTarget{kFloatTexture, true});
+    expectInvalidSaying(state.bindPipeline(GraphicsPipelineDescription{}),
+                        "bindPipeline: the pass draws to TextureTarget{R16G16B16A16Float, 1}, which is not one of the "
+                        "pipeline's targets");
+    expectInvalidSaying(state.bindPipeline(pipelineDrawingTo({kFloatTexture})),
+                        "bindPipeline: the pipeline does not use depth, but the pass has a depth target");
+}
+
+TEST(BindingState, APipelineRefusedForItsTargetsCountsAsBoundInTheFrameButNotInThePass)
+{
+    const TestLiveness resources;
+    BindingState state = boundTo(framedMaterialPipeline());
+    ASSERT_TRUE(state.bindGroup(BindingSlot::Frame, &kFrameGroup, resources).has_value());
+    ASSERT_TRUE(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources).has_value());
+    ASSERT_TRUE(state.pushConstants(8).has_value());
+    GraphicsPipelineDescription refused = framedMaterialPipeline();
+    refused.targets = {kFloatTexture};
+    ASSERT_FALSE(state.bindPipeline(refused).has_value());
+    EXPECT_TRUE(state.pipelineBound());
+    expectInvalidSaying(state.bindGroup(BindingSlot::Material, &kMaterialGroup, resources),
+                        "bindGroup: no pipeline is bound in this pass");
+    expectInvalidSaying(state.pushConstants(8), "pushConstants: no pipeline is bound in this pass");
+
+    // In a later pass that draws to one of its targets, the draw names the refusal.
+    state.beginPass(PassTarget{kFloatTexture});
+    expectInvalidSaying(state.draw(0, 0, 0, 0),
+                        "draw: the last pipeline bound was refused for its targets, so no pipeline is bound");
+
+    // A pipeline the pass can use ends the refusal.
+    ASSERT_TRUE(state.bindPipeline(pipelineDrawingTo({kFloatTexture})).has_value());
+    EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
+}
+
 TEST(BindingState, BeginFrameClearsARefusedPipeline)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     ASSERT_FALSE(state.bindPipeline(depthPipeline()).has_value());
     state.beginFrame();
-    state.beginPass(true);
+    state.beginPass(kDepthPass);
     // The refusal is forgotten: all that is left to say is that no pipeline is bound.
     expectInvalidSaying(state.draw(0, 0, 0, 0), "draw: no pipeline is bound");
 }
@@ -469,7 +576,7 @@ TEST(BindingState, BindVertexBufferChecksUsageThenOffsetThenBinding)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     // Each call breaks every rule at once; the first in the order is the one named.
     expectInvalidSaying(state.bindVertexBuffer(kMaxVertexBindings, BufferUsage::Uniform, 64, 64),
                         "bindVertexBuffer: the buffer was not created with BufferUsage::Vertex");
@@ -503,12 +610,12 @@ TEST(BindingState, AVertexBufferStaysBoundAcrossPassesAndPipelineBindsButNotFram
 {
     BindingState state = boundTo(pipelineReadingBindings({0}));
     ASSERT_TRUE(state.bindVertexBuffer(0, BufferUsage::Vertex, 64, 0).has_value());
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     ASSERT_TRUE(state.bindPipeline(pipelineReadingBindings({0})).has_value());
     EXPECT_TRUE(state.draw(0, 0, 0, 0).has_value());
 
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     ASSERT_TRUE(state.bindPipeline(pipelineReadingBindings({0})).has_value());
     EXPECT_FALSE(state.draw(0, 0, 0, 0).has_value());
 }
@@ -536,9 +643,9 @@ TEST(BindingState, DrawChecksVertexBindingsAfterDepthUseAndRefusalAndBeforeGroup
     // vertex binding.
     BindingState refused;
     refused.beginFrame();
-    refused.beginPass(true);
+    refused.beginPass(kDepthPass);
     ASSERT_FALSE(refused.bindPipeline(pipelineReadingBindings({0})).has_value());
-    refused.beginPass(false);
+    refused.beginPass(PassTarget{});
     expectInvalidSaying(refused.draw(0, 0, 0, 0),
                         "draw: the last pipeline bound was refused for its depth use, so no pipeline is bound");
 }
@@ -547,7 +654,7 @@ TEST(BindingState, ADrawIndexedWithAnIndexBufferButNoPipelineIsRejected)
 {
     BindingState state;
     state.beginFrame();
-    state.beginPass(false);
+    state.beginPass(PassTarget{});
     ASSERT_TRUE(state.bindIndexBuffer(BufferUsage::Index, 64, IndexType::Uint16, 0).has_value());
     expectInvalidSaying(state.drawIndexed(0, 0, 0, 0), "drawIndexed: no pipeline is bound");
 }

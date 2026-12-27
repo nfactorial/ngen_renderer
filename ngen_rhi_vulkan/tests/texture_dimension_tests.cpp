@@ -17,6 +17,7 @@ using namespace ngen::rhi;
 using namespace ngen::rhi::vulkan;
 using ngen::ErrorCode;
 using test_support::Color;
+using test_support::createOverUsedMemory;
 using test_support::expectColor;
 using test_support::MessageLog;
 using test_support::Pixel;
@@ -76,25 +77,6 @@ namespace
                               const uint32_t depth = 1, const uint32_t layers = 1)
     {
         return TextureDescription{width, height, TextureFormat::R8G8B8A8Unorm, dimension, depth, layers};
-    }
-
-    // A new texture made just after one of the same description was filled and destroyed, so that it is likely to take
-    // that memory, where anything its creation leaves uncleared reads as other than zero. Where it takes other memory,
-    // a zero check on it may prove nothing.
-    std::expected<TextureHandle, ngen::Error> createOverUsedMemory(Device &device,
-                                                                   const TextureDescription &description)
-    {
-        const auto used = device.createTexture(description);
-        if (!used)
-        {
-            return used;
-        }
-        EXPECT_TRUE(device.writeTexture(*used, std::vector<std::byte>(textureBytes(description), std::byte{0xff}))
-                        .has_value());
-        device.destroy(*used);
-        // With no window there is no frame to record, but beginFrame still frees what has been destroyed.
-        EXPECT_TRUE(device.beginFrame().has_value());
-        return device.createTexture(description);
     }
 
     // A pipeline of the case's shader, with a layout asking for its texture's dimension.
@@ -180,7 +162,7 @@ TEST_F(VulkanDeviceOffscreenTest, AShaderReadsEachLayerSliceAndFaceOfATextureOfE
     for (const Case &current : cases)
     {
         SCOPED_TRACE(current.shader);
-        const auto texture = createOverUsedMemory(device(), current.description);
+        const auto texture = createOverUsedMemory(device(), current.description, current.description);
         ASSERT_TRUE(texture.has_value()) << texture.error().message;
         expectEachPartDrawn(*this, current, *texture);
     }
@@ -197,7 +179,7 @@ TEST_F(VulkanDeviceOffscreenTest, AShaderReadsEachFaceOfAnArrayOfCubes)
             current.coordinates.push_back({face[0], face[1], face[2], cube});
         }
     }
-    const auto texture = createOverUsedMemory(device(), current.description);
+    const auto texture = createOverUsedMemory(device(), current.description, current.description);
     if (!texture && texture.error().code == ErrorCode::Unsupported)
     {
         // A device that refuses the texture refuses a pipeline that reads one, too.

@@ -3,7 +3,10 @@ add_library(ngen_rhi_vulkan STATIC
     source/buffer.cpp
     source/command_list.cpp
     source/device_impl.cpp
+    source/device_resource_pools.cpp
     source/device_selection.cpp
+    source/image.cpp
+    source/image_state.cpp
     source/pipeline.cpp
     source/pipeline_cache.cpp
     source/render_pass_cache.cpp

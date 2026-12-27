@@ -1,8 +1,8 @@
 # Post effects example — Spec
 
 > - **Template:** v1 · **ID:** example-post-effects
-> - **Status:** ready
-> - **Blocked by:** [Example application](../example.md) › `Scenes that draw to textures`, [Example application](../example.md) › `Shaders with several fragment entries`, [Renderer](../../graphics/renderer/renderer.md) › `Draw item resources`, [Example application](../example.md), [Sprites example](../sprites/sprites.md), [Renderer](../../graphics/renderer/renderer.md), [Materials](../../graphics/renderer/material/material.md), [Material build](../../graphics/renderer/material_build/material_build.md), [Material store](../../graphics/renderer/material_store/material_store.md), [Forward lighting](../../graphics/renderer/lighting/lighting.md), [RHI](../../graphics/rhi/rhi.md), [RHI descriptions](../../graphics/rhi/descriptions/descriptions.md)
+> - **Status:** built
+> - **Blocked by:** [Example application](../example.md), [Sprites example](../sprites/sprites.md), [Renderer](../../graphics/renderer/renderer.md), [Materials](../../graphics/renderer/material/material.md), [Material build](../../graphics/renderer/material_build/material_build.md), [Material store](../../graphics/renderer/material_store/material_store.md), [Forward lighting](../../graphics/renderer/lighting/lighting.md), [RHI](../../graphics/rhi/rhi.md), [RHI descriptions](../../graphics/rhi/descriptions/descriptions.md)
 > - **Background (not needed to build):** Feature: [Example application](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal
@@ -57,6 +57,8 @@ the textures that follow the window's size, and draws the frame above.
 - It runs with the default options but for the renderer's configuration: `defaultStages()`, and the texture stage
   lists "Scene" (target `{R16G16B16A16Float, 4}`, stage Opaque with `depth`, clear (0.01, 0.01, 0.02, 1)) and "Effect"
   (target `{R16G16B16A16Float, 1}`, stage Effect, no depth).
+- `create` fails with `Internal` when the renderer lacks the "Scene" or the "Effect" list, or a stage the scene
+  draws in.
 - The scene is five shared cubes at scale 0.6, centred at ((i − 2) × 1.1, 0, 0) for i = 0 to 4, each `world` the
   translation × Rx(0.5 rad) × Ry(ωt + 0.4 × i) × the scale, ω being the *Tunables*' turn speed and t the seconds since
   `create`. The camera looks down −Z from (0, 0, 5) with `makeProjection` of the Scene texture's size. Ambient is
@@ -104,7 +106,8 @@ the textures that follow the window's size, and draws the frame above.
   (0.4, 0.2, 0.1) for (0.8, 0.4, 0.2), and black for (0.4, 0.4, 0.4); `blurMain` gives (0.8, 0.4, 0.2) for itself, with any s;
   `toneMapMain` with E = 1 and B = 0.5, Scene (0.75, 0.25, 0) and Bloom A (0.5, 0.5, 0) gives (0.817, 0.660, 0).
 - Started with either compiled file missing, `example_post_effects` prints an error naming it (`shaders/glow.spv` or
-  `shaders/post_effects.spv`) and exits with status 1, printing nothing to `stdout`.
+  `shaders/post_effects.spv`) and exits with status 1, printing nothing to `stdout`. With both missing, it names
+  `shaders/glow.spv` alone.
 - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
 
 ## Tunables
@@ -118,36 +121,3 @@ the textures that follow the window's size, and draws the frame above.
 | Blur radius r | 0.5 – 4 texels | 1.5 | |
 | Bloom strength B | 0 – 2 | 0.6 | |
 | Exposure E | 0.1 – 4 | 1 | |
-
-## Build
-
-**Milestone:** [Render to texture](../../README.md)
-
-**Read first:** `example/instances/` (instances and their tests), `example/mesh/mesh.cpp` (a scene that owns the sprites scene), `example/support/`, `example/shaders/triangle.slang`, `ngen_renderer/shaders/sprite.slang` (the vertex index),
-`example/tests/scene_fixture.h`, `ngen_renderer/tests/material_draw.h`, `ngen_rhi_vulkan/tests/offscreen_test.h`, `example/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/post_effects/main.cpp`, `post_effects.h`, `post_effects.cpp`, `glow_material.slang` | create | code |
-| `example/shaders/post_effects.slang` | create | code |
-| `example/tests/post_effects_tests.cpp`, `example/tests/post_effects_shader_tests.cpp` | create | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md` | modify | code |
-
-**Fixed:** the target names and paths above. Each created file opens with `// Spec: example-post-effects. Behaviour changes go through it.`
-**Free:** the split of `post_effects.cpp` into helpers, and which cube holds the base material.
-**Guardrails:**
-- An action samples textures an earlier action drew, never its own target: the blur goes from A to B and back.
-- The tone mapping group names two textures, so it is remade when either is.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test, bar the run that is closed by hand · CLAUDE.md's
-  checks pass for the machine in use, existing tests each checking what they checked.
-- *Human check:* run `example_post_effects`: five cubes turn in a row, the second glowing orange and the fourth blue, each with a soft halo
-  of its colour, the grey ones lit with none; the glowing faces keep their colour instead of turning flat white; the three sprites
-  are sharp over them. Resize the window by its edge: the picture follows with no flicker and no stretched frame left behind. Close it, and see
-  that it printed nothing.
-
-**Delegation:** Sonnet implementer, full review: a new example, and the pattern games will copy. Its knobs are settled by `L-tweak` at the human check.

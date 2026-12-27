@@ -37,16 +37,22 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
 - `class ResourceLiveness` (abstract): `bool isLive(BufferHandle) const`, and likewise for
   `TextureHandle` and `SamplerHandle`; a device implements it over its own handle pools. The
   free function `bool isLive(const ResourceLiveness&, const BindGroupEntry&)` answers for the
-  handle its resource names, a range's or a texel buffer's being its buffer.
+  handle its resource names, a range's or a texel buffer's being its buffer. It also has
+  `std::optional<TextureDescription> textureDescription(TextureHandle) const`, none for a null or stale
+  handle.
 - `class BindingState`:
-  - `void beginFrame()`: no pipeline and no vertex buffer is bound. `void beginPass(bool hasDepth)`:
+  - `void beginFrame()`: no pipeline and no vertex buffer is bound. `void beginPass(const PassTarget&)`:
     no pipeline is bound in the pass, and no group, push constants or index buffer are set; the
-    frame's pipeline and vertex buffers stay bound. `hasDepth` says whether the pass has depth.
+    frame's pipeline and vertex buffers stay bound. `struct PassTarget { PipelineTarget color; bool hasDepth = false; }`
+    says what the pass draws to and whether it has depth.
   - `std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription&)`: binds
     the pipeline for the frame and in the pass, and clears every group and the push constants.
     It copies what the rules need of the pipeline, because the pipeline may be destroyed while
     bound. The description has passed `validate`.
   - `bool pipelineBound() const`: whether a pipeline has been bound in this frame.
+  - `bool drawsToPassTarget(const GraphicsPipelineDescription&) const`: whether the pipeline's `targets`
+    include the pass's. After a pass has ended it answers for that pass, and before a frame's first pass
+    for one that draws to the swap chain.
   - `std::expected<void, ngen::Error> bindGroup(BindingSlot, const BindGroupDescription*, const ResourceLiveness&)`,
     `std::expected<void, ngen::Error> pushConstants(size_t size)`,
     `std::expected<void, ngen::Error> bindIndexBuffer(BufferUsage, uint64_t size, IndexType, uint64_t offset)` and
@@ -61,10 +67,12 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   sink, and changes nothing, except a refused `bindPipeline` (below); the command list skips the
   command. Whether the command list is
   recording, and inside a pass, is the command list's to check first.
-- `bindPipeline` fails when the pipeline uses depth and the pass has none, or the pass has
+- `bindPipeline` fails when the pass's target is not one of the pipeline's `targets` (the message
+  names the target), then when the pipeline uses depth and the pass has none, or the pass has
   depth and the pipeline does not use it; the message says which. A refused pipeline
   still replaces the one bound before it: it counts as bound in the frame (`pipelineBound()` is
-  true, and `draw` checks its depth use) but not in the pass, and every group and the push
+  true, and `draw` checks its targets and
+  depth use) but not in the pass, and every group and the push
   constants are cleared, so the draws that follow fail until a matching pipeline is bound. It keeps the binding numbers, strides and attribute extents of the pipeline's `bindings`
   (a binding number below `kMaxVertexBindings`, which `validate` guarantees).
 - `bindGroup` fails with no pipeline bound in the pass, for a slot that is not a `BindingSlot`,
@@ -83,11 +91,11 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   passes and pipeline binds.
 - `draw` fails, checked in this order:
   - with no pipeline bound in the frame (`draw: no pipeline is bound`);
-  - while the bound pipeline's depth use does not match the pass's, which a pipeline bound in an
-    earlier pass can cause, because a GPU cannot draw with a pipeline made for an incompatible
+  - while the bound pipeline has no target that is the pass's, or its depth use does not match the
+    pass's, which a pipeline bound in an earlier pass can cause, because a GPU cannot draw with a pipeline made for an incompatible
     pass;
-  - after a refused `bindPipeline`, when the pass's depth use matches the refused pipeline's,
-    with a message that names that refusal;
+  - after a refused `bindPipeline`, when the pass's target and depth use match the refused
+    pipeline's, with a message that names that refusal;
   - while a binding of the pipeline's `bindings` has no vertex buffer bound in the frame (the
     message names the binding);
   - while a slot whose layout in the bound pipeline is non-empty has no group bound in the pass;
@@ -106,8 +114,7 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   it reads depends on the indices. Then, with `indexCount` above 0, it fails unless
   `indexOffset + (firstIndex + indexCount) × indexSize` is at most the index buffer's size.
 
-## Pending changes
-
-### Pipelines for each target they draw to  (in [RHI descriptions](../descriptions/descriptions.md))
-
-### Rendering to textures  (in [RHI](../rhi.md))
+**Acceptance:**
+- In a pass drawing to `TextureTarget{R16G16B16A16Float, 1}`, `bindPipeline` of a pipeline with the default
+  `targets`, and of one made for that format with 4 samples, each fail naming the target; one listing the
+  pass's target beside `SwapChainTarget` is bound, there and in a swap chain pass.

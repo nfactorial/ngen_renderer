@@ -206,7 +206,8 @@ namespace ngen::rhi
         friend bool operator==(const BindGroupLayout &, const BindGroupLayout &) = default;
     };
 
-    // The format of the swap chain's depth image: depth only, with no stencil. The backend chooses it.
+    // The device's depth format, of the swap chain's depth image and of Depth textures: depth only, with no stencil. The
+    // backend chooses it.
     enum class DepthFormat
     {
         D32Float,
@@ -235,8 +236,40 @@ namespace ngen::rhi
         friend bool operator==(const DepthState &, const DepthState &) = default;
     };
 
-    // The pipeline renders to the swap chain's colour format and, when its depth state tests, to its depth image;
-    // viewport and scissor are set while recording.
+    // Rows top to bottom, tightly packed. Depth is the device's depthFormat(): a shader reads its depth in the red
+    // channel, through a sampler with Nearest filters, because a device need not filter depth.
+    enum class TextureFormat
+    {
+        R8G8B8A8Unorm,
+        R8G8B8A8Srgb,
+        R16G16B16A16Float,
+        Depth,
+    };
+
+    // Whether samples is a number of samples per pixel that can be asked for: 1, 2, 4 or 8. Whether a device can draw
+    // with it is the device's to say.
+    [[nodiscard]] bool isSampleCount(uint32_t samples);
+
+    // The swap chain, whatever its format and sample count.
+    struct SwapChainTarget
+    {
+        friend bool operator==(const SwapChainTarget &, const SwapChainTarget &) = default;
+    };
+
+    // Any render target texture of the format and sample count.
+    struct TextureTarget
+    {
+        TextureFormat format;
+        uint32_t sampleCount = 1;
+
+        friend bool operator==(const TextureTarget &, const TextureTarget &) = default;
+    };
+
+    // What a pipeline draws to.
+    using PipelineTarget = std::variant<SwapChainTarget, TextureTarget>;
+
+    // The pipeline draws to each of its targets, and when its depth state tests, to the pass's depth image; viewport
+    // and scissor are set while recording.
     struct GraphicsPipelineDescription
     {
         ShaderEntry vertex;
@@ -258,20 +291,22 @@ namespace ngen::rhi
         // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
         uint32_t pushConstantSize = 0;
         DepthState depth;
+        // What the pipeline draws to: at least one target, each listed once. A TextureTarget's format is not Depth, and
+        // its sampleCount is 1, 2, 4 or 8. A pass drawing to anything else refuses the pipeline.
+        std::vector<PipelineTarget> targets = {SwapChainTarget{}};
     };
 
-    // 4 bytes per pixel, rows top to bottom, tightly packed.
-    enum class TextureFormat
-    {
-        R8G8B8A8Unorm,
-        R8G8B8A8Srgb,
-    };
+    // The bytes a pixel of the format takes: 4, 4 and 8; 0 for Depth, whose pixels are never given, and for a value
+    // outside the enum.
+    [[nodiscard]] uint32_t texelSize(TextureFormat format);
 
-    // A texture with one mip level, sampled by shaders. width, height, depth and layers are each at least 1. width
-    // and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth has that limit too;
-    // layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1 for the 1D
-    // dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D, 6 for
-    // TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
+    // A texture with one mip level, sampled by shaders. A renderTarget can also be drawn to, with sampleCount samples
+    // per pixel; shaders then sample its resolved colour. A renderTarget is a Texture2D, a Depth texture is a
+    // renderTarget, and sampleCount is 1, 2, 4 or 8, and 1 without renderTarget. width, height, depth and layers are
+    // each at least 1. width and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth
+    // has that limit too; layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1
+    // for the 1D dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D,
+    // 6 for TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
     // layers, in the order +X, -X, +Y, -Y, +Z, -Z.
     struct TextureDescription
     {
@@ -281,10 +316,12 @@ namespace ngen::rhi
         TextureDimension dimension = TextureDimension::Texture2D;
         uint32_t depth = 1;
         uint32_t layers = 1;
+        bool renderTarget = false;
+        uint32_t sampleCount = 1;
     };
 
-    // width x height x depth x layers x 4: the size of a texture's pixels, which are given layer by layer, in each
-    // depth slice by slice, and in each row by row.
+    // width x height x depth x layers x the format's texelSize: the size of a texture's pixels, which are given layer by
+    // layer, in each depth slice by slice, and in each row by row.
     [[nodiscard]] uint64_t textureBytes(const TextureDescription &description);
 
     // The limits every Vulkan 1.1 device supports: a texture's width and height, a 3D texture's width, height and
@@ -391,21 +428,24 @@ namespace ngen::rhi
         DontCare,
     };
 
+    // The colour image a pass renders to.
     struct ColorTarget
     {
         LoadOp load = LoadOp::Clear;
         StoreOp store = StoreOp::Store;
         std::array<float, 4> clearColor = {0, 0, 0, 1};
+        TextureHandle texture = {}; // the render target drawn to; null for the swap chain image
 
         friend bool operator==(const ColorTarget &, const ColorTarget &) = default;
     };
 
-    // The swap chain's depth image as a pass renders to it. clearDepth is finite and from 0 to 1.
+    // The depth image a pass renders to. clearDepth is finite and from 0 to 1.
     struct DepthTarget
     {
         LoadOp load = LoadOp::Clear;
         StoreOp store = StoreOp::DontCare;
         float clearDepth = 0;
+        TextureHandle texture = {}; // the Depth render target drawn to; null for the swap chain's depth image
 
         friend bool operator==(const DepthTarget &, const DepthTarget &) = default;
     };
@@ -456,9 +496,25 @@ namespace ngen::rhi
         friend bool operator==(const TestImage &, const TestImage &) = default;
     };
 
-    // What a barrier applies to (textures join it later). Backends std::visit it, so a target added later is a
-    // compile error wherever it is unhandled.
-    using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>;
+    // What a barrier applies to. A TextureHandle names a render target texture, with its multisampled image when it has
+    // one. What is true of every target of a kind is asked of barrierTargetTraits; any other std::visit has one case per
+    // alternative, so a target added later is a compile error wherever it is unhandled.
+    using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TextureHandle, TestImage>;
+
+    // What holds for a barrier target. A TextureHandle's hold for every render target texture: that a colour one never
+    // takes DepthAttachment, nor a Depth one ColorAttachment, is CommandState's to check, as it knows the description.
+    struct BarrierTargetTraits
+    {
+        const char *name = "";       // what a message calls the target
+        std::string spelling;        // how the target's value is spelled
+        bool shaderReadable = false; // shaders may read it
+        bool deviceImage = false;    // a device has an image behind it
+        bool colorRenderable = false;
+        bool depthRenderable = false;
+        bool presentable = false; // it is presented
+    };
+
+    [[nodiscard]] BarrierTargetTraits barrierTargetTraits(const BarrierTarget &target);
 
     // Makes every earlier use of the target in `before` finish before any later use in `after`, and leaves the
     // target in `after`.
@@ -487,15 +543,15 @@ namespace ngen::rhi
     // BufferHandle, the whole buffer: the buffer's usage has the flag of the binding's kind (Uniform, Storage or
     // Texel), the range's offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range
     // ends within the buffer, where overflow counts as past the end, and a StorageBuffer's is at most kMaxStorageRange.
-    // A texture has the dimension of its layout binding; the message names both. Each failure is InvalidArgument naming
-    // the binding.
+    // A texture has the dimension of its layout binding; the message names both. It is not a Depth texture of more than
+    // one sample, because depth is not resolved. Each failure is InvalidArgument naming the binding.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
                                                             const BoundDescription &found, uint32_t alignment);
 
     // Checks a barrier against its target's tracked state, for every command list to share. In order: a state the
-    // target never takes (ShaderRead or DepthAttachment on the swap chain image; ColorAttachment, ShaderRead or
-    // Present on the depth image; a TestImage takes every state), `after` of Undefined, then `before` not the
-    // tracked state. Each failure is InvalidArgument; a wrong `before` names both states. Where barrier may be
+    // target never takes (ColorAttachment, DepthAttachment, ShaderRead or Present where its traits say it is not
+    // colour renderable, depth renderable, shader readable or presentable), `after` of Undefined, then `before` not
+    // the tracked state. Each failure is InvalidArgument; a wrong `before` names both states. Where barrier may be
     // called (outside a pass) is the command list's to check.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const Barrier &barrier, ResourceState trackedState);
 } // namespace ngen::rhi

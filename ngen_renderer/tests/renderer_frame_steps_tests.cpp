@@ -37,9 +37,9 @@ namespace
     CompiledGraph compiled(const Renderer &renderer, const RenderList &list, const RendererConfiguration &config,
                            const SpriteFrame &sprites)
     {
-        const std::vector<StageDraws> stages = stageDraws(list, config.stages.size());
-        const RenderGraph graph = buildFrameGraph(config, stages, sprites, BindGroupHandle{}, renderer.materials(),
-                                                  list.lights().size());
+        const ListDraws draws{
+            {}, {}, {}, stageDraws(list, config.stages.size()), &sprites, BindGroupHandle{}, list.lights().size()};
+        const RenderGraph graph = buildFrameGraph(config, {&draws, 1}, renderer.materials());
         auto result = graph.compile();
         return std::move(result).value();
     }
@@ -101,6 +101,120 @@ TEST_F(RendererTest, CheckListSucceedsOnAListWithOneValidDrawItem)
     EXPECT_TRUE(checkList(list, renderer->configuration(), renderer->materials()).has_value());
 
     expectDeviceUntouched(device, before);
+}
+
+TEST_F(RendererTest, CheckActionsNamesTheActionAtFaultAndSucceedsOnAValidOne)
+{
+    const TextureHandle color = makeViewColor();
+    const TextureHandle depth = makeViewDepth();
+    const std::vector<RenderToTextureAction> valid{{kView, color, depth, {}}};
+    const std::vector<RenderToTextureAction> wrong{{kView, color, depth, {}}, {StageListId{2}, color, depth, {}}};
+    const DeviceCounts before = snapshot(device);
+
+    EXPECT_TRUE(checkActions(valid, withView(), renderer->materials(), device).has_value());
+    const auto result = checkActions(wrong, withView(), renderer->materials(), device);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(result.error().message.starts_with("render: action 1: ")) << result.error().message;
+    expectDeviceUntouched(device, before);
+}
+
+TEST_F(RendererTest, CheckListTakesTheStagesOfTheStageListGiven)
+{
+    RenderList list;
+    list.add(sprite(kViewUi, makeTexture(), makeSampler()));
+
+    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), kView).has_value());
+    const auto inMain = checkList(list, withView(), renderer->materials());
+    ASSERT_FALSE(inMain.has_value());
+    EXPECT_TRUE(mentions(inMain.error(), "sprite 0")) << inMain.error().message;
+}
+
+TEST_F(RendererTest, BuildFrameGraphGivesTheActionsPassesInOrderBeforeTheMainLists)
+{
+    const PipelineHandle pipeline = makePipeline();
+    RenderList viewList;
+    DrawItem draw = item("Opaque", pipeline, makeBuffer(), 3);
+    draw.stage = kViewUi;
+    viewList.add(draw);
+    draw.stage = kViewOpaque;
+    viewList.add(draw);
+    RenderList mainList;
+    mainList.add(item("Shadow", pipeline, makeBuffer(), 3));
+    const TextureHandle color = makeViewColor();
+    const TextureHandle depth = makeViewDepth();
+    const SpriteFrame sprites;
+    const std::vector<ListDraws> lists{
+        {kView, color, depth, stageDraws(viewList, 2), &sprites, {}, 0},
+        {kView, color, depth, stageDraws(RenderList{}, 2), &sprites, {}, 0},
+        {kView, color, depth, stageDraws(viewList, 2), &sprites, {}, 0},
+        {{}, {}, {}, stageDraws(mainList, 5), &sprites, {}, 0},
+    };
+    const DeviceCounts before = snapshot(device);
+
+    const auto graph = buildFrameGraph(withView(), lists, renderer->materials()).compile();
+
+    ASSERT_TRUE(graph.has_value()) << graph.error().message;
+    struct Expected
+    {
+        const char *name;
+        LoadOp load;
+        TextureHandle color;
+        bool depth;
+    };
+    const std::vector<Expected> expected{
+        {"action 0: Opaque", LoadOp::Clear, color, true},  {"action 0: UI", LoadOp::Load, color, false},
+        {"action 1: Clear", LoadOp::Clear, color, false},  {"action 2: Opaque", LoadOp::Clear, color, true},
+        {"action 2: UI", LoadOp::Load, color, false},      {"Shadow", LoadOp::Clear, {}, false},
+    };
+    ASSERT_EQ(graph->passes.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i)
+    {
+        const CompiledPass &pass = graph->passes[i];
+        EXPECT_EQ(pass.name, expected[i].name);
+        EXPECT_EQ(pass.colorTarget.load, expected[i].load) << pass.name;
+        EXPECT_EQ(pass.colorTarget.texture, expected[i].color) << pass.name;
+        ASSERT_EQ(pass.depthTarget.has_value(), expected[i].depth) << pass.name;
+        if (pass.depthTarget)
+        {
+            EXPECT_EQ(pass.depthTarget->load, LoadOp::Clear) << pass.name;
+            EXPECT_EQ(pass.depthTarget->texture, depth) << pass.name;
+        }
+    }
+    expectDeviceUntouched(device, before);
+}
+
+TEST_F(RendererTest, BuildFrameGraphClearsOneDepthOnlyInTheFirstDepthPassOfEachAction)
+{
+    RendererConfiguration config = withView();
+    config.textureLists[0].stages = {{"Opaque", true}, {"Transparent", true}};
+    RenderList list;
+    DrawItem draw = item("Opaque", makePipeline(), makeBuffer(), 3);
+    draw.stage = StageId{0, kView};
+    list.add(draw);
+    draw.stage = StageId{1, kView};
+    list.add(draw);
+    const TextureHandle color = makeViewColor();
+    const TextureHandle depth = makeViewDepth();
+    const SpriteFrame sprites;
+    const std::vector<ListDraws> lists{
+        {kView, color, depth, stageDraws(list, 2), &sprites, {}, 0},
+        {kView, color, depth, stageDraws(list, 2), &sprites, {}, 0},
+    };
+
+    const auto graph = buildFrameGraph(config, lists, renderer->materials()).compile();
+
+    ASSERT_TRUE(graph.has_value()) << graph.error().message;
+    ASSERT_EQ(graph->passes.size(), 4u);
+    const std::array<LoadOp, 4> loads{LoadOp::Clear, LoadOp::Load, LoadOp::Clear, LoadOp::Load};
+    for (size_t i = 0; i < loads.size(); ++i)
+    {
+        const CompiledPass &pass = graph->passes[i];
+        ASSERT_TRUE(pass.depthTarget.has_value()) << pass.name;
+        EXPECT_EQ(pass.depthTarget->texture, depth) << pass.name;
+        EXPECT_EQ(pass.depthTarget->load, loads[i]) << pass.name;
+    }
 }
 
 TEST_F(RendererTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingOneForUi)

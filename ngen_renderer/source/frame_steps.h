@@ -8,18 +8,30 @@
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/render_graph.h>
 #include <ngen/renderer/render_list.h>
+#include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
 #include <array>
 #include <cstddef>
 #include <expected>
 #include <span>
+#include <string>
 #include <vector>
 
 // The steps `Renderer::render` runs, apart from the device calls, so a test can run each on its own. Internal: no
 // public header declares them.
 namespace ngen::renderer
 {
+    // The stages of a stage list the configuration has.
+    [[nodiscard]] const std::vector<StageDescription> &stagesOf(const RendererConfiguration &configuration,
+                                                                StageListId stageList);
+
+    // Whether the stage list is an action's, which draws to textures, rather than the main one.
+    [[nodiscard]] bool isAction(StageListId stageList);
+
+    // What messages and passes call the frame's action of that index: "action <index>".
+    [[nodiscard]] std::string actionName(size_t index);
+
     // What one stage's pass draws besides its sprites: its draw items and mesh items in list order, and the camera
     // group its mesh items bind (null when it has none).
     struct StageDraws
@@ -29,11 +41,34 @@ namespace ngen::renderer
         rhi::BindGroupHandle cameraGroup;
     };
 
-    // Checks every draw item, camera, mesh item and sprite, in that order, against the configured stages, and each
-    // mesh item's material and light set against the store and the list's pool. Calls nothing on a device.
+    // What one stage list draws in the frame. The textures are null for the main one, which draws to the swap chain;
+    // for an action `color` is not, and `depth` is not when its stage list has a stage with depth.
+    struct ListDraws
+    {
+        StageListId stageList;
+        rhi::TextureHandle color;
+        rhi::TextureHandle depth;
+        std::vector<StageDraws> stages;       // one per stage of the stage list
+        const SpriteFrame *sprites = nullptr; // set for every list, to an empty one when it has no sprites
+        rhi::BindGroupHandle frameGroup;
+        size_t lightCount = 0;
+    };
+
+    // Checks each action, in order: its stage list, its textures, then its render list as checkList does. The lights
+    // of the list are not checked: packing them does. Asks the device only for textureDescription. A breach is
+    // InvalidArgument starting "render: action <i>: ".
+    [[nodiscard]] std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction> actions,
+                                                                const RendererConfiguration &configuration,
+                                                                const MaterialStore &materials,
+                                                                const rhi::Device &device);
+
+    // Checks every draw item, camera, mesh item and sprite, in that order, against the stages of that stage list, which
+    // is configured, and each mesh item's material and light set against the store and the list's pool. Calls nothing on
+    // a device.
     [[nodiscard]] std::expected<void, ngen::Error> checkList(const RenderList &list,
                                                              const RendererConfiguration &configuration,
-                                                             const MaterialStore &materials);
+                                                             const MaterialStore &materials,
+                                                             StageListId stageList = {});
 
     // One entry per stage, holding that stage's draw items and mesh items in list order, with a null camera group.
     // The list must have passed `checkList`, so every stage index is below `stageCount`. The entries point into the
@@ -47,11 +82,10 @@ namespace ngen::renderer
     // camera's world position as 4 floats. Calls nothing on a device.
     [[nodiscard]] std::array<float, 36> cameraBlock(const Camera &camera);
 
-    // The frame's graph: the swap chain import, one pass for each stage with draw items, mesh items or sprites (the
-    // first clearing, with depth for a stage with `depth`), or the lone "Clear" pass. Each pass records its stage's
-    // draws. Calls nothing on a device. `stages`, `sprites` and `materials` must outlive the graph's execution.
+    // The frame's graph, from the lists in the order drawn: the actions', then the main one. Each list has one pass for
+    // each stage with draw items, mesh items or sprites (the first clearing, with depth for a stage with `depth`), or
+    // one pass that only clears, and every pass reads what the earlier actions drew to. Each pass records its stage's
+    // draws. Calls nothing on a device. What it is given, and what that points to, must outlive the graph's execution.
     [[nodiscard]] RenderGraph buildFrameGraph(const RendererConfiguration &configuration,
-                                              std::span<const StageDraws> stages, const SpriteFrame &sprites,
-                                              rhi::BindGroupHandle frameGroup, const MaterialStore &materials,
-                                              size_t lightCount);
+                                              std::span<const ListDraws> lists, const MaterialStore &materials);
 } // namespace ngen::renderer

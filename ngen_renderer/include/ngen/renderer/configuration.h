@@ -2,8 +2,10 @@
 #pragma once
 
 #include <ngen/error.h>
+#include <ngen/rhi/descriptions.h>
 
 #include <array>
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <vector>
@@ -15,7 +17,15 @@ namespace ngen::renderer
         Forward,
     };
 
-    // A stage with `depth` draws with the swap chain's depth image.
+    // A stage list of the configuration; 0 is the main one, `stages`.
+    struct StageListId
+    {
+        uint32_t index = 0;
+
+        friend bool operator==(const StageListId &, const StageListId &) = default;
+    };
+
+    // A stage with `depth` draws with its target's depth image.
     struct StageDescription
     {
         std::string name;
@@ -25,15 +35,27 @@ namespace ngen::renderer
     // Shadow, Opaque, Transparent, PostProcess and UI, in that order, none with depth.
     std::vector<StageDescription> defaultStages();
 
-    // The fixed description of a renderer: its lighting path and its stages, in order.
+    // A stage list that draws to textures of `target`'s format and sample count. An action gives the textures.
+    struct TextureStageList
+    {
+        std::string name;
+        rhi::TextureTarget target;
+        std::vector<StageDescription> stages = defaultStages();
+        std::array<float, 4> clearColor = {0, 0, 0, 1};
+    };
+
+    // The fixed description of a renderer: its lighting path, its main stages, in order, and its stage lists that draw
+    // to textures. `stages` and `clearColor` are the main stage list's, and `textureLists[i]` is `StageListId{i + 1}`.
     struct RendererConfiguration
     {
         LightingPath lighting = LightingPath::Forward;
         std::vector<StageDescription> stages = defaultStages();
         std::array<float, 4> clearColor = {0, 0, 0, 1};
+        std::vector<TextureStageList> textureLists;
     };
 
-    // There is at least one stage; stage names are non-empty and unique. A breach is InvalidArgument naming the
-    // stage, or saying there are none.
+    // Each stage list has at least one stage; stage names are non-empty and unique in their list, and texture stage
+    // list names are non-empty and unique. A texture stage list's target has a colour format and a sampleCount of 1, 2,
+    // 4 or 8. A breach is InvalidArgument naming the stage or the list, or saying which list has no stage.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const RendererConfiguration &configuration);
 } // namespace ngen::renderer

@@ -1,7 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 //
-// This is a simple sprite path, not the intended fast one. Each frame with sprites creates a new instance buffer
-// and a new bind group per distinct (texture, sampler) pair, and destroys them after the frame. It batches only
+// This is a simple sprite path, not the intended fast one. Each frame, every render list with sprites creates a new
+// instance buffer and a new bind group per distinct (texture, sampler) pair, destroyed after the frame. It batches only
 // sprites that are already neighbours after the layer sort: it never reorders by texture. Do not mistake it for a
 // path tuned for large sprite counts.
 #include "frame_group.h"
@@ -27,7 +27,8 @@ namespace ngen::renderer
             return {{{0, rhi::BindingKind::SampledTexture}, {1, rhi::BindingKind::Sampler}}};
         }
 
-        rhi::GraphicsPipelineDescription spritePipelineDescription(const rhi::ShaderHandle shader)
+        rhi::GraphicsPipelineDescription spritePipelineDescription(const rhi::ShaderHandle shader,
+                                                                   std::vector<rhi::PipelineTarget> targets)
         {
             rhi::GraphicsPipelineDescription description;
             description.vertex = {shader, "vertexMain"};
@@ -44,14 +45,16 @@ namespace ngen::renderer
             description.groups[static_cast<size_t>(rhi::BindingSlot::Frame)] = frameGroupLayout();
             description.groups[static_cast<size_t>(rhi::BindingSlot::Material)] = materialLayout();
             description.pushConstantSize = sizeof(float) * 2;
+            description.targets = std::move(targets);
             return description;
         }
 
         // For passes with depth. Sprites are drawn over what the pass drew whatever its depth, and write none: the
         // test always passes, and is set only so the pipeline's depth use matches the pass's.
-        rhi::GraphicsPipelineDescription depthSpritePipelineDescription(const rhi::ShaderHandle shader)
+        rhi::GraphicsPipelineDescription depthSpritePipelineDescription(const rhi::ShaderHandle shader,
+                                                                        std::vector<rhi::PipelineTarget> targets)
         {
-            rhi::GraphicsPipelineDescription description = spritePipelineDescription(shader);
+            rhi::GraphicsPipelineDescription description = spritePipelineDescription(shader, std::move(targets));
             description.depth = {true, false, rhi::CompareOp::Always};
             return description;
         }
@@ -102,8 +105,11 @@ namespace ngen::renderer
         }
     }
 
-    std::expected<SpritePath, ngen::Error> SpritePath::create(rhi::Device &device, const bool withDepth)
+    std::expected<SpritePath, ngen::Error> SpritePath::create(rhi::Device &device,
+                                                              std::vector<rhi::PipelineTarget> targets,
+                                                              std::vector<rhi::PipelineTarget> depthTargets)
     {
+        const bool withDepth = !depthTargets.empty();
         // The path owns what it creates, so an early return destroys it; room is reserved before each handle is
         // created so recording it cannot fail and leak it.
         SpritePath path(device);
@@ -117,7 +123,7 @@ namespace ngen::renderer
         }
         path.resources_.add(*shader);
 
-        auto pipeline = device.createPipeline(spritePipelineDescription(*shader));
+        auto pipeline = device.createPipeline(spritePipelineDescription(*shader, std::move(targets)));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
@@ -127,7 +133,8 @@ namespace ngen::renderer
 
         if (withDepth)
         {
-            auto depthPipeline = device.createPipeline(depthSpritePipelineDescription(*shader));
+            auto depthPipeline =
+                device.createPipeline(depthSpritePipelineDescription(*shader, std::move(depthTargets)));
             if (!depthPipeline)
             {
                 return std::unexpected(std::move(depthPipeline.error()));
@@ -142,13 +149,13 @@ namespace ngen::renderer
     {
     }
 
-    std::expected<SpriteFrame, ngen::Error> SpritePath::prepare(const std::span<const Sprite> sprites,
-                                                                const size_t stageCount) const
+    std::expected<void, ngen::Error> SpritePath::prepare(const std::span<const Sprite> sprites,
+                                                         const size_t stageCount, const platform::PixelSize targetSize,
+                                                         SpriteFrame &frame) const
     {
-        SpriteFrame frame;
         if (sprites.empty())
         {
-            return frame;
+            return {};
         }
 
         // Each stage's sprites by layer, lowest first, keeping list order among equal layers.
@@ -163,7 +170,6 @@ namespace ngen::renderer
                                      [](const Sprite *a, const Sprite *b) { return a->layer < b->layer; });
         }
 
-        // From here the frame owns what it creates, so an early return frees it.
         // Room for a bind group per sprite at most, and the instance buffer, so no add below can allocate after a
         // handle is created.
         frame.resources_ = DeviceResources(*device_);
@@ -231,9 +237,9 @@ namespace ngen::renderer
             return std::unexpected(std::move(written.error()));
         }
 
-        // Sprites are placed in window pixels; the frame group's rotation turns them to the swap chain's orientation.
-        const ngen::platform::PixelSize size = device_->swapChainWindowSize();
-        frame.targetSize_ = {static_cast<float>(size.width), static_cast<float>(size.height)};
-        return frame;
+        // Sprites are placed in the target's pixels, the window's for the swap chain: the frame group's rotation turns
+        // them to its orientation.
+        frame.targetSize_ = {static_cast<float>(targetSize.width), static_cast<float>(targetSize.height)};
+        return {};
     }
 } // namespace ngen::renderer

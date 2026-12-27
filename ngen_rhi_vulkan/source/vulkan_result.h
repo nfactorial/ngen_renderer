@@ -5,6 +5,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <expected>
+#include <string>
 #include <string_view>
 
 namespace ngen::rhi::vulkan
@@ -16,4 +18,7 @@ namespace ngen::rhi::vulkan
     // SURFACE_LOST SurfaceLost, the out-of-memory results OutOfMemory, the missing driver, layer, extension,
     // feature and format results Unsupported, and anything else Internal.
     [[nodiscard]] ngen::Error vulkanError(std::string_view what, VkResult result);
+
+    // An InvalidArgument failure with the message.
+    [[nodiscard]] std::unexpected<ngen::Error> invalid(std::string message);
 } // namespace ngen::rhi::vulkan

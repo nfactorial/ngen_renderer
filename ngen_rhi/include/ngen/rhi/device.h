@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -67,20 +68,26 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<ShaderHandle, ngen::Error> createShader(
             const ShaderDescription &description) = 0;
 
-        // Unsupported for a pipeline whose layouts have a TextureCubeArray on a device without cube arrays.
+        // Unsupported for a pipeline whose layouts have a TextureCubeArray on a device without cube arrays, and for a
+        // TextureTarget of a sampleCount that createTexture refuses as one the device cannot draw with.
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 
-        // The texture starts as transparent black (every byte 0), ready to be sampled. Unsupported for a
-        // TextureCubeArray on a device without cube arrays.
+        // The texture starts as transparent black (every byte 0; depth 0 for a Depth one), ready to be sampled.
+        // Unsupported for a TextureCubeArray on a device without cube arrays, and for a render target of a sampleCount
+        // the device cannot draw with; every device can draw with 1, with 4 and with its own sampleCount().
         [[nodiscard]] virtual std::expected<TextureHandle, ngen::Error> createTexture(
             const TextureDescription &description) = 0;
 
         // Replaces the whole texture's pixels (textureBytes of them). Waits until the GPU has finished every
         // submitted frame, copies, and returns once the texture holds the new pixels. May be called whether or not
-        // a frame is being recorded; that frame sees the new pixels.
+        // a frame is being recorded; that frame sees the new pixels. A null or stale handle or a render target is
+        // InvalidArgument and changes nothing.
         [[nodiscard]] virtual std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                             std::span<const std::byte> pixels) = 0;
+
+        // What the texture was created from; none for a null or stale handle.
+        [[nodiscard]] virtual std::optional<TextureDescription> textureDescription(TextureHandle texture) const = 0;
 
         [[nodiscard]] virtual std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) = 0;
@@ -89,9 +96,9 @@ namespace ngen::rhi
         // an entry names a null or stale handle, its buffer lacks the usage of the binding's kind (Uniform, Storage
         // or Texel), a StorageBuffer's range or whole buffer is above kMaxStorageRange, or a BufferRange's offset, a
         // texel buffer's included, is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's
-        // end, or a texture's dimension is not its layout binding's. May be called while a frame is being recorded,
-        // and the group bound later in that frame. Destroying one of its resources leaves the group alive, but binding
-        // it afterwards is misuse.
+        // end, a texture's dimension is not its layout binding's, or a texture is a Depth one of more than one sample.
+        // May be called while a frame is being recorded, and the group bound later in that frame. Destroying one of its
+        // resources leaves the group alive, but binding it afterwards is misuse.
         [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description) = 0;
 
@@ -124,8 +131,8 @@ namespace ngen::rhi
         // Ends recording, submits and presents. Called only after a beginFrame that returned a command list.
         [[nodiscard]] virtual std::expected<void, ngen::Error> endFrame() = 0;
 
-        // The size of the images being presented, in the display's native orientation; viewports and scissors
-        // are in these image pixels. {0, 0} with no swap chain.
+        // The size of the images being presented, in the display's native orientation; viewports and scissors in a
+        // pass to the swap chain are in these image pixels. {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainSize() const = 0;
 
         // The swap chain's transform: the rotation content must be drawn with. Identity with no swap chain.
@@ -137,16 +144,18 @@ namespace ngen::rhi
         // the transform is Rotate90 or Rotate270, else equal to it; {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainWindowSize() const = 0;
 
-        // The format of the depth image, chosen when the device is created and fixed for its life. While a swap
-        // chain exists the device owns one depth image of swapChainSize(), created, recreated and destroyed with
-        // the swap chain and used by every frame.
+        // The device's depth format, of the depth image and of Depth textures, chosen when the device is created and
+        // fixed for its life. While a swap chain exists the device owns one depth image of swapChainSize(), created,
+        // recreated and destroyed with the swap chain and used by every frame. It is the only depth image the device
+        // makes for itself.
         [[nodiscard]] virtual DepthFormat depthFormat() const = 0;
 
         // The samples per pixel the swap chain image is rendered with, chosen when the device is created and fixed
         // for its life: the largest count the GPU supports that is not above the one asked for. Above 1, the depth
         // image has the same count, and the device owns one multisampled colour image of swapChainSize() beside it.
-        // A pass renders to that image, its load and store ops apply to it, and a pass that Stores also resolves it
-        // into the swap chain image when the pass ends. Commands and tracked states are the same at every count.
+        // In a pass to the swap chain, rendering goes to that image, the load and store ops apply to it, and a pass
+        // that Stores also resolves it into the swap chain image when the pass ends. Commands and tracked states are
+        // the same at every count.
         [[nodiscard]] virtual uint32_t sampleCount() const = 0;
 
         // The device's pipeline cache, for a later device's DeviceDescription. The bytes are opaque, and are used only

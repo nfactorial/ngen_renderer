@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <variant>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -76,6 +77,13 @@ namespace ngen::rhi::vulkan
         return *chosen;
     }
 
+    bool depthFormatUsable(const VkFormatFeatureFlags optimalTilingFeatures)
+    {
+        constexpr VkFormatFeatureFlags needed =
+            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        return (optimalTilingFeatures & needed) == needed;
+    }
+
     std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(const std::span<const ngen::rhi::DepthFormat> supported)
     {
         using ngen::rhi::DepthFormat;
@@ -98,6 +106,21 @@ namespace ngen::rhi::vulkan
             return std::unexpected(ngen::makeError(
                 ngen::ErrorCode::Unsupported,
                 what + " needs the imageCubeArray feature, which this device lacks"));
+        }
+
+        // Whether a device that draws with the supported counts can with this one; field names it in the message.
+        std::expected<void, ngen::Error> checkSampleCount(const uint32_t sampleCount,
+                                                          const VkSampleCountFlags supported,
+                                                          const std::string &field)
+        {
+            // A VkSampleCountFlagBits value is its count.
+            if ((supported & sampleCount) == 0)
+            {
+                return std::unexpected(ngen::makeError(ngen::ErrorCode::Unsupported,
+                                                       field + " " + std::to_string(sampleCount) +
+                                                           " is not a count this device can draw with"));
+            }
+            return {};
         }
     } // namespace
 
@@ -125,6 +148,37 @@ namespace ngen::rhi::vulkan
                 if (binding.dimension == TextureDimension::TextureCubeArray)
                 {
                     return noCubeArrays("GraphicsPipelineDescription.groups with a TextureCubeArray binding");
+                }
+            }
+        }
+        return {};
+    }
+
+    VkSampleCountFlags drawableSampleCounts(const VkPhysicalDeviceLimits &limits)
+    {
+        return limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
+    }
+
+    std::expected<void, ngen::Error> checkSampleCountSupport(const TextureDescription &description,
+                                                             const VkSampleCountFlags supported)
+    {
+        return checkSampleCount(description.sampleCount, supported, "TextureDescription.sampleCount");
+    }
+
+    std::expected<void, ngen::Error> checkSampleCountSupport(const std::span<const PipelineTarget> targets,
+                                                             const VkSampleCountFlags supported)
+    {
+        for (size_t i = 0; i < targets.size(); ++i)
+        {
+            // The swap chain has the device's own count.
+            if (const TextureTarget *const texture = std::get_if<TextureTarget>(&targets[i]); texture != nullptr)
+            {
+                if (auto checked = checkSampleCount(texture->sampleCount, supported,
+                                                    "GraphicsPipelineDescription.targets[" + std::to_string(i) +
+                                                        "].sampleCount");
+                    !checked)
+                {
+                    return checked;
                 }
             }
         }

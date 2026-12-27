@@ -1,7 +1,11 @@
 # Runs EXAMPLE from a folder with no MISSING_FILE (shaders/<name>.spv) and checks it names the file on stderr,
-# prints nothing to stdout and exits with status 1.
+# prints nothing to stdout and exits with status 1. PRESENT_FILE, when given, is a compiled file the example loads too,
+# copied into the folder's shaders/.
 file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
+if (DEFINED PRESENT_FILE)
+    file(COPY "${PRESENT_FILE}" DESTINATION "${WORK_DIR}/shaders")
+endif()
 
 execute_process(
     COMMAND "${EXAMPLE}"

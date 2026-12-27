@@ -2,6 +2,7 @@
 // Real Vulkan with validation on and WindowSupport::None: the device never presents.
 #include "bind_group.h"
 #include "device_impl.h"
+#include "device_resource_pools.h"
 #include "render_pass_cache.h"
 #include "test_support.h"
 #include "vulkan_context.h"
@@ -11,10 +12,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -96,8 +99,9 @@ TEST(VulkanDeviceSmoke, CreatesAndDestroysResourcesWithNoValidationMessages)
     EXPECT_EQ(log.problems(), "");
 }
 
-// Acceptance: a pipeline created for B8G8R8A8_UNORM, as one is with no swap chain, has a variant for it and none for
-// R8G8B8A8_UNORM; after variant of the second format it has both.
+// Acceptance: a pipeline created for B8G8R8A8_UNORM, as SwapChainTarget is with no swap chain, and for
+// R16G16B16A16_SFLOAT, each with 1 sample, has a variant for both and none for R8G8B8A8_UNORM or for
+// R16G16B16A16_SFLOAT with 4; after variant of either it has that one too.
 TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
 {
     const MessageLog log;
@@ -108,17 +112,143 @@ TEST(VulkanDeviceSmoke, APipelineHasTheVariantsItHasMade)
         const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
         const auto shader = (*device)->createShader({code});
         ASSERT_TRUE(shader.has_value()) << shader.error().message;
-        const auto handle = (*device)->createPipeline(test_support::testPipelineDescription(*shader));
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        description.targets = {SwapChainTarget{}, TextureTarget{TextureFormat::R16G16B16A16Float}};
+        const auto handle = (*device)->createPipeline(description);
         ASSERT_TRUE(handle.has_value()) << handle.error().message;
-        Pipeline *const pipeline = (*device)->findPipeline(*handle);
+        Pipeline *const pipeline = (*device)->resources().find(*handle);
         ASSERT_NE(pipeline, nullptr);
 
-        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
-        EXPECT_FALSE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
-        const auto variant = pipeline->variant((*device)->renderPasses(), VK_FORMAT_R8G8B8A8_UNORM);
-        ASSERT_TRUE(variant.has_value()) << variant.error().message;
-        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_B8G8R8A8_UNORM));
-        EXPECT_TRUE(pipeline->hasVariant(VK_FORMAT_R8G8B8A8_UNORM));
+        constexpr AttachmentKind swapChain{VK_FORMAT_B8G8R8A8_UNORM, 1};
+        constexpr AttachmentKind floats{VK_FORMAT_R16G16B16A16_SFLOAT, 1};
+        constexpr AttachmentKind otherFormat{VK_FORMAT_R8G8B8A8_UNORM, 1};
+        constexpr AttachmentKind otherCount{VK_FORMAT_R16G16B16A16_SFLOAT, 4};
+        EXPECT_TRUE(pipeline->hasVariant(swapChain));
+        EXPECT_TRUE(pipeline->hasVariant(floats));
+        EXPECT_FALSE(pipeline->hasVariant(otherFormat));
+        EXPECT_FALSE(pipeline->hasVariant(otherCount));
+
+        const auto ofFormat = pipeline->variant((*device)->renderPasses(), otherFormat);
+        ASSERT_TRUE(ofFormat.has_value()) << ofFormat.error().message;
+        EXPECT_TRUE(pipeline->hasVariant(otherFormat));
+        EXPECT_FALSE(pipeline->hasVariant(otherCount));
+        const auto ofCount = pipeline->variant((*device)->renderPasses(), otherCount);
+        ASSERT_TRUE(ofCount.has_value()) << ofCount.error().message;
+        EXPECT_TRUE(pipeline->hasVariant(otherCount));
+        EXPECT_TRUE(pipeline->hasVariant(swapChain));
+        EXPECT_TRUE(pipeline->hasVariant(floats));
+
+        // Each kind has a pipeline of its own, made once.
+        const auto ofFloats = pipeline->variant((*device)->renderPasses(), floats);
+        ASSERT_TRUE(ofFloats.has_value()) << ofFloats.error().message;
+        EXPECT_NE(*ofFloats, *ofCount);
+        EXPECT_EQ(pipeline->variant((*device)->renderPasses(), otherCount).value_or(VK_NULL_HANDLE), *ofCount);
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// SwapChainTarget's variant has the device's sample count, and a TextureTarget's its own; a pipeline that does not list
+// the swap chain has no variant for it.
+TEST(VulkanDeviceSmoke, APipelineIsMadeForEachOfItsTargetsAndNothingElse)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink(), 4},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        ASSERT_EQ((*device)->sampleCount(), 4u);
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+        const auto shader = (*device)->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        struct Case
+        {
+            const char *name;
+            std::vector<PipelineTarget> targets;
+            std::vector<AttachmentKind> kinds;
+        };
+        const std::vector<Case> cases = {
+            {"the swap chain", {SwapChainTarget{}}, {{VK_FORMAT_B8G8R8A8_UNORM, 4}}},
+            {"a texture of each format",
+             {TextureTarget{TextureFormat::R8G8B8A8Unorm}, TextureTarget{TextureFormat::R8G8B8A8Srgb, 4},
+              TextureTarget{TextureFormat::R16G16B16A16Float}},
+             {{VK_FORMAT_R8G8B8A8_UNORM, 1}, {VK_FORMAT_R8G8B8A8_SRGB, 4}, {VK_FORMAT_R16G16B16A16_SFLOAT, 1}}},
+        };
+        for (const Case &current : cases)
+        {
+            SCOPED_TRACE(current.name);
+            GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+            description.targets = current.targets;
+            const auto handle = (*device)->createPipeline(description);
+            ASSERT_TRUE(handle.has_value()) << handle.error().message;
+            const Pipeline *const pipeline = (*device)->resources().find(*handle);
+            ASSERT_NE(pipeline, nullptr);
+            for (const VkFormat format : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB,
+                                          VK_FORMAT_R16G16B16A16_SFLOAT})
+            {
+                for (const uint32_t samples : {1u, 4u})
+                {
+                    const AttachmentKind kind{format, samples};
+                    EXPECT_EQ(pipeline->hasVariant(kind),
+                              std::ranges::find(current.kinds, kind) != current.kinds.end())
+                        << "VkFormat " << format << " with " << samples;
+                }
+            }
+        }
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+// Acceptance: a pipeline whose targets are the swap chain and R16G16B16A16Float with 1 and with 4 samples is created and
+// destroyed with no Warning or Error. Validation compares each variant's sample count with its render pass's.
+TEST(VulkanDeviceSmoke, APipelineForTheSwapChainAndTexturesIsCreatedAndDestroyedWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+        description.targets = {SwapChainTarget{}, TextureTarget{TextureFormat::R16G16B16A16Float},
+                               TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+        description.alphaToCoverage = true;
+        for (const DepthState depth : {DepthState{}, DepthState{true, true}})
+        {
+            description.depth = depth;
+            const auto pipeline = device->createPipeline(description);
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            device->destroy(*pipeline);
+        }
+    }
+    EXPECT_EQ(log.problems(), "");
+}
+
+TEST(VulkanDeviceSmoke, APipelineForATextureIsUnsupportedForTheSampleCountsCreateTextureRefuses)
+{
+    const MessageLog log;
+    {
+        auto device = makeDevice(log);
+        ASSERT_NE(device, nullptr);
+        const std::vector<std::byte> code = test_support::loadTestShader("test_triangle");
+        const auto shader = device->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+        for (const uint32_t samples : {1u, 2u, 4u, 8u})
+        {
+            SCOPED_TRACE(samples);
+            TextureDescription texture{4, 4};
+            texture.renderTarget = true;
+            texture.sampleCount = samples;
+            GraphicsPipelineDescription description = test_support::testPipelineDescription(*shader);
+            description.targets = {TextureTarget{texture.format, samples}};
+            const auto pipeline = device->createPipeline(description);
+            EXPECT_EQ(pipeline.has_value(), device->createTexture(texture).has_value());
+            if (!pipeline)
+            {
+                EXPECT_EQ(pipeline.error().code, ErrorCode::Unsupported) << pipeline.error().message;
+            }
+        }
     }
     EXPECT_EQ(log.problems(), "");
 }
@@ -229,31 +359,45 @@ TEST(VulkanDeviceSmoke, TheSampleCountIsTheLargestSupportedNotAboveTheOneAskedFo
 }
 
 // Every combination of load and store ops, with and without depth, makes a valid render pass at one sample and at
-// four, and a pass is made once.
+// four, and of each format, all from one cache, and a pass is made once.
 TEST(VulkanDeviceSmoke, TheRenderPassCacheMakesAValidPassForEveryCombinationOfOpsAtEachSampleCount)
 {
     const MessageLog log;
-    for (const uint32_t sampleCount : {1u, 4u})
     {
-        const auto context =
-            VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink(), sampleCount);
+        const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, false, log.sink());
         ASSERT_TRUE(context.has_value()) << context.error().message;
-        RenderPassCache cache((*context)->device(), toVulkan((*context)->depthFormat()), (*context)->sampleCount());
-        EXPECT_EQ(cache.sampleCount(), sampleCount);
-
-        for (const LoadOp load : {LoadOp::Load, LoadOp::Clear, LoadOp::DontCare})
+        RenderPassCache cache((*context)->device(), toVulkan((*context)->depthFormat()));
+        std::set<VkRenderPass> passes;
+        size_t combinations = 0;
+        constexpr std::array<AttachmentKind, 4> kinds = {{{VK_FORMAT_B8G8R8A8_UNORM, 1},
+                                                          {VK_FORMAT_B8G8R8A8_UNORM, 4},
+                                                          {VK_FORMAT_R16G16B16A16_SFLOAT, 1},
+                                                          {VK_FORMAT_R16G16B16A16_SFLOAT, 4}}};
+        for (const AttachmentKind kind : kinds)
         {
-            for (const StoreOp store : {StoreOp::Store, StoreOp::DontCare})
+            for (const LoadOp load : {LoadOp::Load, LoadOp::Clear, LoadOp::DontCare})
             {
-                for (const std::optional<DepthOps> depth :
-                     {std::optional<DepthOps>(), std::optional<DepthOps>(DepthOps{load, store})})
+                for (const StoreOp store : {StoreOp::Store, StoreOp::DontCare})
                 {
-                    const auto pass = cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth);
-                    ASSERT_TRUE(pass.has_value()) << pass.error().message;
-                    EXPECT_EQ(cache.get(VK_FORMAT_B8G8R8A8_UNORM, load, store, depth).value_or(VK_NULL_HANDLE), *pass);
+                    for (const std::optional<DepthOps> depth :
+                         {std::optional<DepthOps>(), std::optional<DepthOps>(DepthOps{load, store})})
+                    {
+                        const auto pass = cache.get(kind, load, store, depth);
+                        ASSERT_TRUE(pass.has_value()) << pass.error().message;
+                        EXPECT_EQ(cache.get(kind, load, store, depth).value_or(VK_NULL_HANDLE), *pass);
+                        passes.insert(*pass);
+                        ++combinations;
+                    }
                 }
             }
+            const auto compatible = cache.compatible(kind, true);
+            ASSERT_TRUE(compatible.has_value()) << compatible.error().message;
+            constexpr DepthOps clearAndStore{LoadOp::Clear, StoreOp::Store};
+            EXPECT_EQ(*compatible,
+                      cache.get(kind, LoadOp::Clear, StoreOp::Store, clearAndStore).value_or(VK_NULL_HANDLE));
         }
+        // Each combination has a pass of its own.
+        EXPECT_EQ(passes.size(), combinations);
     }
     EXPECT_EQ(log.problems(), "");
 }
@@ -374,6 +518,80 @@ TEST(VulkanDeviceSmoke, StaleAndNullHandlesAreIgnoredOrRejected)
     const auto written = device->writeBuffer(*buffer, 0, data);
     ASSERT_FALSE(written.has_value());
     EXPECT_EQ(written.error().code, ErrorCode::InvalidArgument);
+    EXPECT_EQ(log.problems(), "");
+}
+
+// DeviceResourcePools: a destroyed handle's resource is not found and not live, and destroying the device frees every
+// resource, live or retired, bind groups before the descriptor pools, with no Warning or Error.
+TEST(VulkanDeviceSmoke, TheDeviceFreesLiveAndRetiredResourcesWithNoValidationMessages)
+{
+    const MessageLog log;
+    {
+        auto device = DeviceImpl::create(DeviceDescription{"ngen_rhi_vulkan_tests", true, log.sink()},
+                                         WindowSupport::None);
+        ASSERT_TRUE(device.has_value()) << device.error().message;
+        DeviceResourcePools &resources = (*device)->resources();
+
+        const std::vector<std::byte> code = test_support::loadTestShader("test_textured");
+        const auto shader = (*device)->createShader({code});
+        ASSERT_TRUE(shader.has_value()) << shader.error().message;
+
+        // Two of everything: the first is destroyed, the second left alive for the device's destructor.
+        struct Made
+        {
+            BufferHandle buffer;
+            TextureHandle texture;
+            SamplerHandle sampler;
+            PipelineHandle pipeline;
+            BindGroupHandle group;
+        };
+        std::vector<Made> made;
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto buffer = (*device)->createBuffer({256, BufferUsage::Uniform});
+            ASSERT_TRUE(buffer.has_value()) << buffer.error().message;
+            const auto texture = (*device)->createTexture({4, 4, TextureFormat::R8G8B8A8Unorm});
+            ASSERT_TRUE(texture.has_value()) << texture.error().message;
+            const auto sampler = (*device)->createSampler({});
+            ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+            const auto pipeline = (*device)->createPipeline(test_support::texturedPipelineDescription(*shader));
+            ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+            const auto group = (*device)->createBindGroup(
+                {test_support::texturedMaterialLayout(), {{0, *texture}, {1, *sampler}}});
+            ASSERT_TRUE(group.has_value()) << group.error().message;
+            made.push_back(Made{*buffer, *texture, *sampler, *pipeline, *group});
+        }
+
+        const Made &destroyed = made[0];
+        (*device)->destroy(destroyed.group);
+        (*device)->destroy(destroyed.pipeline);
+        (*device)->destroy(destroyed.sampler);
+        (*device)->destroy(destroyed.texture);
+        (*device)->destroy(destroyed.buffer);
+
+        EXPECT_EQ(resources.find(destroyed.buffer), nullptr);
+        EXPECT_EQ(resources.find(destroyed.pipeline), nullptr);
+        EXPECT_EQ(resources.find(destroyed.group), nullptr);
+        EXPECT_FALSE(resources.isLive(destroyed.buffer));
+        EXPECT_FALSE(resources.isLive(destroyed.texture));
+        EXPECT_FALSE(resources.isLive(destroyed.sampler));
+
+        const Made &kept = made[1];
+        EXPECT_NE(resources.find(kept.buffer), nullptr);
+        EXPECT_NE(resources.find(kept.pipeline), nullptr);
+        EXPECT_NE(resources.find(kept.group), nullptr);
+        EXPECT_TRUE(resources.isLive(kept.buffer));
+        EXPECT_TRUE(resources.isLive(kept.texture));
+        EXPECT_TRUE(resources.isLive(kept.sampler));
+
+        const std::vector<std::byte> pixels(64);
+        const auto stale = (*device)->writeTexture(destroyed.texture, pixels);
+        ASSERT_FALSE(stale.has_value());
+        EXPECT_EQ(stale.error().message, "writeTexture: the texture handle is null or stale");
+        const auto shortWrite = (*device)->writeTexture(kept.texture, std::span(pixels).first(63));
+        ASSERT_FALSE(shortWrite.has_value());
+        EXPECT_EQ(shortWrite.error().message, "writeTexture: pixels is 63 bytes, but the texture's textureBytes is 64");
+    }
     EXPECT_EQ(log.problems(), "");
 }
 

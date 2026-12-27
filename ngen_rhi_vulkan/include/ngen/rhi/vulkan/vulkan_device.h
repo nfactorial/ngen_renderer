@@ -49,6 +49,7 @@ namespace ngen::rhi::vulkan
             const TextureDescription &description) override;
         [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                     std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const override;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) override;
         [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(

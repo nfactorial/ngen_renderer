@@ -8,9 +8,9 @@
 ## Goal
 
 The Vulkan render passes and graphics pipelines a Vulkan device renders with: a cache of render
-passes, one per distinct combination of formats and load and store ops, pipelines that keep a
-variant per colour format they are used with, so a pipeline handle survives a swap chain whose
-format changes, and the pipeline cache they are made with, which a later device can start from.
+passes, one per distinct combination of formats, sample counts and load and store ops, pipelines that keep a
+variant per colour format and sample count they draw with, so one handle serves several targets and
+survives a swap chain whose format changes, and the pipeline cache they are made with, which a later device can start from.
 
 ## Scope
 
@@ -35,17 +35,18 @@ format changes, and the pipeline cache they are made with, which a later device 
 Owns every `VkRenderPass` a device uses, made on first use and kept until the cache is destroyed.
 
 **Interface:**
-- `RenderPassCache(VkDevice, VkFormat depthFormat, uint32_t sampleCount)`, and `sampleCount()`: the
-  samples of every pass it makes.
-- `get(colourFormat, LoadOp, StoreOp, optional depth LoadOp and StoreOp) → std::expected<VkRenderPass, ngen::Error>`
-- `compatible(colourFormat, withDepth) → std::expected<VkRenderPass, ngen::Error>`: the pass
+- `RenderPassCache(VkDevice, VkFormat depthFormat)`.
+  `struct AttachmentKind { VkFormat format; uint32_t sampleCount; }`, comparable with `==`, is a pass's colour
+  format and the samples of its attachments.
+- `get(AttachmentKind, LoadOp, StoreOp, optional depth LoadOp and StoreOp) → std::expected<VkRenderPass, ngen::Error>`
+- `compatible(AttachmentKind, withDepth) → std::expected<VkRenderPass, ngen::Error>`: the pass
   pipelines and framebuffers are made against: load `Clear` and store `Store`, for depth too.
 
 **Requirements:**
-- There is one single-subpass `VkRenderPass` per distinct (colour format, colour `LoadOp`,
+- There is one single-subpass `VkRenderPass` per distinct (`AttachmentKind`, colour `LoadOp`,
   `StoreOp`, and none or the depth `LoadOp` and `StoreOp`). A pass with depth uses the depth
   format as its second attachment.
-- Every pass of a colour format and depth use is compatible with every other, so pipelines and
+- Every pass of an `AttachmentKind` and depth use is compatible with every other, so pipelines and
   framebuffers made against one work with all of them.
 - Every pass starts and ends with its colour image in `COLOR_ATTACHMENT_OPTIMAL` and its depth
   image in `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` (the depth-only layouts are Vulkan 1.2), so a render
@@ -60,16 +61,16 @@ Owns every `VkRenderPass` a device uses, made on first use and kept until the ca
 
 ### Pipeline  (ngen_rhi_vulkan/source/pipeline.h)
 
-A pipeline handle's resource: its layout and one `VkPipeline` per colour format it has been used
-with, with its own copy of its shaders.
+A pipeline handle's resource: its layout and one `VkPipeline` per `AttachmentKind` it draws with, with its own copy of its shaders.
 
 **Interface:**
-- `static create(VkDevice, RenderPassCache&, GraphicsPipelineDescription, vertex stage, fragment stage, the three set layouts, VkPipelineCache, initialFormat) → std::expected<Pipeline, ngen::Error>`:
-  makes the layout and the variant for `initialFormat`. A stage is its SPIR-V words; its entry
+- `static create(VkDevice, RenderPassCache&, GraphicsPipelineDescription, vertex stage, fragment stage, the three set layouts, VkPipelineCache, std::span<const AttachmentKind> kinds) → std::expected<Pipeline, ngen::Error>`:
+  makes the layout and a variant for each of `kinds`. A stage is its SPIR-V words; its entry
   point and constants are the description's.
-- `variant(RenderPassCache&, VkFormat) → std::expected<VkPipeline, ngen::Error>`: the variant
-  for the colour format, created when the pipeline has none for it yet.
-- `hasVariant(VkFormat) → bool`: whether the pipeline has a variant for the colour format.
+- `variant(RenderPassCache&, AttachmentKind) → std::expected<VkPipeline, ngen::Error>`: the variant
+  for it, created when the pipeline has none for it yet.
+- `hasVariant(AttachmentKind) → bool`: whether the pipeline has a variant for it.
+- `struct Variant { AttachmentKind kind; VkPipeline pipeline; }` and `variants()`: those it has.
 - `description()`, `layout()`.
 - `toVulkan(CompareOp)` and `toVulkan(DepthState)`: the compare op mapped one to one, and the
   depth-stencil state with test and write as given.
@@ -79,9 +80,9 @@ with, with its own copy of its shaders.
 - The layout has all three set layouts, empty ones included, so set numbers match `BindingSlot`
   whichever slots a pipeline uses, and one push-constant range of `pushConstantSize` bytes, for
   the vertex and fragment stages, when that is above 0.
-- Each variant is created against the cache's compatible pass of its format, with depth when the
+- Each variant is created against the cache's compatible pass of its `AttachmentKind`, with depth when the
   pipeline uses depth and without when it does not, so it works with every cached pass of that
-  format and depth use.
+  kind and depth use.
 - The pipeline keeps its own copy of its shaders' bytecode and entry points, so destroying a
   shader handle never affects it.
 - `Opaque` disables blending on the colour attachment; `Alpha` enables it with colour factors
@@ -94,7 +95,7 @@ with, with its own copy of its shaders.
 - Each stage's `constants` are its `VkSpecializationInfo`, one 4-byte map entry per constant; a stage
   with none has no specialization info.
 - `DepthState` maps to the pipeline's depth test, write and compare op.
-- Each variant has the cache's sample count. `alphaToCoverage` enables alpha-to-coverage when that count
+- Each variant has its `AttachmentKind`'s sample count. `alphaToCoverage` enables alpha-to-coverage when that count
   is above 1, and is left off otherwise.
 - Primitive restart is enabled for `TriangleStrip` pipelines and disabled for list topologies:
   Metal cannot disable it (MoltenVK warns when asked to), and core Vulkan forbids it on lists.
@@ -105,8 +106,9 @@ with, with its own copy of its shaders.
 - On a real device with validation on, a pipeline of each `BlendMode`, and one whose fragment shader
   declares a `uint`, a `float` and a `bool` specialization constant and is given all three, are created
   with no `Warning` or `Error` message.
-- A pipeline created for `B8G8R8A8_UNORM` has a variant for it and none for `R8G8B8A8_UNORM`; after
-  `variant` of the second format it has both.
+- A pipeline created for `B8G8R8A8_UNORM` and `R16G16B16A16_SFLOAT`, each with 1 sample, has a variant for
+  both and none for `R8G8B8A8_UNORM` or for `R16G16B16A16_SFLOAT` with 4; after `variant` of either it has that
+  one too.
 
 ### PipelineCache  (ngen_rhi_vulkan/source/pipeline_cache.h)
 
@@ -141,7 +143,3 @@ that can be checked before a driver sees them.
   a different reason each, when one byte of the driver data is changed, when its last byte is missing,
   and when the device ID differs.
 - 3 bytes are refused.
-
-## Pending changes
-
-### Pipelines for each target they draw to  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))

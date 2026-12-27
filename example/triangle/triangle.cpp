@@ -90,14 +90,15 @@ namespace example
         return {};
     }
 
-    void Triangle::draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize) const
+    std::expected<void, ngen::Error> Triangle::draw(SceneFrame &frame, ngen::platform::PixelSize)
     {
         ngen::renderer::DrawItem item;
         item.stage = opaque_;
         item.pipeline = pipeline_;
         item.vertexBuffers = {{0, vertexBuffer_}};
         item.vertexCount = static_cast<uint32_t>(kVertices.size());
-        list.add(std::move(item));
+        frame.list.add(std::move(item));
+        return {};
     }
 
     void Triangle::destroy() noexcept

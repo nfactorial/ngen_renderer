@@ -18,8 +18,8 @@ namespace ngen::rhi
 {
     // One struct per CommandList call, holding its arguments. A barrier is recorded as the Barrier it was given;
     // the transitions beginRendering makes for itself are recorded as Barriers just before its
-    // BeginRenderingCommand (the colour image's first, then the depth image's), and endFrame's transition to
-    // Present is not recorded.
+    // BeginRenderingCommand (the colour image's first, then the depth image's), and the transitions endFrame makes
+    // are not recorded.
     struct BeginRenderingCommand
     {
         ColorTarget target;
@@ -124,9 +124,10 @@ namespace ngen::rhi
     class FakeCommandList;
     class FakeResourceLiveness;
 
-    // A Device that keeps resources in handle pools and records commands as values, for testing code built
-    // on the RHI. It keeps every requirement of Device and CommandList. Frames "execute" until
-    // completeFrames() is called, except that beginFrame completes the oldest when no frame slot is free.
+    // A Device that keeps resources in handle pools and records commands as values, for testing code built on
+    // the RHI. It keeps every requirement of Device and CommandList, and draws to textures of every valid
+    // sampleCount. Frames "execute" until completeFrames() is called, except that beginFrame completes the
+    // oldest when no frame slot is free.
     class FakeDevice final : public Device
     {
     public:
@@ -145,6 +146,7 @@ namespace ngen::rhi
             const TextureDescription &description) override;
         [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                     std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const override;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) override;
         [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(

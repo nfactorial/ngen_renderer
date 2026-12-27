@@ -57,6 +57,11 @@ namespace ngen::rhi::vulkan
         return impl_->writeTexture(texture, pixels);
     }
 
+    std::optional<TextureDescription> VulkanDevice::textureDescription(const TextureHandle texture) const
+    {
+        return impl_->textureDescription(texture);
+    }
+
     std::expected<SamplerHandle, ngen::Error> VulkanDevice::createSampler(const SamplerDescription &description)
     {
         return impl_->createSampler(description);

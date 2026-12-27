@@ -215,7 +215,7 @@ TEST_F(VulkanDevicePipelineCacheTest, MovingItMovesTheVkPipelineCacheWhichIsFree
 TEST_F(VulkanDevicePipelineCacheTest, APipelineIsMadeWithTheCacheAndItsBytesStartAnother)
 {
     PipelineCache cache = makeCache();
-    RenderPassCache renderPasses(context_->device(), toVulkan(context_->depthFormat()), context_->sampleCount());
+    RenderPassCache renderPasses(context_->device(), toVulkan(context_->depthFormat()));
     SetLayoutCache setLayouts(context_->device());
     std::array<VkDescriptorSetLayout, kBindingSlotCount> layouts{};
     layouts.fill(setLayouts.get(BindGroupLayout{}).value());
@@ -225,14 +225,15 @@ TEST_F(VulkanDevicePipelineCacheTest, APipelineIsMadeWithTheCacheAndItsBytesStar
     std::memcpy(code.data(), bytecode.data(), bytecode.size());
 
     const std::vector<std::byte> empty = cache.data().value();
+    const AttachmentKind kind{VK_FORMAT_B8G8R8A8_UNORM, 1};
     auto pipeline = Pipeline::create(context_->device(), renderPasses,
                                      test_support::testPipelineDescription(ShaderHandle{}),
                                      VulkanShader{code}, VulkanShader{code}, layouts,
-                                     cache.get(), VK_FORMAT_B8G8R8A8_UNORM);
+                                     cache.get(), std::span(&kind, 1));
     ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
     const std::vector<std::byte> filled = cache.data().value();
     EXPECT_GT(filled.size(), empty.size());
-    ASSERT_TRUE(pipeline->variant(renderPasses, VK_FORMAT_R8G8B8A8_UNORM).has_value());
+    ASSERT_TRUE(pipeline->variant(renderPasses, {VK_FORMAT_R8G8B8A8_UNORM, 1}).has_value());
 
     const PipelineCache started = makeCache(filled);
     EXPECT_GT(started.data().value().size(), empty.size());
