@@ -55,7 +55,7 @@ Vulkan results to `ngen::Error`.
 - The memory allocator is VMA (VulkanMemoryAllocator, fetched with `FetchContent`, pinned to tag
   `v3.3.0`).
 - The depth format is the first of `D32_SFLOAT`, `X8_D24_UNORM_PACK32` and `D16_UNORM` the
-  physical device supports as an optimal-tiling depth attachment, fixed for the context's life.
+  physical device supports, with optimal tiling, both as a depth attachment and for sampling, fixed for the context's life.
 - The sample count is the largest that is not above the one asked for and is in both
   `framebufferColorSampleCounts` and `framebufferDepthSampleCounts`, fixed for the context's life.
 - Vulkan results map to `ngen::ErrorCode`: incompatible driver, a missing layer, extension or
@@ -89,8 +89,8 @@ reverse order of creation.
 
 ### Device selection  (ngen_rhi_vulkan/source/device_selection.h)
 
-The physical device, queue family, depth format and sample count choices, and what a device without cube
-arrays refuses, as pure functions of what the devices report, so they are tested without a GPU.
+The physical device, queue family, depth format and sample count choices, and what a device refuses for want of cube arrays
+or of a sample count, as pure functions of what the devices report, so they are tested without a GPU.
 
 **Interface:**
 - `choosePhysicalDevice(candidates, windowExpected) → std::expected<DeviceChoice, std::string>`:
@@ -100,6 +100,14 @@ arrays refuses, as pure functions of what the devices report, so they are tested
   in the order of *Constraints*.
 - `chooseSampleCount(requested, supported) → uint32_t`: the largest count in `supported` (a
   `VkSampleCountFlags`) that is not above `requested`; 1 when there is none.
+- `depthFormatUsable(VkFormatFeatureFlags) → bool`: whether a format with these optimal-tiling features can be
+  the depth format.
+- `drawableSampleCounts(VkPhysicalDeviceLimits) → VkSampleCountFlags`: the counts in both
+  `framebufferColorSampleCounts` and `framebufferDepthSampleCounts`.
+- `checkSampleCountSupport(TextureDescription, supported)` and
+  `checkSampleCountSupport(std::span<const PipelineTarget>, supported)`, each →
+  `std::expected<void, ngen::Error>`: `Unsupported` for a render target, or a pipeline with a `TextureTarget`, of a
+  sample count not in `supported`.
 - `checkCubeArraySupport(TextureDescription, imageCubeArray)` and
   `checkCubeArraySupport(std::span<const BindGroupLayout>, imageCubeArray)`, each →
   `std::expected<void, ngen::Error>`: without `imageCubeArray`, `Unsupported` for a `TextureCubeArray` texture,
@@ -135,7 +143,3 @@ Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints
   `an unknown VkResult` for one it does not name.
 - `vulkanError(what, VkResult) → ngen::Error`: the message
   `<what> failed: <result name> (<the result's integer value>)`, with the mapped code.
-
-## Pending changes
-
-### Render target textures  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))

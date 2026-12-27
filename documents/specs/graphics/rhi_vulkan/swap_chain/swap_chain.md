@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-vulkan-swap-chain
 > - **Status:** built
-> - **Blocked by:** [RHI Vulkan context](../context/context.md), [RHI Vulkan rendering](../rendering/rendering.md), [RHI descriptions](../../rhi/descriptions/descriptions.md), [Platform](../../../platform/platform.md)
+> - **Blocked by:** [RHI Vulkan context](../context/context.md), [RHI Vulkan image](../image/image.md), [RHI Vulkan rendering](../rendering/rendering.md), [RHI descriptions](../../rhi/descriptions/descriptions.md), [Platform](../../../platform/platform.md)
 > - **Background (not needed to build):** Feature: [RHI Vulkan backend](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -69,13 +69,13 @@ multisampled colour image.
   means none).
 - Composite alpha is opaque when the surface supports it, else the first mode it offers.
 - Each image has a colour-only framebuffer and a colour-and-depth framebuffer, made against the
-  render pass cache's compatible passes, and its own render-finished semaphore.
-- The depth image is a device-local VMA image in the context's depth format, with
-  `DEPTH_STENCIL_ATTACHMENT` usage and a depth-aspect view, made at the swap chain's extent and
+  render pass cache's compatible passes for its format and the context's sample count, and its own render-finished semaphore.
+- The depth image is an [Image](../image/image.md) in the context's depth format, with
+  `DEPTH_STENCIL_ATTACHMENT` usage and the depth aspect, made at the swap chain's extent and
   destroyed with it.
 - With a context sample count above 1, the depth image has that count, and the swap chain owns one
-  multisampled colour image of its format and extent: device-local, from VMA, with `COLOR_ATTACHMENT`
-  usage and a view, made and destroyed with it. Each framebuffer's attachments are then the multisampled
+  multisampled colour `Image` of its format and extent, with `COLOR_ATTACHMENT` usage, made and destroyed with
+  it. Each framebuffer's attachments are then the multisampled
   image, the depth image when it has depth, and the swap chain image last. `multisampledImage()` gives
   the image, null with one sample.
 
@@ -87,9 +87,3 @@ multisampled colour image.
   gives the window size clamped to the surface's limits.
 - A defined `currentExtent` of 640 × 480 gives 480 × 640 at `Rotate270`. With an undefined one, a
   1500 × 800 window on a surface whose maximum is 1000 × 2000 gives 800 × 1500 at `Rotate90`.
-
-## Pending changes
-
-### Images owned by one class  (in [RHI Vulkan backend](../rhi_vulkan.md))
-
-### Pipelines for each target they draw to  (in [RHI descriptions](../../rhi/descriptions/descriptions.md))

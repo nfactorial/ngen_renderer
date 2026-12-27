@@ -101,6 +101,11 @@ keeps. It mounts six scenes, each with its own spec and executable: the
 - Each compiled shader or material is loaded from `shaders/` beside the executable. The copy there (or in
   `NGEN_ANDROID_ASSETS_DIR/shaders/` on Android) is a build output that depends on the compiled `.spv` and
   is part of the example's build, so it is remade exactly when the `.spv` changes.
+- `ngen_compile_slang` and `example_add_shader` take the names of the module's fragment entries as
+  `FRAGMENT_ENTRIES`, `fragmentMain` alone when not given; its vertex entry is always `vertexMain`. All are in the
+  one `.spv`, under their own names. `FRAGMENT_ENTRIES` needs at least one name, and an argument
+  `ngen_compile_slang` doesn't know stops configure with its usage message. An example can have any number of
+  shaders and materials, each with a copy target of its own.
 - `example_support_tests`, built when `NGEN_BUILD_TESTS` is on, tests the frame step, the shared
   projection and the parameter bytes with GoogleTest, without SDL or a device.
 - The fixtures of the scenes' tests on the fake device share one base fixture, from a test header of the
@@ -214,41 +219,3 @@ drawn. `draw` gets a frame to fill in place of a render list, may change the sce
 - *Human check:* run all five examples, resize one, and see that they look as before and print nothing.
 
 **Delegation:** Sonnet implementer, light review: the examples' own code, with nothing outside them relying on it.
-
-### Shaders with several fragment entries  [ready]
-
-**Blocked by:** none
-**Milestone:** [Render to texture](../README.md)
-
-**Brief:** The build can compile a Slang module that has fragment entries of other names, and an example can load both a shader and a material. Neither
-changes what is built now.
-
-**Changes:**
-- **Add** (Constraints, after the item on `shaders/` beside the executable): "- `ngen_compile_slang` and `example_add_shader` take the names of the module's
-  fragment entries as `FRAGMENT_ENTRIES`, `fragmentMain` alone when not given; its vertex entry is always `vertexMain`. All are in the one `.spv`,
-  under their own names. An example can have any number of shaders and materials, each with a copy target of its own."
-
-**Read first:** `cmake/shaders.cmake`, `example/CMakeLists.txt` (`example_add_shader`, `example_add_material`, `example_install_shader`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `cmake/shaders.cmake` `ngen_compile_slang` | modify | config |
-| `example/CMakeLists.txt` `example_add_shader`, `example_install_shader` | modify | config |
-| `ngen_rhi_vulkan/tests/shaders/` (a module with two fragment entries), `ngen_rhi_vulkan/tests/CMakeLists.txt` | create, modify | code, config |
-| `ngen_rhi_vulkan/tests/pipeline_state_tests.cpp` | modify | code |
-
-**Fixed:** the argument's name. Existing calls stay as they are written.
-**Free:** the copy targets' names.
-**Guardrails:**
-- `example_install_shader` makes the custom target `<target>_shaders` once per call today, so a second call for one example fails to configure: its
-  name includes the shader's.
-
-**Done when:**
-- *Agent-checkable:* a `gpu` test draws with each of the two fragment entries of one compiled module and reads back a different colour for each · every
-  `.spv` built before is still built and copied · CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking
-  what they checked.
-- *Human check:* run `example_triangle` and `example_mesh`, and see that they look as before and print nothing.
-
-**Delegation:** Sonnet implementer, light review: two build functions with defaults that keep every caller as it is.

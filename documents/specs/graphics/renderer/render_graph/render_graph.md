@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** render-graph
 > - **Status:** built
-> - **Blocked by:** [RHI](../../rhi/rhi.md)
+> - **Blocked by:** [RHI](../../rhi/rhi.md), [RHI barriers](../../rhi/barriers/barriers.md)
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -51,8 +51,9 @@ with every barrier and load op decided.
 - `struct ColorWrite { ResourceId target; std::optional<std::array<float, 4>> clear; }`: the
   pass's colour target, cleared to `clear` when it is given. `target` starts as an id no graph
   issues (`UINT32_MAX`), so a pass that never sets it fails to compile.
-- `struct DepthWrite { ResourceId target; float clearDepth = 0; }`: the pass's depth attachment,
-  cleared to `clearDepth` when the pass is the first in the frame to use `target` as depth.
+- `struct DepthWrite { ResourceId target; float clearDepth = 0; bool clear = false; }`: the pass's
+  depth attachment, cleared to `clearDepth` when `clear` is set or the pass is the first in the frame to use
+  `target` as depth.
   `target` starts as an id no graph issues (`UINT32_MAX`), as `ColorWrite`'s does.
 - `struct PassDescription { std::string name; int32_t order = 0; ColorWrite color; std::optional<DepthWrite> depth; std::vector<ResourceId> reads; std::function<void(rhi::CommandList&)> record; }`:
   a pass without `depth` has no depth.
@@ -88,19 +89,20 @@ with every barrier and load op decided.
   target has defined contents (an earlier pass wrote it, or it was imported in a state other
   than `Undefined`); otherwise `DontCare`. **Store:** always `Store`, because every resource is
   imported and outlives the frame.
-- **Depth load:** `Clear` with the pass's `clearDepth` when no earlier pass in run order used
-  the target as depth, whatever state it was imported in; otherwise `Load`. **Depth store:**
-  `Store` when a later pass in run order uses the same target as depth, reads it, or has it as
-  colour target with load `Load`; otherwise `DontCare`, because no depth contents outlive the
+- **Depth load:** `Clear` with the pass's `clearDepth` when its `clear` is set, or when
+  no earlier pass in run order used the target as depth, whatever state it was imported in; otherwise
+  `Load`. **Depth store:**
+  `Store` when the next pass in run order to use the same target loads it as depth, reads it, or has it
+  as colour target with load `Load`; otherwise `DontCare`, because no depth contents outlive the
   frame. A pass without depth leaves the depth target's tracking as it was.
 - `compile` returns `InvalidArgument`, naming the pass, when: a pass name is empty or used
   twice; a pass names a `ResourceId` the graph did not issue; a pass reads its own colour
   target; a pass reads a resource with no defined contents at that point; or a pass reads the
   swap chain image or the swap chain's depth image, because the RHI never lets shaders read
-  them, the message naming which of the two it reads; or a pass's colour target is the depth image, because it cannot be rendered to as
-  colour, checked right after the target's id is found issued. For a pass with depth, it also
-  returns `InvalidArgument` when: its depth target is an id the graph did not issue; it is the
-  swap chain image, because that cannot be rendered to as depth; it is the pass's own colour
+  them, the message naming which of the two it reads; or a pass's colour target cannot be rendered to as
+  colour, the message naming the target, checked right after the target's id is found issued. For a pass with depth, it also
+  returns `InvalidArgument` when: its depth target is an id the graph did not issue; it cannot be
+  rendered to as depth, the message naming the target; it is the pass's own colour
   target; its `clearDepth` is not finite or is outside 0 to 1; a read is the pass's own depth
   target. The depth checks run in that order, right after the colour target's and before the
   reads. A pass with an empty name is named `#<its add index>`. Passes are checked in the order they run, and the first failing
@@ -110,19 +112,22 @@ with every barrier and load op decided.
   target was never set.
 - `compile` returns `InvalidArgument` when two imports name the same `BarrierTarget`, because
   one image has one state track: the message is `compile: <target> is imported twice`, with
-  `<target>` spelled `SwapChainImage`, `SwapChainDepth` or `TestImage{<id>}`. The first import
+  `<target>` its traits' `spelling`. The first import
   that repeats an earlier one, in import order, is the one reported. This is checked before any
   pass, so it is reported ahead of a pass's error, and `execute` then records nothing, as for
   any compile error. Two `BarrierTarget` values are the same target when they compare equal, so
   different `TestImage` ids are different targets.
-- A `TestImage` import may be read by a pass's shaders and rendered to as colour or as depth;
-  the swap chain image may be rendered to as colour only, and the depth image as depth only.
+- A `TestImage` or texture import may be read by a pass's shaders and rendered to as colour or as
+  depth; the swap chain image may be rendered to as colour only, and the depth image as depth only. A
+  pass's `ColorTarget` and `DepthTarget` hold the texture its target names. That a texture is a render
+  target of the right kind, and that a pass's two targets match, is checked by the command list.
 - `execute` of a graph with a pass that writes, reads or uses as depth a `TestImage` import returns
   `InvalidArgument` naming the first such pass in run order, and records nothing, because no
-  device has an image behind a `TestImage`; the swap chain image and its depth image both have
-  one.
+  device has an image behind a `TestImage`; every other target has one.
 - The graph adds no barrier after the last pass: the resource's final state is left to the
   caller.
+- What the graph needs to know of a target (what it is called, whether it can be read, rendered to or
+  executed on) comes from the [RHI barriers](../../rhi/barriers/barriers.md) spec's `barrierTargetTraits`.
 
 **Acceptance:**
 - With the swap chain image imported as `Undefined`, a pass "a" with `order` 2 writing it and
@@ -186,66 +191,15 @@ with every barrier and load op decided.
   returns `InvalidArgument` naming `TestImage{1}`. `execute` onto a `FakeDevice` frame of the
   first graph records no command.
 
-## Pending changes
+With t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its size:
 
-### Barrier target traits  (in [RHI barriers](../../rhi/barriers/barriers.md))
-
-### Texture targets  [ready]
-
-**Blocked by:** [RHI](../../rhi/rhi.md) › `Rendering to textures`
-**Milestone:** [Render to texture](../../../README.md)
-
-**Brief:** The graph's passes draw to render target textures and read them, with every barrier worked out as for the swap chain's images.
-A pass can ask for its depth to be cleared even when an earlier pass used the same depth image, so two views in one frame can share one.
-
-**Changes:**
-- **Replace** (RenderGraph, Interface): "`struct DepthWrite { ResourceId target; float clearDepth = 0; }`: the pass's depth attachment, cleared to
-  `clearDepth` when the pass is the first in the frame to use `target` as depth." with
-  "`struct DepthWrite { ResourceId target; float clearDepth = 0; bool clear = false; }`: the pass's depth attachment, cleared to `clearDepth`
-  when `clear` is set or the pass is the first in the frame to use `target` as depth."
-- **Replace** (RenderGraph, Requirements): "`Clear` with the pass's `clearDepth` when no earlier pass in run order used the target as depth,
-  whatever state it was imported in; otherwise `Load`." with "`Clear` with the pass's `clearDepth` when its `clear` is set, or when no
-  earlier pass in run order used the target as depth, whatever state it was imported in; otherwise `Load`."
-- **Replace** (RenderGraph, Requirements): "`Store` when a later pass in run order uses the same target as depth, reads it, or has it as colour
-  target with load `Load`; otherwise `DontCare`, because no depth contents outlive the frame." with "`Store` when the next pass in run order
-  to use the same target loads it as depth, reads it, or has it as colour target with load `Load`; otherwise `DontCare`, because no depth
-  contents outlive the frame."
-- **Replace** (RenderGraph, Requirements): "A `TestImage` import may be read by a pass's shaders and rendered to as colour or as depth; the swap
-  chain image may be rendered to as colour only, and the depth image as depth only." with "A `TestImage` or texture import may be read by a
-  pass's shaders and rendered to as colour or as depth; the swap chain image may be rendered to as colour only, and the depth image as depth
-  only. A pass's `ColorTarget` and `DepthTarget` hold the texture its target names. That a texture is a render target of the right kind, and
-  that a pass's two targets match, is checked by the command list."
-- **Replace** (RenderGraph, Requirements): "because no device has an image behind a `TestImage`; the swap chain image and its depth image both
-  have one." with "because no device has an image behind a `TestImage`; every other target has one."
-- **Add** (RenderGraph, Acceptance): with t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its size:
-
-  "- With t and d imported as `ShaderRead` and the swap chain image as `Undefined`, a pass "view" writing t with `clear` and depth `{d, 0}`, then
-    a pass "main" writing the swap chain image and reading t, compiles to: "view" with barriers `{t, ShaderRead, ColorAttachment}` then
-    `{d, ShaderRead, DepthAttachment}`, colour target `Clear`, `Store` of texture t, and depth target `{Clear, DontCare, 0}` of texture d;
-    "main" with barriers `{SwapChainImage, Undefined, ColorAttachment}` then `{t, ColorAttachment, ShaderRead}`. `execute` onto a `FakeDevice`
-    frame records them with no `Warning` or `Error` message.
-  - Two passes with depth d, the second with `clear` set, give the first depth `{Clear, DontCare, 0}` and the second `{Clear, DontCare, 0}` after
-    the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear` they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
-  - t imported twice makes `compile` return `InvalidArgument` naming its spelling."
-
-**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`,
-`ngen_renderer/tests/render_graph_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/render_graph.h` `DepthWrite` | modify | code |
-| `ngen_renderer/source/render_graph.cpp` | modify | code |
-
-**Fixed:** `clear` goes last in `DepthWrite`, so existing passes keep their meaning.
-**Free:** private helpers.
-**Guardrails:**
-- Finding the texture a target names is a visit of its own, one case per alternative: it is a value, no trait.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
-  in use, existing tests each checking what they checked.
-- *Human check:* none: nothing the examples draw changes. The tests prove it, and then the mesh example's die on a sprite.
-
-**Delegation:** Sonnet implementer, full review: barriers every frame relies on.
+- With t and d imported as `ShaderRead` and the swap chain image as `Undefined`, a pass "view" writing t with
+  `clear` and depth `{d, 0}`, then a pass "main" writing the swap chain image and reading t, compiles to: "view"
+  with barriers `{t, ShaderRead, ColorAttachment}` then `{d, ShaderRead, DepthAttachment}`, colour target
+  `Clear`, `Store` of texture t, and depth target `{Clear, DontCare, 0}` of texture d; "main" with barriers
+  `{SwapChainImage, Undefined, ColorAttachment}` then `{t, ColorAttachment, ShaderRead}`. `execute` onto a
+  `FakeDevice` frame records them with no `Warning` or `Error` message.
+- Two passes with depth d, the second with `clear` set, give the first depth `{Clear, DontCare, 0}` and the
+  second `{Clear, DontCare, 0}` after the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear`
+  they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
+- t imported twice makes `compile` return `InvalidArgument` naming its spelling.

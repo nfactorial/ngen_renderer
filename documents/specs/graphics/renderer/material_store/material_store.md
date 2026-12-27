@@ -8,14 +8,14 @@
 ## Goal
 
 `MaterialStore` makes a material on an RHI device from its built SPIR-V and its parameters: its
-shader, pipeline, stored parameters and bind group, named by a handle.
+shader, pipelines, stored parameters and bind group, named by a handle.
 
 ## Scope
 
 **In:**
 - `MaterialDescription`, `MaterialHandle` and `MaterialStore`: creating and destroying materials
   on an RHI device.
-- Material instances: materials that share another's shader and pipeline.
+- Material instances: materials that share another's shader and pipelines.
 
 **Out (non-goals):**
 - Sorting transparent materials: they blend in the order they are drawn.
@@ -31,9 +31,10 @@ shader, pipeline, stored parameters and bind group, named by a handle.
 - A material's program is the [Materials](../material/material.md) spec's forward shader linked
   with the material: its entry points, vertex layouts, bind groups and push constants are that
   spec's.
-- Every pipeline a material is drawn with is made by `create`, so the store makes none while drawing.
+- Every pipeline a material is drawn with is made by `create`, one variant for the target of each stage
+  list its description names, so the store makes none while drawing.
 - A material's handles are owned through the [Device resources](../device_resources/device_resources.md)
-  spec's `DeviceResources`, one for the shader and pipeline it shares with its instances and one for
+  spec's `DeviceResources`, one for the shader and pipelines it shares with its instances and one for
   its bind group, with room reserved before each handle is created, so a creation that fails part-way
   destroys what it made.
 - `MaterialStore` holds its implementation through a `unique_ptr` to a type its header only declares,
@@ -41,8 +42,8 @@ shader, pipeline, stored parameters and bind group, named by a handle.
 - A material's parameters keep the same place, and its bind group is written once, for the material's
   life.
 - An instance has its own parameter values and resources and nothing else of its own: blend, culling,
-  depth and the rest are its base's, because they are the pipeline's.
-- A shader and pipeline belong to every material that shares them, and live until the last of those is
+  depth and the rest are its base's, because they are the pipelines'.
+- A shader and its pipelines belong to every material that shares them, and live until the last of those is
   destroyed, in whatever order they are.
 - Its tests on the RHI's `FakeDevice` are in `ngen_renderer_tests`, with a file for each area: creation,
   pipeline state, lifetime, instances and parameter storage.
@@ -51,7 +52,7 @@ shader, pipeline, stored parameters and bind group, named by a handle.
 
 ### MaterialStore  (ngen_renderer/include/ngen/renderer/material.h)
 
-Owns the materials made on a device: for each, its shader, pipeline, place in the parameter storage
+Owns the materials made on a device: for each, its shader, pipelines, place in the parameter storage
 and bind group, named by a handle.
 
 **Interface:**
@@ -67,13 +68,15 @@ and bind group, named by a handle.
   its diffuse light faded by alpha. `Multiply` multiplies what is behind by the colour, ignoring alpha.
 - `enum class VertexLayout { OneUvSet, TwoUvSets }`: which of the [Materials](../material/material.md) spec's two
   vertex layouts a mesh's vertices have.
-- `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:
+- `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; std::vector<StageListId> stageLists = {StageListId{}}; }`:
   `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
   the material's parameter block; `resources` are its resource fields, in declaration order;
   `cutoff` is `Masked`'s;
-  `alphaToCoverage` smooths a `Masked` material's edges on a device with several samples per pixel;
+  `alphaToCoverage` smooths a `Masked` material's edges where it is drawn with several samples per pixel;
   `CullMode::None` makes a two-sided material, whose back faces are lit with their normals reversed.
-  `depth` says the material is drawn in a stage with depth. There, `depthTest` hides it behind nearer
+  `stageLists` are the stage lists it is drawn in, the main one unless given, as the
+  renderer's configuration numbers them. `depth` says the material is drawn in stages with
+  depth, in every one of them. There, `depthTest` hides it behind nearer
   surfaces, and `depthWrite` makes it hide what is drawn later behind it: unset, `Opaque` and `Masked`
   write and the others do not. Without `depth` neither has an effect. `vertexLayout` is the layout of the meshes
   it is drawn on, whether or not it reads the second set.
@@ -84,16 +87,18 @@ and bind group, named by a handle.
   being its base's.
 - `class MaterialStore`, move-only (a moved-from store holds no device and no materials: its `size()`
   is 0 and its `find` null, and otherwise it may only be destroyed or assigned to), constructed as
-  `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`:
-  the device it creates on (not owned; it must outlive the store), and the layouts of the groups
+  `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout, std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}})`:
+  the device it creates on (not owned; it must outlive the store), what each stage list draws to, by its
+  index (checked only by the device, as a pipeline is made with them), and the layouts of the groups
   bound at `BindingSlot::Frame` and `BindingSlot::Pass` with its materials, `{0: UniformBuffer, 1: UniformBuffer}` over the frame block and the light pool and `{0:
   UniformBuffer}` over the camera block:
   - `std::expected<MaterialHandle, ngen::Error> create(const MaterialDescription&)`
   - `std::expected<MaterialHandle, ngen::Error> createInstance(MaterialHandle base, const MaterialInstanceDescription&)`:
-    a material sharing `base`'s shader and pipeline. The handle is used as one from `create` is.
+    a material sharing `base`'s shader and pipelines. The handle is used as one from `create` is.
     `base` may itself be an instance.
   - `void destroy(MaterialHandle)`: ignores a null or stale handle.
-  - `const MaterialBinding *find(MaterialHandle) const`: null for a null or stale handle.
+  - `const MaterialBinding *find(MaterialHandle, StageListId = {}) const`: what a draw of it in that stage
+    list binds; null for a null or stale handle, and for a list the material doesn't name.
   - `size_t size() const`: live materials.
   - `static rhi::BindGroupLayout groupLayout(const MaterialDescription&)`: the material's group
     layout: `0: UniformBuffer` when `parameters` is not empty, then for `resources[i]` a binding at
@@ -113,23 +118,29 @@ and bind group, named by a handle.
   is a multiple of 16 and at most 16384 (the uniform size every Vulkan device supports); each entry
   of `resources` has at least one element, all of one kind, and the default `dimension` unless they are
   textures; `cutoff` is finite and from 0 to 1;
-  `alphaToCoverage` is set only with `Masked`. A breach returns `InvalidArgument`
+  `alphaToCoverage` is set only with `Masked`; `stageLists` is not empty, names each list once, and names only
+  lists the store has a target for. A breach returns `InvalidArgument`
   whose message begins `create:` and names the field (a bad entry as `resources[i]`), and creates
   nothing.
 - How many resources of each kind a material may have is the RHI's limit across a pipeline, less what
   the `Frame` and `Pass` groups hold, and is checked by the device.
-- `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
+- `create` then creates, in order: the shader; the pipeline, or two as below (entry points `vertexMain` and
   `fragmentMain`, the bindings and attributes `vertexInput` gives for `vertexLayout`, `TriangleList`,
   the description's `cull` and `frontFace`, the blend state below, groups `Frame` = `frameLayout`, `Pass` =
-  `passLayout` and `Material` = `groupLayout(description)`, `pushConstantSize` 112, and the depth state below); a
+  `passLayout` and `Material` = `groupLayout(description)`, `pushConstantSize` 112, the depth state below, and as `targets`
+  those of its `stageLists`, each distinct one once); a
   place in the store's `ParameterStorage` holding `parameters`, when not empty; and the bind group
-  over that range and every element of every resource, when the layout is not empty.
-- The pipeline's `blend` is `Opaque` for `Opaque` and `Masked`, and the RHI mode of the same name for the
+  over that range and every element of every resource, when the layout is not empty. A material's pipelines
+  are created, and their targets listed, in the order `stageLists` first reaches them.
+- A pipeline's `blend` is `Opaque` for `Opaque` and `Masked`, and the RHI mode of the same name for the
   others. Its fragment entry always has the three constants of the [Materials](../material/material.md)
   spec's forward shader: `alphaTest` is 0 for every mode but `Masked`, and for `Masked` 2 when
-  `alphaToCoverage` is set and the device's `sampleCount()` is above 1, else 1; `alphaCutoff` is `cutoff`;
-  `alphaFades` is 1 for `Premultiplied` and `Additive`, else 0. The pipeline's `alphaToCoverage` is set
-  exactly when `alphaTest` is 2.
+  `alphaToCoverage` is set and the target has more than one sample, else 1, a `SwapChainTarget` having the
+  device's `sampleCount()`; `alphaCutoff` is `cutoff`;
+  `alphaFades` is 1 for `Premultiplied` and `Additive`, else 0. A pipeline's `alphaToCoverage` is set
+  exactly when its `alphaTest` is 2.
+- A material whose `stageLists` give targets of both `alphaTest` 1 and 2 has two pipelines, one for the
+  targets of each; every other material has one.
 - With `depth`, the depth state is `{true, w, c}`: w is `depthWrite`, or its default for the mode when
   unset, and c is `Greater` with `depthTest` and `Always` without, because a pipeline in a pass with depth
   must use depth. Without `depth` it is the default `DepthState`.
@@ -143,10 +154,11 @@ and bind group, named by a handle.
 - `createInstance` then stores the parameters and creates the bind group, as `create` does, and
   creates no shader and no pipeline. A step that fails is handled as `create` handles it, and leaves
   `base` as it was.
-- `find` gives an instance the pipeline handle of its base, and its own group. `size()` counts
+- `find` gives an instance, for each of its base's stage lists, the pipeline handle of its base, and its
+  own group. `size()` counts
   instances.
 - `destroy` destroys the material's bind group, and, when no other live material shares them, then its
-  pipeline and its shader, which the device frees once the frames using them have finished, and
+  pipelines and its shader, which the device frees once the frames using them have finished, and
   releases its place in the parameter storage. Destroying the store destroys every material
   still live, then the storage.
 
@@ -208,6 +220,18 @@ and bind group, named by a handle.
 - `createInstance` from a null or destroyed handle, with 32 bytes, and with no resources, each return
   `InvalidArgument` naming `base`, `parameters` and `resources` in turn, and create nothing.
 - An instance of a material with no parameters and no resources has a null group.
+
+With a store on a device of 4 samples whose targets are `{SwapChainTarget}`, `{R16G16B16A16Float, 4}`,
+`{R8G8B8A8Unorm, 1}` and `{R16G16B16A16Float, 4}`:
+
+- A default description makes one pipeline whose `targets` are `{SwapChainTarget}`; `find` for list 1 is null.
+  One naming lists 0 to 3 makes one pipeline whose `targets` are the first three, and `find` gives its handle for
+  every list. An instance of it is found for every list too.
+- A `Masked` one with `alphaToCoverage` naming lists 0 to 3 makes two: one of `alphaTest` 2 for
+  `{SwapChainTarget, {R16G16B16A16Float, 4}}`, and one of `alphaTest` 1, with no `alphaToCoverage`, for
+  `{{R8G8B8A8Unorm, 1}}`. `find` gives the second for list 2 and the first for the others.
+- `stageLists` that are empty, name list 1 twice or name list 4 each return `InvalidArgument` naming
+  `stageLists` and create nothing.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material, with
 `depth` true and false, sends no `Warning` or `Error` to the sink for each of these: one whose block has values
@@ -282,80 +306,3 @@ Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen
   `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
   `R32G32Float` at 40.
 - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
-
-## Pending changes
-
-### Materials for each stage list  [ready]
-
-**Blocked by:** [RHI descriptions](../../rhi/descriptions/descriptions.md) › `Pipelines for each target they draw to`, [Renderer](../renderer.md)
-**Milestone:** [Render to texture](../../../README.md)
-
-**Brief:** A material's description names the stage lists it is drawn in, the main one by default. `create` makes a pipeline for the targets of
-those lists and no others, and a draw finds the pipeline by list. The renderer has only its main list so far, so nothing it draws changes.
-
-**Changes:**
-- **Replace** (Constraints): "Every pipeline a material is drawn with is made by `create`, so the store makes none while drawing." with "Every
-  pipeline a material is drawn with is made by `create`, one variant for the target of each stage list its description names, so the store
-  makes none while drawing."
-- **Replace** (MaterialStore, Interface): "std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:" with
-  "std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; std::vector<StageListId> stageLists = {StageListId{}}; }`:".
-- **Replace** (MaterialStore, Interface): "`alphaToCoverage` smooths a `Masked` material's edges on a device with several samples per pixel;"
-  with "`alphaToCoverage` smooths a `Masked` material's edges where it is drawn with several samples per pixel;".
-- **Replace** (MaterialStore, Interface): "`depth` says the material is drawn in a stage with depth." with "`stageLists` are the stage lists it is
-  drawn in, the main one unless given, as the renderer's configuration numbers them. `depth` says the material is drawn in stages with
-  depth, in every one of them."
-- **Replace** (MaterialStore, Interface): "`MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`: the
-  device it creates on (not owned; it must outlive the store), and the layouts" with
-  "`MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout, std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}})`:
-  the device it creates on (not owned; it must outlive the store), what each stage list draws to, by its index, and the layouts".
-- **Replace** (MaterialStore, Interface): "`const MaterialBinding *find(MaterialHandle) const`: null for a null or stale handle." with
-  "`const MaterialBinding *find(MaterialHandle, StageListId = {}) const`: what a draw of it in that stage list binds; null for a null or stale
-  handle, and for a list the material doesn't name."
-- **Replace** (MaterialStore, Requirements): "`cutoff` is finite and from 0 to 1; `alphaToCoverage` is set only with `Masked`." with "`cutoff` is
-  finite and from 0 to 1; `alphaToCoverage` is set only with `Masked`; `stageLists` is not empty, names each list once, and names only lists
-  the store has a target for."
-- **Replace** (MaterialStore, Requirements): "`create` then creates, in order: the shader; the pipeline (entry points" with "`create` then creates,
-  in order: the shader; the pipeline, or two as below (entry points", and "`pushConstantSize` 112, and the depth state below); a place" with
-  "`pushConstantSize` 112, the depth state below, and as `targets` those of its `stageLists`, each distinct one once); a place".
-- **Replace** (MaterialStore, Requirements): "and for `Masked` 2 when `alphaToCoverage` is set and the device's `sampleCount()` is above 1, else
-  1;" with "and for `Masked` 2 when `alphaToCoverage` is set and the target has more than one sample, else 1, a `SwapChainTarget` having the
-  device's `sampleCount()`;".
-- **Add** (MaterialStore, Requirements, after that item): "- A material whose `stageLists` give targets of both `alphaTest` 1 and 2 has two
-  pipelines, one for the targets of each; every other material has one."
-- **Replace** (MaterialStore, Requirements): "`find` gives an instance the pipeline handle of its base, and its own group." with "`find` gives an
-  instance, for each of its base's stage lists, the pipeline handle of its base, and its own group."
-- **Add** (MaterialStore, Acceptance): with a store on a device of 4 samples whose targets are `{SwapChainTarget}`,
-  `{R16G16B16A16Float, 4}`, `{R8G8B8A8Unorm, 1}` and `{R16G16B16A16Float, 4}`:
-
-  "- A default description makes one pipeline whose `targets` are `{SwapChainTarget}`; `find` for list 1 is null. One naming lists 0 to 3 makes
-    one pipeline whose `targets` are the first three, and `find` gives its handle for every list. An instance of it is found for every list too.
-  - A `Masked` one with `alphaToCoverage` naming lists 0 to 3 makes two: one of `alphaTest` 2 for `{SwapChainTarget, {R16G16B16A16Float, 4}}`, and one
-    of `alphaTest` 1, with no `alphaToCoverage`, for `{{R8G8B8A8Unorm, 1}}`. `find` gives the second for list 2 and the first for the others.
-  - `stageLists` that are empty, name list 1 twice or name list 4 each return `InvalidArgument` naming `stageLists` and create nothing."
-- **Add** (renderer › Configuration, Interface): "- `struct StageListId { uint32_t index = 0; }`, comparable with `==`: a stage list of the
-  configuration; 0 is the main one, `stages`."
-
-**Read first:** `ngen_renderer/include/ngen/renderer/material.h`, `ngen_renderer/source/material.cpp`,
-`ngen_renderer/include/ngen/renderer/configuration.h`, `ngen_renderer/tests/material_pipeline_tests.cpp`,
-`ngen_renderer/tests/material_instance_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/material.h`, `ngen_renderer/source/material.cpp` | modify | code |
-| `ngen_renderer/include/ngen/renderer/configuration.h` `StageListId` | modify | code |
-
-**Fixed:** the public names above. `stageLists` goes last in `MaterialDescription`, and the constructor's and `find`'s new parameters have
-the defaults given, so existing callers keep their meaning.
-**Free:** how a material keeps its pipeline for each list.
-**Guardrails:**
-- When the second pipeline fails, the first and the shader are destroyed, as for any failed step.
-- `find` returns a pointer that stays valid as it does for one list: until the material is destroyed or another is made.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
-  in use, existing tests each checking what they checked.
-- *Human check:* run `example_materials` and see that it looks as before and prints nothing.
-
-**Delegation:** Sonnet implementer, full review: a public interface games make every material through.

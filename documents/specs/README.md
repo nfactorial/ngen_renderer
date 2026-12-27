@@ -24,6 +24,8 @@ backend) and renderer.
 
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
 
+- Null texture imports refused (change to `render-graph`): `compile` returns `InvalidArgument` for an import of a null `TextureHandle`, beside its imported-twice check, in place of drawing that pass to the swap chain; decided *refuse it* by the answerer for Render to texture item 9.D1.
+
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
@@ -83,3 +85,5 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - More material domains (change to `material`): decal and post-process materials, each its own contract.
 - Parallel-safe probe builds (change to `material-build`): the test probes' target waits for the test materials' target (`ngen_renderer/tests/CMakeLists.txt`), so a `--parallel` Visual Studio build no longer runs one material's link and reflection check twice at once and fails; decided keep by the answerer for Standard to glTF item 1.F1.
 - Failing texture and sampler calls in tests (change to `renderer`): `ForwardingDevice` (`ngen_renderer/tests/forwarding_device.h`) can make `createTexture`, `writeTexture` and `createSampler` fail, and the example scenes' tests cover a `create` that fails at each; decided keep by the answerer for Standard to glTF item 5.F1.
+- Sampled sRGB texture test (change to `rhi-vulkan`): a `gpu` test samples an `R8G8B8A8Srgb` texture and checks the linearised colour, so a wrong format choice for it fails; decided keep by the answerer for Render to texture item 3.F1.
+- One `invalid` helper (change to `platform`): the seven identical private `invalid(std::string)` helpers in `ngen_rhi`, `ngen_renderer` and `ngen_rhi_vulkan` become one function beside `makeError`; decided keep by the answerer for Render to texture item 4.F1.

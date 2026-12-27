@@ -44,6 +44,7 @@ code built on the RHI.
   ended so far, in order.
 - `depthFormat()` is `D32Float`.
 - `sampleCount()` is the description's `sampleCount`, as given.
+- It can draw to textures of every valid `sampleCount`.
 - `bufferOffsetAlignment()` is 256, the most any device asks for, so code that passes on the fake is
   aligned for every device.
 - It has cube arrays.
@@ -82,7 +83,8 @@ code built on the RHI.
 - Its command list checks every command with a `CommandState`.
 - `barrier` is recorded as the `Barrier` it was given. The transition `beginRendering` makes for
   itself is recorded as a `Barrier` just before the `beginRendering` command, the colour image's
-  first and then the depth image's. The transition `endFrame` makes is not recorded.
+  first and then the depth image's. The transitions `endFrame` makes
+  are not recorded.
 - A `beginFrame` failed through `failNextBeginFrame` begins no frame and returns no command
   list; it does none of its work, so it frees no finished resources and applies no pending
   resize. An `endFrame` failed through `failNextEndFrame` still ends the open frame, so the next
@@ -183,9 +185,23 @@ code built on the RHI.
   `{b, 1024, 16}`, `{b, 2⁶⁴ − 256, 512}` and `{b, 256, 0}`. A 16-byte range of a buffer made with only
   `BufferUsage::Vertex` is refused likewise. A group over a range of b is refused by `bindGroup` once b is
   destroyed.
+- `textureDescription` gives the description a render target was created from, and none once it is
+  destroyed. `writeTexture` to it returns `InvalidArgument`.
 
-## Pending changes
+With t a 64 × 32 `R16G16B16A16Float` render target, d a `Depth` one of its size and g a group sampling t:
 
-### Render target textures  (in [RHI descriptions](rhi/descriptions/descriptions.md))
-
-### Rendering to textures  (in [RHI](rhi/rhi.md))
+- A frame recording `beginRendering({Clear, texture t})`, `endRendering`,
+  `barrier({t, ColorAttachment, ShaderRead})`, then a swap chain pass that binds g and draws, records
+  `Barrier{t, ShaderRead, ColorAttachment}` before the first `beginRendering` and every command after it with
+  its arguments. Without that `barrier`, `bindGroup(g)` records nothing and sends one `Error` message naming
+  its binding. The next frame binds g with no barrier, whether the one before left t in `ShaderRead` or in
+  `ColorAttachment`, or failed its `endFrame`.
+- `beginRendering({texture t}, {texture d})` records t's barrier, then
+  `Barrier{d, ShaderRead, DepthAttachment}`, then the command.
+- Each of these `beginRendering` calls records nothing and sends one `Error` message: colour an ordinary
+  texture; colour d; depth t; colour t with the swap chain's depth; the swap chain with depth d; colour t
+  with a `Depth` texture of 64 × 64, or of 4 samples; a destroyed t.
+- `barrier({t, ShaderRead, DepthAttachment})`, `barrier({t, ShaderRead, Present})` and a barrier on an
+  ordinary texture each record nothing and send one `Error` message.
+- A pipeline with the default `targets` bound in a pass drawing to t records nothing and sends one `Error`
+  message.

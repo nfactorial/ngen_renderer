@@ -123,6 +123,8 @@ The fixed description of a renderer: its lighting path and its stages, in order.
 
 **Interface:**
 - `enum class LightingPath { Forward }`
+- `struct StageListId { uint32_t index = 0; }`, comparable with `==`: a stage list of the configuration; 0 is the
+  main one, `stages`.
 - `struct StageDescription { std::string name; bool depth = false; }`: a stage with `depth`
   draws with the swap chain's depth image.
 - `std::vector<StageDescription> defaultStages()`: Shadow, Opaque, Transparent, PostProcess
@@ -142,7 +144,8 @@ them, and a camera for each stage that has one.
 **Interface:**
 - `struct StageId { uint32_t index; }`, comparable with `==`.
 - `struct VertexBufferBinding { uint32_t binding; rhi::BufferHandle buffer; uint64_t offset = 0; }`
-- `struct DrawItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; uint32_t vertexCount = 0; uint32_t instanceCount = 1; uint32_t firstVertex = 0; uint32_t firstInstance = 0; }`
+- `struct DrawItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; uint32_t vertexCount = 0; uint32_t instanceCount = 1; uint32_t firstVertex = 0; uint32_t firstInstance = 0; rhi::BindGroupHandle group; std::vector<std::byte> pushConstants; }`:
+  `group` is bound at `BindingSlot::Material`, null for none, and `pushConstants` are pushed, empty for none.
 - `using Matrix4 = std::array<float, 16>`
 - `struct Camera { Matrix4 view{}; Matrix4 projection{}; }` and `struct StageCamera { StageId stage; Camera camera; }`
 - A camera's `view` is rigid (a rotation and a translation only); `render` does not check this.
@@ -168,6 +171,9 @@ them, and a camera for each stage that has one.
 - A draw item's pipeline declares the renderer's `frameGroupLayout()` at `BindingSlot::Frame`,
   and its depth use matches its stage's `depth`; its vertex shader applies the frame's rotation (set 0, binding 0, `[[vk::binding(0, 0)]]`
   in Slang) to its clip position.
+- A draw item gives a `group` exactly when its pipeline declares a `Material` layout, and `pushConstants` of
+  exactly its pipeline's `pushConstantSize`. The pipeline declares no `Pass` layout. The device checks what it is
+  given; the renderer does not.
 
 ### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
 
@@ -253,8 +259,9 @@ draw items, mesh items or sprites, in stage order.
   a frame, and each such pass writes it as depth with `clearDepth` 0; the graph decides which
   pass clears it. The "Clear" pass has no depth.
 - Within a pass, items are drawn in list order. For each item the renderer binds its pipeline
-  (skipping the bind when it is the pipeline already bound in that pass), binds each of its
-  vertex buffers, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
+  (skipping the bind when it is the pipeline already bound in that pass), binds its `group` when it has one
+  that is not already bound since that pipeline's bind, binds each of its vertex buffers, pushes its
+  `pushConstants` when it has any, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
   Then the stage's mesh items are drawn, in list order: for each, the renderer binds its
   material's pipeline (always for the pass's first mesh item, then skipping the bind when the
   previous mesh item's material had the same pipeline), binds its material's group when it has one
@@ -361,6 +368,11 @@ draw items, mesh items or sprites, in stage order.
   frame.
 - After a frame with sprites, `liveBuffers()` and `liveBindGroups()` return to their values
   before it once `completeFrames()` and the next `beginFrame` have run.
+- Two UI draw items with pipeline p, groups g and h, 16 bytes of push constants each, no vertex buffer and 3
+  vertices record: `bindPipeline(p)`, `bindGroup(Frame, f)`, `bindGroup(Material, g)`, `pushConstants` of the
+  first's bytes, `draw(3)`, `bindGroup(Material, h)`, `pushConstants` of the second's, `draw(3)`. With g both times
+  there is one `bindGroup(Material)`. With another pipeline q for the second and g both times there are two. No
+  `Warning` or `Error` is sent.
 - Destroying the renderer leaves `liveShaders()` and `livePipelines()` as they were before it
   was created, after `completeFrames()` and a `beginFrame`; with two live materials,
   `liveBuffers()` and `liveBindGroups()` return to theirs too.
@@ -388,15 +400,14 @@ rendering a list holding one sprite for 3 frames returns `Presented` each time a
 accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLayout()` at
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
-with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
+with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`. A draw item of 3 vertices whose group holds a texture and a sampler, and whose
+fragment shader multiplies the sample by its push constants, renders 3 frames with no `Warning` or `Error`.
 
 ## Pending changes
 
-### Materials for each stage list  (in [Material store](material_store/material_store.md))
-
 ### Render-to-texture stage lists  [ready]
 
-**Blocked by:** [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md) › `Texture targets`, [Material store](material_store/material_store.md) › `Materials for each stage list`
+**Blocked by:** [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md), [Material store](material_store/material_store.md)
 **Milestone:** [Render to texture](../../README.md)
 
 **Brief:** The configuration can hold named stage lists that draw to textures, beside the main one. Each frame the game submits render-to-texture
@@ -563,51 +574,3 @@ in `ngen_renderer/source/`; `ngen_renderer/tests/renderer_test_fixture.h`, `rend
 - *Human check:* run all five examples, and see that they look as before and print nothing. Drawing to a texture is seen in the mesh example's change.
 
 **Delegation:** deep implementer, full review: the renderer's public interface and every frame it draws.
-
-### Draw item resources  [ready]
-
-**Blocked by:** none
-**Milestone:** [Render to texture](../../README.md)
-
-**Brief:** A draw item carries a bind group and push constants of the game's own, so a full-screen draw with the game's pipeline can sample a
-texture and take values.
-
-**Changes:**
-- **Replace** (RenderList, Interface): "uint32_t firstVertex = 0; uint32_t firstInstance = 0; }` - `using Matrix4" with "uint32_t firstVertex = 0; uint32_t
-  firstInstance = 0; rhi::BindGroupHandle group; std::vector<std::byte> pushConstants; }`: `group` is bound at `BindingSlot::Material`, null for none, and
-  `pushConstants` are pushed, empty for none. - `using Matrix4".
-- **Add** (RenderList, Interface, after the item on a draw item's pipeline): "- A draw item gives a `group` exactly when its pipeline declares a `Material`
-  layout, and `pushConstants` of exactly its pipeline's `pushConstantSize`. The pipeline declares no `Pass` layout. The device checks what it is
-  given; the renderer does not."
-- **Replace** (Renderer, Requirements): "(skipping the bind when it is the pipeline already bound in that pass), binds each of its vertex buffers, then calls"
-  with "(skipping the bind when it is the pipeline already bound in that pass), binds its `group` when it has one that is not already bound since that
-  pipeline's bind, binds each of its vertex buffers, pushes its `pushConstants` when it has any, then calls".
-- **Add** (Renderer, Acceptance): "- Two UI draw items with pipeline p, groups g and h, 16 bytes of push constants each, no vertex buffer and 3 vertices
-  record: `bindPipeline(p)`, `bindGroup(Frame, f)`, `bindGroup(Material, g)`, `pushConstants` of the first's bytes, `draw(3)`, `bindGroup(Material, h)`,
-  `pushConstants` of the second's, `draw(3)`. With g both times there is one `bindGroup(Material)`. With another pipeline q for the second and g both
-  times there are two. No `Warning` or `Error` is sent."
-- **Add** (Renderer, Acceptance, `gpu`): "A draw item of 3 vertices whose group holds a texture and a sampler, and whose fragment shader multiplies the
-  sample by its push constants, renders 3 frames with no `Warning` or `Error`."
-
-**Read first:** `ngen_renderer/source/frame_steps.cpp` (`recordItems`), `ngen_renderer/tests/renderer_draw_item_tests.cpp`,
-`ngen_renderer/tests/vulkan_renderer_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/render_list.h` `DrawItem` | modify | code |
-| `ngen_renderer/source/frame_steps.cpp` | modify | code |
-| `ngen_renderer/tests/shaders/`, `ngen_renderer/tests/CMakeLists.txt` | create, modify | code, config |
-
-**Fixed:** the two field names, last in `DrawItem`, so existing items record what they did.
-**Free:** private helpers.
-**Guardrails:**
-- `bindPipeline` clears every group and the push constants, so the group counts as unbound after each one.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
-  in use, existing tests each checking what they checked.
-- *Human check:* run `example_triangle` and see that it looks as before and prints nothing. The post effects example shows the new fields at work.
-
-**Delegation:** Sonnet implementer, full review: a public interface, with a small change behind it.
