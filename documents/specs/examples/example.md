@@ -33,8 +33,11 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   copies and a virtual destructor:
   - `std::expected<void, ngen::Error> create(rhi::Device&, renderer::Renderer&)` creates the
     scene's resources and looks up the renderer's stages it draws in;
-  - `void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and
-    sprites to a cleared list, `size` being the window's `pixelSize()` when the frame is drawn;
+  - `std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items
+    and sprites to a cleared frame, `size` being the window's `pixelSize()` when the frame is drawn, and
+    first remakes any resource of the scene that depends on `size` when it has changed;
+    `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }`
+    holds the main stage list's request and the frame's actions;
   - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
     made before it failed, and does nothing after a missing `create` or when called again. `run`
     calls it before destroying the renderer and device, because the scene is owned by the caller
@@ -65,7 +68,7 @@ keeps. It mounts six scenes, each with its own spec and executable: the
 - An example prints nothing when all is well (without `verbose`), and exits with status 0 when the window is
   closed. Any failure, at start-up or after it (starting SDL, fetching the window's handles,
   creating the renderer, the renderer lacking a stage the scene draws in, creating a scene's
-  resources or materials, reading or writing the pipeline cache file, `onResumed`
+  resources or materials, a scene's `draw` returning an error, reading or writing the pipeline cache file, `onResumed`
   or `render` returning an error), is printed once to `stderr`;
   the example then shuts down in the order below and exits with status 1. `render` returning `Skipped`, or failing with `SurfaceLost`, is not a failure.
   On Android a failure message is written with `SDL_LogError` (to logcat) in place of `stderr`.
@@ -74,9 +77,9 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   `SDL_ShowSimpleMessageBox` (an error box titled "nGen - Vulkan Test", no parent window), which
   returns once the user dismisses it.
 - The frame loop is `ngen::platform::runEventLoop` on the example's window: its events callback
-  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the list,
-  has the scene draw into it, renders it and returns `Wait` for `frameStep`'s `Wait`, `Continue`
-  for `Continue`, and the render error for `Fail`; `Suspended` reaches the device through the window's suspend
+  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the frame,
+  has the scene draw into it, renders its list and actions and returns `Wait` for `frameStep`'s `Wait`,
+  `Continue` for `Continue`, and the render error for `Fail`, or the error of a `draw` that failed; `Suspended` reaches the device through the window's suspend
   handler, which calls `onSuspended`, so the queued `Suspended` event is not forwarded again. The
   suspend handler is set once the device has a window attached, and cleared before the device is
   destroyed. The handler logs `suspend handler: calling onSuspended` with `SDL_Log` before calling
@@ -130,6 +133,11 @@ share.
   `Continue`; `Skipped` and a `SurfaceLost` error are `Wait`; any other error is `Fail`. The frame
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
+- `drawFrame(Scene&, renderer::Renderer&, SceneFrame&, platform::PixelSize) → std::expected<FrameStep, ngen::Error>`,
+  in `example/support/draw_frame.h`: one frame of the frame loop: it clears the frame, has the scene draw
+  into it for a window of that size, and renders its list and actions. It returns `Continue` or `Wait`, as
+  `frameStep` says of the render, and never `Fail`: the render's error is returned in its place, as is the
+  scene's when its `draw` fails, and then nothing is rendered.
 - `loadShader(path)`, in `example/support/shader.h`: a compiled shader's bytes, the path being relative to the
   working directory, or on Android to the APK's assets; `NotFound`, naming the path, when it cannot be read.
 - `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
@@ -174,48 +182,3 @@ share.
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
 - `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
   gives the same eight values.
-
-## Pending changes
-
-### Scenes that draw to textures  [ready]
-
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md) › `Render-to-texture stage lists`
-**Milestone:** [Render to texture](../README.md)
-
-**Brief:** A scene can submit render-to-texture actions with its frame, and can remake what depends on the window's size before the frame is
-drawn. `draw` gets a frame to fill in place of a render list, may change the scene, and can fail.
-
-**Changes:**
-- **Replace** (Constraints): "`void draw(renderer::RenderList&, platform::PixelSize size) const` adds its draw items and sprites to a cleared list,
-  `size` being the window's `pixelSize()` when the frame is drawn;" with
-  "`std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items and sprites to a cleared frame, `size` being the
-  window's `pixelSize()` when the frame is drawn, and first remakes any resource of the scene that depends on `size` when it has changed;
-  `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }` holds the main stage list's request and
-  the frame's actions;".
-- **Replace** (Constraints): "creating a scene's resources or materials, reading" with "creating a scene's resources or materials, a scene's `draw`
-  returning an error, reading".
-- **Replace** (Constraints): "its frame callback clears the list, has the scene draw into it, renders it and returns" with "its frame callback clears
-  the frame, has the scene draw into it, renders its list and actions and returns".
-
-**Read first:** `example/support/scene.h`, `example/support/run.cpp`, `example/tests/scene_fixture.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/scene.h` `Scene`, `SceneFrame` | modify | code |
-| `example/support/run.cpp` | modify | code |
-| `example/triangle/`, `example/sprites/`, `example/mesh/`, `example/materials/`, `example/instances/`: each scene's `draw` | modify | code |
-| `example/tests/scene_fixture.h`, and the scenes' tests that call `draw` | modify | code |
-
-**Fixed:** `SceneFrame` and `draw`'s signature.
-**Free:** how the fixture gives its tests what a scene drew.
-**Guardrails:**
-- The five scenes add to `frame.list` what they add now, and return success.
-- The Android example builds the triangle's scene too.
-
-**Done when:**
-- *Agent-checkable:* CLAUDE.md's checks pass for the machine in use, Android's among them, existing tests each checking what they checked.
-- *Human check:* run all five examples, resize one, and see that they look as before and print nothing.
-
-**Delegation:** Sonnet implementer, light review: the examples' own code, with nothing outside them relying on it.

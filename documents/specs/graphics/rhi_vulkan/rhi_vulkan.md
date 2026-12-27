@@ -354,6 +354,24 @@ the frame counts it needs.
   red and its right half green within 2 of 255.
 - None of the three above sends a `Warning` or `Error` message.
 
+### Image state mappings  (ngen_rhi_vulkan/source/image_state.h)
+
+Says how an image is used in each `ResourceState`: the layout, pipeline stages and accesses that
+moving it into or out of that state names. It records nothing and holds no state.
+
+**Interface:**
+- `struct ImageStateUse { VkImageLayout layout; VkPipelineStageFlags stage; VkAccessFlags access; }`
+- `imageStateUse(ResourceState, bool presents) → ImageStateUse`: the swap chain image's, `presents`
+  being whether the device can present.
+- `depthImageStateUse(ResourceState) → ImageStateUse`: the swap chain's depth image's.
+- `multisampledImageStateUse(ResourceState) → ImageStateUse`: a multisampled colour image's, the
+  swap chain's or a texture's.
+- `textureStateUse(ResourceState, const TextureDescription&) → ImageStateUse`: that of the image a
+  texture of that description is sampled from, or of a multisampled `Depth` texture's one image.
+
+**Requirements:**
+- Each gives the uses *Constraints and key decisions* states for its image.
+
 **Acceptance (checked without a device):**
 - The uses a texture's states map to are: for a colour one, `ColorAttachment` is `COLOR_ATTACHMENT_OPTIMAL`,
   `COLOR_ATTACHMENT_OUTPUT`, colour attachment read and write; for a `Depth` one, `DepthAttachment` is
@@ -361,61 +379,3 @@ the frame counts it needs.
   write; for either, `ShaderRead` is `SHADER_READ_ONLY_OPTIMAL`, `VERTEX_SHADER | FRAGMENT_SHADER`, shader read.
   For the multisampled image, and for a multisampled `Depth` texture, `ShaderRead` is the same use as the
   attachment state.
-
-## Pending changes
-
-### Image state mappings in their own files  [ready]
-
-**Blocked by:** none
-**Milestone:** [Render to texture](../../README.md)
-
-**Brief:** `ImageStateUse` and the four functions that map a `ResourceState` to an image's layout, stages and accesses move from the command
-list's files into a header and source of their own. Uploads use them without including the command list. No behaviour changes.
-
-**Changes:**
-- **Replace** (DeviceResourcePools, the last acceptance heading, whose one item then ends the new module): "**Acceptance (checked without a
-  device):**" with:
-
-  "### Image state mappings  (ngen_rhi_vulkan/source/image_state.h)
-
-  Says how an image is used in each `ResourceState`: the layout, pipeline stages and accesses that moving it into or out of that state names. It
-  records nothing and holds no state.
-
-  **Interface:**
-  - `struct ImageStateUse { VkImageLayout layout; VkPipelineStageFlags stage; VkAccessFlags access; }`
-  - `imageStateUse(ResourceState, bool presents) → ImageStateUse`: the swap chain image's, `presents` being whether the device can present.
-  - `depthImageStateUse(ResourceState) → ImageStateUse`: the swap chain's depth image's.
-  - `multisampledImageStateUse(ResourceState) → ImageStateUse`: a multisampled colour image's, the swap chain's or a texture's.
-  - `textureStateUse(ResourceState, const TextureDescription&) → ImageStateUse`: that of the image a texture of that description is sampled from,
-    or of a multisampled `Depth` texture's one image.
-
-  **Requirements:**
-  - Each gives the uses *Constraints and key decisions* states for its image.
-
-  **Acceptance (checked without a device):**"
-
-**Read first:** `ngen_rhi_vulkan/source/command_list.{h,cpp}`, `ngen_rhi_vulkan/source/texture.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_rhi_vulkan/source/image_state.h`, `image_state.cpp` | create | code |
-| `ngen_rhi_vulkan/source/command_list.h`, `command_list.cpp` | modify | code |
-| `ngen_rhi_vulkan/source/texture.cpp` (its include) | modify | code |
-| `ngen_rhi_vulkan/tests/choice_tests.cpp` (its includes) | modify | code |
-| `ngen_rhi_vulkan/CMakeLists.txt` | modify | config |
-
-**Fixed:** the two paths, and the names, signatures and namespace of what moves. Both created files open with
-`// Spec: rhi-vulkan. Behaviour changes go through it.`
-**Guardrails:**
-- The function bodies and the comments that explain them move as they are.
-- `passLoad` stays with the command list: it chooses a pass's load op and maps no image state.
-
-**Done when:**
-- *Agent-checkable:* `ImageStateUse` and the four functions are declared only in `image_state.h` and defined only in `image_state.cpp` ·
-  `texture.cpp` does not include `command_list.h` · CLAUDE.md's checks pass for the machine in use, existing tests each checking what they
-  checked.
-- *Human check:* run `example_mesh`, and see that it looks as before and prints nothing.
-
-**Delegation:** Sonnet implementer, light review: internal code moved unchanged, its results held by existing tests.

@@ -2,33 +2,35 @@
 
 > - **Template:** v1 · **ID:** renderer
 > - **Status:** built
-> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi/rhi.md), [Materials](material/material.md), [Material store](material_store/material_store.md), [Forward lighting](lighting/lighting.md), [Device resources](device_resources/device_resources.md)
+> - **Blocked by:** [Render graph](render_graph/render_graph.md), [RHI](../rhi/rhi.md), [Materials](material/material.md), [Material store](material_store/material_store.md), [Forward lighting](lighting/lighting.md), [Device resources](device_resources/device_resources.md), [RHI descriptions](../rhi/descriptions/descriptions.md)
 > - **Background (not needed to build):** Feature: [Renderer](README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
 
 The renderer is what a game draws through. It is created once with a configuration: the
-lighting path and the ordered stages. Each frame it takes a render list of draw items, mesh items,
-cameras and sprites, builds that frame's render graph (one pass for each stage that has draw
-items, mesh items or sprites),
-records it and presents. It keeps no game state between frames.
+lighting path, the ordered stages of its main stage list, which draws to the window, and any stage
+lists that draw to textures. Each frame it takes a render list of draw items, mesh items, cameras
+and sprites for the main stage list, and one for each render-to-texture action, builds that frame's
+render graph (one pass for each stage that has draw items, mesh items or sprites), records it and
+presents. It keeps no game state between frames.
 
 ## Scope
 
 **In:**
-- `RendererConfiguration`, its stages and the default stage set.
-- `DrawItem`, `MeshItem`, `Camera`, `Sprite` and `RenderList`. Depth per stage. The sprite path: its built-in shader and pipeline,
-  layer order and batching.
+- `RendererConfiguration`, its stages, the default stage set and the stage lists that draw to textures.
+- `DrawItem`, `MeshItem`, `Camera`, `Sprite`, `RenderList` and `RenderToTextureAction`. Depth per stage. The sprite path: its
+  built-in shader and pipeline, layer order and batching.
 - `Renderer`: creation, and rendering a frame on an RHI `Device`.
 
 **Out (non-goals):**
 - A mesh type that owns its
   buffers: a mesh item names buffers the game created. Maths beyond the matrix layout: the game
-  builds its matrices. A sprite placed other than in window pixels. Sprite rotation. A sprite path tuned for
+  builds its matrices. A sprite placed other than in its target's pixels. Sprite rotation. A sprite path tuned for
   large sprite counts (persistent buffers, cached bind groups, sorting by texture).
 - Sorting or batching of draw items or mesh items beyond keeping list order within a stage.
-- A stage's own render target: every stage draws to the swap chain image, and a stage with
-  depth to the swap chain's depth image.
+- A stage's own render target: every stage draws to its stage list's target. Making, resizing or
+  keeping the textures an action draws to: they are the game's. Sampling an action's depth texture:
+  its contents are undefined after the action.
 - Deferred lighting.
 - Forwarding window events: the application still forwards them to the device.
 
@@ -51,7 +53,8 @@ records it and presents. It keeps no game state between frames.
   the renderer reads no file. It reads the vertex index as `SV_VulkanVertexID`, because
   `SV_VertexID` needs the `DrawParameters` capability, which a Vulkan 1.1 device has only with an
   optional feature.
-- Every frame is drawn pre-rotated to the swap chain's transform: a vertex's clip position
+- The main stage list is drawn pre-rotated to the swap chain's transform, and an action is drawn
+  unrotated, as for `Identity`: a vertex's clip position
   (x, y) is rotated to (a·x + b·y, c·x + d·y), where (a, b, c, d) is (1, 0, 0, 1) for `Identity`,
   (0, −1, 1, 0) for `Rotate90`, (−1, 0, 0, −1) for `Rotate180` and (0, 1, −1, 0) for `Rotate270`
   of the frame's `swapChainTransform()`. The rotation is applied after the pixel-to-clip
@@ -62,8 +65,9 @@ records it and presents. It keeps no game state between frames.
 - A mesh's clip position is projection × view × world × position, then rotated by the frame's
   rotation as every draw is. Clip space is Vulkan's: x right, y down, and depth from 1 at the
   near plane to 0 at the far plane, because the RHI's depth is reversed-Z (cleared to 0,
-  compared `Greater`). A camera's projection must produce it, built for the window's
-  orientation (`swapChainWindowSize()`), since the frame's rotation is applied after it.
+  compared `Greater`). A camera's projection must produce it, built for its target's size, the
+  window's being in its own orientation (`swapChainWindowSize()`), since the frame's rotation is
+  applied after it.
 - In Slang, the camera block is `[[vk::binding(0, 1)]]` holding `column_major float4x4 view`,
   `column_major float4x4 projection`, then `float4 position`, and a mesh's push constants are
   `[[vk::push_constant]]` holding `column_major float4x4 world` then the
@@ -72,9 +76,9 @@ records it and presents. It keeps no game state between frames.
   translation (elements 12, 13 and 14), because a view is a rigid transform; it is written with
   w = 1.
 - The frame's resources and the sprite path's shader and pipelines are owned through the
-  [Device resources](device_resources/device_resources.md) spec's `DeviceResources`. The frame group, each camera
-  group and the sprites' frame own their handles through one made after `beginFrame`, so each is released once the
-  renderer drops it after `endFrame`; the sprite path owns its shader and pipelines through one made at creation,
+  [Device resources](device_resources/device_resources.md) spec's `DeviceResources`. A render list's frame group and
+  camera groups own their handles through one made after `beginFrame`, and its sprites' frame through another, so
+  each is released once the renderer drops it after `endFrame`; the sprite path owns its shader and pipelines through one made at creation,
   released with the renderer, and keeps its device pointer and pipeline handles as plain values beside it. A creation
   that fails part-way frees what was created before it.
 - `render`'s steps are internal functions declared in `ngen_renderer/source/frame_steps.h`, in
@@ -84,8 +88,8 @@ records it and presents. It keeps no game state between frames.
   unexpected message reached the sink) from a test header, with the helpers more than one area
   uses in namespace `ngen::renderer::tests`, and are grouped in one source file per area:
   configuration and stages, draw items, sprites, the frame group, the device resources, the frame
-  steps, mesh items, materials, lights, and failures. A helper one area uses stays in that area's
-  file.
+  steps, mesh items, materials, lights, texture actions, and failures. A helper one area uses stays
+  in that area's file.
 - The `FakeDevice` fixtures of `Renderer`, `MaterialStore` and the store's parameter storage each
   hold one test class, from a test header of its own: a `FakeDevice` with a 640 × 480 window
   attached, the text of every `Warning` and `Error` it has sent, and functions that run one frame
@@ -119,30 +123,37 @@ records it and presents. It keeps no game state between frames.
 
 ### Configuration  (ngen_renderer/include/ngen/renderer/configuration.h)
 
-The fixed description of a renderer: its lighting path and its stages, in order.
+The fixed description of a renderer: its lighting path, its main stages, in order, and its stage
+lists that draw to textures.
 
 **Interface:**
 - `enum class LightingPath { Forward }`
 - `struct StageListId { uint32_t index = 0; }`, comparable with `==`: a stage list of the configuration; 0 is the
   main one, `stages`.
 - `struct StageDescription { std::string name; bool depth = false; }`: a stage with `depth`
-  draws with the swap chain's depth image.
+  draws with its target's depth image.
 - `std::vector<StageDescription> defaultStages()`: Shadow, Opaque, Transparent, PostProcess
   and UI, in that order, none with depth.
-- `struct RendererConfiguration { LightingPath lighting = LightingPath::Forward; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; }`
+- `struct TextureStageList { std::string name; rhi::TextureTarget target; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; }`:
+  a stage list that draws to textures of `target`'s format and sample count.
+- `struct RendererConfiguration { LightingPath lighting = LightingPath::Forward; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; std::vector<TextureStageList> textureLists; }`:
+  `stages` and `clearColor` are the main stage list's, and `textureLists[i]` is `StageListId{i + 1}`.
 - `std::expected<void, ngen::Error> validate(const RendererConfiguration&)`
 
 **Requirements:**
-- There is at least one stage. Stage names are non-empty and unique. A breach returns
-  `InvalidArgument` naming the stage, or saying there are none.
+- Each stage list has at least one stage. Stage names are non-empty and unique in their list, and
+  texture stage list names are non-empty and unique. A texture stage list's `target` has a colour
+  format and a `sampleCount` of 1, 2, 4 or 8. A breach returns `InvalidArgument` naming the stage
+  or the list, or saying which list has no stage.
 
 ### RenderList  (ngen_renderer/include/ngen/renderer/render_list.h)
 
-One frame's request: the draw items, mesh items and sprites, each in the order the game added
+One stage list's request for a frame: the draw items, mesh items and sprites, each in the order the game added
 them, and a camera for each stage that has one.
 
 **Interface:**
-- `struct StageId { uint32_t index; }`, comparable with `==`.
+- `struct StageId { uint32_t index; StageListId list = {}; }`, comparable with `==`: a stage by its place in its
+  stage list.
 - `struct VertexBufferBinding { uint32_t binding; rhi::BufferHandle buffer; uint64_t offset = 0; }`
 - `struct DrawItem { StageId stage; rhi::PipelineHandle pipeline; std::vector<VertexBufferBinding> vertexBuffers; uint32_t vertexCount = 0; uint32_t instanceCount = 1; uint32_t firstVertex = 0; uint32_t firstInstance = 0; rhi::BindGroupHandle group; std::vector<std::byte> pushConstants; }`:
   `group` is bound at `BindingSlot::Material`, null for none, and `pushConstants` are pushed, empty for none.
@@ -154,7 +165,8 @@ them, and a camera for each stage that has one.
   and `LightSet` the [Forward lighting](lighting/lighting.md) spec's: `lights` names the pool
   lights that light it, none by default. `vertexLayout` is the layout of the vertices in its buffer.
 - `struct Sprite { StageId stage; int32_t layer = 0; rhi::TextureHandle texture; rhi::SamplerHandle sampler; std::array<float, 2> position; std::array<float, 2> size; std::array<float, 4> uv = {0, 0, 1, 1}; std::array<float, 4> tint = {1, 1, 1, 1}; }`:
-  `position` is the top-left corner in window pixels, from the window's top-left, y down; `size`
+  `position` is the top-left corner in the target's pixels, the window's for the main stage list,
+  from its top-left, y down; `size`
   is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners; the
   texture's colour is multiplied by `tint`.
 - `class RenderList`: `void add(DrawItem)`, `void add(MeshItem)`, `void add(Sprite)`,
@@ -167,9 +179,13 @@ them, and a camera for each stage that has one.
   (black until set); `uint32_t addLight(const Light&)`, returning the light's index in the pool,
   in the order added; `std::span<const Light> lights() const`. `clear()` also resets the ambient
   colour and removes every light.
-- A mesh item's material is made with `depth` set exactly when its stage has depth.
+- `struct RenderToTextureAction { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; RenderList list; }`:
+  one use of a texture stage list in a frame. `color` is drawn to; `depth` is the depth its stages with `depth` use,
+  null when it has none. Both are the game's. The list's items sample only textures that are not drawn to by the
+  action itself.
+- A mesh item's material names its stage's list, and is made with `depth` set exactly when its stage has depth.
 - A draw item's pipeline declares the renderer's `frameGroupLayout()` at `BindingSlot::Frame`,
-  and its depth use matches its stage's `depth`; its vertex shader applies the frame's rotation (set 0, binding 0, `[[vk::binding(0, 0)]]`
+  its depth use matches its stage's `depth`, and its `targets` hold its stage list's; its vertex shader applies the frame's rotation (set 0, binding 0, `[[vk::binding(0, 0)]]`
   in Slang) to its clip position.
 - A draw item gives a `group` exactly when its pipeline declares a `Material` layout, and `pushConstants` of
   exactly its pipeline's `pushConstantSize`. The pipeline declares no `Pass` layout. The device checks what it is
@@ -177,16 +193,19 @@ them, and a camera for each stage that has one.
 
 ### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
 
-Turns a render list into a frame on the device: one render graph pass per stage that has
-draw items, mesh items or sprites, in stage order.
+Turns render lists into a frame on the device: one render graph pass per stage that has
+draw items, mesh items or sprites, in stage order, each action's before the main stage list's.
 
 **Interface:**
 - `enum class FrameResult { Presented, Skipped }`
 - `class Renderer`:
   - `static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(rhi::Device&, RendererConfiguration)`:
     validates the configuration first. A `Renderer` is movable and not copyable.
-  - `std::optional<StageId> stage(std::string_view name) const`: the stage of that name.
-  - `std::expected<FrameResult, ngen::Error> render(const RenderList&)`
+  - `std::optional<StageListId> stageList(std::string_view name) const`: the texture stage list of that name.
+  - `std::optional<StageId> stage(std::string_view name, StageListId = {}) const`: the stage of that name in that
+    list, the main one unless given; empty when the list has no such stage or is not configured.
+  - `std::expected<FrameResult, ngen::Error> render(const RenderList&, std::span<const RenderToTextureAction> = {})`:
+    the main stage list's request, and the frame's actions in the order they are drawn.
   - `const RendererConfiguration &configuration() const`
   - `static rhi::BindGroupLayout frameGroupLayout()`: the frame group's layout,
     `{0: UniformBuffer, 1: UniformBuffer}`. Binding 0's block is 16 bytes: `float4 rotation`
@@ -197,11 +216,13 @@ draw items, mesh items or sprites, in stage order.
     then the camera's world position as 4 floats.
   - `MaterialStore &materials()` and `const MaterialStore &materials() const`: the renderer's
     materials, made on its device with `frameGroupLayout()` and `passGroupLayout()` as their
-    `Frame` and `Pass` layouts. They are destroyed with the renderer.
+    `Frame` and `Pass` layouts, and each stage list's target. They are destroyed with the renderer.
 - The steps `render` runs, internal, in `frame_steps.h`:
-  - `std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&)`:
-    the list checks `render` makes before beginning a frame, in the order and with the errors the requirements give
-    (items, cameras, mesh items, sprites). It calls nothing on a device.
+  - `std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction>, const RendererConfiguration&, const MaterialStore&, const rhi::Device&)`:
+    the checks `render` makes of the actions, their lights aside; it asks the device only for `textureDescription`.
+  - `std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&, StageListId = {})`:
+    the checks `render` makes of the list for that stage list, before beginning a frame, in the order and with the
+    errors the requirements give (items, cameras, mesh items, sprites). It calls nothing on a device.
   - `struct StageDraws { std::vector<const DrawItem*> items; std::vector<const MeshItem*> meshes; rhi::BindGroupHandle cameraGroup; }`
     and `std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage, holding that
     stage's draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`.
@@ -210,45 +231,57 @@ draw items, mesh items or sprites, in stage order.
   - `std::array<float, 36> cameraBlock(const Camera&)`: the camera group's uniform block: `view`, then `projection`,
     each as its 16 floats in `Matrix4` order, then the camera's world position as 4 floats. It calls nothing on a
     device.
-  - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const StageDraws>, const SpriteFrame&, rhi::BindGroupHandle frameGroup, const MaterialStore&, size_t lightCount)`:
-    the frame's graph as the requirements' pass rules give it (the swap chain import, one pass per stage with
-    draw items, mesh items or sprites, the first clearing, depth for stages with `depth`, or the lone "Clear"
-    pass). Each pass records its stage's draws as the requirements give them. It calls nothing on a device; the
-    stages, the sprite frame and the material store must outlive the graph's execution.
+  - `struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; std::vector<StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`:
+    what one stage list draws in the frame; the textures are null for the main one. `sprites` is never null: a list
+    with no sprites has an empty one.
+  - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&)`:
+    the lists in the order drawn; the frame's graph as the requirements' pass rules give it (the imports, for each
+    list one pass per stage with draw items, mesh items or sprites, the first clearing, depth for stages with
+    `depth`, or the list's lone "Clear" pass). Each pass records its stage's draws as the requirements give them. It
+    calls nothing on a device; what it is given, and what that points to, must outlive the graph's execution.
 
 **Requirements:**
-- `create` creates the sprite shader and pipeline on the device, and, when a configured stage
-  has depth, a second sprite pipeline identical but for `DepthState{test = true, write = false,
-  compare = Always}`, used in passes with depth. It returns any error from that (leaving no
+- `create` creates the sprite shader and pipeline on the device, its `targets` being each
+  distinct target of the stage lists, and, when a configured stage has depth, a second sprite
+  pipeline, for the targets of the lists with such a stage, otherwise identical but for
+  `DepthState{test = true, write = false, compare = Always}`, used in passes with depth. It returns any error from that (leaving no
   shader or pipeline it created live, whichever creation fails), and the renderer destroys them
   when it is destroyed.
 - The sprite pipeline: `TriangleStrip`, no culling, `BlendMode::Alpha`; one per-instance vertex
   binding 0 of stride 48 with attributes `position`+`size` at location 0 (`R32G32B32A32Float`,
   offset 0), `uv` at location 1 (offset 16) and `tint` at location 2 (offset 32); a `Material`
-  group `{0: SampledTexture, 1: Sampler}`; and an 8-byte push constant holding the target's
-  width and height in pixels as two floats. It also declares a `Frame` group of
+  group `{0: SampledTexture, 1: Sampler}`; and an 8-byte push constant holding the width and
+  height in pixels of the target, or of the window for the main stage list, as two floats. It also declares a `Frame` group of
   `frameGroupLayout()`.
 - The shader places corner `c` of a sprite (c = (0, 0), (1, 0), (0, 1), (1, 1) for vertices 0 to
   3) at pixel `position + c × size`, which maps to clip space as `pixel / targetSize × 2 − 1` in
   x and y, then is rotated by the frame's rotation; it samples at `uv0 + c × (uv1 − uv0)` and
   outputs the sample times `tint`.
-- `render` first checks the list with `checkList`: every item: its `StageId` names a configured stage and its
-  `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in the
-  list, and begins no frame. It then checks every camera: its stage is configured, or
-  `InvalidArgument` naming the stage's index; then every mesh item: its stage is configured, its
-  `indexCount` is above 0, its stage has a camera in the list, its material is live in the renderer's
-  store and has the item's `vertexLayout`, and `packLightSet` accepts its `lights` against the
+- `render` checks a render list with `checkList`: every item: its `StageId` names a configured stage of the
+  list's stage list and its `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in
+  the list, and begins no frame. It then checks every camera: its stage is a configured stage of that stage list, or
+  `InvalidArgument` naming the stage's index; then every mesh item: its stage is a configured stage of that stage
+  list, its `indexCount` is above 0, its stage has a camera in the list, its material is live in the renderer's
+  store, names the stage list and has the item's `vertexLayout`, and `packLightSet` accepts its `lights` against the
   list's light count, or `InvalidArgument` naming the mesh item's index in the list. Each begins no frame.
-- `render` also checks every sprite before beginning a frame: its stage is configured and both
-  `size` components are above 0 (a NaN component fails). A breach returns `InvalidArgument`
+- `render` also checks every sprite before beginning a frame: its stage is a configured stage of its list's stage
+  list and both `size` components are above 0 (a NaN component fails). A breach returns `InvalidArgument`
   naming the sprite's index in the list. Texture and sampler handles are checked by the device.
-- `render` also packs the list's ambient colour and lights with `packLightPool` before beginning a
-  frame; an error from it is returned as it is, and begins no frame.
+- A message about a stage that is not a configured stage of the list's stage list names that stage's index and its
+  stage list.
+- `render` checks the actions, in order, before the main list. For each: its `stageList` is a configured texture
+  stage list; `color` is a live render target texture of its target's format and sample count; `depth` is null when
+  no stage of the list has depth, and otherwise a live `Depth` render target of `color`'s width, height and sample
+  count; then its list, as the main one is checked. A breach, or an error packing its lights, returns
+  `InvalidArgument` whose message starts `render: action <i>: `, and begins no frame.
+- `render` also packs each list's ambient colour and lights with `packLightPool` before beginning a
+  frame; an error from the main list's is returned as it is, and begins no frame.
 - `render` then calls `beginFrame`. When it returns no command list, `render` returns
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
-- `render` runs, in order: `checkList`, `packLightPool`, `beginFrame`, the frame group, `stageDraws` and each
-  stage's camera group, its block from `cameraBlock`, the sprites' frame, `buildFrameGraph`, the graph's `execute`, then `endFrame`.
+- `render` runs, in order: `checkActions`, `checkList`, `packLightPool` for each list, `beginFrame`; then for each
+  action's list and then the main one, the frame group, `stageDraws` and each stage's camera group, its block from
+  `cameraBlock`, and the sprites' frame; then `buildFrameGraph`, the graph's `execute`, then `endFrame`.
 - The frame's graph imports the swap chain image as `Undefined`. Each stage with draw items, mesh items or sprites adds one
   pass named after the stage, with `order` equal to the stage's index, writing the swap chain
   image. The first such pass in stage order clears to `clearColor`; the others take what the
@@ -258,12 +291,21 @@ draw items, mesh items or sprites, in stage order.
   pass is added for a stage with `depth`, the graph imports `SwapChainDepth` as `Undefined`, once
   a frame, and each such pass writes it as depth with `clearDepth` 0; the graph decides which
   pass clears it. The "Clear" pass has no depth.
+- An action's passes follow the same rules, with these differences. They write `color`, and `depth` in stages with
+  depth, each imported as `ShaderRead` once a frame. They clear to their stage list's `clearColor`, and the action's
+  first pass with depth clears it whatever drew to it before. They are named `action <i>: <stage>`, or
+  `action <i>: Clear` when the action's list draws nothing, so its texture is always cleared. Their `order` puts
+  every action's passes in the order of the actions, and before the main stage list's.
+  - Every pass, a "Clear" pass and the main stage list's included, reads each earlier action's `color`, but for its
+    own target, so what it samples is ready.
+  - A pass name that repeats another's, as a main stage named like an action's pass would, is refused by the graph,
+    whose error names it.
 - Within a pass, items are drawn in list order. For each item the renderer binds its pipeline
   (skipping the bind when it is the pipeline already bound in that pass), binds its `group` when it has one
   that is not already bound since that pipeline's bind, binds each of its vertex buffers, pushes its
   `pushConstants` when it has any, then calls `draw(vertexCount, instanceCount, firstVertex, firstInstance)`.
   Then the stage's mesh items are drawn, in list order: for each, the renderer binds its
-  material's pipeline (always for the pass's first mesh item, then skipping the bind when the
+  material's pipeline for the stage list drawn (always for the pass's first mesh item, then skipping the bind when the
   previous mesh item's material had the same pipeline), binds its material's group when it has one
   that is not already bound, binds each of its vertex buffers, binds its index
   buffer with its type and offset, pushes its `world` then its packed `lights`, as 112 bytes, then calls
@@ -274,7 +316,8 @@ draw items, mesh items or sprites, in stage order.
   order among equal layers. Each run of neighbouring sprites, in that order, with the same
   texture and sampler is one batch, drawn as `draw(4, n, 0, first)` where `n` is the run's length
   and `first` its first sprite's index in the frame's instance buffer.
-- For each frame with at least one draw item, mesh item or sprite, after `beginFrame` returns a command
+- For each render list drawn in a frame, each action's and the main one, with at least one draw item, mesh item or
+  sprite, after `beginFrame` returns a command
   list, `render` creates one 16-byte host-visible uniform buffer holding the frame's rotation, one
   `kLightPoolBytes` host-visible uniform buffer holding the packed pool, and one bind group of `frameGroupLayout()` over them, before the sprites' resources, and destroys them
   after `endFrame`. After every `bindPipeline` (a draw item's, or the sprite pipeline) it binds
@@ -286,11 +329,11 @@ draw items, mesh items or sprites, in stage order.
   item it binds the frame group at `BindingSlot::Frame`, then the stage's camera group at
   `BindingSlot::Pass`, then the material's group at `BindingSlot::Material` when it has one, before any draw. Draw item and sprite pipelines declare no `Pass` layout,
   so the camera group is bound only after a mesh item's pipeline.
-- For each frame with sprites, after `beginFrame` returns a command list, `render` creates one
-  host-visible vertex buffer holding every sprite's instance data, in draw order across the
+- For each render list drawn with sprites, after `beginFrame` returns a command list, `render` creates one
+  host-visible vertex buffer holding the instance data of every sprite of the list, in draw order across the
   stages, and one bind group per distinct (texture, sampler) pair, shared by every stage; it
   destroys them after `endFrame`, so the device frees them once the frame has finished. The push
-  constant is `swapChainWindowSize()` at that frame. In each pass with sprites, the renderer binds the
+  constant is `swapChainWindowSize()` at that frame, or the size of an action's `color`. In each pass with sprites, the renderer binds the
   sprite pipeline, the instance buffer at binding 0, and the push constants once, then a batch's
   group before its draw when it differs from the group bound.
 - When creating or writing either of the frame's buffers (its rotation and its light pool) or its
@@ -393,6 +436,44 @@ draw items, mesh items or sprites, in stage order.
     gives five entries: Opaque's holds A then B, UI's holds C, the others are empty.
   - `cameraBlock` of a camera with view elements 1 to 16 and projection elements 17 to 32 gives 1 to 32 in order,
     then (−86, −254, −422, 1).
+- With a configuration of default stages and a texture list "View" (`{R16G16B16A16Float, 1}`, stages Opaque with
+  depth and UI, clear (0, 0, 1, 1)), t a 64 × 32 colour texture of that target and d its `Depth` texture:
+  - `stageList("View")` is `StageListId{1}`, `stage("UI", StageListId{1})` is `StageId{1, {1}}`, and
+    `stageList("Missing")` is empty.
+  - An action on t and d with an Opaque mesh item whose material names "View" alone and a UI sprite of texture u, and
+    a main list with a UI sprite of texture t, records: `Barrier{t, ShaderRead, ColorAttachment}`,
+    `Barrier{d, ShaderRead, DepthAttachment}`, `beginRendering(Clear (0, 0, 1, 1) of t, depth Clear 0 of d)`, the
+    mesh item's commands, `endRendering`, `Barrier{t, ColorAttachment, ColorAttachment}`, `beginRendering(Load of t)`,
+    the sprite's commands with push constants 64 and 32, `endRendering`,
+    `Barrier{SwapChainImage, Undefined, ColorAttachment}`, `Barrier{t, ColorAttachment, ShaderRead}`,
+    `beginRendering(Clear (0, 0, 0, 1))`, the main sprite's commands with push constants 640 and 480,
+    `endRendering`. No `Warning` or `Error` is sent.
+  - With `setSurfaceTransform(Rotate90)`, that action's frame buffer holds (1, 0, 0, 1) and the main list's
+    (0, −1, 1, 0). An ambient colour and a light set in the action's list alone are in its light pool and not in the
+    main one's.
+  - Two actions on t and d, each with an Opaque mesh item, both clear d. An action whose list is empty clears t and
+    draws nothing.
+  - A second action drawing to v and sampling t has `Barrier{t, ColorAttachment, ShaderRead}` before its pass, and
+    the main list, sampling both, only v's.
+  - Each of these makes `render` return `InvalidArgument` naming action 0, and begins no frame: `stageList` 0 or 2; a
+    `color` that is destroyed, no render target, `R8G8B8A8Unorm`, or of 4 samples; no `depth`; a `depth` of 64 × 64; a
+    draw item, a camera, a mesh item and a sprite, each of the main list's Opaque stage; a mesh item whose material
+    names only the main list, the message saying the material does not name the stage list. A `depth` given to a list
+    with no depth stage does too. A main list with a sprite of "View"'s UI stage returns it naming sprite 0.
+  - A configuration with two lists named "View", one with no stages, and one whose target is `Depth`, are each
+    `InvalidArgument` naming the list.
+  - Two actions of "View" with ambient (1, 0, 0) and (0, 1, 0) bind two different frame groups, each over its own
+    pool.
+  - On a device of 4 samples, with the main Opaque given `depth` too, a `Masked` material with `alphaToCoverage` that
+    names both lists is drawn in each with the pipeline `find` gives for it there, two different handles.
+  - Creating the renderer makes two sprite pipelines: one without depth, of `targets`
+    `{SwapChainTarget, {R16G16B16A16Float, 1}}`, and one with, of `{{R16G16B16A16Float, 1}}`. A second texture list of
+    the same target and stages changes neither. A sprite in the action's Opaque stage is drawn with the second, with
+    no `Warning` or `Error`.
+  - After such a frame, `liveBuffers()` and `liveBindGroups()` return to their values once frames complete.
+  - With an action and a main list that each draw a mesh item and a sprite, a device that fails to create the main
+    list's camera group makes `render` return that error, records no pass and ends the frame, and those counts return
+    to their values once frames complete.
 
 **Acceptance (a `gpu` test: real Vulkan device, validation on, a window attached):** creating a `Renderer` and
 rendering a list holding one sprite for 3 frames returns `Presented` each time and sends no
@@ -401,178 +482,7 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`. A draw item of 3 vertices whose group holds a texture and a sampler, and whose
-fragment shader multiplies the sample by its push constants, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Render-to-texture stage lists  [ready]
-
-**Blocked by:** [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md), [Material store](material_store/material_store.md), [Render graph](render_graph/render_graph.md) › `Null texture imports refused`, [RHI descriptions](../rhi/descriptions/descriptions.md) › `One sample count check`
-**Milestone:** [Render to texture](../../README.md)
-
-**Brief:** The configuration can hold named stage lists that draw to textures, beside the main one. Each frame the game submits render-to-texture
-actions with its main render list: each a stage list, the textures to draw to and a render list of its own. They are drawn in the order
-given, before the main list, in one render graph, so a later action or the main list can sample what an earlier one drew.
-
-**Changes:**
-- **Replace** (Goal): "the lighting path and the ordered stages. Each frame it takes a render list of draw items, mesh items, cameras and sprites,
-  builds that frame's render graph (one pass for each stage that has draw items, mesh items or sprites), records it and presents." with "the
-  lighting path, the ordered stages of its main stage list, which draws to the window, and any stage lists that draw to textures. Each frame it
-  takes a render list of draw items, mesh items, cameras and sprites for the main stage list, and one for each render-to-texture action,
-  builds that frame's render graph (one pass for each stage that has draw items, mesh items or sprites), records it and presents."
-- **Replace** (Scope, In): "`RendererConfiguration`, its stages and the default stage set." with "`RendererConfiguration`, its stages, the default stage
-  set and the stage lists that draw to textures."
-- **Replace** (Scope, In): "`DrawItem`, `MeshItem`, `Camera`, `Sprite` and `RenderList`." with "`DrawItem`, `MeshItem`, `Camera`, `Sprite`, `RenderList` and
-  `RenderToTextureAction`."
-- **Replace** (Scope, Out): "A sprite placed other than in window pixels." with "A sprite placed other than in its target's pixels."
-- **Replace** (Scope, Out): "A stage's own render target: every stage draws to the swap chain image, and a stage with depth to the swap chain's
-  depth image." with "A stage's own render target: every stage draws to its stage list's target. Making, resizing or keeping the textures an
-  action draws to: they are the game's. Sampling an action's depth texture: its contents are undefined after the action."
-- **Replace** (Constraints): "Every frame is drawn pre-rotated to the swap chain's transform: a vertex's clip position" with "The main stage list is
-  drawn pre-rotated to the swap chain's transform, and an action is drawn unrotated, as for `Identity`: a vertex's clip position".
-- **Replace** (Constraints): "A camera's projection must produce it, built for the window's orientation (`swapChainWindowSize()`)," with "A camera's
-  projection must produce it, built for its target's size, the window's being in its own orientation (`swapChainWindowSize()`),".
-- **Replace** (Constraints): "steps, mesh items, materials, lights, and failures." with "steps, mesh items, materials, lights, texture actions, and failures."
-- **Replace** (Configuration): "The fixed description of a renderer: its lighting path and its stages, in order." with "The fixed description of a
-  renderer: its lighting path, its main stages, in order, and its stage lists that draw to textures."
-- **Replace** (Configuration, Interface): "a stage with `depth` draws with the swap chain's depth image." with "a stage with `depth` draws with its
-  target's depth image."
-- **Add** (Configuration, Interface): "- `struct TextureStageList { std::string name; rhi::TextureTarget target; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; }`:
-  a stage list that draws to textures of `target`'s format and sample count."
-- **Replace** (Configuration, Interface): "std::array<float, 4> clearColor = {0, 0, 0, 1}; }` - `std::expected<void, ngen::Error> validate(" with
-  "std::array<float, 4> clearColor = {0, 0, 0, 1}; std::vector<TextureStageList> textureLists; }`: `stages` and `clearColor` are the main stage
-  list's, and `textureLists[i]` is `StageListId{i + 1}`. - `std::expected<void, ngen::Error> validate(".
-- **Replace** (Configuration, Requirements): "There is at least one stage. Stage names are non-empty and unique. A breach returns
-  `InvalidArgument` naming the stage, or saying there are none." with "Each stage list has at least one stage. Stage names are non-empty and
-  unique in their list, and texture stage list names are non-empty and unique. A texture stage list's `target` has a colour format and a
-  `sampleCount` of 1, 2, 4 or 8. A breach returns `InvalidArgument` naming the stage or the list, or saying which list has no stage."
-- **Replace** (RenderList): "One frame's request: the draw items," with "One stage list's request for a frame: the draw items,".
-- **Replace** (RenderList, Interface): "`struct StageId { uint32_t index; }`, comparable with `==`." with
-  "`struct StageId { uint32_t index; StageListId list = {}; }`, comparable with `==`: a stage by its place in its stage list."
-- **Replace** (RenderList, Interface): "`position` is the top-left corner in window pixels, from the window's top-left, y down;" with "`position` is
-  the top-left corner in the target's pixels, the window's for the main stage list, from its top-left, y down;".
-- **Add** (RenderList, Interface): "- `struct RenderToTextureAction { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; RenderList list; }`:
-  one use of a texture stage list in a frame. `color` is drawn to; `depth` is the depth its stages with `depth` use, null when it has none.
-  Both are the game's. The list's items sample only textures that are not drawn to by the action itself."
-- **Replace** (RenderList, Interface): "A mesh item's material is made with `depth` set exactly when its stage has depth." with "A mesh item's
-  material names its stage's list, and is made with `depth` set exactly when its stage has depth."
-- **Replace** (RenderList, Interface): "and its depth use matches its stage's `depth`;" with "its depth use matches its stage's `depth`, and its
-  `targets` hold its stage list's;".
-- **Replace** (Renderer): "Turns a render list into a frame on the device: one render graph pass per stage that has draw items, mesh items or
-  sprites, in stage order." with "Turns render lists into a frame on the device: one render graph pass per stage that has draw items, mesh items
-  or sprites, in stage order, each action's before the main stage list's."
-- **Replace** (Renderer, Interface): "`std::optional<StageId> stage(std::string_view name) const`: the stage of that name." with
-  "`std::optional<StageListId> stageList(std::string_view name) const`: the texture stage list of that name.
-  - `std::optional<StageId> stage(std::string_view name, StageListId = {}) const`: the stage of that name in that list, the main one unless given."
-- **Replace** (Renderer, Interface): "`std::expected<FrameResult, ngen::Error> render(const RenderList&)`" with
-  "`std::expected<FrameResult, ngen::Error> render(const RenderList&, std::span<const RenderToTextureAction> = {})`: the main stage list's request, and
-  the frame's actions in the order they are drawn."
-- **Replace** (Renderer, Interface): "as their `Frame` and `Pass` layouts. They are destroyed with the renderer." with "as their `Frame` and `Pass`
-  layouts, and each stage list's target. They are destroyed with the renderer."
-- **Replace** (Renderer, Interface): "`std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&)`:
-  the list checks `render` makes" with
-  "`std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction>, const RendererConfiguration&, const MaterialStore&, const rhi::Device&)`:
-  the checks `render` makes of the actions, their lights aside; it asks the device only for `textureDescription`.
-  - `std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&, StageListId = {})`:
-    the checks `render` makes of the list for that stage list".
-- **Replace** (Renderer, Interface): "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const StageDraws>, const SpriteFrame&, rhi::BindGroupHandle frameGroup, const MaterialStore&, size_t lightCount)`:"
-  with "`struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; std::vector<StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`:
-  what one stage list draws in the frame; the textures are null for the main one.
-  - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&)`: the lists in the order drawn;".
-- **Replace** (Renderer, Requirements): "`create` creates the sprite shader and pipeline on the device, and, when a configured stage has depth, a
-  second sprite pipeline identical but for" with "`create` creates the sprite shader and pipeline on the device, its `targets` being each
-  distinct target of the stage lists, and, when a configured stage has depth, a second sprite pipeline, for the targets of the lists with
-  such a stage, otherwise identical but for".
-- **Replace** (Renderer, Requirements): "holding the target's width and height in pixels as two floats." with "holding the width and height in pixels
-  of the target, or of the window for the main stage list, as two floats."
-- **Replace** (Renderer, Interface): "the stages, the sprite frame and the material store must outlive the graph's execution." with "what it is given, and what
-  that points to, must outlive the graph's execution."
-- **Replace** (Renderer, Requirements): "`render` first checks the list with `checkList`:" with "`render` checks a render list with `checkList`:".
-- **Replace** (Renderer, Requirements): "every camera: its stage is configured, or" with "every camera: its stage is a configured stage of that stage list, or".
-- **Replace** (Renderer, Requirements): "every mesh item: its stage is configured, its" with "every mesh item: its stage is a configured stage of that stage list, its".
-- **Replace** (Renderer, Requirements): "before beginning a frame: its stage is configured and both" with "before beginning a frame: its stage is a configured
-  stage of its list's stage list and both".
-- **Replace** (Renderer, Requirements): "for each, the renderer binds its material's pipeline (always" with "for each, the renderer binds its material's pipeline
-  for the stage list drawn (always".
-- **Replace** (Renderer, Requirements): "every item: its `StageId` names a configured stage and its" with "every item: its `StageId` names a
-  configured stage of the list's stage list and its".
-- **Replace** (Renderer, Requirements): "its material is live in the renderer's store and has the item's `vertexLayout`," with "its material is live
-  in the renderer's store, names the stage list and has the item's `vertexLayout`,".
-- **Add** (Renderer, Requirements, after the list checks): "- `render` checks the actions, in order, before the main list. For each: its `stageList` is
-  a configured texture stage list; `color` is a live render target texture of its target's format and sample count; `depth` is null when no
-  stage of the list has depth, and otherwise a live `Depth` render target of `color`'s width, height and sample count; then its list, as the main one is checked. A breach, or an error packing its lights, returns `InvalidArgument` whose message starts `render: action <i>: `,
-  and begins no frame."
-- **Replace** (Renderer, Requirements): "`render` runs, in order: `checkList`, `packLightPool`, `beginFrame`, the frame group, `stageDraws` and each
-  stage's camera group, its block from `cameraBlock`, the sprites' frame, `buildFrameGraph`," with "`render` runs, in order: `checkActions`,
-  `checkList`, `packLightPool` for each list, `beginFrame`; then for each action's list and then the main one, the frame group, `stageDraws` and
-  each stage's camera group, its block from `cameraBlock`, and the sprites' frame; then `buildFrameGraph`,".
-- **Add** (Renderer, Requirements, after the item on the frame's graph): "- An action's passes follow the same rules, with these differences. They
-  write `color`, and `depth` in stages with depth, each imported as `ShaderRead` once a frame. They clear to their stage list's `clearColor`, and
-  the action's first pass with depth clears it whatever drew to it before. They are named `action <i>: <stage>`, or `action <i>: Clear` when the
-  action's list draws nothing, so its texture is always cleared. Their `order` puts every action's passes in the order of the actions, and
-  before the main stage list's.
-  - Every pass, the main stage list's included, reads each earlier action's `color`, but for its own target, so what it
-    samples is ready."
-- **Replace** (Renderer, Requirements): "For each frame with at least one draw item, mesh item or sprite, after `beginFrame`" with "For each render list drawn in a frame, each action's and the main one, with at least one draw item, mesh item or sprite, after `beginFrame`".
-- **Replace** (Renderer, Requirements): "The push constant is `swapChainWindowSize()` at that frame." with "The push constant is
-  `swapChainWindowSize()` at that frame, or the size of an action's `color`. Each render list drawn has its own such buffer and groups."
-- **Add** (Renderer, Acceptance): with a configuration of default stages and a texture list "View" (`{R16G16B16A16Float, 1}`, stages Opaque with depth and
-  UI, clear (0, 0, 1, 1)), t a 64 × 32 colour texture of that target and d its `Depth` texture:
-
-  "- `stageList("View")` is `StageListId{1}`, `stage("UI", StageListId{1})` is `StageId{1, {1}}`, and `stageList("Missing")` is empty.
-  - An action on t and d with an Opaque mesh item whose material names "View" alone and a UI sprite of texture u, and a main list with a UI sprite of texture t, records:
-    `Barrier{t, ShaderRead, ColorAttachment}`, `Barrier{d, ShaderRead, DepthAttachment}`, `beginRendering(Clear (0, 0, 1, 1) of t, depth Clear 0 of d)`, the
-    mesh item's commands, `endRendering`, `Barrier{t, ColorAttachment, ColorAttachment}`, `beginRendering(Load of t)`, the sprite's commands with
-    push constants 64 and 32, `endRendering`, `Barrier{SwapChainImage, Undefined, ColorAttachment}`, `Barrier{t, ColorAttachment, ShaderRead}`,
-    `beginRendering(Clear (0, 0, 0, 1))`, the main sprite's commands with push constants 640 and 480, `endRendering`. No `Warning` or `Error` is sent.
-  - With `setSurfaceTransform(Rotate90)`, that action's frame buffer holds (1, 0, 0, 1) and the main list's (0, −1, 1, 0). An ambient colour and a light set
-    in the action's list alone are in its light pool and not in the main one's.
-  - Two actions on t and d, each with an Opaque mesh item, both clear d. An action whose list is empty clears t and draws nothing.
-  - A second action drawing to v and sampling t has `Barrier{t, ColorAttachment, ShaderRead}` before its pass, and the main list, sampling both, only v's.
-  - Each of these makes `render` return `InvalidArgument` naming action 0, and begins no frame: `stageList` 0 or 2; a `color` that is destroyed, no
-    render target, `R8G8B8A8Unorm`, or of 4 samples; no `depth`; a `depth` of 64 × 64; a draw item, a camera, a mesh item and a sprite, each of the main
-    list's Opaque stage; a mesh item whose material names only the main list, the message saying the material does not name the stage list. A `depth` given to a list with
-    no depth stage does too. A main list with a sprite of "View"'s UI stage returns it naming sprite 0.
-  - A configuration with two lists named "View", one with no stages, and one whose target is `Depth`, are each `InvalidArgument` naming the list.
-  - Two actions of "View" with ambient (1, 0, 0) and (0, 1, 0) bind two different frame groups, each over its own pool.
-  - On a device of 4 samples, with the main Opaque given `depth` too, a `Masked` material with `alphaToCoverage` that names both lists is drawn in each with the
-    pipeline `find` gives for it there, two different handles.
-  - Creating the renderer makes two sprite pipelines: one without depth, of `targets` `{SwapChainTarget, {R16G16B16A16Float, 1}}`, and one with, of
-    `{{R16G16B16A16Float, 1}}`. A second texture list of the same target and stages changes neither. A sprite in the action's Opaque stage is drawn with the
-    second, with no `Warning` or `Error`.
-  - After such a frame, `liveBuffers()` and `liveBindGroups()` return to their values once frames complete.
-  - With an action and a main list that each draw a mesh item and a sprite, a device that fails to create the main list's camera group makes `render` return
-    that error, records no pass and ends the frame, and those counts return to their values once frames complete."
-- **Replace** (lighting › Goal): "The lights of a frame and how a shader sums them. A frame has an ambient colour and a pool of up to 256" with "The lights of one
-  view and how a shader sums them. A view, one of the pictures a frame draws, has an ambient colour and a pool of up to 256".
-- **Add** (Renderer, Acceptance, `gpu`): "On a device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with depth into an
-  `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with no `Warning` or `Error`."
-
-**Read first:** `ngen_renderer/source/frame_steps.{h,cpp}`, `renderer.cpp`, `frame_group.{h,cpp}`, `sprite_path.{h,cpp}` and `configuration.cpp`
-in `ngen_renderer/source/`; `ngen_renderer/tests/renderer_test_fixture.h`, `renderer_frame_steps_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/configuration.h`, `render_list.h`, `renderer.h` | modify | code |
-| `ngen_renderer/source/configuration.cpp`, `frame_steps.h`, `frame_steps.cpp`, `renderer.cpp` | modify | code |
-| `ngen_renderer/source/frame_group.h`, `frame_group.cpp`, `sprite_path.h`, `sprite_path.cpp` | modify | code |
-| `ngen_renderer/tests/renderer_frame_steps_tests.cpp`, `renderer_failure_tests.cpp`, `vulkan_renderer_tests.cpp` | modify | code |
-| `ngen_renderer/readme.md` | modify | code |
-| `ngen_renderer/tests/renderer_texture_action_tests.cpp`, `ngen_renderer/CMakeLists.txt` or its tests' | create, modify | code, config |
-
-**Fixed:** the public names above, and their new fields and parameters last with the defaults given, so a game with no texture lists is unchanged.
-**Free:** the internal steps' split, provided each can still be tested alone.
-**Guardrails:**
-- Every resource made for the frame, whichever list it is for, is released after `endFrame`, on the failure paths too.
-- Two actions on one texture import it once: the graph refuses a second import.
-- A list with no depth texture imports none: the graph refuses a null texture.
-- `validate` checks a texture stage list's `sampleCount` with `rhi::isSampleCount`.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
-  in use, existing tests each checking what they checked.
-- *Human check:* run all five examples, and see that they look as before and print nothing. Drawing to a texture is seen in the mesh example's change.
-
-**Delegation:** deep implementer, full review: the renderer's public interface and every frame it draws.
+fragment shader multiplies the sample by its push constants, renders 3 frames with no `Warning` or `Error`. On a
+device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
+depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
+no `Warning` or `Error`.

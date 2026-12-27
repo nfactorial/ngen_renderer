@@ -7,7 +7,8 @@
 
 ## Goal
 
-The lights of a frame and how a shader sums them. A frame has an ambient colour and a pool of
+The lights of one view and how a shader sums them. A view, one of the pictures a frame draws, has
+an ambient colour and a pool of
 up to 256 directional and point lights; a light set names up to 8 of the pool's lights. This
 spec defines the C++ light types, the byte layout the pool and a set are uploaded in, and the
 Slang module that sums a set's lights at a surface point through a per-light interface the
@@ -57,7 +58,7 @@ surface provides.
 
 ### Lights  (ngen_renderer/include/ngen/renderer/lighting.h)
 
-The frame's light descriptions, their checks, and the bytes they are uploaded as.
+A view's light descriptions, their checks, and the bytes they are uploaded as.
 
 **Interface:**
 - `struct DirectionalLight { std::array<float, 3> direction{0, -1, 0}; std::array<float, 3> color{1, 1, 1}; float intensity = 1; }`
@@ -128,7 +129,3 @@ sample and adds up the responses.
 - A test module that implements `ILitSurface`, compiled with `lighting.slang` to modules and
   linked into a fragment shader calling `sumLights` and `ambientLight`, is valid SPIR-V 1.3 for
   Vulkan 1.1 and declares binding 1 of set 0.
-
-## Pending changes
-
-### Render-to-texture stage lists  (in [Renderer](../renderer.md))
