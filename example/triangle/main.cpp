@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-triangle. Behaviour changes go through it.
 #include "triangle.h"
 
 #include "../support/failure.h"

@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-instances. Behaviour changes go through it.
 // The instances example without a GPU: its scene on the fake device, and what it asks example::run for.
 #include "instances.h"
 

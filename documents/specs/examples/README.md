@@ -1,0 +1,21 @@
+# Example application
+
+> - **Template:** v1
+> - **Head:** [Example application](example.md)
+> - **Design:** [renderer](../../design/renderer.md) · **Technical:** none
+
+The examples: small executables that each draw one scene through ngen, as its visual checks. Their
+milestones and later work are listed in the [ngen index](../README.md).
+
+## Specs
+
+- [Example application](example.md): what every example shares: the `Scene` interface, `run` with its start-up, frame loop and shutdown, failure reporting, and the geometry, projection and material helpers.
+- [Triangle example](triangle/triangle.md): `example_triangle`, a vertex-coloured triangle.
+- [Sprites example](sprites/sprites.md): `example_sprites`, three textured sprites.
+- [Mesh example](mesh/mesh.md): `example_mesh`, a lit, turning die with glowing spots and the sprites over it.
+- [Materials example](materials/materials.md): `example_materials`, a tile of each material setting to compare, in front of a wall.
+- [Instances example](instances/instances.md): `example_instances`, a grid of cubes that are instances of one material.
+
+## Not yet planned
+
+Example work is planned in the milestones of the [ngen index](../README.md).

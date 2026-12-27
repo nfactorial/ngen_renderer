@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-mesh. Behaviour changes go through it.
 #pragma once
 
 #include "../sprites/sprites.h"

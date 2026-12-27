@@ -1,3 +1,4 @@
+// Spec: example-android. Behaviour changes go through it.
 import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.variant.BuiltArtifactsLoader
 import groovy.xml.XmlSlurper

@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-mesh. Behaviour changes go through it.
 // The die's material for the Standard model: an albedo, alpha, roughness, metalness, index of refraction and specular
 // weight and colour from its ParameterBlock, a flat normal, and glowing spots: the block's emissive colour times its
 // spots texture at uv1, at the block's emissive strength.

@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-materials. Behaviour changes go through it.
 #pragma once
 
 #include "../support/scene.h"

@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example, example-materials. Behaviour changes go through them.
 // The materials example without a GPU: its scene on the fake device, and what it asks example::run for (its options,
 // the message sink and the pipeline cache file).
 #include "materials.h"

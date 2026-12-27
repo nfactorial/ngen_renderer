@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-instances. Behaviour changes go through it.
 #include "instances.h"
 
 #include "../support/geometry.h"

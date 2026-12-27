@@ -1,7 +1,7 @@
 # example
 The examples: small applications that each draw one scene through ngen, as ngen's visual check.
 
-- **Spec:** [documents/specs/examples/example.md](../documents/specs/examples/example.md), the examples' definition.
+- **Spec:** [documents/specs/examples/](../documents/specs/examples/README.md), what the examples share and each example's definition.
 - **Targets**, built when `NGEN_BUILD_EXAMPLE` is on; run each from its build folder, as the root readme says:
   - `example_triangle` (`triangle/`): a vertex-coloured triangle. The Android APK packages this one.
   - `example_sprites` (`sprites/`): textured sprites. Not built for Android.

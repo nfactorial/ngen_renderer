@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-instances. Behaviour changes go through it.
 // The instances example's material for the Standard model: an albedo from its ParameterBlock shaped over uv0 by its
 // pattern texture, a roughness and metalness from the block, a flat normal and no emitted light.
 import shading;

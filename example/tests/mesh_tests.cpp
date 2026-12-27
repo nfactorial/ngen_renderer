@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-mesh. Behaviour changes go through it.
 // The mesh example without a GPU: its scene on the fake device.
 #include "mesh.h"
 

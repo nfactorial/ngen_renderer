@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-materials. Behaviour changes go through it.
 // The materials example's one material, for the Standard model: a constant albedo, alpha, roughness and metalness from
 // its ParameterBlock, shaped over uv0 by rings in the alpha and a checkerboard in the albedo, with a flat normal and no
 // emitted light.

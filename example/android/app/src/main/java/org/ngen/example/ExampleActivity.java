@@ -1,4 +1,4 @@
-// Spec: example. Behaviour changes go through it.
+// Spec: example-android. Behaviour changes go through it.
 package org.ngen.example;
 
 import org.libsdl.app.SDLActivity;
