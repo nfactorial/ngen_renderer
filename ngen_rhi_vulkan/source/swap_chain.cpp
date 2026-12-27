@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <utility>
 
 namespace ngen::rhi::vulkan
 {
@@ -148,7 +149,7 @@ namespace ngen::rhi::vulkan
         createInfo.oldSwapchain = old != nullptr ? old->handle() : VK_NULL_HANDLE;
 
         const VkDevice device = context.device();
-        std::unique_ptr<SwapChain> swapChain(new SwapChain(device, context.allocator()));
+        std::unique_ptr<SwapChain> swapChain(new SwapChain(device));
         if (const VkResult result = vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapChain->swapChain_);
             result != VK_SUCCESS)
         {
@@ -169,23 +170,33 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(depthRenderPass.error());
         }
-        if (auto created = swapChain->createAttachmentImage(
-                swapChain->depth_, toVulkan(context.depthFormat()), context.sampleCount(),
-                VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, "depth image");
-            !created)
+        ImageDescription depthDescription;
+        depthDescription.format = toVulkan(context.depthFormat());
+        depthDescription.extent = {extent.width, extent.height, 1};
+        depthDescription.sampleCount = context.sampleCount();
+        depthDescription.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        depthDescription.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        auto depth = Image::create(device, context.allocator(), depthDescription, "depth image");
+        if (!depth)
         {
-            return std::unexpected(std::move(created.error()));
+            return std::unexpected(std::move(depth.error()));
         }
+        swapChain->depth_ = std::move(*depth);
+
         const bool multisampled = context.sampleCount() > 1;
         if (multisampled)
         {
-            if (auto created = swapChain->createAttachmentImage(
-                    swapChain->multisampled_, format.format, context.sampleCount(),
-                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, "multisampled image");
-                !created)
+            ImageDescription colorDescription;
+            colorDescription.format = format.format;
+            colorDescription.extent = {extent.width, extent.height, 1};
+            colorDescription.sampleCount = context.sampleCount();
+            colorDescription.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            auto color = Image::create(device, context.allocator(), colorDescription, "multisampled image");
+            if (!color)
             {
-                return std::unexpected(std::move(created.error()));
+                return std::unexpected(std::move(color.error()));
             }
+            swapChain->multisampled_ = std::move(*color);
         }
 
         uint32_t imageCount = 0;
@@ -218,9 +229,9 @@ namespace ngen::rhi::vulkan
             }
 
             // In the order of the pass's attachments; the swap chain image last is used only when it is resolved into.
-            const VkImageView color = multisampled ? swapChain->multisampled_.view : entry.view;
+            const VkImageView color = multisampled ? swapChain->multisampled_.view() : entry.view;
             const std::array<VkImageView, 2> colorAttachments = {color, entry.view};
-            const std::array<VkImageView, 3> depthAttachments = {color, swapChain->depth_.view, entry.view};
+            const std::array<VkImageView, 3> depthAttachments = {color, swapChain->depth_.view(), entry.view};
 
             VkFramebufferCreateInfo framebufferInfo{};
             framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -260,66 +271,8 @@ namespace ngen::rhi::vulkan
         return swapChain;
     }
 
-    SwapChain::SwapChain(const VkDevice device, const VmaAllocator allocator) : device_(device), allocator_(allocator)
+    SwapChain::SwapChain(const VkDevice device) : device_(device)
     {
-    }
-
-    std::expected<void, ngen::Error> SwapChain::createAttachmentImage(AttachmentImage &target, const VkFormat format,
-                                                                      const uint32_t sampleCount,
-                                                                      const VkImageUsageFlags usage,
-                                                                      const VkImageAspectFlags aspect,
-                                                                      const std::string &name)
-    {
-        VkImageCreateInfo imageInfo{};
-        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        imageInfo.imageType = VK_IMAGE_TYPE_2D;
-        imageInfo.format = format;
-        imageInfo.extent = {extent_.width, extent_.height, 1};
-        imageInfo.mipLevels = 1;
-        imageInfo.arrayLayers = 1;
-        imageInfo.samples = static_cast<VkSampleCountFlagBits>(sampleCount);
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        imageInfo.usage = usage;
-        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-        VmaAllocationCreateInfo allocationInfo{};
-        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-
-        if (const VkResult result =
-                vmaCreateImage(allocator_, &imageInfo, &allocationInfo, &target.image, &target.allocation, nullptr);
-            result != VK_SUCCESS)
-        {
-            target.image = VK_NULL_HANDLE;
-            target.allocation = VK_NULL_HANDLE;
-            return std::unexpected(vulkanError("vmaCreateImage (" + name + ")", result));
-        }
-
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = target.image;
-        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = format;
-        viewInfo.subresourceRange = {aspect, 0, 1, 0, 1};
-        if (const VkResult result = vkCreateImageView(device_, &viewInfo, nullptr, &target.view); result != VK_SUCCESS)
-        {
-            target.view = VK_NULL_HANDLE;
-            return std::unexpected(vulkanError("vkCreateImageView (" + name + ")", result));
-        }
-        return {};
-    }
-
-    void SwapChain::destroyAttachmentImage(const AttachmentImage &target) const
-    {
-        if (target.view != VK_NULL_HANDLE)
-        {
-            vkDestroyImageView(device_, target.view, nullptr);
-        }
-        if (target.image != VK_NULL_HANDLE)
-        {
-            vmaDestroyImage(allocator_, target.image, target.allocation);
-        }
     }
 
     SwapChain::~SwapChain()
@@ -343,8 +296,7 @@ namespace ngen::rhi::vulkan
                 vkDestroyImageView(device_, image->view, nullptr);
             }
         }
-        destroyAttachmentImage(multisampled_);
-        destroyAttachmentImage(depth_);
+        // The depth and multisampled images are members, so they outlive the framebuffers destroyed above.
         if (swapChain_ != VK_NULL_HANDLE)
         {
             vkDestroySwapchainKHR(device_, swapChain_, nullptr);

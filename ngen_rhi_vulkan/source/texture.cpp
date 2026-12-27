@@ -202,102 +202,30 @@ namespace ngen::rhi::vulkan
     std::expected<Texture, ngen::Error> Texture::create(const VkDevice device, const VmaAllocator allocator,
                                                         const TextureDescription &description)
     {
-        const VkFormat format = vulkanFormat(description.format);
-
-        VkImageCreateInfo imageInfo{};
-        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        ImageDescription imageDescription;
         if (description.dimension == TextureDimension::TextureCube ||
             description.dimension == TextureDimension::TextureCubeArray)
         {
-            imageInfo.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+            imageDescription.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         }
-        imageInfo.imageType = vulkanImageType(description.dimension);
-        imageInfo.format = format;
-        imageInfo.extent = {description.width, description.height, description.depth};
-        imageInfo.mipLevels = 1;
-        imageInfo.arrayLayers = description.layers;
-        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        imageDescription.type = vulkanImageType(description.dimension);
+        imageDescription.viewType = vulkanViewType(description.dimension);
+        imageDescription.format = vulkanFormat(description.format);
+        imageDescription.extent = {description.width, description.height, description.depth};
+        imageDescription.layers = description.layers;
+        imageDescription.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-        VmaAllocationCreateInfo allocationInfo{};
-        allocationInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        allocationInfo.requiredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-
-        Texture texture(device, allocator, description);
-        if (const VkResult result = vmaCreateImage(allocator, &imageInfo, &allocationInfo, &texture.image_,
-                                                   &texture.allocation_, nullptr);
-            result != VK_SUCCESS)
+        auto image = Image::create(device, allocator, imageDescription, "texture");
+        if (!image)
         {
-            texture.image_ = VK_NULL_HANDLE;
-            texture.allocation_ = VK_NULL_HANDLE;
-            return std::unexpected(vulkanError("vmaCreateImage", result));
+            return std::unexpected(std::move(image.error()));
         }
-
-        VkImageViewCreateInfo viewInfo{};
-        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        viewInfo.image = texture.image_;
-        viewInfo.viewType = vulkanViewType(description.dimension);
-        viewInfo.format = format;
-        viewInfo.subresourceRange = allLayers(description);
-        if (const VkResult result = vkCreateImageView(device, &viewInfo, nullptr, &texture.view_);
-            result != VK_SUCCESS)
-        {
-            texture.view_ = VK_NULL_HANDLE;
-            return std::unexpected(vulkanError("vkCreateImageView", result));
-        }
-        return texture;
+        return Texture(std::move(*image), description);
     }
 
-    Texture::Texture(const VkDevice device, const VmaAllocator allocator, const TextureDescription &description)
-        : device_(device), allocator_(allocator), description_(description)
+    Texture::Texture(Image image, const TextureDescription &description)
+        : image_(std::move(image)), description_(description)
     {
-    }
-
-    Texture::Texture(Texture &&other) noexcept
-        : device_(std::exchange(other.device_, VK_NULL_HANDLE)),
-          allocator_(std::exchange(other.allocator_, VK_NULL_HANDLE)), description_(other.description_),
-          image_(std::exchange(other.image_, VK_NULL_HANDLE)),
-          allocation_(std::exchange(other.allocation_, VK_NULL_HANDLE)),
-          view_(std::exchange(other.view_, VK_NULL_HANDLE))
-    {
-    }
-
-    Texture &Texture::operator=(Texture &&other) noexcept
-    {
-        if (this != &other)
-        {
-            release();
-            device_ = std::exchange(other.device_, VK_NULL_HANDLE);
-            allocator_ = std::exchange(other.allocator_, VK_NULL_HANDLE);
-            description_ = other.description_;
-            image_ = std::exchange(other.image_, VK_NULL_HANDLE);
-            allocation_ = std::exchange(other.allocation_, VK_NULL_HANDLE);
-            view_ = std::exchange(other.view_, VK_NULL_HANDLE);
-        }
-        return *this;
-    }
-
-    Texture::~Texture()
-    {
-        release();
-    }
-
-    void Texture::release()
-    {
-        if (view_ != VK_NULL_HANDLE)
-        {
-            vkDestroyImageView(device_, view_, nullptr);
-            view_ = VK_NULL_HANDLE;
-        }
-        if (image_ != VK_NULL_HANDLE)
-        {
-            vmaDestroyImage(allocator_, image_, allocation_);
-            image_ = VK_NULL_HANDLE;
-            allocation_ = VK_NULL_HANDLE;
-        }
     }
 
     // Sampler

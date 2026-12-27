@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan-swap-chain. Behaviour changes go through it.
 #pragma once
 
+#include "image.h"
 #include "render_pass_cache.h"
 #include "vulkan_context.h"
 
@@ -8,14 +9,12 @@
 #include <ngen/platform/window.h>
 #include <ngen/rhi/descriptions.h>
 
-#include <vk_mem_alloc.h>
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
 #include <expected>
 #include <memory>
 #include <span>
-#include <string>
 #include <vector>
 
 namespace ngen::rhi::vulkan
@@ -99,13 +98,13 @@ namespace ngen::rhi::vulkan
         // The depth image, in the context's depth format.
         [[nodiscard]] VkImage depthImage() const
         {
-            return depth_.image;
+            return depth_.image();
         }
 
         // The multisampled colour image, in the swap chain's format; null when the context's sample count is 1.
         [[nodiscard]] VkImage multisampledImage() const
         {
-            return multisampled_.image;
+            return multisampled_.image();
         }
 
         [[nodiscard]] std::vector<SwapChainImageResources> &images()
@@ -114,32 +113,15 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        // An image of the swap chain's extent that passes render to, and its view.
-        struct AttachmentImage
-        {
-            VkImage image = VK_NULL_HANDLE;
-            VmaAllocation allocation = VK_NULL_HANDLE;
-            VkImageView view = VK_NULL_HANDLE;
-        };
-
-        SwapChain(VkDevice device, VmaAllocator allocator);
-
-        // Makes target's image and view, once the extent is known; name says which it is in an error.
-        [[nodiscard]] std::expected<void, ngen::Error> createAttachmentImage(AttachmentImage &target, VkFormat format,
-                                                                             uint32_t sampleCount,
-                                                                             VkImageUsageFlags usage,
-                                                                             VkImageAspectFlags aspect,
-                                                                             const std::string &name);
-        void destroyAttachmentImage(const AttachmentImage &target) const;
+        explicit SwapChain(VkDevice device);
 
         VkDevice device_;
-        VmaAllocator allocator_;
         VkSwapchainKHR swapChain_ = VK_NULL_HANDLE;
         VkFormat format_ = VK_FORMAT_UNDEFINED;
         VkExtent2D extent_{0, 0};
         ngen::rhi::SurfaceTransform transform_ = ngen::rhi::SurfaceTransform::Identity;
-        AttachmentImage depth_;
-        AttachmentImage multisampled_; // empty when the context's sample count is 1
+        Image depth_;
+        Image multisampled_; // owns nothing when the context's sample count is 1
         std::vector<SwapChainImageResources> images_;
     };
 } // namespace ngen::rhi::vulkan

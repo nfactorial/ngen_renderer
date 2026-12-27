@@ -1,6 +1,8 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include "image.h"
+
 #include <ngen/error.h>
 #include <ngen/rhi/descriptions.h>
 
@@ -14,9 +16,9 @@
 
 namespace ngen::rhi::vulkan
 {
-    // A texture handle's resource: a one-mip image of its dimension's type and layers in device-local memory from
-    // VMA, with a view of its dimension's type over every layer.
-    // Between uploads it is in SHADER_READ_ONLY_OPTIMAL. Move-only; destroying it frees the view, image and memory.
+    // A texture handle's resource: an Image of its dimension's type and layers, whose view is of its dimension's
+    // view type.
+    // Between uploads it is in SHADER_READ_ONLY_OPTIMAL. Move-only, as its Image is.
     class Texture
     {
     public:
@@ -25,20 +27,14 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] static std::expected<Texture, ngen::Error> create(VkDevice device, VmaAllocator allocator,
                                                                         const TextureDescription &description);
 
-        Texture(Texture &&other) noexcept;
-        Texture &operator=(Texture &&other) noexcept;
-        Texture(const Texture &) = delete;
-        Texture &operator=(const Texture &) = delete;
-        ~Texture();
-
         [[nodiscard]] VkImage image() const
         {
-            return image_;
+            return image_.image();
         }
 
         [[nodiscard]] VkImageView view() const
         {
-            return view_;
+            return image_.view();
         }
 
         [[nodiscard]] const TextureDescription &description() const
@@ -47,15 +43,10 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        Texture(VkDevice device, VmaAllocator allocator, const TextureDescription &description);
-        void release();
+        Texture(Image image, const TextureDescription &description);
 
-        VkDevice device_ = VK_NULL_HANDLE;
-        VmaAllocator allocator_ = VK_NULL_HANDLE;
+        Image image_;
         TextureDescription description_{};
-        VkImage image_ = VK_NULL_HANDLE;
-        VmaAllocation allocation_ = VK_NULL_HANDLE;
-        VkImageView view_ = VK_NULL_HANDLE;
     };
 
     // A sampler handle's resource. Move-only; destroying it destroys the VkSampler.
