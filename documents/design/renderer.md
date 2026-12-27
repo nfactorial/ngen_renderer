@@ -87,6 +87,11 @@ someone can assemble their own.
   display, say) and have it upscaled, to save GPU cost on slower machines. UI is drawn at the
   display's own resolution. Later work.
 - **Multisampling:** a sample count the game chooses, 1 by default.
+- **Post effects belong to the game:** bloom, tone mapping and the like are not features of the
+  renderer. It gives a game what it needs to make them: high-dynamic-range textures to draw a view
+  into, and full-screen draws, with the game's own shader, that sample them. The renderer may offer a
+  default for an effect most games need, such as tone mapping, but the game can always replace it
+  or leave it out. Later work.
 
 ## Foundations
 
