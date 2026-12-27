@@ -119,8 +119,7 @@ and bind group, named by a handle.
 - How many resources of each kind a material may have is the RHI's limit across a pipeline, less what
   the `Frame` and `Pass` groups hold, and is checked by the device.
 - `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
-  `fragmentMain`, the [Materials](../material/material.md) spec's vertex layout that `vertexLayout`
-  names, `TriangleList`,
+  `fragmentMain`, the bindings and attributes `vertexInput` gives for `vertexLayout`, `TriangleList`,
   the description's `cull` and `frontFace`, the blend state below, groups `Frame` = `frameLayout`, `Pass` =
   `passLayout` and `Material` = `groupLayout(description)`, `pushConstantSize` 112, and the depth state below); a
   place in the store's `ParameterStorage` holding `parameters`, when not empty; and the bind group
@@ -268,65 +267,18 @@ goes. Internal to `ngen_renderer`.
 - After a page's 256 blocks are released and their frames finish, four blocks of 16384 bytes fit in it
   and `liveBuffers()` is unchanged.
 
-## Pending changes
+### VertexInput  (ngen_renderer/source/vertex_input.h)
 
-### Shared vertex layout  [ready]
+Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen_renderer`.
 
-**Blocked by:** none
-**Milestone:** [Standard to glTF](../../../README.md)
+**Interface:**
+- `struct VertexInput { std::vector<rhi::VertexBinding> bindings; std::vector<rhi::VertexAttribute> attributes; }`: a
+  `GraphicsPipelineDescription`'s fields of the same names.
+- `VertexInput vertexInput(VertexLayout)`: those of the [Materials](../material/material.md) spec's layout of that
+  name, the attributes in order of location.
 
-**Brief:** The pipeline bindings and attributes of a `VertexLayout` come from one internal function, used by
-`MaterialStore` and by the shading tests that describe their own pipelines, which hold a copy of them. Nothing public
-and nothing drawn changes.
-
-**Changes:**
-- **Add** (Modules and interfaces, a module after `ParameterStorage`):
-
-  "### VertexInput  (ngen_renderer/source/vertex_input.h)
-
-  Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen_renderer`.
-
-  **Interface:**
-  - `struct VertexInput { std::vector<rhi::VertexBinding> bindings; std::vector<rhi::VertexAttribute> attributes; }`: a
-    `GraphicsPipelineDescription`'s fields of the same names.
-  - `VertexInput vertexInput(VertexLayout)`: those of the [Materials](../material/material.md) spec's layout of that
-    name, the attributes in order of location.
-
-  **Acceptance:**
-  - `OneUvSet` gives one per-vertex binding `{0, 48}` and five attributes on binding 0, at locations 0 to 4:
-    `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
-    `R32G32Float` at 40.
-  - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48."
-- **Replace** (MaterialStore, Requirements): "the [Materials](../material/material.md) spec's vertex layout that
-  `vertexLayout` names" → "the bindings and attributes `vertexInput` gives for `vertexLayout`".
-
-**Read first:** `ngen_renderer/source/material.cpp` (`pipelineDescription` and the layout constants),
-`ngen_renderer/tests/material_shading_tests.cpp` (`VulkanRendererShadingTest::draw`),
-`ngen_renderer/tests/material_creation_tests.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/source/vertex_input.h`, `vertex_input.cpp` | create | code |
-| `ngen_renderer/source/material.cpp` `pipelineDescription` | modify | code |
-| `ngen_renderer/CMakeLists.txt` | modify | config |
-| `ngen_renderer/tests/material_shading_tests.cpp` `VulkanRendererShadingTest::draw` | modify | code |
-| `ngen_renderer/tests/` (the acceptance's tests, and `CMakeLists.txt` for a new file) | create or modify | code, config |
-
-**Fixed:** the names and signature above, in namespace `ngen::renderer`; both new files open with
-`// Spec: material-store. Behaviour changes go through it.`; the layout constants and the comment saying why location 4
-is fed `uv0`'s bytes move from `material.cpp` to `vertex_input.cpp`.
-**Free:** how the function builds its result, and where its tests go.
-**Guardrails:**
-- The tests of the layouts, `material_creation_tests.cpp`'s among them, keep their expected strides, formats and offsets
-  written out, so that they check the function rather than repeat it.
-- The shading tests keep their vertex data written out, and `draw` asks for `OneUvSet`, the layout of that data.
-
-**Done when:**
-- *Agent-checkable:* each acceptance criterion is covered by a test that needs no GPU · CLAUDE.md's checks pass for the
-  machine in use, existing tests each checking what they checked · `material.cpp` and `material_shading_tests.cpp` build
-  no `VertexAttribute` list of their own · no file in `ngen_renderer/include/` or `ngen_renderer/shaders/` changes.
-- *Human check:* none: nothing drawn changes, and the shading tests read back what is drawn.
-
-**Delegation:** Sonnet implementer, light review: a small move behind an internal function, with stated values.
+**Acceptance:**
+- `OneUvSet` gives one per-vertex binding `{0, 48}` and five attributes on binding 0, at locations 0 to 4:
+  `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
+  `R32G32Float` at 40.
+- `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
