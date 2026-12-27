@@ -19,10 +19,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Standard to glTF
-
-Check: the example's lit die shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
-
 ### Milestone: Render to texture
 
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
