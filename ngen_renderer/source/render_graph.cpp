@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 
 namespace ngen::renderer
 {
@@ -19,9 +20,38 @@ namespace ngen::renderer
             rhi::BarrierTarget target;
             rhi::ResourceState state;
             bool written = false;
-            // The index (in compiled passes) of the last pass that used it as depth; none when no earlier pass did.
-            std::optional<size_t> lastDepthPass;
+            bool usedAsDepth = false;
+            // The index (in compiled passes) of a pass that used it as depth, until a later pass uses it and so decides
+            // whether that pass stores its depth.
+            std::optional<size_t> openDepthPass;
         };
+
+        // The texture each kind of target names, null for one that is no texture. One overload per BarrierTarget
+        // alternative, named apart from the visit that calls them so a target added later fails to compile here.
+        rhi::TextureHandle alternativeTexture(const rhi::SwapChainImage &)
+        {
+            return {};
+        }
+
+        rhi::TextureHandle alternativeTexture(const rhi::SwapChainDepth &)
+        {
+            return {};
+        }
+
+        rhi::TextureHandle alternativeTexture(const rhi::TextureHandle &texture)
+        {
+            return texture;
+        }
+
+        rhi::TextureHandle alternativeTexture(const rhi::TestImage &)
+        {
+            return {};
+        }
+
+        rhi::TextureHandle namedTexture(const rhi::BarrierTarget &target)
+        {
+            return std::visit([](const auto &alternative) { return alternativeTexture(alternative); }, target);
+        }
 
         bool hasDefinedContents(const ResourceTrack &track)
         {
@@ -34,13 +64,15 @@ namespace ngen::renderer
                 ngen::makeError(ngen::ErrorCode::InvalidArgument, "pass \"" + pass + "\": " + reason));
         }
 
-        // Marks the last pass that used the resource as depth as storing it, because a later pass uses its contents.
-        void keepDepthContents(CompiledGraph &graph, const ResourceTrack &track)
+        // Called for every use of a resource. The first use after a depth pass decides that pass's depth store: Store
+        // when this use needs the contents. Uses after it don't change the decision.
+        void settleDepthStore(CompiledGraph &graph, ResourceTrack &track, const bool needsContents)
         {
-            if (track.lastDepthPass)
+            if (needsContents && track.openDepthPass)
             {
-                graph.passes[*track.lastDepthPass].depthTarget->store = rhi::StoreOp::Store;
+                graph.passes[*track.openDepthPass].depthTarget->store = rhi::StoreOp::Store;
             }
+            track.openDepthPass.reset();
         }
 
         // Checks that a pass is legal against the graph's state before it runs. A valid pass's name is added to
@@ -193,10 +225,8 @@ namespace ngen::renderer
                 compiled.colorTarget.load = hasDefinedContents(color) ? rhi::LoadOp::Load : rhi::LoadOp::DontCare;
                 compiled.colorTarget.store = rhi::StoreOp::Store;
             }
-            if (compiled.colorTarget.load == rhi::LoadOp::Load)
-            {
-                keepDepthContents(graph, color);
-            }
+            compiled.colorTarget.texture = namedTexture(color.target);
+            settleDepthStore(graph, color, compiled.colorTarget.load == rhi::LoadOp::Load);
             color.state = rhi::ResourceState::ColorAttachment;
             color.written = true;
 
@@ -208,16 +238,15 @@ namespace ngen::renderer
                     compiled.barriers.push_back({depth.target, depth.state, rhi::ResourceState::DepthAttachment});
                 }
 
-                // The first use in the frame clears, whatever state the image was imported in; contents are stored
-                // only when a later pass uses them.
-                const bool usedBefore = depth.lastDepthPass.has_value();
-                compiled.depthTarget = rhi::DepthTarget{usedBefore ? rhi::LoadOp::Load : rhi::LoadOp::Clear,
-                                                        rhi::StoreOp::DontCare, pass.depth->clearDepth};
-                if (usedBefore)
-                {
-                    keepDepthContents(graph, depth);
-                }
-                depth.lastDepthPass = graph.passes.size();
+                // The first use in the frame clears, whatever state the image was imported in, and so does a pass that
+                // asks to; contents are stored only when the next pass to use the image needs them.
+                const rhi::LoadOp load =
+                    pass.depth->clear || !depth.usedAsDepth ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
+                compiled.depthTarget = rhi::DepthTarget{load, rhi::StoreOp::DontCare, pass.depth->clearDepth,
+                                                        namedTexture(depth.target)};
+                settleDepthStore(graph, depth, load == rhi::LoadOp::Load);
+                depth.usedAsDepth = true;
+                depth.openDepthPass = graph.passes.size();
                 depth.state = rhi::ResourceState::DepthAttachment;
                 depth.written = true;
             }
@@ -225,7 +254,7 @@ namespace ngen::renderer
             for (const ResourceId read : pass.reads)
             {
                 ResourceTrack &track = tracks[read.index];
-                keepDepthContents(graph, track);
+                settleDepthStore(graph, track, true);
                 if (track.state != rhi::ResourceState::ShaderRead)
                 {
                     compiled.barriers.push_back(

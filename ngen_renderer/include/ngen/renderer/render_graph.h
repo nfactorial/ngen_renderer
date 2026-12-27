@@ -31,12 +31,13 @@ namespace ngen::renderer
         std::optional<std::array<float, 4>> clear;
     };
 
-    // The pass's depth attachment, cleared to `clearDepth` when the pass is the first in the frame to use `target`
-    // as depth. `target` starts as an id no graph issues, so a pass that never set it fails to compile.
+    // The pass's depth attachment, cleared to `clearDepth` when `clear` is set or the pass is the first in the frame to
+    // use `target` as depth. `target` starts as an id no graph issues, so a pass that never set it fails to compile.
     struct DepthWrite
     {
         ResourceId target{UINT32_MAX};
         float clearDepth = 0;
+        bool clear = false;
     };
 
     struct PassDescription
