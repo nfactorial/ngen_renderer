@@ -13,7 +13,7 @@ struct StandardPlain : IStandardMaterial
         pins.normal = float3(0.0, 0.0, 1.0);
         pins.roughness = 0.5;
         pins.metalness = 0.0;
-        pins.emissive = float3(input.uv, input.worldTangent.w * 0.25 + 0.25) * 0.1;
+        pins.emissive = float3(input.uv0, input.worldTangent.w * 0.25 + 0.25) * 0.1;
         return pins;
     }
 }

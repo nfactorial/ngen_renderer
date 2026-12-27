@@ -19,8 +19,8 @@ struct UnlitTextured : IUnlitMaterial
 {
     UnlitPins evaluate(MaterialInput input)
     {
-        const float4 colour = parameters.tint * parameters.baseTexture.Sample(parameters.baseSampler, input.uv) *
-                              parameters.maskTexture.Sample(parameters.maskSampler, input.uv);
+        const float4 colour = parameters.tint * parameters.baseTexture.Sample(parameters.baseSampler, input.uv0) *
+                              parameters.maskTexture.Sample(parameters.maskSampler, input.uv0);
         UnlitPins pins;
         pins.color = colour.rgb;
         pins.alpha = colour.a;

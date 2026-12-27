@@ -1,5 +1,5 @@
 // Spec: example. Behaviour changes go through it.
-// The instances example's material for the Standard model: an albedo from its ParameterBlock shaped over uv by its
+// The instances example's material for the Standard model: an albedo from its ParameterBlock shaped over uv0 by its
 // pattern texture, a roughness and metalness from the block, a flat normal and no emitted light.
 import shading;
 import standard;
@@ -19,7 +19,7 @@ struct CubeMaterial : IStandardMaterial
     StandardPins evaluate(MaterialInput input)
     {
         StandardPins pins;
-        pins.albedo = parameters.albedo.rgb * parameters.pattern.Sample(parameters.patternSampler, input.uv).rgb;
+        pins.albedo = parameters.albedo.rgb * parameters.pattern.Sample(parameters.patternSampler, input.uv0).rgb;
         pins.alpha = 1.0;
         pins.normal = float3(0.0, 0.0, 1.0);
         pins.roughness = parameters.roughnessMetalness.x;

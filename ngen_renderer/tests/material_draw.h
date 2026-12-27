@@ -52,8 +52,9 @@ namespace ngen::renderer::tests
     struct MaterialDraw
     {
         rhi::PipelineHandle pipeline;
+        // Null for a material with no parameters and no resources.
         rhi::BindGroupHandle materialGroup;
-        // In the materials' vertex layout: position, normal, tangent with its sign, then uv; 48 bytes each.
+        // In the vertex layout of the pipeline: position, normal, tangent with its sign, uv0 and, with two UV sets, uv1.
         std::span<const std::byte> vertices;
         std::span<const uint16_t> indices;
         Matrix4 world = kIdentity;
@@ -107,7 +108,10 @@ namespace ngen::renderer::tests
             commands.bindPipeline(draw.pipeline);
             commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
             commands.bindGroup(rhi::BindingSlot::Pass, cameraGroup);
-            commands.bindGroup(rhi::BindingSlot::Material, draw.materialGroup);
+            if (!draw.materialGroup.isNull())
+            {
+                commands.bindGroup(rhi::BindingSlot::Material, draw.materialGroup);
+            }
             commands.pushConstants(mesh);
             commands.bindVertexBuffer(0, vertexBuffer);
             commands.bindIndexBuffer(indexBuffer, rhi::IndexType::Uint16);

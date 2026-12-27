@@ -38,13 +38,15 @@ struct CameraData
 // The surface's alpha fades it: it is the shading model's opacity, and the alpha written.
 [[vk::constant_id(2)]] const bool alphaFades = false;
 
-// Every material's vertex layout: one interleaved binding of stride 48.
+// The vertex inputs of every material: one interleaved binding, of stride 48 with one UV set and 56 with two. With one,
+// location 4 is fed uv0's bytes, so this shader serves both layouts.
 struct VertexInput
 {
     [[vk::location(0)]] float3 position : POSITION;
     [[vk::location(1)]] float3 normal : NORMAL;
     [[vk::location(2)]] float4 tangent : TANGENT; // xyz, and the bitangent's sign in w
-    [[vk::location(3)]] float2 uv : TEXCOORD0;
+    [[vk::location(3)]] float2 uv0 : TEXCOORD0;
+    [[vk::location(4)]] float2 uv1 : TEXCOORD1;
 }
 
 struct VertexOutput
@@ -53,7 +55,8 @@ struct VertexOutput
     float3 worldPosition : POSITION;
     float3 worldNormal : NORMAL;
     float4 worldTangent : TANGENT;
-    float2 uv : TEXCOORD0;
+    float2 uv0 : TEXCOORD0;
+    float2 uv1 : TEXCOORD1;
 }
 
 // The normal and tangent are transformed as directions by the world matrix itself, which is correct only for worlds
@@ -71,7 +74,8 @@ VertexOutput vertexMain(VertexInput input)
     output.worldPosition = world.xyz;
     output.worldNormal = normalize(mul(meshWorld, float4(input.normal, 0.0)).xyz);
     output.worldTangent = float4(normalize(mul(meshWorld,float4(input.tangent.xyz, 0.0)).xyz), input.tangent.w);
-    output.uv = input.uv;
+    output.uv0 = input.uv0;
+    output.uv1 = input.uv1;
     return output;
 }
 
@@ -83,7 +87,8 @@ float4 fragmentMain(VertexOutput vertex, bool isFrontFace : SV_IsFrontFace) : SV
     input.worldPosition = vertex.worldPosition;
     input.worldNormal = normalize(vertex.worldNormal);
     input.worldTangent = float4(normalize(vertex.worldTangent.xyz), vertex.worldTangent.w);
-    input.uv = vertex.uv;
+    input.uv0 = vertex.uv0;
+    input.uv1 = vertex.uv1;
     // The unit normal stands in when the camera is at the surface point, where the direction is undefined.
     const float3 toCamera = camera.position.xyz - vertex.worldPosition;
     const float distance = length(toCamera);

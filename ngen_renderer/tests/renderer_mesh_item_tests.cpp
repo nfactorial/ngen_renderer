@@ -422,6 +422,61 @@ TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsIndexCountIsZe
     EXPECT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
 }
 
+TEST_F(RendererTest, RenderNamesTheMeshItemAndVertexLayoutAndBeginsNoFrameWhenItsMaterialsLayoutDiffers)
+{
+    struct Case
+    {
+        VertexLayout material;
+        VertexLayout item;
+    };
+    const std::array<Case, 2> cases{{
+        {VertexLayout::OneUvSet, VertexLayout::TwoUvSets},
+        {VertexLayout::TwoUvSets, VertexLayout::OneUvSet},
+    }};
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.item == VertexLayout::TwoUvSets ? "a TwoUvSets item" : "a OneUvSet item");
+        MaterialDescription description;
+        description.spirv = kBytecode;
+        description.depth = false;
+        description.vertexLayout = current.material;
+        const MaterialHandle m = renderer->materials().create(description).value();
+        RenderList list;
+        list.setCamera(renderer->stage("Opaque").value(), camera());
+        MeshItem item = mesh("Opaque", m, makeBuffer(), makeIndexBuffer());
+        item.vertexLayout = current.item;
+        list.add(item);
+
+        const auto result = renderer->render(list);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_TRUE(mentions(result.error(), "mesh item 0")) << result.error().message;
+        EXPECT_TRUE(mentions(result.error(), "vertexLayout")) << result.error().message;
+        EXPECT_TRUE(device.frames().empty());
+    }
+}
+
+// The item's material is an instance, so its layout is the one it takes from its base.
+TEST_F(RendererTest, RenderDrawsATwoUvSetsMeshItemWithOneVertexBuffer)
+{
+    MaterialDescription description;
+    description.spirv = kBytecode;
+    description.depth = false;
+    description.vertexLayout = VertexLayout::TwoUvSets;
+    const MaterialHandle base = renderer->materials().create(description).value();
+    const MaterialHandle instance = renderer->materials().createInstance(base, {}).value();
+    RenderList list;
+    list.setCamera(renderer->stage("Opaque").value(), camera());
+    MeshItem item = mesh("Opaque", instance, makeBuffer(), makeIndexBuffer());
+    item.vertexLayout = VertexLayout::TwoUvSets;
+    list.add(item);
+
+    const auto result = renderer->render(list);
+    ASSERT_TRUE(result.has_value()) << result.error().message;
+    EXPECT_EQ(commandsOf<BindVertexBufferCommand>(onlyFrame()).size(), 1u);
+    EXPECT_EQ(commandsOf<DrawIndexedCommand>(onlyFrame()).size(), 1u);
+}
+
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsStageIsUnknown)
 {
     const MaterialHandle m = makeMaterial(*renderer, false);

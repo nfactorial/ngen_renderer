@@ -22,9 +22,9 @@ struct UnlitEveryResource : IUnlitMaterial
 {
     UnlitPins evaluate(MaterialInput input)
     {
-        const float4 colour = parameters.tint + parameters.flats[0].Sample(parameters.smooth, input.uv) +
-                              parameters.flats[1].Sample(parameters.smooth, input.uv) +
-                              parameters.volume.Sample(parameters.smooth, float3(input.uv, 0.5)) +
+        const float4 colour = parameters.tint + parameters.flats[0].Sample(parameters.smooth, input.uv0) +
+                              parameters.flats[1].Sample(parameters.smooth, input.uv0) +
+                              parameters.volume.Sample(parameters.smooth, float3(input.uv0, 0.5)) +
                               parameters.sky.Sample(parameters.smooth, float3(1.0, 0.0, 0.0)) + parameters.items[0] +
                               parameters.texels[0];
         UnlitPins pins;

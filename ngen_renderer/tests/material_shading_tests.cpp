@@ -4,6 +4,7 @@
 // materials MaterialStore makes for each blend. Labelled gpu.
 #include "material_draw.h"
 #include "spirv_file.h"
+#include "vertex_input.h"
 
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace ngen::renderer;
@@ -50,12 +52,22 @@ namespace
         std::array<float, 4> variation{};
     };
 
-    // standard_probe.slang's parameters: white, opaque, flat and fully rough by default.
+    // standard_probe.slang's parameters: by default white, opaque, flat, fully rough, emitting nothing, and with glTF's
+    // default reflectance.
     struct StandardParameters
     {
         std::array<float, 4> albedoAlpha{1, 1, 1, 1};
         std::array<float, 4> normalRoughness{0, 0, 1, 1};
         std::array<float, 4> emissiveMetalness{0, 0, 0, 0};
+        std::array<float, 4> specular{1, 1, 1, 1};
+        std::array<float, 4> iorStrength{1.5f, 1, 0, 0};
+    };
+
+    // standard_defaults.slang's parameters.
+    struct StandardDefaultsParameters
+    {
+        std::array<float, 4> albedo{1, 1, 1, 0};
+        std::array<float, 4> emissive{};
     };
 
     struct Scene
@@ -129,11 +141,25 @@ namespace
             return draw(NGEN_TEST_STANDARD_PROBE_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
         }
 
+        [[nodiscard]] std::vector<Pixel> drawStandardDefaults(const StandardDefaultsParameters &parameters,
+                                                              const Scene &scene)
+        {
+            return draw(NGEN_TEST_STANDARD_DEFAULTS_PATH, std::as_bytes(std::span(&parameters, 1)), scene);
+        }
+
+        // Draws what Standard's `shade` gives standard_probe, scaled by scaled_shade.slang: the forward shader's vertex
+        // shader, then that fragment shader.
+        [[nodiscard]] std::vector<Pixel> drawScaledShade(const StandardParameters &parameters, const Scene &scene)
+        {
+            return draw(NGEN_TEST_STANDARD_PROBE_PATH, std::as_bytes(std::span(&parameters, 1)), scene,
+                        NGEN_TEST_SCALED_SHADE_PATH);
+        }
+
         // Draws with every matrix the identity, so the triangle's positions are its clip positions.
         [[nodiscard]] std::vector<Pixel> drawBound(const PipelineHandle pipeline, const BindGroupHandle materialGroup,
                                                    const Scene &scene)
         {
-            // Position, normal, tangent with its sign, then uv, which goes from 0 to 1 across and down the image.
+            // Position, normal, tangent with its sign, then uv0, which goes from 0 to 1 across and down the image.
             const std::array<float, 36> vertices{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
                                                  3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
                                                  -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
@@ -152,22 +178,30 @@ namespace
         }
 
     private:
-        // Draws the material's SPIR-V through a pipeline with the scene's constants.
+        // Draws the material's SPIR-V through a pipeline with the scene's constants. A fragment path gives SPIR-V whose
+        // fragmentMain replaces the material's.
         [[nodiscard]] std::vector<Pixel> draw(const char *const materialPath,
-                                              const std::span<const std::byte> parameters, const Scene &scene)
+                                              const std::span<const std::byte> parameters, const Scene &scene,
+                                              const char *const fragmentPath = nullptr)
         {
             const std::vector<std::byte> code = loadSpirv(materialPath);
             EXPECT_FALSE(code.empty()) << "the compiled material is missing: " << materialPath;
             const ShaderHandle shader = makeShader(code);
+            ShaderHandle fragment = shader;
+            if (fragmentPath != nullptr)
+            {
+                const std::vector<std::byte> fragmentCode = loadSpirv(fragmentPath);
+                EXPECT_FALSE(fragmentCode.empty()) << "the compiled shader is missing: " << fragmentPath;
+                fragment = makeShader(fragmentCode);
+            }
 
             GraphicsPipelineDescription description;
             description.vertex = {shader, "vertexMain"};
-            description.fragment = {shader, "fragmentMain", scene.constants};
-            description.bindings = {{0, 48}};
-            description.attributes = {{0, 0, Format::R32G32B32Float, 0},
-                                      {1, 0, Format::R32G32B32Float, 12},
-                                      {2, 0, Format::R32G32B32A32Float, 24},
-                                      {3, 0, Format::R32G32Float, 40}};
+            description.fragment = {fragment, "fragmentMain", scene.constants};
+            // The layout of drawBound's vertices.
+            VertexInput input = vertexInput(VertexLayout::OneUvSet);
+            description.bindings = std::move(input.bindings);
+            description.attributes = std::move(input.attributes);
             description.cull = CullMode::None;
             // drawBound's vertices turn clockwise in the image.
             description.frontFace = scene.back ? FrontFace::CounterClockwise : FrontFace::Clockwise;
@@ -345,6 +379,217 @@ TEST_F(VulkanRendererShadingTest, OnABackFaceTheShadingNormalIsExactlyReversed)
     expectColor(drawStandard(parameters, againstNormal), bright, 1);
 }
 
+// Surfaces where the highlight's distribution, visibility and Fresnel terms, metalness and the sum over lights each show.
+// The camera is along +z and the surface faces it, so v and N are (0, 0, 1) and the pins' normal is the world's.
+TEST_F(VulkanRendererShadingTest, StandardShadesAsItsFormulasSayWhereEachTermOfTheBrdfMatters)
+{
+    constexpr double kPi = std::numbers::pi;
+    const std::array<float, 3> headOn{0, 0, 1};
+    struct Case
+    {
+        const char *name;
+        StandardParameters parameters;
+        std::vector<Light> lights;
+        Color want;
+    };
+    const std::vector<Case> cases = {
+        {"a metal reflects its albedo, in a highlight narrowed by its roughness",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, {0, 0, 1, 0.5f}, {0, 0, 0, 1.0f}},
+         {lightFrom(headOn, 0.2 * kPi)},
+         {0.8, 0.4, 0.2, 1.0}},
+        {"part metal, lit at an angle",
+         {{0.5f, 0.25f, 1.0f, 1.0f}, {0, 0, 1, 0.5f}, {0, 0, 0, 0.25f}},
+         {lightFrom({0.8f, 0, 0.6f}, kPi)},
+         {0.263, 0.135, 0.518, 1.0}},
+        // h is the pins' normal, so l is v mirrored about it: Fresnel's rise towards grazing angles is nearly all of it.
+        {"a grazing highlight",
+         {{0, 0, 0, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 0}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 10 * kPi)},
+         {0.564, 0.564, 0.564, 1.0}},
+        {"a specular weight of a half halves the grazing highlight",
+         {{0, 0, 0, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 0}, {1, 1, 1, 0.5f}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 10 * kPi)},
+         {0.282, 0.282, 0.282, 1.0}},
+        // F90 is 1 for a metal, so it reflects at grazing angles as it does with the default pins.
+        {"a metal's grazing highlight ignores its specular weight",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, {0.96f, 0, 0.28f, 1.0f}, {0, 0, 0, 1.0f}, {1, 1, 1, 0}},
+         {lightFrom({0.5376f, 0, -0.8432f}, 2 * kPi)},
+         {0.5, 0.298, 0.198, 1.0}},
+        {"the lights facing the surface add up, and one behind it adds nothing",
+         {},
+         {lightFrom(headOn, 0.4 * kPi), lightFrom(headOn, 0.4 * kPi), lightFrom({0, 0, -1}, 0.4 * kPi)},
+         {0.808, 0.808, 0.808, 1.0}},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        Scene scene;
+        scene.lights = current.lights;
+        expectColor(drawStandard(current.parameters, scene), current.want, 2);
+    }
+}
+
+// Lit head on at roughness 0.5, D x Vis is 4 / pi, so a light of radiance E adds 4 x E / pi times the reflectance, and
+// a black surface shows the reflectance its ior and specular pins give it.
+TEST_F(VulkanRendererShadingTest, StandardsReflectanceComesFromItsIorAndSpecularPinsForANonMetal)
+{
+    constexpr double kPi = std::numbers::pi;
+    struct Case
+    {
+        const char *name;
+        StandardParameters parameters;
+        double radiance;
+        Color want;
+    };
+    const std::array<float, 4> black{0, 0, 0, 1};
+    const std::array<float, 4> flat{0, 0, 1, 0.5f};
+    const std::array<float, 4> none{0, 0, 0, 0};
+    const std::array<float, 4> white{1, 1, 1, 1};
+    const std::vector<Case> cases = {
+        {"ior 3", {black, flat, none, white, {3, 1, 0, 0}}, 0.5 * kPi, {0.5, 0.5, 0.5, 1.0}},
+        {"ior 1 reflects nothing", {black, flat, none, white, {1, 1, 0, 0}}, 0.5 * kPi, {0.0, 0.0, 0.0, 1.0}},
+        {"a specular colour and weight",
+         {black, flat, none, {1.0f, 0.5f, 0.25f, 0.5f}, {3, 1, 0, 0}},
+         kPi,
+         {0.5, 0.25, 0.125, 1.0}},
+        {"the coloured reflectance is held at 1",
+         {black, flat, none, {8, 1, 1, 1}, {3, 1, 0, 0}},
+         0.2 * kPi,
+         {0.8, 0.2, 0.2, 1.0}},
+        {"the reflectance is held at 1 before the specular weight scales it",
+         {black, flat, none, {8, 1, 1, 0.5f}, {3, 1, 0, 0}},
+         0.4 * kPi,
+         {0.8, 0.2, 0.2, 1.0}},
+        {"a metal ignores them",
+         {{1.0f, 0.5f, 0.25f, 1.0f}, flat, {0, 0, 0, 1.0f}, {0, 0, 0, 0}, {3, 1, 0, 0}},
+         0.2 * kPi,
+         {0.8, 0.4, 0.2, 1.0}},
+    };
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        Scene scene;
+        scene.lights = {lightFrom({0, 0, 1}, current.radiance)};
+        expectColor(drawStandard(current.parameters, scene), current.want, 2);
+    }
+}
+
+// D x Vis at the smoothest roughness is about 1268 and F is 0.04, so a light of radiance pi / 200 gives 0.797.
+TEST_F(VulkanRendererShadingTest, StandardsRoughnessIsHeldAtItsSmoothest)
+{
+    Scene scene;
+    scene.lights = {lightFrom({0, 0, 1}, std::numbers::pi / 200)};
+    for (const float roughness : {0.0f, 0.089f})
+    {
+        SCOPED_TRACE(::testing::Message() << "roughness " << roughness);
+        StandardParameters parameters;
+        parameters.albedoAlpha = {0, 0, 0, 1};
+        parameters.normalRoughness = {0, 0, 1, roughness};
+        expectColor(drawStandard(parameters, scene), {0.797, 0.797, 0.797, 1.0}, 2);
+    }
+}
+
+// The pins' normal n leans until NoV is 0.01, and l is v mirrored about it, so h = n, NoL = LoH = 0.01 and D x Vis is
+// about 10^7 at the smoothest roughness. S is 65504, F is 0.953, and a light of radiance 0.001 adds S x F x 10^-5.
+// Limiting S x F instead would give 0.655.
+TEST_F(VulkanRendererShadingTest, StandardsSpecularTermIsHeldBeforeFresnelScalesIt)
+{
+    StandardParameters parameters;
+    parameters.albedoAlpha = {0, 0, 0, 1};
+    parameters.normalRoughness = {0.99995f, 0, 0.01f, 0.0f};
+    Scene scene;
+    scene.lights = {lightFrom({0.019999f, 0, -0.9998f}, 0.001)};
+    expectColor(drawStandard(parameters, scene), {0.624, 0.624, 0.624, 1.0}, 2);
+}
+
+// The pins' normal faces away from the viewer, so h is below the surface: NoH is 0 and 1 - NoH^2 is 1, though |n x h|^2
+// is less, so D stays 1 / pi at roughness 1.
+TEST_F(VulkanRendererShadingTest, StandardsNormalTurnedFromTheViewerKeepsTheHighlightItHad)
+{
+    constexpr double kPi = std::numbers::pi;
+    StandardParameters parameters;
+    parameters.albedoAlpha = {0, 0, 0, 1};
+    Scene scene;
+
+    // NoL = 0.28, Vis = 1.785, F = 0.042 and |n x h|^2 = 0.769, which would give 0.712.
+    parameters.normalRoughness = {0.28f, 0, -0.96f, 1.0f};
+    scene.lights = {lightFrom({1, 0, 0}, 20 * kPi)};
+    expectColor(drawStandard(parameters, scene), {0.421, 0.421, 0.421, 1.0}, 2);
+
+    // The light 20 degrees above the surface and the viewer 40 degrees below it, on the other side: NoL = 0.342,
+    // Vis = 1.461, F = 0.410 and |n x h|^2 = 0.25, which would give 3.3.
+    parameters.normalRoughness = {0.766044f, 0, -0.642788f, 1.0f};
+    scene.lights = {lightFrom({-0.342020f, 0, -0.939693f}, kPi)};
+    expectColor(drawStandard(parameters, scene), {0.205, 0.205, 0.205, 1.0}, 2);
+}
+
+// scaled_shade writes the colour over 131008, and an alpha of 1 only where every channel is exactly 65504.
+TEST_F(VulkanRendererShadingTest, StandardsColourIsHeldAtTheLargest16BitFloat)
+{
+    const DirectionalLight bright = lightFrom({0, 0, 1}, 1e6);
+    Scene oneLight;
+    oneLight.lights = {bright};
+    Scene twoLights;
+    twoLights.lights = {bright, bright};
+    StandardParameters emitting;
+    emitting.emissiveMetalness = {1, 1, 1, 0};
+    emitting.iorStrength = {1.5f, 1e6f, 0, 0};
+    const Color held{0.5, 0.5, 0.5, 1.0};
+
+    expectColor(drawScaledShade({}, oneLight), held, 1);
+    expectColor(drawScaledShade({}, twoLights), held, 1);
+    expectColor(drawScaledShade(emitting, {}), held, 1);
+
+    // Each channel is held on its own: the green's 32768 is under the limit.
+    emitting.emissiveMetalness = {1, 0.032768f, 0, 0};
+    expectColor(drawScaledShade(emitting, {}), {0.5, 0.25, 0.0, 0.0}, 1);
+}
+
+// Each light's response is limited before the sum, which shows only where an emissive below 0 takes the sum back under
+// the limit: 65504 - 32752 is a quarter of 131008, where an unlimited response would still be held at a half.
+TEST_F(VulkanRendererShadingTest, StandardsResponseToOneLightIsHeldAtTheLargest16BitFloat)
+{
+    Scene scene;
+    scene.lights = {lightFrom({0, 0, 1}, 1e6)};
+    StandardParameters parameters;
+    parameters.emissiveMetalness = {-32752, -32752, -32752, 0};
+    expectColor(drawScaledShade(parameters, scene), {0.25, 0.25, 0.25, 0.0}, 1);
+}
+
+TEST_F(VulkanRendererShadingTest, StandardsEmissiveIsScaledByItsStrengthAtAnyOpacity)
+{
+    StandardParameters parameters;
+    parameters.normalRoughness = {0, 0, 1, 0.5f};
+    parameters.emissiveMetalness = {0.2f, 0.1f, 0.05f, 0.0f};
+    parameters.iorStrength = {1.5f, 4, 0, 0};
+    expectColor(drawStandard(parameters, {}), {0.8, 0.4, 0.2, 1.0}, 2);
+
+    parameters.albedoAlpha = {1, 1, 1, 0};
+    Scene scene;
+    scene.constants = {{kAlphaFades, 1}};
+    expectColor(drawStandard(parameters, scene), {0.8, 0.4, 0.2, 0.0}, 2);
+}
+
+// standard_defaults sets its albedo, and an emissive only when given one, so every other pin is StandardPins' default.
+TEST_F(VulkanRendererShadingTest, AStandardMaterialThatSetsOnlyItsAlbedoHasTheDefaultPins)
+{
+    constexpr double kPi = std::numbers::pi;
+    Scene headOn;
+    headOn.lights = {lightFrom({0, 0, 1}, 0.9 * kPi)};
+    expectColor(drawStandardDefaults({}, headOn), {0.909, 0.909, 0.909, 1.0}, 2);
+
+    // A black surface shows only the specular, a hundredth of E / pi with the default roughness, ior and specular pins,
+    // and nothing is emitted. The alpha written is the pins'.
+    StandardDefaultsParameters black;
+    black.albedo = {0, 0, 0, 0};
+    headOn.lights = {lightFrom({0, 0, 1}, 50 * kPi)};
+    headOn.constants = {{kAlphaFades, 1}};
+    expectColor(drawStandardDefaults(black, headOn), {0.5, 0.5, 0.5, 1.0}, 2);
+
+    black.emissive = {0.8f, 0.4f, 0.2f, 0.0f};
+    expectColor(drawStandardDefaults(black, {}), {0.8, 0.4, 0.2, 1.0}, 2);
+}
+
 TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfTheirOwnResources)
 {
     // What the material adds up, in 255ths of red: the tint, the two textures of the array, the 3D texture, the cube,
@@ -429,6 +674,59 @@ TEST_F(VulkanRendererShadingTest, AStoredMaterialAndItsInstanceEachDrawTheSumOfT
     const MaterialBinding other = *store.find(*instance);
     expectColor(drawBound(base.pipeline, base.group, {}), {196.0 / 255.0, 0.0, 0.0, 1.0}, 2);
     expectColor(drawBound(other.pipeline, other.group, {}), {0.0, 126.0 / 255.0, 0.0, 1.0}, 2);
+}
+
+// unlit_uv_sets' colour is (uv0.x, uv1.x, uv1.y). uv0 runs from 0 to 1 across and down the image; the second set, where
+// the vertices have one, holds uv0.y then a quarter.
+TEST_F(VulkanRendererShadingTest, AStoredMaterialReadsBothUvSetsWithTwoAndUv0ForUv1WithOne)
+{
+    // Position, normal, tangent with its sign, uv0 and, in the first, uv1.
+    const std::array<float, 42> twoSets{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0.25f,  //
+                                        3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0, 0, 0.25f,  //
+                                        -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2, 2, 0.25f};
+    const std::array<float, 36> oneSet{-1, -1, 0, 0, 0, 1, 1, 0, 0, 1, 0, 0,  //
+                                       3,  -1, 0, 0, 0, 1, 1, 0, 0, 1, 2, 0,  //
+                                       -1, 3,  0, 0, 0, 1, 1, 0, 0, 1, 0, 2};
+    const std::array<uint16_t, 3> indices{0, 1, 2};
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_UV_SETS_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_UV_SETS_PATH;
+
+    MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+    const auto drawn = [&](const VertexLayout layout, const std::span<const std::byte> vertices) {
+        MaterialDescription description;
+        description.spirv = code;
+        description.frontFace = FrontFace::Clockwise;
+        description.depth = false;
+        description.vertexLayout = layout;
+        const auto material = store.create(description);
+        EXPECT_TRUE(material.has_value()) << (material.has_value() ? "" : material.error().message);
+        if (!material)
+        {
+            return std::vector<Pixel>{};
+        }
+        MaterialDraw materialDraw;
+        materialDraw.pipeline = store.find(*material)->pipeline;
+        materialDraw.vertices = vertices;
+        materialDraw.indices = indices;
+        return drawMaterial(*this, materialDraw);
+    };
+    const std::vector<Pixel> two = drawn(VertexLayout::TwoUvSets, std::as_bytes(std::span(twoSets)));
+    const std::vector<Pixel> one = drawn(VertexLayout::OneUvSet, std::as_bytes(std::span(oneSet)));
+    ASSERT_EQ(two.size(), size_t{kExtent.width} * kExtent.height);
+    ASSERT_EQ(one.size(), two.size());
+
+    for (uint32_t y = 0; y < kExtent.height; ++y)
+    {
+        for (uint32_t x = 0; x < kExtent.width; ++x)
+        {
+            SCOPED_TRACE(::testing::Message() << "pixel " << x << ", " << y);
+            const double u = (x + 0.5) / kExtent.width;
+            const double v = (y + 0.5) / kExtent.height;
+            const size_t index = size_t{y} * kExtent.width + x;
+            ASSERT_NO_FATAL_FAILURE(expectColor({two[index]}, {u, v, 0.25, 1.0}, 2));
+            ASSERT_NO_FATAL_FAILURE(expectColor({one[index]}, {u, u, v, 1.0}, 2));
+        }
+    }
 }
 
 // Over a grey, so that what a blend does with what is behind shows in every channel.

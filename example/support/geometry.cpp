@@ -33,7 +33,7 @@ namespace
 
 namespace example
 {
-    // Four vertices per face, at uv (0, 0), (1, 0), (1, 1), (0, 1). The v direction is normal x tangent, so the first
+    // Four vertices per face, at uv0 (0, 0), (1, 0), (1, 1), (0, 1). The v direction is normal x tangent, so the first
     // triangle (0, 1, 2) runs counter-clockwise seen from outside the cube.
     std::array<Vertex, kCubeVertexCount> cubeVertices()
     {
@@ -54,8 +54,8 @@ namespace example
                     vertex.tangent[axis] = face.tangent[axis];
                 }
                 vertex.tangent[3] = 1.0f;
-                vertex.uv[0] = corner[0];
-                vertex.uv[1] = corner[1];
+                vertex.uv0[0] = corner[0];
+                vertex.uv0[1] = corner[1];
             }
         }
         return vertices;

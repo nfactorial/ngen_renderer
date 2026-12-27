@@ -29,7 +29,7 @@ shader, pipeline, stored parameters and bind group, named by a handle.
   settings (transparency's stage, foliage's two-sided lighting) are added as fields with
   defaults that keep existing materials as they are.
 - A material's program is the [Materials](../material/material.md) spec's forward shader linked
-  with the material: its entry points, vertex layout, bind groups and push constants are that
+  with the material: its entry points, vertex layouts, bind groups and push constants are that
   spec's.
 - Every pipeline a material is drawn with is made by `create`, so the store makes none while drawing.
 - A material's handles are owned through the [Device resources](../device_resources/device_resources.md)
@@ -65,7 +65,9 @@ and bind group, named by a handle.
   alpha. `Masked` draws only where alpha reaches the cutoff. `Premultiplied` is transparent: alpha fades
   the diffuse light and what is behind, not the highlights. `Additive` adds the colour to what is behind,
   its diffuse light faded by alpha. `Multiply` multiplies what is behind by the colour, ignoring alpha.
-- `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; }`:
+- `enum class VertexLayout { OneUvSet, TwoUvSets }`: which of the [Materials](../material/material.md) spec's two
+  vertex layouts a mesh's vertices have.
+- `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:
   `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
   the material's parameter block; `resources` are its resource fields, in declaration order;
   `cutoff` is `Masked`'s;
@@ -73,11 +75,13 @@ and bind group, named by a handle.
   `CullMode::None` makes a two-sided material, whose back faces are lit with their normals reversed.
   `depth` says the material is drawn in a stage with depth. There, `depthTest` hides it behind nearer
   surfaces, and `depthWrite` makes it hide what is drawn later behind it: unset, `Opaque` and `Masked`
-  write and the others do not. Without `depth` neither has an effect.
+  write and the others do not. Without `depth` neither has an effect. `vertexLayout` is the layout of the meshes
+  it is drawn on, whether or not it reads the second set.
 - `struct MaterialInstanceDescription { std::vector<std::byte> parameters; std::vector<MaterialResource> resources; }`:
   an instance's own values and resources, given in full, as `MaterialDescription`'s are.
-- `struct MaterialBinding { rhi::PipelineHandle pipeline; rhi::BindGroupHandle group; }`: `group`
-  is null for a material with no parameters and no resources.
+- `struct MaterialBinding { rhi::PipelineHandle pipeline; rhi::BindGroupHandle group; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:
+  `group` is null for a material with no parameters and no resources; `vertexLayout` is the material's, an instance's
+  being its base's.
 - `class MaterialStore`, move-only (a moved-from store holds no device and no materials: its `size()`
   is 0 and its `find` null, and otherwise it may only be destroyed or assigned to), constructed as
   `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout)`:
@@ -115,7 +119,7 @@ and bind group, named by a handle.
 - How many resources of each kind a material may have is the RHI's limit across a pipeline, less what
   the `Frame` and `Pass` groups hold, and is checked by the device.
 - `create` then creates, in order: the shader; the pipeline (entry points `vertexMain` and
-  `fragmentMain`, the [Materials](../material/material.md) spec's vertex layout, `TriangleList`,
+  `fragmentMain`, the bindings and attributes `vertexInput` gives for `vertexLayout`, `TriangleList`,
   the description's `cull` and `frontFace`, the blend state below, groups `Frame` = `frameLayout`, `Pass` =
   `passLayout` and `Material` = `groupLayout(description)`, `pushConstantSize` 112, and the depth state below); a
   place in the store's `ParameterStorage` holding `parameters`, when not empty; and the bind group
@@ -148,7 +152,8 @@ and bind group, named by a handle.
 
 **Acceptance (against `FakeDevice`):**
 - A description with 16 parameter bytes and one texture t with sampler s creates one shader, one
-  pipeline whose description has one binding `{0, 48}`, the four attributes of the vertex layout,
+  pipeline whose description has one binding `{0, 48}`, five attributes, those at locations 3 and 4
+  both `R32G32Float` at offset 40,
   `Material` layout `{0: UniformBuffer, 1: SampledTexture, 2: Sampler}`, `Frame` and `Pass`
   layouts equal to those the store was given, `pushConstantSize` 112 and depth
   `{true, true, Greater}`; one `Uniform` buffer of 65536 bytes, with the parameters written at offset
@@ -157,6 +162,8 @@ and bind group, named by a handle.
 - A description with no parameters and no resources creates a shader and a pipeline with an
   empty `Material` layout, no buffer and no group; `find` gives a null group.
 - With `depth` false the pipeline has the default `DepthState`; its `depthTest` and `depthWrite` then change nothing.
+- With `vertexLayout` `TwoUvSets` the pipeline has one binding `{0, 56}`, and its attributes at locations 3 and 4 are
+  at offsets 40 and 48. `find` gives `TwoUvSets` for that material and for an instance of it.
 - On a device of 4 samples, the pipeline's blend, fragment constants (ids 0, 1, 2), `alphaToCoverage` and
   depth write are, for a default description of each mode: `Opaque`: `Opaque`, (0, 0.5, 0), false, true.
   `Masked`: `Opaque`, (1, 0.5, 0), false, true. `Masked` with `alphaToCoverage` and cutoff 0.25: `Opaque`,
@@ -222,6 +229,8 @@ message:
   `SamplerState`, a `StructuredBuffer<float4>` and a `Buffer<float4>`, and whose colour is the sum of
   a value read from each, draws that sum; an instance of it with other values and resources draws its
   own.
+- An `Unlit` material whose colour is (`uv0.x`, `uv1.x`, `uv1.y`), drawn on vertices whose second set differs from
+  the first, shows both sets with `TwoUvSets`, and (`uv0.x`, `uv0.x`, `uv0.y`) on 48-byte vertices with `OneUvSet`.
 
 ### ParameterStorage  (ngen_renderer/source/parameter_storage.h)
 
@@ -258,6 +267,18 @@ goes. Internal to `ngen_renderer`.
 - After a page's 256 blocks are released and their frames finish, four blocks of 16384 bytes fit in it
   and `liveBuffers()` is unchanged.
 
-## Pending changes
+### VertexInput  (ngen_renderer/source/vertex_input.h)
 
-### Second UV set  (in [Materials](../material/material.md))
+Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen_renderer`.
+
+**Interface:**
+- `struct VertexInput { std::vector<rhi::VertexBinding> bindings; std::vector<rhi::VertexAttribute> attributes; }`: a
+  `GraphicsPipelineDescription`'s fields of the same names.
+- `VertexInput vertexInput(VertexLayout)`: those of the [Materials](../material/material.md) spec's layout of that
+  name, the attributes in order of location.
+
+**Acceptance:**
+- `OneUvSet` gives one per-vertex binding `{0, 48}` and five attributes on binding 0, at locations 0 to 4:
+  `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
+  `R32G32Float` at 40.
+- `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.

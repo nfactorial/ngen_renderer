@@ -8,7 +8,7 @@ struct HelpedModelMaterial : IHelpedModelMaterial
     HelpedModelPins evaluate(MaterialInput input)
     {
         HelpedModelPins pins;
-        pins.color = float3(input.uv, 0.5);
+        pins.color = float3(input.uv0, 0.5);
         return pins;
     }
 }

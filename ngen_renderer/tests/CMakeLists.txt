@@ -36,6 +36,7 @@ add_executable(ngen_renderer_tests
     renderer_material_tests.cpp
     renderer_mesh_item_tests.cpp
     renderer_sprite_tests.cpp
+    vertex_input_tests.cpp
     vulkan_renderer_tests.cpp
 )
 
@@ -78,12 +79,17 @@ set(TEST_UNLIT_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_probe.spv)
 ngen_compile_material(shaders/materials/unlit_probe.slang MODEL unlit OUTPUT ${TEST_UNLIT_PROBE_MATERIAL})
 set(TEST_STANDARD_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_probe.spv)
 ngen_compile_material(shaders/materials/standard_probe.slang MODEL standard OUTPUT ${TEST_STANDARD_PROBE_MATERIAL})
+set(TEST_STANDARD_DEFAULTS_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_defaults.spv)
+ngen_compile_material(shaders/materials/standard_defaults.slang MODEL standard OUTPUT ${TEST_STANDARD_DEFAULTS_MATERIAL})
+set(TEST_UV_SETS_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_uv_sets.spv)
+ngen_compile_material(shaders/materials/unlit_uv_sets.slang MODEL unlit OUTPUT ${TEST_UV_SETS_MATERIAL})
 set(TEST_EVERY_RESOURCE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_every_resource.spv)
 ngen_compile_material(shaders/materials/unlit_every_resource.slang MODEL unlit OUTPUT ${TEST_EVERY_RESOURCE_MATERIAL})
 add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
             ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL} ${TEST_UNLIT_PROBE_MATERIAL}
-            ${TEST_STANDARD_PROBE_MATERIAL} ${TEST_EVERY_RESOURCE_MATERIAL})
+            ${TEST_STANDARD_PROBE_MATERIAL} ${TEST_STANDARD_DEFAULTS_MATERIAL} ${TEST_EVERY_RESOURCE_MATERIAL}
+            ${TEST_UV_SETS_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
@@ -92,7 +98,9 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
     NGEN_TEST_UNLIT_PROBE_PATH="${TEST_UNLIT_PROBE_MATERIAL}"
     NGEN_TEST_STANDARD_PROBE_PATH="${TEST_STANDARD_PROBE_MATERIAL}"
+    NGEN_TEST_STANDARD_DEFAULTS_PATH="${TEST_STANDARD_DEFAULTS_MATERIAL}"
     NGEN_TEST_EVERY_RESOURCE_PATH="${TEST_EVERY_RESOURCE_MATERIAL}"
+    NGEN_TEST_UV_SETS_PATH="${TEST_UV_SETS_MATERIAL}"
 )
 
 include(GoogleTest)
@@ -174,8 +182,29 @@ foreach (entry IN ITEMS "Unlit|${TEST_UNLIT_MATERIAL}|${NGEN_SHARED_MODULE_DIREC
         COMMAND ${CMAKE_COMMAND} -DSPIRV_DIS=${SPIRV_DIS_EXECUTABLE} -DSPIRV=${probe} -DID=${id} -DDEFERRABLE=${deferrable}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/model_constants.cmake)
 endforeach()
+
+# A fragment shader that scales Standard's colour into the image's range, linked with the Standard probe material in
+# place of forward.slang, for the gpu tests of the colour's limit.
+set(TEST_SCALED_SHADE_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/probe/scaled_shade.slang)
+set(TEST_SCALED_SHADE ${PROBE_DIRECTORY}/scaled_shade.spv)
+add_custom_command(
+    OUTPUT  ${TEST_SCALED_SHADE}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${PROBE_DIRECTORY}
+    COMMAND ${SLANGC_EXECUTABLE} -I ${NGEN_MATERIAL_SHADER_DIRECTORY} -I ${NGEN_LIGHTING_SHADER_DIRECTORY}
+            ${TEST_SCALED_SHADE_SOURCE}
+            ${NGEN_SHARED_MODULE_DIRECTORY}/lighting.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/mesh.slang-module
+            ${NGEN_SHARED_MODULE_DIRECTORY}/shading.slang-module ${NGEN_SHARED_MODULE_DIRECTORY}/standard.slang-module
+            ${TEST_STANDARD_PROBE_MATERIAL}.modules/standard_probe.slang-module
+            -target spirv -profile spirv_1_3 -fvk-use-entrypoint-name -entry fragmentMain -stage fragment
+            -o ${TEST_SCALED_SHADE}
+    DEPENDS ${TEST_SCALED_SHADE_SOURCE} ${TEST_STANDARD_PROBE_MATERIAL} ngen_shared_slang_modules
+    COMMENT "Linking probe scaled_shade.spv"
+    VERBATIM
+)
+list(APPEND probeOutputs ${TEST_SCALED_SHADE})
 add_custom_target(ngen_renderer_test_probes DEPENDS ${probeOutputs})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_probes)
+target_compile_definitions(ngen_renderer_tests PRIVATE NGEN_TEST_SCALED_SHADE_PATH="${TEST_SCALED_SHADE}")
 
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.

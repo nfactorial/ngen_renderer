@@ -93,7 +93,7 @@ namespace
     // The camera sits at (0, 0, 4) looking down -Z with +Y up.
     constexpr Matrix4 kView = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -4, 1};
 
-    // A unit quad in the XY plane facing +Z, at uv (0, 0), (1, 0), (1, 1), (0, 1), v running up, so both triangles are
+    // A unit quad in the XY plane facing +Z, at uv0 (0, 0), (1, 0), (1, 1), (0, 1), v running up, so both triangles are
     // counter-clockwise seen from +Z.
     constexpr std::array<example::Vertex, 4> kQuad = {{
         {{-0.5f, -0.5f, 0}, {0, 0, 1}, {1, 0, 0, 1}, {0, 0}},

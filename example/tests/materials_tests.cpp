@@ -5,12 +5,9 @@
 
 #include "../support/message_sink.h"
 #include "../support/pipeline_cache_file.h"
-#include "../support/shader.h"
-#include "checked_fake_device.h"
-#include "forwarding_device.h"
+#include "scene_fixture.h"
 
 #include <ngen/renderer/renderer.h>
-#include <ngen/rhi/fake_device.h>
 
 #include <SDL3/SDL.h>
 
@@ -23,14 +20,11 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
-#include <memory>
 #include <string>
 #include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::CheckedFakeDevice;
-using ngen::renderer::tests::ForwardingDevice;
 
 namespace
 {
@@ -56,45 +50,16 @@ namespace
         return {1.1f, 0, 0, 0, 0, 1.1f, 0, 0, 0, 0, 1.1f, 0, x, y, 0, 1};
     }
 
-    class MaterialsScene : public ::testing::Test
+    class MaterialsScene : public example::tests::SceneFixture<example::Materials>
     {
     protected:
+        MaterialsScene() : SceneFixture(4) {}
+
         void SetUp() override
         {
-            auto created = Renderer::create(forwarding, example::materialsRunOptions(1, plainArguments()).renderer);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-            renderer = std::move(*created);
-            auto bytes = example::loadShader(NGEN_TEST_TILE_MATERIAL_PATH);
-            ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            scene = std::make_unique<example::Materials>(std::move(*bytes));
-            buffersBefore = device.liveBuffers();
-            pipelinesBefore = device.livePipelines();
-            forwarding.forgetResourceCalls();
+            ASSERT_NO_FATAL_FAILURE(makeRenderer(example::materialsRunOptions(1, plainArguments()).renderer));
+            ASSERT_NO_FATAL_FAILURE(makeScene(NGEN_TEST_TILE_MATERIAL_PATH));
             firstPipeline = forwarding.pipelineDescriptions.size();
-        }
-
-        void TearDown() override
-        {
-            EXPECT_TRUE(problems.empty()) << problems.front();
-        }
-
-        void createScene()
-        {
-            const auto created = scene->create(forwarding, *renderer);
-            ASSERT_TRUE(created.has_value()) << created.error().message;
-        }
-
-        [[nodiscard]] RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
-        {
-            RenderList list;
-            scene->draw(list, size);
-            return list;
-        }
-
-        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
-        void finishFrames()
-        {
-            checked.finishFrames();
         }
 
         // What the material of a mesh item was made with: its pipeline and the 12 floats of its parameter block.
@@ -125,14 +90,6 @@ namespace
             return made;
         }
 
-        CheckedFakeDevice checked{4};
-        std::vector<std::string> &problems = checked.problems;
-        FakeDevice &device = checked.device;
-        ForwardingDevice forwarding{device};
-        std::unique_ptr<Renderer> renderer;
-        std::unique_ptr<example::Materials> scene;
-        size_t buffersBefore = 0;
-        size_t pipelinesBefore = 0;
         size_t firstPipeline = 0;
     };
 

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -53,11 +54,12 @@ TEST_F(MaterialStoreTest, CreateWithParametersAndATextureMakesItsShaderPipelineP
     EXPECT_EQ(pipeline.bindings[0].binding, 0u);
     EXPECT_EQ(pipeline.bindings[0].stride, 48u);
     EXPECT_FALSE(pipeline.bindings[0].perInstance);
-    const std::array<VertexAttribute, 4> attributes{{
+    const std::array<VertexAttribute, 5> attributes{{
         {0, 0, Format::R32G32B32Float, 0},
         {1, 0, Format::R32G32B32Float, 12},
         {2, 0, Format::R32G32B32A32Float, 24},
         {3, 0, Format::R32G32Float, 40},
+        {4, 0, Format::R32G32Float, 40},
     }};
     ASSERT_EQ(pipeline.attributes.size(), attributes.size());
     for (size_t i = 0; i < attributes.size(); ++i)
@@ -479,4 +481,45 @@ TEST_F(MaterialStoreTest, FindReturnsNullForANullHandle)
     MaterialStore store = makeStore();
     ASSERT_TRUE(store.create(plain()).has_value());
     EXPECT_EQ(store.find(MaterialHandle{}), nullptr);
+}
+
+TEST_F(MaterialStoreTest, ATwoUvSetsMaterialsPipelineReadsUv1AfterUv0AndItsInstanceHasItsLayout)
+{
+    MaterialStore store = makeStore();
+    MaterialDescription description = plain();
+    description.vertexLayout = VertexLayout::TwoUvSets;
+    const auto base = store.create(description);
+    ASSERT_TRUE(base.has_value()) << base.error().message;
+    const auto instance = store.createInstance(*base, {});
+    ASSERT_TRUE(instance.has_value()) << instance.error().message;
+
+    ASSERT_EQ(forwarding.pipelineDescriptions.size(), 1u);
+    const GraphicsPipelineDescription &pipeline = forwarding.pipelineDescriptions[0];
+    ASSERT_EQ(pipeline.bindings.size(), 1u);
+    EXPECT_EQ(pipeline.bindings[0].binding, 0u);
+    EXPECT_EQ(pipeline.bindings[0].stride, 56u);
+    ASSERT_EQ(pipeline.attributes.size(), 5u);
+    for (const auto &[location, offset] : {std::pair{3u, 40u}, std::pair{4u, 48u}})
+    {
+        SCOPED_TRACE(::testing::Message() << "location " << location);
+        EXPECT_EQ(pipeline.attributes[location].location, location);
+        EXPECT_EQ(pipeline.attributes[location].binding, 0u);
+        EXPECT_EQ(pipeline.attributes[location].format, Format::R32G32Float);
+        EXPECT_EQ(pipeline.attributes[location].offset, offset);
+    }
+    ASSERT_NE(store.find(*base), nullptr);
+    ASSERT_NE(store.find(*instance), nullptr);
+    EXPECT_EQ(store.find(*base)->vertexLayout, VertexLayout::TwoUvSets);
+    EXPECT_EQ(store.find(*instance)->vertexLayout, VertexLayout::TwoUvSets);
+}
+
+TEST_F(MaterialStoreTest, VertexLayoutIsOneUvSetUnlessSet)
+{
+    EXPECT_EQ(MaterialDescription{}.vertexLayout, VertexLayout::OneUvSet);
+    EXPECT_EQ(MaterialBinding{}.vertexLayout, VertexLayout::OneUvSet);
+    EXPECT_EQ(MeshItem{}.vertexLayout, VertexLayout::OneUvSet);
+
+    MaterialStore store = makeStore();
+    const MaterialHandle material = store.create(plain()).value();
+    EXPECT_EQ(store.find(material)->vertexLayout, VertexLayout::OneUvSet);
 }

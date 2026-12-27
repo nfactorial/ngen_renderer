@@ -102,11 +102,18 @@ namespace ngen::renderer
                                                     configuration.stages[meshes[i].stage.index].name +
                                                     "\", which has no camera in the list"));
             }
-            if (materials.find(meshes[i].material) == nullptr)
+            const MaterialBinding *const material = materials.find(meshes[i].material);
+            if (material == nullptr)
             {
                 return std::unexpected(makeError(ErrorCode::InvalidArgument,
                                                  "render: mesh item " + std::to_string(i) +
                                                      " names a material that is not live in the renderer"));
+            }
+            if (material->vertexLayout != meshes[i].vertexLayout)
+            {
+                return std::unexpected(makeError(ErrorCode::InvalidArgument,
+                                                 "render: mesh item " + std::to_string(i) +
+                                                     " has a vertexLayout that is not its material's"));
             }
             if (const auto packed = packLightSet(meshes[i].lights, list.lights().size()); !packed)
             {

@@ -110,7 +110,7 @@ if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
 
-    # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
+    # The mesh example draws the sprites over its die, so it compiles the sprites' scene too.
     add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
     example_configure(example_mesh)
     example_add_material(example_mesh mesh mesh/mesh_material.slang)
@@ -184,6 +184,25 @@ if (NGEN_BUILD_TESTS)
         example_copy_runtime_dlls(example_materials_tests)
         gtest_discover_tests(example_materials_tests TEST_FILTER "TileMaterial*" PROPERTIES LABELS gpu)
         gtest_discover_tests(example_materials_tests TEST_FILTER "-TileMaterial*")
+
+        # The mesh example's scene on the fake device and, on a real device and labelled gpu, what its material
+        # outputs.
+        add_executable(example_mesh_tests tests/mesh_tests.cpp tests/mesh_material_tests.cpp
+            mesh/mesh.cpp sprites/sprites.cpp)
+        # The material and its layout header are example_mesh's build outputs.
+        add_dependencies(example_mesh_tests example_mesh)
+        target_include_directories(example_mesh_tests PRIVATE
+            mesh
+            ${CMAKE_CURRENT_BINARY_DIR}/example_mesh_layout
+        )
+        target_link_libraries(example_mesh_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        target_compile_definitions(example_mesh_tests PRIVATE
+            NGEN_TEST_MESH_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_mesh_shaders/mesh.spv"
+        )
+        example_copy_runtime_dlls(example_mesh_tests)
+        gtest_discover_tests(example_mesh_tests TEST_FILTER "MeshMaterial*" PROPERTIES LABELS gpu)
+        gtest_discover_tests(example_mesh_tests TEST_FILTER "-MeshMaterial*")
 
         add_test(NAME example_instances_missing_material
             COMMAND ${CMAKE_COMMAND}
