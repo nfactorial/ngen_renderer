@@ -50,6 +50,7 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.
 - On-tile deferred for mobile (change to `ngen_renderer`): keep the G-buffer in tile memory on tile-based GPUs.
 - Vulkan 1.3 path (change to `rhi-vulkan`): dynamic rendering and synchronization2 where the device has them.
+- Synchronization validation in tests (change to `rhi-vulkan`): the `gpu` tests turn on the Khronos layer's synchronization validation, so a barrier with the wrong stages or accesses fails them; from the Rendering to textures second opinion.
 - iOS build (change to `platform` and `example`): the example on iOS through MoltenVK.
 - Bindless (change to `rhi`, `rhi-vulkan`, `material-build` and `material-store`): an optional bindless binding path where descriptor indexing is available, bringing unbounded arrays in a material's block.
 - Shader writes from materials (change to `rhi`, `rhi-vulkan`, `render-graph`, `material-build` and `material-store`): a material's block may hold storage images and read-write buffers, with the barriers their writes need and a way for a pass to declare them.

@@ -128,3 +128,7 @@ sample and adds up the responses.
 - A test module that implements `ILitSurface`, compiled with `lighting.slang` to modules and
   linked into a fragment shader calling `sumLights` and `ambientLight`, is valid SPIR-V 1.3 for
   Vulkan 1.1 and declares binding 1 of set 0.
+
+## Pending changes
+
+### Render-to-texture stage lists  (in [Renderer](../renderer.md))

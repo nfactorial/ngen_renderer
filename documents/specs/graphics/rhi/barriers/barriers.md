@@ -121,7 +121,7 @@ which target failed name the target that did.
 - *Agent-checkable:* each row of the traits table is covered by a test · a pass with the depth image as colour target, and one with the
   swap chain image as depth target, each fail to compile with a message holding that target's `name` · `render_graph.cpp` holds no
   `std::visit` · CLAUDE.md's checks pass for the machine in use, existing tests each checking what they checked.
-- *Human check:* none: only two error messages change. The tests prove it.
+- *Human check:* none: only the wording of error messages changes, `validate(Barrier)`'s for the depth image among them. The tests prove it.
 
 **Delegation:** Sonnet implementer, full review: shared code every barrier goes through.
 

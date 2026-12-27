@@ -278,7 +278,8 @@ the end of the frame returns it there, so sampling one needs a barrier only in a
   `Undefined` at `beginFrame`, and each `barrier` on it leaves it in `after`." with "The command list tracks the state of the swap chain
   image, of the depth image and of each render target texture. The first two are `Undefined` at `beginFrame`, and a texture is in
   `ShaderRead`; each `barrier` on one leaves it in `after`. A texture's contents are kept from
-  frame to frame, except that a pass whose `store` is `DontCare` leaves them undefined."
+  frame to frame, except that a pass whose `store` is `DontCare` leaves them undefined. A frame whose `endFrame` failed
+  may or may not have drawn to it; it is in `ShaderRead` at the next `beginFrame` either way."
 - **Replace** (CommandList, Requirements): "`beginRendering` with a depth target likewise moves the depth image to `DepthAttachment`, after the
   colour image's transition." with "`beginRendering` with a depth target likewise moves the depth image to `DepthAttachment`, after the colour
   image's transition. Textures drawn to are moved the same way."
@@ -287,6 +288,9 @@ the end of the frame returns it there, so sampling one needs a barrier only in a
   not in `ShaderRead` back to it."
 - **Add** (CommandList, Requirements): "- A pass to a texture of more than one sample draws to its multisampled image, as one to the swap
   chain does: a pass whose `store` is `Store` also resolves it into the image shaders sample. The barrier target names the two together."
+- **Replace** (CommandList, Requirements): "A null or stale handle passed to a command skips that command and sends an `Error` message naming it."
+  with "A null or stale handle passed to a command skips that command and sends an `Error` message naming it, but for a null `texture` of a
+  `ColorTarget` or `DepthTarget`, which names the swap chain's image."
 - **Replace** (rhi-descriptions › Descriptions, Interface): "std::array<float, 4> clearColor = {0, 0, 0, 1}; }`," with
   "std::array<float, 4> clearColor = {0, 0, 0, 1}; TextureHandle texture = {}; }`: `texture` is the render target drawn to, null for the swap
   chain image,".
@@ -339,7 +343,7 @@ the end of the frame returns it there, so sampling one needs a barrier only in a
   "- A frame recording `beginRendering({Clear, texture t})`, `endRendering`, `barrier({t, ColorAttachment, ShaderRead})`, then a swap chain
     pass that binds g and draws, records `Barrier{t, ShaderRead, ColorAttachment}` before the first `beginRendering` and every command after it
     with its arguments. Without that `barrier`, `bindGroup(g)` records nothing and sends one `Error` message naming its binding. The next
-    frame binds g with no barrier, whether or not the one before left t in `ColorAttachment`.
+    frame binds g with no barrier, whether the one before left t in `ShaderRead` or in `ColorAttachment`, or failed its `endFrame`.
   - `beginRendering({texture t}, {texture d})` records t's barrier, then `Barrier{d, ShaderRead, DepthAttachment}`, then the command.
   - Each of these `beginRendering` calls records nothing and sends one `Error` message: colour an ordinary texture; colour d; depth t; colour t
     with the swap chain's depth; the swap chain with depth d; colour t with a `Depth` texture of 64 × 64, or of 4 samples; a destroyed t.
@@ -354,20 +358,30 @@ the end of the frame returns it there, so sampling one needs a barrier only in a
 - **Replace** (rhi-vulkan › DeviceResourcePools, Interface): "`find(BufferHandle)`, `find(PipelineHandle)` and `find(BindGroupHandle)`: the resource,"
   with "`find(BufferHandle)`, `find(PipelineHandle)`, `find(BindGroupHandle)` and `find(TextureHandle)`: the resource,".
 - **Add** (rhi-vulkan › DeviceResourcePools, Interface): "- `framebuffer(TextureHandle color, TextureHandle depth) → std::expected<VkFramebuffer, ngen::Error>`:
-  the framebuffer a pass to those textures draws through, `depth` being null for none."
+  the framebuffer a pass to those textures draws through, `depth` being null for none.
+  - `framebufferCount() const`: those it holds, for tests."
 - **Add** (rhi-vulkan › Constraints): "- A pass to textures draws through a framebuffer of its colour and depth textures, made the first time the
   two are drawn to together and kept. It is freed when either texture is freed, so it follows their deferred destruction."
 - **Replace** (rhi-vulkan › Constraints): "Every `beginRendering` sets the viewport and scissor to the full target image," with "Every
   `beginRendering` sets the viewport and scissor to the full target image, the swap chain's or the texture's,".
 - **Add** (rhi-vulkan › Acceptance, window test): "- A device drawing a depth-tested triangle into a 256 × 128 texture of 1 and then of 4 samples,
   with a `Depth` texture of its kind, and sampling it in a swap chain pass, presents 3 frames each with no `Warning` or `Error` message,
-  before and after a resize. So does one that destroys the `Depth` texture between frames and draws with a new one."
+  before and after a resize. So does one that destroys the `Depth` texture between frames and draws with a new one.
+  - A frame that draws to a texture with a `Depth` one, then destroys both between `endRendering` and `endFrame`, and 4 more frames, send no `Warning` or
+    `Error` message. Once those frames have finished and another has begun, `framebufferCount()` is what it was before the first."
 - **Add** (rhi-vulkan › Acceptance, reading the image back): "- A pass clearing an `R16G16B16A16Float` texture to (4, 2, 1, 1), then one that
   samples it and multiplies by 0.25, gives (1, 0.5, 0.25, 0.25) within 2 of 255, with 1 and with 4 samples. A triangle drawn over the left
   half of a texture is on the left half of the image that samples it, and its top row is the image's top row.
   - With two overlapping triangles at depths 0.75 and 0.25 drawn in either order with depth test and write, the texture shows the one at 0.75.
     The `Depth` texture, stored and sampled by a later pass, reads 0.75 where they overlap within 2 of 255.
+  - With a texture of 1 and then of 4 samples, one frame clears it to green, the next draws a red triangle over its left half in a pass that loads it, and a
+    third samples it, none recording a `barrier` on it. Its left half is red and its right half green within 2 of 255.
   - None of these sends a `Warning` or `Error` message."
+- **Add** (rhi-vulkan › Acceptance): "- Checked without a device, the uses a texture's states map to are: for a colour one, `ColorAttachment` is
+  `COLOR_ATTACHMENT_OPTIMAL`, `COLOR_ATTACHMENT_OUTPUT`, colour attachment read and write; for a `Depth` one, `DepthAttachment` is
+  `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`, `EARLY_FRAGMENT_TESTS | LATE_FRAGMENT_TESTS`, depth attachment read and write; for either, `ShaderRead` is
+  `SHADER_READ_ONLY_OPTIMAL`, `VERTEX_SHADER | FRAGMENT_SHADER`, shader read. For the multisampled image, and for a multisampled `Depth` texture, `ShaderRead`
+  is the same use as the attachment state."
 - **Replace** (rhi-vulkan › VulkanDevice, Acceptance): "Each `CommandList` and *Binding state* misuse case, run once on a `FakeDevice`" with
   "Each `CommandList` and *Binding state* misuse case, those on textures included, run once on a `FakeDevice`".
 
@@ -390,6 +404,9 @@ the end of the frame returns it there, so sampling one needs a barrier only in a
 **Guardrails:**
 - A texture destroyed while a frame is recorded gets no transition at `endFrame`: nothing can use it again.
 - A check that fails leaves every tracked state as it was, a texture's included.
+- `imageStateUse(ShaderRead)` is the swap chain image's, waits at the fragment stage only and is pinned by a kept test: a texture's `ShaderRead` has a
+  mapping of its own.
+- A texture's first barrier in a frame starts from `ShaderRead`'s layout, never `UNDEFINED`, so its contents are kept.
 - The render graph compiles unchanged, because it asks `barrierTargetTraits`; it draws to textures only after `Texture targets`.
 
 **Done when:**
