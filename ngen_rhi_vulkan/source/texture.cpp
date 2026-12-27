@@ -1,7 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "texture.h"
 
-#include "command_list.h"
+#include "image_state.h"
 #include "vulkan_result.h"
 
 #include <cstring>

@@ -4,6 +4,7 @@
 // error mapping, checked without a device.
 #include "command_list.h"
 #include "device_selection.h"
+#include "image_state.h"
 #include "pipeline.h"
 #include "render_pass_cache.h"
 #include "swap_chain.h"
