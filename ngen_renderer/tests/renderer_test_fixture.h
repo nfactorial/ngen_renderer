@@ -223,18 +223,25 @@ namespace ngen::renderer::tests
     inline constexpr Barrier kBetween{SwapChainImage{}, ResourceState::ColorAttachment, ResourceState::ColorAttachment};
     inline const ColorTarget kClear{LoadOp::Clear, StoreOp::Store, {0, 0, 0, 1}};
 
+    // The groups bound at that slot, in order.
+    inline std::vector<BindGroupHandle> groupsAt(const std::vector<RecordedCommand> &frame, const BindingSlot slot)
+    {
+        std::vector<BindGroupHandle> groups;
+        for (const RecordedCommand &command : frame)
+        {
+            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr && bind->slot == slot)
+            {
+                groups.push_back(bind->group);
+            }
+        }
+        return groups;
+    }
+
     // The group the renderer bound at BindingSlot::Frame first in the frame; null when it bound none.
     inline BindGroupHandle frameGroupIn(const std::vector<RecordedCommand> &frame)
     {
-        for (const RecordedCommand &command : frame)
-        {
-            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr &&
-                                                                          bind->slot == BindingSlot::Frame)
-            {
-                return bind->group;
-            }
-        }
-        return {};
+        const std::vector<BindGroupHandle> groups = groupsAt(frame, BindingSlot::Frame);
+        return groups.empty() ? BindGroupHandle{} : groups.front();
     }
 
     inline std::vector<std::byte> floatBytes(const std::array<float, 2> &values)
@@ -248,20 +255,6 @@ namespace ngen::renderer::tests
         std::vector<float> values(bytes.size() / sizeof(float));
         std::memcpy(values.data(), bytes.data(), bytes.size());
         return values;
-    }
-
-    // The groups bound at that slot, in order.
-    inline std::vector<BindGroupHandle> groupsAt(const std::vector<RecordedCommand> &frame, const BindingSlot slot)
-    {
-        std::vector<BindGroupHandle> groups;
-        for (const RecordedCommand &command : frame)
-        {
-            if (const auto *bind = std::get_if<BindGroupCommand>(&command); bind != nullptr && bind->slot == slot)
-            {
-                groups.push_back(bind->group);
-            }
-        }
-        return groups;
     }
 
     // A mesh item's push constants: its world matrix then the 12 words of its packed light set.

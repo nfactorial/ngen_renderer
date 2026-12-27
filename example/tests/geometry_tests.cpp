@@ -33,8 +33,14 @@ namespace
             ASSERT_FALSE(cube.has_value());
             EXPECT_EQ(cube.error().code, ngen::ErrorCode::DeviceLost);
             EXPECT_EQ(cube.error().message, message);
-            ASSERT_NO_FATAL_FAILURE(checked.finishFrames());
+            ASSERT_NO_FATAL_FAILURE(finishFrames());
             EXPECT_EQ(device.liveBuffers(), before);
+        }
+
+        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
+        void finishFrames()
+        {
+            checked.finishFrames();
         }
 
         ngen::renderer::tests::CheckedFakeDevice checked;
@@ -71,10 +77,10 @@ TEST_F(CubeBuffersOnAFakeDevice, HoldTheCubesVerticesAndIndicesAndNothingElseIsM
 
     // The handles name the two buffers, each once.
     forwarding.destroy(cube->vertices);
-    ASSERT_NO_FATAL_FAILURE(checked.finishFrames());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(device.liveBuffers(), 1u);
     forwarding.destroy(cube->indices);
-    ASSERT_NO_FATAL_FAILURE(checked.finishFrames());
+    ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(device.liveBuffers(), 0u);
 }
 
