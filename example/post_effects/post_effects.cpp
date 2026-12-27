@@ -165,8 +165,6 @@ namespace example
 
     std::expected<void, ngen::Error> PostEffects::create(ngen::rhi::Device &device, ngen::renderer::Renderer &renderer)
     {
-        using ngen::rhi::BufferUsage;
-
         device_ = &device;
         renderer_ = &renderer;
         startNs_ = SDL_GetTicksNS();
@@ -193,21 +191,12 @@ namespace example
         effectStage_ = *effectStage;
         postProcess_ = *postProcess;
 
-        const auto vertices = cubeVertices();
-        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
-        if (!vertexBuffer)
+        auto cube = createCubeBuffers(device);
+        if (!cube)
         {
-            return std::unexpected(std::move(vertexBuffer.error()));
+            return std::unexpected(std::move(cube.error()));
         }
-        vertexBuffer_ = *vertexBuffer;
-
-        const auto indices = cubeIndices();
-        auto indexBuffer = createFilledBuffer(device, BufferUsage::Index, std::as_bytes(std::span(indices)));
-        if (!indexBuffer)
-        {
-            return std::unexpected(std::move(indexBuffer.error()));
-        }
-        indexBuffer_ = *indexBuffer;
+        cube_ = *cube;
 
         if (auto effects = createEffects(); !effects)
         {
@@ -397,8 +386,8 @@ namespace example
             ngen::renderer::MeshItem item;
             item.stage = sceneStage_;
             item.material = cubes_[i];
-            item.vertexBuffers = {{0, vertexBuffer_}};
-            item.indexBuffer = {indexBuffer_, ngen::rhi::IndexType::Uint32};
+            item.vertexBuffers = {{0, cube_.vertices}};
+            item.indexBuffer = {cube_.indices, ngen::rhi::IndexType::Uint32};
             item.indexCount = kCubeIndexCount;
             item.world = multiply(place, multiply(rotationX(kTilt),
                                                   multiply(rotationY(angle),
@@ -464,15 +453,14 @@ namespace example
         device_->destroy(blurPipeline_);
         device_->destroy(brightPipeline_);
         device_->destroy(shader_);
-        device_->destroy(indexBuffer_);
-        device_->destroy(vertexBuffer_);
+        device_->destroy(cube_.indices);
+        device_->destroy(cube_.vertices);
         sampler_ = {};
         toneMapPipeline_ = {};
         blurPipeline_ = {};
         brightPipeline_ = {};
         shader_ = {};
-        indexBuffer_ = {};
-        vertexBuffer_ = {};
+        cube_ = {};
         device_ = nullptr;
         renderer_ = nullptr;
     }

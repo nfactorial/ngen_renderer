@@ -1,6 +1,7 @@
 // Spec: example-instances. Behaviour changes go through it.
 #pragma once
 
+#include "../support/geometry.h"
 #include "../support/scene.h"
 
 #include <ngen/renderer/material.h>
@@ -50,8 +51,7 @@ namespace example
         ngen::rhi::Device *device_ = nullptr;
         ngen::renderer::Renderer *renderer_ = nullptr;
         ngen::renderer::StageId opaque_{};
-        ngen::rhi::BufferHandle vertexBuffer_;
-        ngen::rhi::BufferHandle indexBuffer_;
+        CubeBuffers cube_;
         std::array<ngen::rhi::TextureHandle, kPatternCount> patterns_;
         ngen::rhi::SamplerHandle sampler_;
         std::array<ngen::renderer::MaterialHandle, kInstanceCount> cubes_;

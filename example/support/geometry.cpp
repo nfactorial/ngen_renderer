@@ -91,4 +91,25 @@ namespace example
         }
         return buffer;
     }
+
+    std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device)
+    {
+        using ngen::rhi::BufferUsage;
+
+        const auto vertices = cubeVertices();
+        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
+        if (!vertexBuffer)
+        {
+            return std::unexpected(std::move(vertexBuffer.error()));
+        }
+
+        const auto indices = cubeIndices();
+        auto indexBuffer = createFilledBuffer(device, BufferUsage::Index, std::as_bytes(std::span(indices)));
+        if (!indexBuffer)
+        {
+            device.destroy(*vertexBuffer);
+            return std::unexpected(std::move(indexBuffer.error()));
+        }
+        return CubeBuffers{*vertexBuffer, *indexBuffer};
+    }
 } // namespace example

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../sprites/sprites.h"
+#include "../support/geometry.h"
 #include "../support/scene.h"
 
 #include <ngen/renderer/configuration.h>
@@ -91,8 +92,7 @@ namespace example
         ngen::renderer::StageListId effectList_{};
         ngen::renderer::StageId effectStage_{};
         ngen::renderer::StageId postProcess_{};
-        ngen::rhi::BufferHandle vertexBuffer_;
-        ngen::rhi::BufferHandle indexBuffer_;
+        CubeBuffers cube_;
         ngen::rhi::ShaderHandle shader_;
         ngen::rhi::PipelineHandle brightPipeline_;
         ngen::rhi::PipelineHandle blurPipeline_;

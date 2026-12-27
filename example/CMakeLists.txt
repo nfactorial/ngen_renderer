@@ -208,8 +208,8 @@ if (NGEN_BUILD_TESTS)
 
     example_add_missing_file_test(example_missing_shader EXAMPLE example_triangle MISSING triangle)
     if (NOT ANDROID)
-        # One frame of the frame loop, with a scene of the test's own on the fake device.
-        add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp)
+        # One frame of the frame loop, with a scene of the test's own, and the shared cube's buffers, on the fake device.
+        add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp tests/geometry_tests.cpp)
         target_link_libraries(example_draw_frame_tests PRIVATE
             example_support ngen_renderer_test_support GTest::gtest_main)
         example_copy_runtime_dlls(example_draw_frame_tests)
