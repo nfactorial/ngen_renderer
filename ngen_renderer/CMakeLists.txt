@@ -26,6 +26,7 @@ add_library(ngen_renderer STATIC
     source/render_graph.cpp
     source/renderer.cpp
     source/sprite_path.cpp
+    source/vertex_input.cpp
     ${SPRITE_SHADER_CPP}
 )
 add_library(ngen::renderer ALIAS ngen_renderer)

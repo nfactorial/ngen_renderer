@@ -4,6 +4,7 @@
 // materials MaterialStore makes for each blend. Labelled gpu.
 #include "material_draw.h"
 #include "spirv_file.h"
+#include "vertex_input.h"
 
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <numbers>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace ngen::renderer;
@@ -196,12 +198,10 @@ namespace
             GraphicsPipelineDescription description;
             description.vertex = {shader, "vertexMain"};
             description.fragment = {fragment, "fragmentMain", scene.constants};
-            description.bindings = {{0, 48}};
-            description.attributes = {{0, 0, Format::R32G32B32Float, 0},
-                                      {1, 0, Format::R32G32B32Float, 12},
-                                      {2, 0, Format::R32G32B32A32Float, 24},
-                                      {3, 0, Format::R32G32Float, 40},
-                                      {4, 0, Format::R32G32Float, 40}};
+            // The layout of drawBound's vertices.
+            VertexInput input = vertexInput(VertexLayout::OneUvSet);
+            description.bindings = std::move(input.bindings);
+            description.attributes = std::move(input.attributes);
             description.cull = CullMode::None;
             // drawBound's vertices turn clockwise in the image.
             description.frontFace = scene.back ? FrontFace::CounterClockwise : FrontFace::Clockwise;

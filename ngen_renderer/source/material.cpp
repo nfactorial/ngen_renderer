@@ -3,6 +3,7 @@
 
 #include "device_resources.h"
 #include "parameter_storage.h"
+#include "vertex_input.h"
 
 #include <algorithm>
 #include <bit>
@@ -17,13 +18,6 @@ namespace ngen::renderer
     {
         // The forward shader's push constants: the 64-byte world matrix then the 48-byte packed light set.
         constexpr uint32_t kPushConstantSize = 112;
-
-        // The forward shader's vertex layouts: one interleaved binding 0 of position, normal, tangent (with the
-        // bitangent's sign in w), uv0 and, with two UV sets, uv1.
-        constexpr uint32_t kOneUvSetStride = 48;
-        constexpr uint32_t kTwoUvSetsStride = 56;
-        constexpr uint32_t kUv0Offset = 40;
-        constexpr uint32_t kUv1Offset = 48;
 
         // The forward shader's specialization constant ids.
         constexpr uint32_t kAlphaTestConstant = 0;
@@ -196,16 +190,9 @@ namespace ngen::renderer
                                  {{kAlphaTestConstant, state.alphaTest},
                                   {kAlphaCutoffConstant, std::bit_cast<uint32_t>(description.cutoff)},
                                   {kAlphaFadesConstant, state.alphaFades ? 1u : 0u}}};
-            const bool twoUvSets = description.vertexLayout == VertexLayout::TwoUvSets;
-            pipeline.bindings = {{0, twoUvSets ? kTwoUvSetsStride : kOneUvSetStride}};
-            pipeline.attributes = {
-                {0, 0, rhi::Format::R32G32B32Float, 0},     // position
-                {1, 0, rhi::Format::R32G32B32Float, 12},    // normal
-                {2, 0, rhi::Format::R32G32B32A32Float, 24}, // tangent
-                {3, 0, rhi::Format::R32G32Float, kUv0Offset},
-                // The vertex shader always reads uv1, so with one set it is fed uv0's bytes.
-                {4, 0, rhi::Format::R32G32Float, twoUvSets ? kUv1Offset : kUv0Offset},
-            };
+            VertexInput input = vertexInput(description.vertexLayout);
+            pipeline.bindings = std::move(input.bindings);
+            pipeline.attributes = std::move(input.attributes);
             pipeline.topology = rhi::Topology::TriangleList;
             pipeline.cull = description.cull;
             pipeline.frontFace = description.frontFace;
