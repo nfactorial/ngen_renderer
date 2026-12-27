@@ -486,3 +486,40 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
+
+## Pending changes
+
+### One bind group test helper  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../../README.md)
+
+**Brief:** The renderer's tests list the groups a frame bound at a slot with the shared fixture header's `groupsAt`, in place of the copies
+of it that the mesh item and sprite tests hold. Only test code changes.
+
+**Changes:**
+- **Replace** (Constraints and key decisions, the `FakeDevice` tests' shared fixture): "A helper one area uses stays in that area's file." with
+  "A helper one area uses stays in that area's file. The groups a frame bound at a slot are listed, in the order bound, by one
+  helper of that header, which every area uses."
+
+**Read first:** `ngen_renderer/tests/renderer_test_fixture.h` (`groupsAt`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/tests/renderer_mesh_item_tests.cpp` `firstGroupAt` (removed) and the tests that call it | modify | code |
+| `ngen_renderer/tests/renderer_sprite_tests.cpp` `materialGroups` (removed) and the tests that call it | modify | code |
+
+**Fixed:** `groupsAt(frame, slot)` keeps its signature and behaviour. `frameGroupIn` and its callers stay as they are.
+**Guardrails:**
+- `firstGroupAt` gives a null handle when nothing was bound at the slot, while `groupsAt` gives an empty vector. A test that takes the
+  first group asserts, before it reads it, that the vector is not empty, so a missing bind fails the test cleanly.
+- Every assertion stays, the checks that a group is not null among them.
+
+**Done when:**
+- *Agent-checkable:* `firstGroupAt` and `materialGroups` appear nowhere in `ngen_renderer/tests/` · CLAUDE.md's checks pass for the
+  machine in use, with the same tests as before, each checking what it checked.
+- *Human check:* none: only test code changes, and the tests prove it.
+
+**Delegation:** Sonnet implementer, light review: two test files, and nothing another thing relies on.

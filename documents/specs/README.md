@@ -24,10 +24,6 @@ backend) and renderer.
 
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
 
-- One bind group test helper (change to `renderer`): the renderer's tests use the fixture's `groupsAt` (`ngen_renderer/tests/renderer_test_fixture.h`) in place of `firstGroupAt` (`renderer_mesh_item_tests.cpp`) and `materialGroups` (`renderer_sprite_tests.cpp`), keeping every assertion; decided plan into this milestone by the user for Render to texture item 19.F1.
-- One CMake function for scene tests (change to `example`): `example/CMakeLists.txt` sets up each scene's test program, and each missing-file test, through a function in place of the block copied for each scene, with the same tests and labels as now; decided plan into this milestone by the user for Render to texture item 20.F1.
-- One cube buffer helper (change to `example`): `example/support/geometry` gains a helper that makes the shared cube's vertex and index buffers, used by the instances and post effects examples in place of their copied blocks; decided plan into this milestone by the user for Render to texture item 22.T2.
-
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.

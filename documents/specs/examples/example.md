@@ -182,3 +182,100 @@ share.
   to −f, f = 1 / tan(30°); for a size of 0 × 480 element 0 is f.
 - `parameterBytes` of a struct of two `std::array<float, 4>` is 32 bytes, and copying them back into such a struct
   gives the same eight values.
+
+## Pending changes
+
+### One CMake function for scene tests  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../README.md)
+
+**Brief:** `example/CMakeLists.txt` sets up each scene's test program through one function, and each test that runs an example with a
+compiled file missing through another, in place of a block copied for each scene. The tests, their names and their labels stay the same.
+
+**Changes:**
+- **Add** (Constraints and key decisions, after the fixtures of the scenes' tests): "- `example/CMakeLists.txt` sets up every scene's test
+  program with `example_add_scene_tests`, and every test that runs an example with a compiled file missing with
+  `example_add_missing_file_test`. Each is given only what differs between scenes:
+  - `example_add_scene_tests(<target> EXAMPLE <example> SOURCES <file>... DEFINITIONS <definition>... [GPU_TESTS <pattern>])`: a
+    GoogleTest program of those sources, built after `<example>`, whose compiled files it reads, with the example's own folder
+    and its material layout headers on its include path. The tests matching `GPU_TESTS` are labelled `gpu` and the others are
+    not; without it, none is.
+  - `example_add_missing_file_test(<name> EXAMPLE <example> MISSING <file> [PRESENT <file>])`: a test of that name that runs
+    `<example>` in a folder of the test's own without `shaders/<MISSING>.spv`, holding `shaders/<PRESENT>.spv` when given, and
+    passes when the example prints an error naming the missing file, prints nothing to `stdout` and exits with status 1."
+
+**Read first:** `example/CMakeLists.txt` (from `if (NGEN_BUILD_TESTS)`), `example/tests/missing_shader.cmake`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/CMakeLists.txt`: the two functions; the test programs of the triangle, materials, mesh, instances and post effects scenes; the six missing-file tests | modify | config |
+
+**Fixed:** the two functions' names and arguments; every test program's target name, sources and compile definitions; every test's name and
+label.
+**Free:** how a function finds the example's folder and layout headers, the folder each missing-file test runs in, and whether the post effects
+example's two missing-file tests stay in a loop.
+**Guardrails:**
+- `example_support_tests`, `example_draw_frame_tests` and `example_triangle_gui_subsystem` have no scene of an example's or no missing file, and
+  keep their own set-up.
+- `example_missing_shader` stays outside the `if (NOT ANDROID)` block, where it is now, so its function is defined before that block.
+- Two missing-file tests never share a folder, because `ctest` can run them at once.
+- The triangle has no material, so no layout headers: its program is set up without them.
+- An unknown or missing argument stops configure with a usage message, as `ngen_compile_slang` does.
+
+**Done when:**
+- *Agent-checkable:* `ctest --test-dir build/windows -C Debug -N` (`build/macos`, without `-C Debug`, on macOS) lists the same test names before
+  and after the change, and so does the same command with `-L gpu` · in `example/CMakeLists.txt`, `missing_shader.cmake` is named once and
+  `PROPERTIES LABELS gpu` appears once · CLAUDE.md's checks pass for the machine in use, existing tests each checking what they checked.
+- *Human check:* none: only the build files of the tests change, and the test lists prove it.
+
+**Delegation:** Sonnet implementer, light review: one build file, with the test lists to compare against.
+
+### One cube buffer helper  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../README.md)
+
+**Brief:** `example/support/geometry` gains `createCubeBuffers`, which makes the shared cube's vertex and index buffers. The instances and
+post effects examples use it in place of the block each has a copy of. What the examples draw doesn't change.
+
+**Changes:**
+- **Add** (Interface, after `cubeVertices()` and `cubeIndices()`): "- `createCubeBuffers(device)`, in `example/support/geometry.h`: the shared
+  cube in two buffers, a `CubeBuffers { rhi::BufferHandle vertices; rhi::BufferHandle indices; }`, which the caller destroys; on
+  failure nothing is left on the device."
+- **Add** (Acceptance): "- On a `FakeDevice`, `createCubeBuffers` makes a `Vertex` buffer of 1152 bytes holding `cubeVertices()` and an `Index` buffer
+  of 144 bytes holding `cubeIndices()`, and nothing else. When creating or writing either buffer fails, it returns that error and
+  `liveBuffers()` is what it was before the call."
+
+**Read first:** `example/support/geometry.h`, `example/support/geometry.cpp`, `example/instances/instances.cpp` (`Instances::create`),
+`example/post_effects/post_effects.cpp` (`PostEffects::create`), `ngen_renderer/tests/forwarding_device.h` (`buffersAllowed`, `writesAllowed`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/geometry.h`, `example/support/geometry.cpp` | modify | code |
+| `example/instances/instances.cpp` `Instances::create` | modify | code |
+| `example/post_effects/post_effects.cpp` `PostEffects::create` | modify | code |
+| `example/tests/geometry_tests.cpp` | create | code |
+| `example/CMakeLists.txt`: `geometry_tests.cpp` joins `example_draw_frame_tests`, which has the fake device and `example_support` | modify | config |
+
+**Fixed:** `struct CubeBuffers` and
+`[[nodiscard]] std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device)`, in namespace `example`;
+`example/tests/geometry_tests.cpp` opens with `// Spec: example. Behaviour changes go through it.`
+**Free:** whether a scene keeps its two buffer handles or a `CubeBuffers`.
+**Guardrails:**
+- `CubeBuffers` is plain data that owns nothing: each scene's `destroy` still destroys both buffers, in the order it does now.
+- When the index buffer fails, `createCubeBuffers` destroys the vertex buffer itself, because the scene never receives its handle.
+- The mesh example keeps its own block: its die has a second UV set, so its vertex buffer is another one.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · neither `example/instances/instances.cpp` nor
+  `example/post_effects/post_effects.cpp` calls `cubeVertices`, `cubeIndices` or `createFilledBuffer` · CLAUDE.md's checks pass for the
+  machine in use, the Android build included, existing tests each checking what they checked.
+- *Human check:* run `example_instances` and `example_post_effects`: the grid of cubes, and the five cubes with their glow, look as before, and
+  neither prints anything.
+
+**Delegation:** Sonnet implementer, light review: a small helper in the examples' own library, used by two scenes whose tests stay.
