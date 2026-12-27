@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -60,6 +61,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<TextureHandle, ngen::Error> createTexture(const TextureDescription &description);
         [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                     std::span<const std::byte> pixels);
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(const SamplerDescription &description);
         [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description);

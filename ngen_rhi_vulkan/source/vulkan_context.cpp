@@ -343,7 +343,7 @@ namespace ngen::rhi::vulkan
         {
             VkFormatProperties formatProperties{};
             vkGetPhysicalDeviceFormatProperties(physicalDevice_, toVulkan(format), &formatProperties);
-            if ((formatProperties.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0)
+            if (depthFormatUsable(formatProperties.optimalTilingFeatures))
             {
                 supportedDepth.push_back(format);
             }
@@ -352,7 +352,7 @@ namespace ngen::rhi::vulkan
         if (!depthFormat.has_value())
         {
             return unsupported("the physical device supports none of D32_SFLOAT, X8_D24_UNORM_PACK32 and D16_UNORM "
-                               "as a depth attachment");
+                               "as both a depth attachment and a sampled image");
         }
         depthFormat_ = *depthFormat;
         return {};

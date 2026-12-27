@@ -76,6 +76,13 @@ namespace ngen::rhi::vulkan
         return *chosen;
     }
 
+    bool depthFormatUsable(const VkFormatFeatureFlags optimalTilingFeatures)
+    {
+        constexpr VkFormatFeatureFlags needed =
+            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        return (optimalTilingFeatures & needed) == needed;
+    }
+
     std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(const std::span<const ngen::rhi::DepthFormat> supported)
     {
         using ngen::rhi::DepthFormat;
@@ -127,6 +134,20 @@ namespace ngen::rhi::vulkan
                     return noCubeArrays("GraphicsPipelineDescription.groups with a TextureCubeArray binding");
                 }
             }
+        }
+        return {};
+    }
+
+    std::expected<void, ngen::Error> checkSampleCountSupport(const TextureDescription &description,
+                                                             const VkSampleCountFlags supported)
+    {
+        // A VkSampleCountFlagBits value is its count.
+        if ((supported & description.sampleCount) == 0)
+        {
+            return std::unexpected(ngen::makeError(ngen::ErrorCode::Unsupported,
+                                                   "TextureDescription.sampleCount " +
+                                                       std::to_string(description.sampleCount) +
+                                                       " is not a count this device can draw with"));
         }
         return {};
     }

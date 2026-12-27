@@ -151,7 +151,15 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(supported.error()));
         }
-        auto texture = Texture::create(context_.device(), context_.allocator(), description);
+        const VkPhysicalDeviceLimits &limits = context_.limits();
+        if (auto supported = checkSampleCountSupport(
+                description, limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts);
+            !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
+        auto texture = Texture::create(context_.device(), context_.allocator(), description,
+                                       toVulkan(context_.depthFormat()));
         if (!texture)
         {
             return std::unexpected(std::move(texture.error()));
@@ -164,6 +172,12 @@ namespace ngen::rhi::vulkan
         return textures_.insert(std::move(*texture));
     }
 
+    std::optional<TextureDescription> DeviceResourcePools::textureDescription(const TextureHandle texture) const
+    {
+        const Texture *const target = textures_.get(texture);
+        return target != nullptr ? std::optional(target->description()) : std::nullopt;
+    }
+
     std::expected<void, ngen::Error> DeviceResourcePools::checkTextureWrite(const TextureHandle texture,
                                                                             const size_t bytes) const
     {
@@ -171,6 +185,10 @@ namespace ngen::rhi::vulkan
         if (target == nullptr)
         {
             return invalid("writeTexture: the texture handle is null or stale");
+        }
+        if (target->description().renderTarget)
+        {
+            return invalid("writeTexture: the texture is a render target, which is only drawn to");
         }
         if (const uint64_t expected = textureBytes(target->description()); bytes != expected)
         {
@@ -316,7 +334,8 @@ namespace ngen::rhi::vulkan
                                                                                      const TextureHandle texture) const
     {
         const Texture *const target = textures_.get(texture);
-        // Between uploads a texture is in SHADER_READ_ONLY_OPTIMAL, the only layout it is sampled in.
+        // Between frames and uploads every texture that can be bound is in SHADER_READ_ONLY_OPTIMAL, the only layout it
+        // is sampled in.
         DescriptorWrite write;
         write.binding = binding.binding;
         write.type = toDescriptorType(binding.kind);

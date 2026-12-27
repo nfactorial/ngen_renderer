@@ -546,3 +546,34 @@ TEST(VulkanResult, ADeviceLostResultIsADeviceLostErrorNamingTheCall)
     EXPECT_EQ(error.code, ngen::ErrorCode::DeviceLost);
     EXPECT_EQ(error.message, "vkQueueSubmit failed: VK_ERROR_DEVICE_LOST (-4)");
 }
+
+TEST(DepthFormatChoice, AUsableFormatIsBothADepthAttachmentAndSampled)
+{
+    constexpr VkFormatFeatureFlags attachment = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    constexpr VkFormatFeatureFlags sampled = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    EXPECT_TRUE(depthFormatUsable(attachment | sampled));
+    EXPECT_TRUE(depthFormatUsable(attachment | sampled | VK_FORMAT_FEATURE_TRANSFER_DST_BIT));
+    EXPECT_FALSE(depthFormatUsable(attachment));
+    EXPECT_FALSE(depthFormatUsable(sampled));
+    EXPECT_FALSE(depthFormatUsable(0));
+}
+
+TEST(SampleCountChoice, ARenderTargetOfACountTheDeviceCannotDrawWithIsUnsupported)
+{
+    constexpr VkSampleCountFlags oneAndFour = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT;
+    TextureDescription description{4, 4};
+    description.renderTarget = true;
+    for (const uint32_t samples : {1u, 4u})
+    {
+        description.sampleCount = samples;
+        EXPECT_TRUE(checkSampleCountSupport(description, oneAndFour).has_value()) << samples;
+    }
+    for (const uint32_t samples : {2u, 8u})
+    {
+        description.sampleCount = samples;
+        const auto checked = checkSampleCountSupport(description, oneAndFour);
+        ASSERT_FALSE(checked.has_value()) << samples;
+        EXPECT_EQ(checked.error().code, ngen::ErrorCode::Unsupported);
+        EXPECT_NE(checked.error().message.find("sampleCount"), std::string::npos) << checked.error().message;
+    }
+}

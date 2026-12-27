@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "texture.h"
 
+#include "command_list.h"
 #include "vulkan_result.h"
 
 #include <cstring>
@@ -11,7 +12,7 @@ namespace ngen::rhi::vulkan
 {
     namespace
     {
-        VkFormat vulkanFormat(const TextureFormat format)
+        VkFormat vulkanFormat(const TextureFormat format, const VkFormat depthFormat)
         {
             switch (format)
             {
@@ -19,6 +20,10 @@ namespace ngen::rhi::vulkan
                 return VK_FORMAT_R8G8B8A8_UNORM;
             case TextureFormat::R8G8B8A8Srgb:
                 return VK_FORMAT_R8G8B8A8_SRGB;
+            case TextureFormat::R16G16B16A16Float:
+                return VK_FORMAT_R16G16B16A16_SFLOAT;
+            case TextureFormat::Depth:
+                return depthFormat;
             }
             return VK_FORMAT_R8G8B8A8_UNORM;
         }
@@ -79,13 +84,7 @@ namespace ngen::rhi::vulkan
         constexpr VkPipelineStageFlags kShaderStages =
             VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
 
-        // The colour image's one mip level, over every layer.
-        VkImageSubresourceRange allLayers(const TextureDescription &description)
-        {
-            return {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, description.layers};
-        }
-
-        VkImageMemoryBarrier imageBarrier(const Texture &texture, const VkImageLayout oldLayout,
+        VkImageMemoryBarrier imageBarrier(const Image &image, const VkImageLayout oldLayout,
                                           const VkImageLayout newLayout, const VkAccessFlags srcAccess,
                                           const VkAccessFlags dstAccess)
         {
@@ -97,8 +96,8 @@ namespace ngen::rhi::vulkan
             barrier.newLayout = newLayout;
             barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = texture.image();
-            barrier.subresourceRange = allLayers(texture.description());
+            barrier.image = image.image();
+            barrier.subresourceRange = image.range();
             return barrier;
         }
 
@@ -106,6 +105,31 @@ namespace ngen::rhi::vulkan
                            const VkPipelineStageFlags dstStage, const VkImageMemoryBarrier &barrier)
         {
             vkCmdPipelineBarrier(commandBuffer, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+
+        // Records a new image's clear to zero (depth 0 for a depth image), leaving it as `rest` says.
+        void recordClear(const VkCommandBuffer commandBuffer, const Image &image, const ImageStateUse &rest)
+        {
+            recordBarrier(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                          imageBarrier(image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
+                                       VK_ACCESS_TRANSFER_WRITE_BIT));
+
+            if (image.range().aspectMask == VK_IMAGE_ASPECT_DEPTH_BIT)
+            {
+                const VkClearDepthStencilValue zero{};
+                vkCmdClearDepthStencilImage(commandBuffer, image.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero,
+                                            1, &image.range());
+            }
+            else
+            {
+                const VkClearColorValue zero{};
+                vkCmdClearColorImage(commandBuffer, image.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1,
+                                     &image.range());
+            }
+
+            recordBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, rest.stage,
+                          imageBarrier(image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, rest.layout,
+                                       VK_ACCESS_TRANSFER_WRITE_BIT, rest.access));
         }
 
         // A host-visible staging buffer that exists only for one upload. Move-only.
@@ -200,8 +224,12 @@ namespace ngen::rhi::vulkan
     // Texture
 
     std::expected<Texture, ngen::Error> Texture::create(const VkDevice device, const VmaAllocator allocator,
-                                                        const TextureDescription &description)
+                                                        const TextureDescription &description,
+                                                        const VkFormat depthFormat)
     {
+        const bool depth = description.format == TextureFormat::Depth;
+        const bool multisampled = description.sampleCount > 1;
+
         ImageDescription imageDescription;
         if (description.dimension == TextureDimension::TextureCube ||
             description.dimension == TextureDimension::TextureCubeArray)
@@ -210,21 +238,49 @@ namespace ngen::rhi::vulkan
         }
         imageDescription.type = vulkanImageType(description.dimension);
         imageDescription.viewType = vulkanViewType(description.dimension);
-        imageDescription.format = vulkanFormat(description.format);
+        imageDescription.format = vulkanFormat(description.format, depthFormat);
         imageDescription.extent = {description.width, description.height, description.depth};
         imageDescription.layers = description.layers;
         imageDescription.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        if (description.renderTarget)
+        {
+            imageDescription.usage |=
+                depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        }
+        if (depth)
+        {
+            imageDescription.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+            // Depth is not resolved, so the one image has the samples and is never sampled when it has several.
+            imageDescription.sampleCount = description.sampleCount;
+            if (multisampled)
+            {
+                imageDescription.usage &= ~VkImageUsageFlags{VK_IMAGE_USAGE_SAMPLED_BIT};
+            }
+        }
 
         auto image = Image::create(device, allocator, imageDescription, "texture");
         if (!image)
         {
             return std::unexpected(std::move(image.error()));
         }
-        return Texture(std::move(*image), description);
+
+        Image drawnTo;
+        if (multisampled && !depth)
+        {
+            imageDescription.sampleCount = description.sampleCount;
+            imageDescription.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            auto created = Image::create(device, allocator, imageDescription, "multisampled texture");
+            if (!created)
+            {
+                return std::unexpected(std::move(created.error()));
+            }
+            drawnTo = std::move(*created);
+        }
+        return Texture(std::move(*image), std::move(drawnTo), description);
     }
 
-    Texture::Texture(Image image, const TextureDescription &description)
-        : image_(std::move(image)), description_(description)
+    Texture::Texture(Image image, Image multisampled, const TextureDescription &description)
+        : image_(std::move(image)), multisampled_(std::move(multisampled)), description_(description)
     {
     }
 
@@ -432,19 +488,18 @@ namespace ngen::rhi::vulkan
         {
             return begun;
         }
-        recordBarrier(commandBuffer_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      imageBarrier(texture, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   0, VK_ACCESS_TRANSFER_WRITE_BIT));
-
-        const VkClearColorValue zero{};
-        const VkImageSubresourceRange range = allLayers(texture.description());
-        vkCmdClearColorImage(commandBuffer_, texture.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1,
-                             &range);
-
-        recordBarrier(commandBuffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, kShaderStages,
-                      imageBarrier(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                   VK_ACCESS_SHADER_READ_BIT));
+        if (texture.multisampled().image() != VK_NULL_HANDLE)
+        {
+            recordClear(commandBuffer_, texture.multisampled(),
+                        multisampledImageStateUse(ResourceState::ColorAttachment));
+        }
+        // A multisampled Depth texture's one image rests as an attachment; every other image() is sampled.
+        const TextureDescription &description = texture.description();
+        const bool attachment = description.format == TextureFormat::Depth && description.sampleCount > 1;
+        recordClear(commandBuffer_, texture.image(),
+                    attachment ? depthImageStateUse(ResourceState::DepthAttachment)
+                               : ImageStateUse{VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, kShaderStages,
+                                               VK_ACCESS_SHADER_READ_BIT});
         return submitAndWait();
     }
 
@@ -460,7 +515,7 @@ namespace ngen::rhi::vulkan
             return begun;
         }
         recordBarrier(commandBuffer_, kShaderStages, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                      imageBarrier(texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      imageBarrier(texture.image(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
                                    VK_ACCESS_TRANSFER_WRITE_BIT));
 
@@ -469,11 +524,11 @@ namespace ngen::rhi::vulkan
         const TextureDescription &description = texture.description();
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, description.layers};
         region.imageExtent = {description.width, description.height, description.depth};
-        vkCmdCopyBufferToImage(commandBuffer_, staging->handle(), texture.image(),
+        vkCmdCopyBufferToImage(commandBuffer_, staging->handle(), texture.image().image(),
                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
         recordBarrier(commandBuffer_, VK_PIPELINE_STAGE_TRANSFER_BIT, kShaderStages,
-                      imageBarrier(texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      imageBarrier(texture.image(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
                                    VK_ACCESS_SHADER_READ_BIT));
         // The staging buffer is destroyed when this returns, after the fence has signalled.

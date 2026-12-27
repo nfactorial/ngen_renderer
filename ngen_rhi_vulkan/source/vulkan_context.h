@@ -81,7 +81,8 @@ namespace ngen::rhi::vulkan
             return limits_;
         }
 
-        // The depth image's format: chosen with the physical device, fixed for the context's life.
+        // The device's depth format, of the depth image and of Depth textures: chosen with the physical device, fixed for
+        // the context's life.
         [[nodiscard]] ngen::rhi::DepthFormat depthFormat() const
         {
             return depthFormat_;

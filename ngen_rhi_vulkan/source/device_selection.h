@@ -39,8 +39,12 @@ namespace ngen::rhi::vulkan
     [[nodiscard]] std::expected<DeviceChoice, std::string> choosePhysicalDevice(
         std::span<const PhysicalDeviceCandidate> candidates, bool windowExpected);
 
-    // The first of D32Float, X8D24Unorm and D16Unorm that is among the formats the physical device supports as an
-    // optimal-tiling depth attachment; none when it supports none of them.
+    // Whether a depth format with these optimal-tiling features can be the device's: a depth attachment for the swap
+    // chain's depth image and Depth textures, which shaders also sample.
+    [[nodiscard]] bool depthFormatUsable(VkFormatFeatureFlags optimalTilingFeatures);
+
+    // The first of D32Float, X8D24Unorm and D16Unorm that is among the formats the physical device supports, with
+    // optimal tiling, both as a depth attachment and for sampling; none when it supports none of them.
     [[nodiscard]] std::optional<ngen::rhi::DepthFormat> chooseDepthFormat(
         std::span<const ngen::rhi::DepthFormat> supported);
 
@@ -50,6 +54,11 @@ namespace ngen::rhi::vulkan
                                                                          bool imageCubeArray);
     [[nodiscard]] std::expected<void, ngen::Error> checkCubeArraySupport(
         std::span<const ngen::rhi::BindGroupLayout> layouts, bool imageCubeArray);
+
+    // A render target of a sampleCount that is not in supported (the counts a device draws colour and depth with) is
+    // Unsupported.
+    [[nodiscard]] std::expected<void, ngen::Error> checkSampleCountSupport(const TextureDescription &description,
+                                                                           VkSampleCountFlags supported);
 
     // The largest sample count in supported that is not above requested; 1 when there is none.
     [[nodiscard]] uint32_t chooseSampleCount(uint32_t requested, VkSampleCountFlags supported);

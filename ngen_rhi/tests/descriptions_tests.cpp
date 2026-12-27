@@ -978,3 +978,101 @@ TEST(RotateSize, RotatingTwiceByTheSameTransformRestoresTheSize)
         EXPECT_EQ(rotateSize(rotateSize({640, 480}, transform), transform), (PixelSize{640, 480}));
     }
 }
+
+namespace
+{
+    TextureDescription renderTarget(const TextureFormat format, const uint32_t sampleCount = 1,
+                                    const uint32_t size = 8)
+    {
+        TextureDescription description{size, size, format};
+        description.renderTarget = true;
+        description.sampleCount = sampleCount;
+        return description;
+    }
+} // namespace
+
+TEST(TextureDescription, IsNoRenderTargetAndHasOneSampleByDefault)
+{
+    const TextureDescription description{4, 4};
+    EXPECT_FALSE(description.renderTarget);
+    EXPECT_EQ(description.sampleCount, 1u);
+}
+
+TEST(TextureFormatSize, IsTheBytesOfAPixelOfEachFormatAndNoneForDepth)
+{
+    EXPECT_EQ(texelSize(TextureFormat::R8G8B8A8Unorm), 4u);
+    EXPECT_EQ(texelSize(TextureFormat::R8G8B8A8Srgb), 4u);
+    EXPECT_EQ(texelSize(TextureFormat::R16G16B16A16Float), 8u);
+    EXPECT_EQ(texelSize(TextureFormat::Depth), 0u);
+    EXPECT_EQ(texelSize(static_cast<TextureFormat>(4)), 0u);
+}
+
+TEST(TextureBytes, FollowsTheFormatsTexelSize)
+{
+    EXPECT_EQ(textureBytes(TextureDescription{8, 4, TextureFormat::R16G16B16A16Float}), 256u);
+    EXPECT_EQ(textureBytes(TextureDescription{8, 4, TextureFormat::Depth}), 0u);
+}
+
+TEST(TextureDescription, ARenderTargetOfEveryFormatAndSampleCountIsValid)
+{
+    for (const TextureFormat format : {TextureFormat::R8G8B8A8Unorm, TextureFormat::R8G8B8A8Srgb,
+                                       TextureFormat::R16G16B16A16Float, TextureFormat::Depth})
+    {
+        for (const uint32_t samples : {1u, 2u, 4u, 8u})
+        {
+            EXPECT_TRUE(validate(renderTarget(format, samples)).has_value()) << samples;
+        }
+    }
+    EXPECT_TRUE(validate(renderTarget(TextureFormat::R16G16B16A16Float, 4, 4096)).has_value());
+    EXPECT_TRUE(validate(renderTarget(TextureFormat::Depth)).has_value());
+}
+
+TEST(TextureDescription, ARenderTargetThatIsNotATexture2DIsInvalidNamingRenderTarget)
+{
+    using Shape = TextureDimension;
+    for (TextureDescription description :
+         {shaped(Shape::Texture1D, 8, 1), shaped(Shape::Texture1DArray, 8, 1, 1, 2),
+          shaped(Shape::Texture2DArray, 8, 8, 1, 2), shaped(Shape::Texture3D, 8, 8, 8),
+          shaped(Shape::TextureCube, 8, 8, 1, 6), shaped(Shape::TextureCubeArray, 8, 8, 1, 6)})
+    {
+        description.renderTarget = true;
+        expectInvalidNaming(validate(description), "TextureDescription.renderTarget");
+    }
+}
+
+TEST(TextureDescription, ADepthTextureThatIsNoRenderTargetIsInvalidNamingFormat)
+{
+    expectInvalidNaming(validate(TextureDescription{8, 8, TextureFormat::Depth}), "TextureDescription.format");
+}
+
+TEST(TextureDescription, AFormatOutsideTheEnumIsInvalidNamingFormat)
+{
+    expectInvalidNaming(validate(TextureDescription{8, 8, static_cast<TextureFormat>(4)}),
+                        "TextureDescription.format");
+}
+
+TEST(TextureDescription, ASampleCountNotAllowedIsInvalidNamingSampleCount)
+{
+    for (const uint32_t samples : {0u, 3u, 16u})
+    {
+        expectInvalidNaming(validate(renderTarget(TextureFormat::R8G8B8A8Unorm, samples)),
+                            "TextureDescription.sampleCount");
+    }
+    TextureDescription ordinary{8, 8};
+    ordinary.sampleCount = 4;
+    expectInvalidNaming(validate(ordinary), "TextureDescription.sampleCount");
+}
+
+TEST(BindGroupEntryCheck, AMultisampledDepthTextureIsInvalidNamingTheBinding)
+{
+    const auto check = [](const TextureDescription &texture) {
+        return checkEntry(BindingKind::SampledTexture, TextureHandle{0, 1}, texture);
+    };
+    for (const uint32_t samples : {2u, 4u, 8u})
+    {
+        expectInvalidNaming(check(renderTarget(TextureFormat::Depth, samples)), "binding 3");
+    }
+    EXPECT_TRUE(check(renderTarget(TextureFormat::Depth)).has_value());
+    // A colour target of several samples is sampled as its resolved colour.
+    EXPECT_TRUE(check(renderTarget(TextureFormat::R8G8B8A8Unorm, 4)).has_value());
+}

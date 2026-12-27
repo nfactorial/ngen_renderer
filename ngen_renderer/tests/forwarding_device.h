@@ -144,6 +144,10 @@ namespace ngen::renderer::tests
             textureWrites.emplace_back(pixels.begin(), pixels.end());
             return inner_.writeTexture(t, pixels);
         }
+        std::optional<rhi::TextureDescription> textureDescription(const rhi::TextureHandle t) const override
+        {
+            return inner_.textureDescription(t);
+        }
         std::expected<rhi::SamplerHandle, ngen::Error> createSampler(const rhi::SamplerDescription &d) override
         {
             samplerDescriptions.push_back(d);

@@ -125,7 +125,8 @@ namespace ngen::rhi
     class FakeResourceLiveness;
 
     // A Device that keeps resources in handle pools and records commands as values, for testing code built
-    // on the RHI. It keeps every requirement of Device and CommandList. Frames "execute" until
+    // on the RHI. It keeps every requirement of Device and CommandList, and draws to textures of every valid
+    // sampleCount. Frames "execute" until
     // completeFrames() is called, except that beginFrame completes the oldest when no frame slot is free.
     class FakeDevice final : public Device
     {
@@ -145,6 +146,7 @@ namespace ngen::rhi
             const TextureDescription &description) override;
         [[nodiscard]] std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                     std::span<const std::byte> pixels) override;
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const override;
         [[nodiscard]] std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) override;
         [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(

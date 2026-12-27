@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -71,16 +72,21 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 
-        // The texture starts as transparent black (every byte 0), ready to be sampled. Unsupported for a
-        // TextureCubeArray on a device without cube arrays.
+        // The texture starts as transparent black (every byte 0; depth 0 for a Depth one), ready to be sampled.
+        // Unsupported for a TextureCubeArray on a device without cube arrays, and for a render target of a sampleCount
+        // the device cannot draw with; every device can draw with 1, with 4 and with its own sampleCount().
         [[nodiscard]] virtual std::expected<TextureHandle, ngen::Error> createTexture(
             const TextureDescription &description) = 0;
 
         // Replaces the whole texture's pixels (textureBytes of them). Waits until the GPU has finished every
         // submitted frame, copies, and returns once the texture holds the new pixels. May be called whether or not
-        // a frame is being recorded; that frame sees the new pixels.
+        // a frame is being recorded; that frame sees the new pixels. A null or stale handle or a render target is
+        // InvalidArgument and changes nothing.
         [[nodiscard]] virtual std::expected<void, ngen::Error> writeTexture(TextureHandle texture,
                                                                             std::span<const std::byte> pixels) = 0;
+
+        // What the texture was created from; none for a null or stale handle.
+        [[nodiscard]] virtual std::optional<TextureDescription> textureDescription(TextureHandle texture) const = 0;
 
         [[nodiscard]] virtual std::expected<SamplerHandle, ngen::Error> createSampler(
             const SamplerDescription &description) = 0;
@@ -89,9 +95,9 @@ namespace ngen::rhi
         // an entry names a null or stale handle, its buffer lacks the usage of the binding's kind (Uniform, Storage
         // or Texel), a StorageBuffer's range or whole buffer is above kMaxStorageRange, or a BufferRange's offset, a
         // texel buffer's included, is not a multiple of bufferOffsetAlignment() or the range ends past its buffer's
-        // end, or a texture's dimension is not its layout binding's. May be called while a frame is being recorded,
-        // and the group bound later in that frame. Destroying one of its resources leaves the group alive, but binding
-        // it afterwards is misuse.
+        // end, a texture's dimension is not its layout binding's, or a texture is a Depth one of more than one sample.
+        // May be called while a frame is being recorded, and the group bound later in that frame. Destroying one of its
+        // resources leaves the group alive, but binding it afterwards is misuse.
         [[nodiscard]] virtual std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description) = 0;
 
@@ -137,9 +143,10 @@ namespace ngen::rhi
         // the transform is Rotate90 or Rotate270, else equal to it; {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainWindowSize() const = 0;
 
-        // The format of the depth image, chosen when the device is created and fixed for its life. While a swap
+        // The device's depth format, of the depth image and of Depth textures, chosen when the device is created and
+        // fixed for its life. While a swap
         // chain exists the device owns one depth image of swapChainSize(), created, recreated and destroyed with
-        // the swap chain and used by every frame.
+        // the swap chain and used by every frame. It is the only depth image the device makes for itself.
         [[nodiscard]] virtual DepthFormat depthFormat() const = 0;
 
         // The samples per pixel the swap chain image is rendered with, chosen when the device is created and fixed

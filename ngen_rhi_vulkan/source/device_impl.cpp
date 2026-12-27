@@ -227,6 +227,11 @@ namespace ngen::rhi::vulkan
         return {};
     }
 
+    std::optional<TextureDescription> DeviceImpl::textureDescription(const TextureHandle texture) const
+    {
+        return resources_->textureDescription(texture);
+    }
+
     std::expected<SamplerHandle, ngen::Error> DeviceImpl::createSampler(const SamplerDescription &description)
     {
         return resources_->createSampler(description);

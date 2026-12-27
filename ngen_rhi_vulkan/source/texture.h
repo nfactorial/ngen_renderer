@@ -16,20 +16,30 @@
 
 namespace ngen::rhi::vulkan
 {
-    // A texture handle's resource: an Image of its dimension's type and layers, whose view is of its dimension's
-    // view type.
-    // Between uploads it is in SHADER_READ_ONLY_OPTIMAL. Move-only, as its Image is.
+    // A texture handle's resource: an Image of its dimension's type and layers, whose view is of its dimension's view
+    // type, and which shaders sample; a colour render target of more than one sample has a multisampled Image besides,
+    // which is drawn to and resolved into it. A Depth texture of more than one sample is the one Image of that count,
+    // which shaders cannot sample. Between frames and uploads a multisampled image is in its attachment layout, and
+    // every other image in SHADER_READ_ONLY_OPTIMAL. Move-only, as its Images are.
     class Texture
     {
     public:
-        // Makes the image and view only; the image's contents and layout are set by Uploader::clear. The
-        // description has already been validated.
+        // Makes the images and views only; their contents and layouts are set by Uploader::clear. The description has
+        // already been validated, and the device draws with its sampleCount. depthFormat is a Depth texture's.
         [[nodiscard]] static std::expected<Texture, ngen::Error> create(VkDevice device, VmaAllocator allocator,
-                                                                        const TextureDescription &description);
+                                                                        const TextureDescription &description,
+                                                                        VkFormat depthFormat);
 
-        [[nodiscard]] VkImage image() const
+        // The image the view is of: the one shaders sample, or a multisampled Depth texture's one image.
+        [[nodiscard]] const Image &image() const
         {
-            return image_.image();
+            return image_;
+        }
+
+        // A multisampled colour render target's image of its sampleCount; owns nothing for every other texture.
+        [[nodiscard]] const Image &multisampled() const
+        {
+            return multisampled_;
         }
 
         [[nodiscard]] VkImageView view() const
@@ -43,9 +53,10 @@ namespace ngen::rhi::vulkan
         }
 
     private:
-        Texture(Image image, const TextureDescription &description);
+        Texture(Image image, Image multisampled, const TextureDescription &description);
 
         Image image_;
+        Image multisampled_;
         TextureDescription description_{};
     };
 
@@ -97,13 +108,14 @@ namespace ngen::rhi::vulkan
         Uploader &operator=(const Uploader &) = delete;
         ~Uploader();
 
-        // Every layer and slice: UNDEFINED -> TRANSFER_DST_OPTIMAL, clear to zero, -> SHADER_READ_ONLY_OPTIMAL.
+        // Every layer and slice of each of the texture's images: UNDEFINED -> TRANSFER_DST_OPTIMAL, clear to zero
+        // (depth 0), -> the layout the image is in between frames.
         [[nodiscard]] std::expected<void, ngen::Error> clear(const Texture &texture);
 
         // Every layer and slice: SHADER_READ_ONLY_OPTIMAL -> TRANSFER_DST_OPTIMAL, copy from a staging buffer,
         // -> SHADER_READ_ONLY_OPTIMAL.
-        // The caller has waited for every submitted frame and checked that pixels.size() is textureBytes of the
-        // texture's description.
+        // The caller has waited for every submitted frame and checked that the texture is no render target and that
+        // pixels.size() is textureBytes of its description.
         [[nodiscard]] std::expected<void, ngen::Error> write(const Texture &texture,
                                                              std::span<const std::byte> pixels);
 

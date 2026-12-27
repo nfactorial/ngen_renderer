@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace ngen::rhi::vulkan
@@ -52,7 +53,11 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description, VkFormat swapChainFormat);
 
-        // writeTexture's refusals: a null or stale handle, or a byte count that is not the texture's textureBytes.
+        // As the Device's.
+        [[nodiscard]] std::optional<TextureDescription> textureDescription(TextureHandle texture) const;
+
+        // writeTexture's refusals: a null or stale handle, a render target, or a byte count that is not the texture's
+        // textureBytes.
         [[nodiscard]] std::expected<void, ngen::Error> checkTextureWrite(TextureHandle texture, size_t bytes) const;
 
         // The upload. The caller's pixels have passed checkTextureWrite, and the GPU has finished every submitted

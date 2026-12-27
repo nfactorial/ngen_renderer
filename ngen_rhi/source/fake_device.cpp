@@ -339,6 +339,10 @@ namespace ngen::rhi
         {
             return invalid("writeTexture: the texture handle is null or stale");
         }
+        if (target->renderTarget)
+        {
+            return invalid("writeTexture: the texture is a render target, which is only drawn to");
+        }
         const uint64_t expected = textureBytes(*target);
         if (pixels.size() != expected)
         {
@@ -348,6 +352,12 @@ namespace ngen::rhi
         // Like the GPU wait: every submitted frame is finished once the pixels are in.
         completeFrames();
         return {};
+    }
+
+    std::optional<TextureDescription> FakeDevice::textureDescription(const TextureHandle texture) const
+    {
+        const TextureDescription *const target = textures_.get(texture);
+        return target != nullptr ? std::optional(*target) : std::nullopt;
     }
 
     std::expected<SamplerHandle, ngen::Error> FakeDevice::createSampler(const SamplerDescription &description)

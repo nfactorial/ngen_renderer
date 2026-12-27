@@ -459,6 +459,12 @@ namespace ngen::rhi
                                " takes a " + std::string(name(binding.dimension)) + ", but the texture is a " +
                                std::string(name(texture->dimension)));
             }
+            if (texture->format == TextureFormat::Depth && texture->sampleCount > 1)
+            {
+                return invalid("BindGroupDescription.entries: binding " + std::to_string(binding.binding) +
+                               " is a Depth texture of " + std::to_string(texture->sampleCount) +
+                               " samples, which shaders cannot read because depth is not resolved");
+            }
             return {};
         }
 
@@ -499,6 +505,21 @@ namespace ngen::rhi
             return 8;
         case TexelFormat::R32G32B32A32Float:
             return 16;
+        }
+        return 0;
+    }
+
+    uint32_t texelSize(const TextureFormat format)
+    {
+        switch (format)
+        {
+        case TextureFormat::R8G8B8A8Unorm:
+        case TextureFormat::R8G8B8A8Srgb:
+            return 4;
+        case TextureFormat::R16G16B16A16Float:
+            return 8;
+        case TextureFormat::Depth:
+            break;
         }
         return 0;
     }
@@ -619,8 +640,8 @@ namespace ngen::rhi
 
     uint64_t textureBytes(const TextureDescription &description)
     {
-        // 4 bytes per pixel in both formats.
-        return uint64_t{description.width} * description.height * description.depth * description.layers * 4;
+        return uint64_t{description.width} * description.height * description.depth * description.layers *
+               texelSize(description.format);
     }
 
     std::expected<void, ngen::Error> validate(const TextureDescription &description)
@@ -630,6 +651,10 @@ namespace ngen::rhi
         if (dimension < TextureDimension::Texture1D || dimension > TextureDimension::TextureCubeArray)
         {
             return invalid("TextureDescription.dimension is not a TextureDimension");
+        }
+        if (description.format < TextureFormat::R8G8B8A8Unorm || description.format > TextureFormat::Depth)
+        {
+            return invalid("TextureDescription.format is not a TextureFormat");
         }
 
         const bool volume = dimension == TextureDimension::Texture3D;
@@ -673,6 +698,25 @@ namespace ngen::rhi
         {
             return invalid("TextureDescription.layers makes " + std::to_string(textureBytes(description)) +
                            " bytes of pixels, above kMaxTextureBytes (" + std::to_string(kMaxTextureBytes) + ")");
+        }
+        if (description.renderTarget && dimension != TextureDimension::Texture2D)
+        {
+            return invalid("TextureDescription.renderTarget is set on a " + dimensionName +
+                           ", but a render target is a Texture2D");
+        }
+        if (description.format == TextureFormat::Depth && !description.renderTarget)
+        {
+            return invalid("TextureDescription.format is Depth, which only a renderTarget can have");
+        }
+        const uint32_t samples = description.sampleCount;
+        if (samples != 1 && samples != 2 && samples != 4 && samples != 8)
+        {
+            return invalid("TextureDescription.sampleCount is " + std::to_string(samples) + ", but must be 1, 2, 4 or 8");
+        }
+        if (samples != 1 && !description.renderTarget)
+        {
+            return invalid("TextureDescription.sampleCount is " + std::to_string(samples) +
+                           ", but only a renderTarget has more than 1");
         }
         return {};
     }

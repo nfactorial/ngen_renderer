@@ -2801,3 +2801,45 @@ TEST_F(FakeDeviceTest, AGroupOverARangeOfADestroyedBufferIsRefusedByBindGroup)
         EXPECT_FALSE(std::holds_alternative<BindGroupCommand>(command));
     }
 }
+
+TEST_F(FakeDeviceTest, ARenderTargetsDescriptionIsGivenUntilItIsDestroyedAndItCannotBeWritten)
+{
+    TextureDescription description{8, 4, TextureFormat::R16G16B16A16Float};
+    description.renderTarget = true;
+    description.sampleCount = 4;
+    const auto texture = device.createTexture(description);
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+
+    const auto found = device.textureDescription(*texture);
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(found->width, 8u);
+    EXPECT_EQ(found->height, 4u);
+    EXPECT_EQ(found->format, TextureFormat::R16G16B16A16Float);
+    EXPECT_TRUE(found->renderTarget);
+    EXPECT_EQ(found->sampleCount, 4u);
+
+    attach();
+    ASSERT_NE(begin(), nullptr);
+    ASSERT_TRUE(device.endFrame().has_value());
+    const auto written = device.writeTexture(*texture, std::vector<std::byte>(textureBytes(description)));
+    ASSERT_FALSE(written.has_value());
+    EXPECT_EQ(written.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_NE(written.error().message.find("render target"), std::string::npos) << written.error().message;
+    // A refused write changes nothing: the frame is not waited for.
+    EXPECT_EQ(device.framesFinished(), 0u);
+
+    device.destroy(*texture);
+    EXPECT_FALSE(device.textureDescription(*texture).has_value());
+    EXPECT_FALSE(device.textureDescription(TextureHandle{}).has_value());
+}
+
+TEST_F(FakeDeviceTest, ItDrawsToTexturesOfEveryValidSampleCount)
+{
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        TextureDescription description{4, 4, TextureFormat::Depth};
+        description.renderTarget = true;
+        description.sampleCount = samples;
+        EXPECT_TRUE(device.createTexture(description).has_value()) << samples;
+    }
+}

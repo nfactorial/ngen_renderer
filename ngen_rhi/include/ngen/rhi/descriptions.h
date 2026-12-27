@@ -206,7 +206,8 @@ namespace ngen::rhi
         friend bool operator==(const BindGroupLayout &, const BindGroupLayout &) = default;
     };
 
-    // The format of the swap chain's depth image: depth only, with no stencil. The backend chooses it.
+    // The device's depth format, of the swap chain's depth image and of Depth textures: depth only, with no stencil. The
+    // backend chooses it.
     enum class DepthFormat
     {
         D32Float,
@@ -260,18 +261,27 @@ namespace ngen::rhi
         DepthState depth;
     };
 
-    // 4 bytes per pixel, rows top to bottom, tightly packed.
+    // Rows top to bottom, tightly packed. Depth is the device's depthFormat(): a shader reads its depth in the red
+    // channel, through a sampler with Nearest filters, because a device need not filter depth.
     enum class TextureFormat
     {
         R8G8B8A8Unorm,
         R8G8B8A8Srgb,
+        R16G16B16A16Float,
+        Depth,
     };
 
-    // A texture with one mip level, sampled by shaders. width, height, depth and layers are each at least 1. width
-    // and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth has that limit too;
-    // layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1 for the 1D
-    // dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D, 6 for
-    // TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
+    // The bytes a pixel of the format takes: 4, 4 and 8; 0 for Depth, whose pixels are never given, and for a value
+    // outside the enum.
+    [[nodiscard]] uint32_t texelSize(TextureFormat format);
+
+    // A texture with one mip level, sampled by shaders. A renderTarget can also be drawn to, with sampleCount samples
+    // per pixel; shaders then sample its resolved colour. A renderTarget is a Texture2D, a Depth texture is a
+    // renderTarget, and sampleCount is 1, 2, 4 or 8, and 1 without renderTarget. width, height, depth and layers are
+    // each at least 1. width and height are at most kMaxTextureSize, or kMaxTextureSize3D for a Texture3D, whose depth
+    // has that limit too; layers is at most kMaxTextureLayers and textureBytes at most kMaxTextureBytes. height is 1
+    // for the 1D dimensions, depth is 1 for all but Texture3D, and layers is 1 for Texture1D, Texture2D and Texture3D,
+    // 6 for TextureCube and a multiple of 6 for TextureCubeArray. A cube's width and height are equal; its faces are
     // layers, in the order +X, -X, +Y, -Y, +Z, -Z.
     struct TextureDescription
     {
@@ -281,10 +291,12 @@ namespace ngen::rhi
         TextureDimension dimension = TextureDimension::Texture2D;
         uint32_t depth = 1;
         uint32_t layers = 1;
+        bool renderTarget = false;
+        uint32_t sampleCount = 1;
     };
 
-    // width x height x depth x layers x 4: the size of a texture's pixels, which are given layer by layer, in each
-    // depth slice by slice, and in each row by row.
+    // width x height x depth x layers x the format's texelSize: the size of a texture's pixels, which are given layer by
+    // layer, in each depth slice by slice, and in each row by row.
     [[nodiscard]] uint64_t textureBytes(const TextureDescription &description);
 
     // The limits every Vulkan 1.1 device supports: a texture's width and height, a 3D texture's width, height and
@@ -502,8 +514,8 @@ namespace ngen::rhi
     // BufferHandle, the whole buffer: the buffer's usage has the flag of the binding's kind (Uniform, Storage or
     // Texel), the range's offset is a multiple of alignment (the device's bufferOffsetAlignment(), above 0), the range
     // ends within the buffer, where overflow counts as past the end, and a StorageBuffer's is at most kMaxStorageRange.
-    // A texture has the dimension of its layout binding; the message names both. Each failure is InvalidArgument naming
-    // the binding.
+    // A texture has the dimension of its layout binding; the message names both. It is not a Depth texture of more than
+    // one sample, because depth is not resolved. Each failure is InvalidArgument naming the binding.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const BindGroupEntry &entry, const LayoutBinding &binding,
                                                             const BoundDescription &found, uint32_t alignment);
 
