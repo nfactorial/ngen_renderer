@@ -23,8 +23,6 @@ backend) and renderer.
 
 Check: the example's lit die shows an emissive strength, a non-default index of refraction and specular colour, and a texture on its second UV set.
 
-- Shared vertex layout function (change to `material-store`): one internal function gives the pipeline bindings and attributes for a `VertexLayout`, used by `MaterialStore` and by the shading tests that describe their pipelines themselves (`ngen_renderer/tests/material_shading_tests.cpp`), in place of the copy written out there; nothing public changes; decided plan into this milestone by the user for Standard to glTF item 4.F1.
-
 ### Milestone: Render to texture
 
 Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
