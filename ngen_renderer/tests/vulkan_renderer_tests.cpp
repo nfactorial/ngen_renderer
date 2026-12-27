@@ -1,7 +1,8 @@
 // Spec: renderer, material-store. Behaviour changes go through them.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
-// declaring the frame group, with a shader that reads it, is accepted too, and that a mesh item drawn through a
+// declaring the frame group, with a shader that reads it, is accepted too, with or without a group and push
+// constants of its own, and that a mesh item drawn through a
 // Standard test material draws with depth, and that a material's pipeline from each test material, and of each blend on
 // a multisampled device, is accepted.
 // Labelled gpu.
@@ -102,7 +103,7 @@ namespace
 
     private:
         using OwnedHandle =
-            std::variant<BufferHandle, ShaderHandle, PipelineHandle, TextureHandle, SamplerHandle>;
+            std::variant<BufferHandle, ShaderHandle, PipelineHandle, TextureHandle, SamplerHandle, BindGroupHandle>;
 
         uint32_t sampleCount_;
         bool sdlStarted_ = false;
@@ -186,6 +187,61 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
     item.pipeline = *pipeline;
     item.vertexBuffers = {{0, *buffer}};
     item.vertexCount = 3;
+    list.add(item);
+
+    for (int frame = 0; frame < 3; ++frame)
+    {
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
+    }
+}
+
+TEST_F(VulkanRendererTest, RenderPresentsADrawItemWithAGroupAndPushConstantsWithoutAWarningOrError)
+{
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_DRAW_RESOURCES_SHADER_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled draw resources shader is missing: "
+                               << NGEN_TEST_DRAW_RESOURCES_SHADER_PATH;
+    const auto shader = device->createShader({code});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    own(*shader);
+
+    const BindGroupLayout layout{{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
+    const std::array<float, 4> tint{1.0f, 0.5f, 0.25f, 1.0f};
+    GraphicsPipelineDescription pipelineDescription;
+    pipelineDescription.vertex = {*shader, "vertexMain"};
+    pipelineDescription.fragment = {*shader, "fragmentMain"};
+    pipelineDescription.cull = CullMode::None;
+    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
+    pipelineDescription.groups[static_cast<size_t>(BindingSlot::Material)] = layout;
+    pipelineDescription.pushConstantSize = sizeof(tint);
+    const auto pipeline = device->createPipeline(pipelineDescription);
+    ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+    own(*pipeline);
+
+    const auto texture = device->createTexture(TextureDescription{1, 1});
+    ASSERT_TRUE(texture.has_value()) << texture.error().message;
+    own(*texture);
+    const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+    ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
+    const auto sampler = device->createSampler(SamplerDescription{});
+    ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
+    own(*sampler);
+    const auto group = device->createBindGroup({layout, {{0, *texture}, {1, *sampler}}});
+    ASSERT_TRUE(group.has_value()) << group.error().message;
+    own(*group);
+
+    auto renderer = Renderer::create(*device, RendererConfiguration{});
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+
+    RenderList list;
+    DrawItem item;
+    item.stage = (*renderer)->stage("UI").value();
+    item.pipeline = *pipeline;
+    item.vertexCount = 3;
+    item.group = *group;
+    const auto tintBytes = std::as_bytes(std::span(tint));
+    item.pushConstants.assign(tintBytes.begin(), tintBytes.end());
     list.add(item);
 
     for (int frame = 0; frame < 3; ++frame)

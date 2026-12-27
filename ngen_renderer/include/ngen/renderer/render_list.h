@@ -7,6 +7,7 @@
 #include <ngen/rhi/handle.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -55,7 +56,9 @@ namespace ngen::renderer
     };
 
     // A draw item's pipeline declares the renderer's frameGroupLayout() at BindingSlot::Frame, and its depth use
-    // matches its stage's `depth`; its vertex shader applies the frame's rotation to its clip position.
+    // matches its stage's `depth`; its vertex shader applies the frame's rotation to its clip position. The item gives a
+    // `group` exactly when its pipeline declares a Material layout, and `pushConstants` of exactly its pipeline's
+    // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; the renderer does not.
     struct DrawItem
     {
         StageId stage;
@@ -65,6 +68,8 @@ namespace ngen::renderer
         uint32_t instanceCount = 1;
         uint32_t firstVertex = 0;
         uint32_t firstInstance = 0;
+        rhi::BindGroupHandle group;           // bound at BindingSlot::Material; null for none
+        std::vector<std::byte> pushConstants; // empty for none
     };
 
     // An indexed draw from buffers the game created, placed by `world` and drawn through its stage's camera: its clip

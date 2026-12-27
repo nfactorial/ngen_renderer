@@ -141,6 +141,143 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
     EXPECT_EQ(onlyFrame(), expected);
 }
 
+namespace
+{
+    class RendererDrawItemResourceTest : public RendererTest
+    {
+    protected:
+        // A pipeline with no vertex input, a Material group of a texture and a sampler, and 16 bytes of push constants.
+        PipelineHandle makeResourcePipeline()
+        {
+            GraphicsPipelineDescription description = resourcePipeline();
+            description.bindings.clear();
+            description.attributes.clear();
+            return device.createPipeline(description).value();
+        }
+
+        // drawItemPipeline(), its vertex binding kept, with that Material group and those push constants.
+        GraphicsPipelineDescription resourcePipeline()
+        {
+            GraphicsPipelineDescription description = drawItemPipeline();
+            description.groups[static_cast<size_t>(BindingSlot::Material)] = resourceLayout();
+            description.pushConstantSize = 16;
+            return description;
+        }
+
+        BindGroupHandle makeGroup()
+        {
+            return device
+                .createBindGroup({resourceLayout(), {{0, makeTexture()}, {1, makeSampler()}}})
+                .value();
+        }
+
+        DrawItem resourceItem(const PipelineHandle pipeline, const BindGroupHandle group, const std::byte value)
+        {
+            DrawItem draw;
+            draw.stage = renderer->stage("UI").value();
+            draw.pipeline = pipeline;
+            draw.vertexCount = 3;
+            draw.group = group;
+            draw.pushConstants.assign(16, value);
+            return draw;
+        }
+
+    private:
+        static BindGroupLayout resourceLayout()
+        {
+            return {{{0, BindingKind::SampledTexture}, {1, BindingKind::Sampler}}};
+        }
+    };
+
+    const std::vector<std::byte> kFirstPush(16, std::byte{1});
+    const std::vector<std::byte> kSecondPush(16, std::byte{2});
+} // namespace
+
+TEST_F(RendererDrawItemResourceTest, RenderBindsEachDrawItemsGroupAndPushesItsConstants)
+{
+    const PipelineHandle p = makeResourcePipeline();
+    const BindGroupHandle g = makeGroup();
+    const BindGroupHandle h = makeGroup();
+
+    RenderList list;
+    list.add(resourceItem(p, g, std::byte{1}));
+    list.add(resourceItem(p, h, std::byte{2}));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    EXPECT_FALSE(f.isNull());
+    const std::vector<RecordedCommand> expected{
+        kInitial,
+        BeginRenderingCommand{kClear},
+        BindPipelineCommand{p},
+        BindGroupCommand{BindingSlot::Frame, f},
+        BindGroupCommand{BindingSlot::Material, g},
+        PushConstantsCommand{kFirstPush},
+        DrawCommand{3, 1, 0, 0},
+        BindGroupCommand{BindingSlot::Material, h},
+        PushConstantsCommand{kSecondPush},
+        DrawCommand{3, 1, 0, 0},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(onlyFrame(), expected);
+}
+
+TEST_F(RendererDrawItemResourceTest, RenderBindsTheGroupThenTheVertexBuffersThenPushesTheConstants)
+{
+    const PipelineHandle p = device.createPipeline(resourcePipeline()).value();
+    const BindGroupHandle g = makeGroup();
+    const BufferHandle b = makeBuffer();
+
+    DrawItem draw = resourceItem(p, g, std::byte{1});
+    draw.vertexBuffers = {{0, b}};
+    RenderList list;
+    list.add(draw);
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    EXPECT_FALSE(f.isNull());
+    const std::vector<RecordedCommand> expected{
+        kInitial,
+        BeginRenderingCommand{kClear},
+        BindPipelineCommand{p},
+        BindGroupCommand{BindingSlot::Frame, f},
+        BindGroupCommand{BindingSlot::Material, g},
+        BindVertexBufferCommand{0, b, 0},
+        PushConstantsCommand{kFirstPush},
+        DrawCommand{3, 1, 0, 0},
+        EndRenderingCommand{},
+    };
+    EXPECT_EQ(onlyFrame(), expected);
+}
+
+TEST_F(RendererDrawItemResourceTest, RenderBindsAGroupOnceWhenDrawItemsOfOnePipelineShareIt)
+{
+    const PipelineHandle p = makeResourcePipeline();
+    const BindGroupHandle g = makeGroup();
+
+    RenderList list;
+    list.add(resourceItem(p, g, std::byte{1}));
+    list.add(resourceItem(p, g, std::byte{2}));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Material), std::vector<BindGroupHandle>{g});
+    EXPECT_EQ(commandsOf<PushConstantsCommand>(onlyFrame()).size(), 2u);
+}
+
+TEST_F(RendererDrawItemResourceTest, RenderBindsASharedGroupAgainAfterAnotherPipeline)
+{
+    const PipelineHandle p = makeResourcePipeline();
+    const PipelineHandle q = makeResourcePipeline();
+    const BindGroupHandle g = makeGroup();
+
+    RenderList list;
+    list.add(resourceItem(p, g, std::byte{1}));
+    list.add(resourceItem(q, g, std::byte{2}));
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Material), (std::vector<BindGroupHandle>{g, g}));
+}
+
 TEST_F(RendererTest, RenderClearsToConfiguredColorOnTheFirstPassOnly)
 {
     RendererConfiguration custom;

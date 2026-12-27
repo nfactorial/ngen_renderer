@@ -49,13 +49,18 @@ target_link_libraries(ngen_renderer_tests PRIVATE
 # The tests of internal types include them from the library's source folder.
 target_include_directories(ngen_renderer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../source)
 
-# The gpu tests' own Slang module: a vertex shader that reads the renderer's Frame group.
+# The gpu tests' own Slang modules: a vertex shader that reads the renderer's Frame group, and one for a draw item
+# with a group and push constants of its own.
 set(TEST_FRAME_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_frame.spv)
 ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_frame.slang ${TEST_FRAME_SHADER_OUTPUT})
-add_custom_target(ngen_renderer_test_shaders DEPENDS ${TEST_FRAME_SHADER_OUTPUT})
+set(TEST_DRAW_RESOURCES_SHADER_OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/shaders/test_draw_resources.spv)
+ngen_compile_slang(${CMAKE_CURRENT_SOURCE_DIR}/shaders/test_draw_resources.slang ${TEST_DRAW_RESOURCES_SHADER_OUTPUT})
+add_custom_target(ngen_renderer_test_shaders
+    DEPENDS ${TEST_FRAME_SHADER_OUTPUT} ${TEST_DRAW_RESOURCES_SHADER_OUTPUT})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_shaders)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_FRAME_SHADER_PATH="${TEST_FRAME_SHADER_OUTPUT}"
+    NGEN_TEST_DRAW_RESOURCES_SHADER_PATH="${TEST_DRAW_RESOURCES_SHADER_OUTPUT}"
 )
 
 # The test materials, built through ngen_compile_material: for each built-in model, for a test-only model given by

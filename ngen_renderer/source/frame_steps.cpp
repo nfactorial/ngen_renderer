@@ -164,12 +164,25 @@ namespace ngen::renderer
         // The forward shader's push constants: a mesh's world matrix then its packed light set.
         constexpr size_t kMeshPushBytes = sizeof(Matrix4) + kLightSetBytes;
 
+        // Binds `group` at BindingSlot::Material unless it is null or `bound`, the group already bound there since the
+        // last pipeline bind.
+        void bindMaterialGroup(rhi::CommandList &commands, const rhi::BindGroupHandle group, rhi::BindGroupHandle &bound)
+        {
+            if (!group.isNull() && !(group == bound))
+            {
+                commands.bindGroup(rhi::BindingSlot::Material, group);
+                bound = group;
+            }
+        }
+
         // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass. Binding a
-        // pipeline clears every group, so the frame group is bound after each one.
+        // pipeline clears every group and the push constants, so the frame group is bound after each one, an item's
+        // group is bound again, and each item with push constants pushes its own.
         void recordItems(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
                          const std::span<const DrawItem *const> items)
         {
             std::optional<rhi::PipelineHandle> bound;
+            rhi::BindGroupHandle boundGroup; // null while no material group is bound
             for (const DrawItem *item : items)
             {
                 if (!bound || !(*bound == item->pipeline))
@@ -177,10 +190,16 @@ namespace ngen::renderer
                     commands.bindPipeline(item->pipeline);
                     commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
                     bound = item->pipeline;
+                    boundGroup = {};
                 }
+                bindMaterialGroup(commands, item->group, boundGroup);
                 for (const VertexBufferBinding &vertexBuffer : item->vertexBuffers)
                 {
                     commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
+                }
+                if (!item->pushConstants.empty())
+                {
+                    commands.pushConstants(item->pushConstants);
                 }
                 commands.draw(item->vertexCount, item->instanceCount, item->firstVertex, item->firstInstance);
             }
@@ -210,11 +229,7 @@ namespace ngen::renderer
                     boundPipeline = binding.pipeline;
                     boundGroup = {};
                 }
-                if (!binding.group.isNull() && !(binding.group == boundGroup))
-                {
-                    commands.bindGroup(rhi::BindingSlot::Material, binding.group);
-                    boundGroup = binding.group;
-                }
+                bindMaterialGroup(commands, binding.group, boundGroup);
                 for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
                 {
                     commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
