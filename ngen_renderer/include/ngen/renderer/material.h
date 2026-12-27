@@ -173,7 +173,7 @@ namespace ngen::renderer
         [[nodiscard]] static rhi::BindGroupLayout groupLayout(const MaterialDescription &description);
 
     private:
-        // Holds the device, the layouts and the materials.
+        // Holds the device, the layouts, what each stage list draws to and the materials.
         struct Impl;
 
         std::unique_ptr<Impl> impl_;

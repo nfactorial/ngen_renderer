@@ -145,9 +145,9 @@ namespace ngen::rhi
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainWindowSize() const = 0;
 
         // The device's depth format, of the depth image and of Depth textures, chosen when the device is created and
-        // fixed for its life. While a swap
-        // chain exists the device owns one depth image of swapChainSize(), created, recreated and destroyed with
-        // the swap chain and used by every frame. It is the only depth image the device makes for itself.
+        // fixed for its life. While a swap chain exists the device owns one depth image of swapChainSize(), created,
+        // recreated and destroyed with the swap chain and used by every frame. It is the only depth image the device
+        // makes for itself.
         [[nodiscard]] virtual DepthFormat depthFormat() const = 0;
 
         // The samples per pixel the swap chain image is rendered with, chosen when the device is created and fixed
