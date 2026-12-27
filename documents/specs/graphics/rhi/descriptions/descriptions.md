@@ -243,3 +243,43 @@ The plain values that say what to create, and the rules they must keep.
 - A pipeline description with no `targets`, with `SwapChainTarget` twice, with a `TextureTarget` of `Depth`,
   and with one of 3 samples are each `InvalidArgument` naming `targets`; `R16G16B16A16Float` with 1 sample and
   with 4 beside `SwapChainTarget` is valid.
+
+## Pending changes
+
+### One sample count check  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** The rule that a sample count is 1, 2, 4 or 8 becomes a public function, `isSampleCount`, in place of a private helper of
+`descriptions.cpp`. The Vulkan device's check of `DeviceDescription` uses it, so the rule is written once. No behaviour changes.
+
+**Changes:**
+- **Replace** (Scope, In): "`formatSize`, both `texelSize`s, `textureBytes`, `rotateSize` and the description `validate` functions." with
+  "`formatSize`, both `texelSize`s, `textureBytes`, `isSampleCount`, `rotateSize` and the description `validate` functions."
+- **Add** (Interface, before `PipelineTarget`'s item): "- `bool isSampleCount(uint32_t samples)`: whether `samples` is a number of samples per pixel
+  that can be asked for: 1, 2, 4 or 8. Whether a device can draw with it is the device's to say."
+- **Add** (Acceptance): "- `isSampleCount` is true for 1, 2, 4 and 8, and false for 0, 3, 5, 6, 7, 9 and 16."
+
+**Read first:** `ngen_rhi/source/descriptions.cpp`, `ngen_rhi_vulkan/source/device_impl.cpp` (`DeviceImpl::create`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/descriptions.h` | modify | code |
+| `ngen_rhi/source/descriptions.cpp` | modify | code |
+| `ngen_rhi_vulkan/source/device_impl.cpp` `DeviceImpl::create`, and the include its own list needed | modify | code |
+| `ngen_rhi/tests/descriptions_tests.cpp` | modify | code |
+
+**Fixed:** `[[nodiscard]] bool isSampleCount(uint32_t samples)` in namespace `ngen::rhi`, declared in `descriptions.h`.
+**Guardrails:**
+- `DeviceImpl::create` still makes this check before it creates anything, and every error's code and message stay as they are.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · no other code in `ngen_rhi/source/` or
+  `ngen_rhi_vulkan/source/` lists the valid sample counts, error messages and comments aside · CLAUDE.md's checks pass for the machine in use,
+  existing tests each checking what they checked.
+- *Human check:* none: nothing the examples do changes.
+
+**Delegation:** Sonnet implementer, full review: a small move, but it adds to the RHI's public interface.

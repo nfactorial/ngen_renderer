@@ -203,3 +203,48 @@ With t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its s
   second `{Clear, DontCare, 0}` after the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear`
   they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
 - t imported twice makes `compile` return `InvalidArgument` naming its spelling.
+
+## Pending changes
+
+### Null texture imports refused  [ready]
+
+**Blocked by:** none
+**Milestone:** [Render to texture](../../../README.md)
+
+**Brief:** `compile` refuses a graph that imports a null `TextureHandle`, where it would otherwise compile the pass that uses it into one that
+draws to the swap chain's image.
+
+**Changes:**
+- **Add** (RenderGraph, Requirements, before the item on two imports of the same `BarrierTarget`): "- `compile` returns `InvalidArgument` when an
+  import is a null `TextureHandle`, whether or not a pass uses it, because a null `texture` in a `ColorTarget` or `DepthTarget` means the swap
+  chain's image. The message is `compile: a null texture is imported`."
+- **Replace** (RenderGraph, Requirements): "The first import that repeats an earlier one, in import order, is the one reported. This is checked
+  before any pass, so it is reported ahead of a pass's error," with "Imports are checked in the order they were made, each for being a null
+  texture and then for repeating an earlier one, and the first that fails is the one reported. They are checked before any pass, so a failing
+  import is reported ahead of a pass's error,".
+- **Add** (RenderGraph, Acceptance, at the end): "- With a null `TextureHandle` imported as `ShaderRead` and the swap chain image as `Undefined`,
+  `compile` returns `InvalidArgument` with the message `compile: a null texture is imported` for each of: one pass writing the null import; one
+  pass writing the swap chain image with the null import as depth; one reading it; and one that writes the swap chain image and doesn't use it.
+  `execute` onto a `FakeDevice` frame of each records no command.
+  - A null texture imported twice gives that message. `TestImage{1}` imported twice and then a null texture gives the message naming
+    `TestImage{1}`; the null texture imported first gives the null texture's."
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/render_graph.cpp` `RenderGraph::compile` | modify | code |
+| `ngen_renderer/include/ngen/renderer/render_graph.h` (the comments on `importTarget` or `compile`) | modify | code |
+| `ngen_renderer/tests/render_graph_tests.cpp` | modify | code |
+
+**Fixed:** `importTarget`'s signature: it still returns an id for any target, and `compile` reports the error.
+**Guardrails:**
+- A handle is null when its `isNull()` says so, whatever its index.
+- A stale handle compiles as before: the graph has no device to ask, and the command list reports it.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine in
+  use, existing tests each checking what they checked.
+- *Human check:* none: no example imports a null texture, and the tests show the refusal.
+
+**Delegation:** Sonnet implementer, full review: a small check with stated results, in a public interface the renderer draws every frame through.

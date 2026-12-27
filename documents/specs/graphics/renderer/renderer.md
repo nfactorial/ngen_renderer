@@ -407,7 +407,7 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 
 ### Render-to-texture stage lists  [ready]
 
-**Blocked by:** [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md), [Material store](material_store/material_store.md)
+**Blocked by:** [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md), [Material store](material_store/material_store.md), [Render graph](render_graph/render_graph.md) › `Null texture imports refused`, [RHI descriptions](../rhi/descriptions/descriptions.md) › `One sample count check`
 **Milestone:** [Render to texture](../../README.md)
 
 **Brief:** The configuration can hold named stage lists that draw to textures, beside the main one. Each frame the game submits render-to-texture
@@ -567,6 +567,8 @@ in `ngen_renderer/source/`; `ngen_renderer/tests/renderer_test_fixture.h`, `rend
 **Guardrails:**
 - Every resource made for the frame, whichever list it is for, is released after `endFrame`, on the failure paths too.
 - Two actions on one texture import it once: the graph refuses a second import.
+- A list with no depth texture imports none: the graph refuses a null texture.
+- `validate` checks a texture stage list's `sampleCount` with `rhi::isSampleCount`.
 
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in *Changes* is covered by a test · CLAUDE.md's checks pass for the machine
