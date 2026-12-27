@@ -110,7 +110,7 @@ if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
 
-    # The mesh example draws the sprites over its cube, so it compiles the sprites' scene too.
+    # The mesh example draws the sprites over its die, so it compiles the sprites' scene too.
     add_executable(example_mesh mesh/main.cpp mesh/mesh.cpp sprites/sprites.cpp)
     example_configure(example_mesh)
     example_add_material(example_mesh mesh mesh/mesh_material.slang)

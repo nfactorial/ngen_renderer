@@ -1,5 +1,5 @@
 // Spec: example. Behaviour changes go through it.
-// What tile_material.slang outputs, on a real Vulkan device with validation on: a quad covering a small image, its uv
+// What tile_material.slang outputs, on a real Vulkan device with validation on: a quad covering a small image, its uv0
 // running over the image, is drawn with the material and read back. Labelled gpu.
 #include "material_quad.h"
 #include "spirv_file.h"

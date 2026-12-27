@@ -74,7 +74,7 @@ namespace example::tests
         draw.vertices = uv1 ? std::span<const std::byte>(std::as_bytes(std::span(twoSets)))
                             : std::span<const std::byte>(std::as_bytes(std::span(quad)));
         draw.indices = indices;
-        // The world doubles the unit quad to cover clip space, so pixel (x, y) is at uv ((x + 0.5) / width,
+        // The world doubles the unit quad to cover clip space, so pixel (x, y) is at uv0 ((x + 0.5) / width,
         // (y + 0.5) / height).
         draw.world[0] = draw.world[5] = 2;
         draw.ambient = ambient;
@@ -82,7 +82,7 @@ namespace example::tests
         return ngen::renderer::tests::drawMaterial(test, draw);
     }
 
-    // The pixel's centre in uv.
+    // The pixel's centre in uv0.
     [[nodiscard]] inline std::array<double, 2> uvOf(const size_t index)
     {
         return {(static_cast<double>(index % kExtent.width) + 0.5) / kExtent.width,

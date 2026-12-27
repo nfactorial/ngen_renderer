@@ -50,8 +50,8 @@ namespace
         std::array<float, 4> variation{};
     };
 
-    // standard_probe.slang's parameters: white, opaque, flat, fully rough, unlit by itself and with glTF's default
-    // reflectance by default.
+    // standard_probe.slang's parameters: by default white, opaque, flat, fully rough, emitting nothing, and with glTF's
+    // default reflectance.
     struct StandardParameters
     {
         std::array<float, 4> albedoAlpha{1, 1, 1, 1};

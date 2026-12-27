@@ -199,7 +199,7 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
 TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
 {
     // A cube of side 2 about the origin: 8 corners, 12 triangles. Each vertex is the material's 48 bytes: position,
-    // normal, tangent (with its sign) and uv.
+    // normal, tangent (with its sign) and uv0.
     const std::array<float, 24> corners{-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1,
                                         -1, -1, 1,  1, -1, 1,  -1, 1, 1,  1, 1, 1};
     std::array<float, 8 * 12> vertices{};
