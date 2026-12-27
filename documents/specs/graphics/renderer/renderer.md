@@ -147,9 +147,9 @@ them, and a camera for each stage that has one.
 - `struct Camera { Matrix4 view{}; Matrix4 projection{}; }` and `struct StageCamera { StageId stage; Camera camera; }`
 - A camera's `view` is rigid (a rotation and a translation only); `render` does not check this.
 - `struct IndexBufferBinding { rhi::BufferHandle buffer; rhi::IndexType type = rhi::IndexType::Uint32; uint64_t offset = 0; }`
-- `struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; LightSet lights{}; }`, `MaterialHandle` being the [Material store](material_store/material_store.md) spec's
+- `struct MeshItem { StageId stage; MaterialHandle material; std::vector<VertexBufferBinding> vertexBuffers; IndexBufferBinding indexBuffer; uint32_t indexCount = 0; uint32_t firstIndex = 0; int32_t vertexOffset = 0; Matrix4 world{}; LightSet lights{}; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`, `MaterialHandle` and `VertexLayout` being the [Material store](material_store/material_store.md) spec's
   and `LightSet` the [Forward lighting](lighting/lighting.md) spec's: `lights` names the pool
-  lights that light it, none by default.
+  lights that light it, none by default. `vertexLayout` is the layout of the vertices in its buffer.
 - `struct Sprite { StageId stage; int32_t layer = 0; rhi::TextureHandle texture; rhi::SamplerHandle sampler; std::array<float, 2> position; std::array<float, 2> size; std::array<float, 4> uv = {0, 0, 1, 1}; std::array<float, 4> tint = {1, 1, 1, 1}; }`:
   `position` is the top-left corner in window pixels, from the window's top-left, y down; `size`
   is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners; the
@@ -230,7 +230,8 @@ draw items, mesh items or sprites, in stage order.
   `vertexCount` is above 0. A breach returns `InvalidArgument` naming the item's index in the
   list, and begins no frame. It then checks every camera: its stage is configured, or
   `InvalidArgument` naming the stage's index; then every mesh item: its stage is configured, its
-  `indexCount` is above 0, its stage has a camera in the list, and its material is live in the renderer's store, and `packLightSet` accepts its `lights` against the
+  `indexCount` is above 0, its stage has a camera in the list, its material is live in the renderer's
+  store and has the item's `vertexLayout`, and `packLightSet` accepts its `lights` against the
   list's light count, or `InvalidArgument` naming the mesh item's index in the list. Each begins no frame.
 - `render` also checks every sprite before beginning a frame: its stage is configured and both
   `size` components are above 0 (a NaN component fails). A breach returns `InvalidArgument`
@@ -331,6 +332,9 @@ draw items, mesh items or sprites, in stage order.
 - A mesh item whose material has no parameters and no resources records no
   `bindGroup(Material)`, and nothing reaches the sink.
 - A mesh item naming a destroyed material makes `render` return `InvalidArgument` naming mesh item 0, and begins no frame.
+- A mesh item of `TwoUvSets` whose material has `OneUvSet`, and the reverse, each make `render` return
+  `InvalidArgument` naming mesh item 0 and `vertexLayout`, and begin no frame. A pair of `TwoUvSets` is drawn, with one
+  `bindVertexBuffer`.
 - A list with ambient (0.1, 0.2, 0.3), one point light, and an Opaque mesh item whose `lights`
   holds index 0 creates an 8224-byte frame buffer equal to `packLightPool` of them, and its mesh
   push constants end with uints (1, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0). A frame with no lights
@@ -385,7 +389,3 @@ accepted by Vulkan. Likewise, a draw item whose pipeline declares `frameGroupLay
 `BindingSlot::Frame` and whose vertex shader reads it renders with no `Warning` or `Error`. With
 Opaque given `depth`, a list holding a camera, an Opaque indexed mesh item whose material is a `Standard` test material made
 with `depth` true, lit by a directional and a point light of the list's pool through its `lights`, and an Opaque sprite, renders 3 frames with no `Warning` or `Error`.
-
-## Pending changes
-
-### Second UV set  (in [Materials](material/material.md))

@@ -88,3 +88,5 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - Per-object parameters (change to `material`): a small block of values a draw can override without a new material.
 - Vertex deformation (change to `material`): materials that move vertices, with their code in the depth and shadow passes, previous-frame positions and wider bounds.
 - More material domains (change to `material`): decal and post-process materials, each its own contract.
+- Parallel-safe probe builds (change to `material-build`): the test probes' target waits for the test materials' target (`ngen_renderer/tests/CMakeLists.txt`), so a `--parallel` Visual Studio build no longer runs one material's link and reflection check twice at once and fails; decided keep by the answerer for Standard to glTF item 1.F1.
+- Failing texture and sampler calls in tests (change to `renderer`): `ForwardingDevice` (`ngen_renderer/tests/forwarding_device.h`) can make `createTexture`, `writeTexture` and `createSampler` fail, and the example scenes' tests cover a `create` that fails at each; decided keep by the answerer for Standard to glTF item 5.F1.
