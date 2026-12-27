@@ -46,8 +46,8 @@ the command list then records the command, or skips it and sends the error's mes
     state tracked for the target; for a `TestImage`, `barrier: a TestImage is a test-only
     target with no image behind it`. Tracked states change only through `CommandState`'s
     own methods.
-  - `std::expected<void, ngen::Error> barrier(const Barrier&)`: recording, no pass open, a
-    tracked target, then `validate(Barrier, trackedState)`; on success the target's state is
+  - `std::expected<void, ngen::Error> barrier(const Barrier&)`: recording, no pass open
+    (`barrier: called inside beginRendering and endRendering`), a tracked target, then `validate(Barrier, trackedState)`; on success the target's state is
     `after`.
   - `struct PassBegin { std::optional<Barrier> color; std::optional<Barrier> depth; }`: the
     transitions a pass makes for itself, colour first.
@@ -61,7 +61,7 @@ the command list then records the command, or skips it and sends the error's mes
   - `std::expected<void, ngen::Error> setScissor(int32_t x, int32_t y) const`: recording,
     then x and y not negative (`setScissor: x and y must not be negative`).
   - `struct FrameEnd { std::optional<ngen::Error> openPass; std::optional<Barrier> present; }` and
-    `FrameEnd endFrame()`: closes an open pass, giving `openPass`, an `InvalidArgument` error
+    `FrameEnd endFrame()`, called only while recording: closes an open pass, giving `openPass`, an `InvalidArgument` error
     with the message `endFrame: beginRendering has no matching endRendering` (the command list
     sends it), and moves the swap chain image to `Present` unless it is there, giving that
     transition; recording ends.
@@ -70,8 +70,8 @@ the command list then records the command, or skips it and sends the error's mes
   - `BindingState &bindings()`, and its `const` overload.
 
 **Requirements:**
-- Every misuse message of the RHI's `CommandList` that is not a backend's own failure comes from
-  `CommandState` or its `BindingState`, so every command list sends the same text.
+- Every misuse message of the RHI's `CommandList` comes from `CommandState` or its `BindingState`,
+  but for a backend's own failures and a null or stale pipeline or buffer handle, so every command list sends the same text.
 - Whether a handle names a live resource is each command list's own check, because the handle
   pools are the device's: a null or stale handle skips the command with a message naming it,
   and both command lists send the same text for the same command.

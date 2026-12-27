@@ -59,7 +59,8 @@ frames that end by presenting to the swap chain.
 - `enum class Severity { Info, Warning, Error }`
 - `using MessageSink = std::function<void(Severity, std::string_view)>`
 - `struct DeviceDescription { std::string applicationName; bool enableValidation = false; MessageSink messageSink; uint32_t sampleCount = 1; }`:
-  `sampleCount` is the samples per pixel asked for when rendering to the swap chain image, 1, 2, 4 or 8;
+  `sampleCount` is the samples per pixel asked for when rendering to the swap chain image, 1, 2, 4 or 8, and a
+  device may refuse to be created with any other;
   an empty `messageSink` means the default (warnings and errors to `stderr`, info dropped).
 - `DeviceDescription` also has `std::vector<std::byte> pipelineCache`: what an earlier device's
   `pipelineCacheData()` returned, or empty to start with an empty cache.
@@ -91,7 +92,8 @@ frames that end by presenting to the swap chain.
     `onSuspended` are ignored and `onResumed` returns `InvalidArgument`.
   - `std::expected<CommandList*, ngen::Error> beginFrame()`: waits until a frame slot is free and
     returns its command list, recording; `nullptr` (no error) when there is nothing to present to:
-    no window attached, suspended, a 0-sized window or a lost surface. The command list is valid until `endFrame`.
+    no window attached, suspended, a 0-sized window, a surface already reported lost, or a swap chain that
+    is out of date again as soon as it is recreated. The command list is valid until `endFrame`.
   - `std::expected<void, ngen::Error> endFrame()`: ends recording, submits, and presents. Called
     only after a `beginFrame` that returned a command list.
   - `ngen::platform::PixelSize swapChainSize() const`: the size of the images being presented,
@@ -132,6 +134,8 @@ frames that end by presenting to the swap chain.
   `StorageBuffer`'s range or whole buffer is above `kMaxStorageRange`, or a `BufferRange`'s `offset`, a
   texel buffer's included, is not a multiple of `bufferOffsetAlignment()` or the range ends past its
   buffer's end, computed so an overflow counts as past the end.
+- A device may also refuse, with `InvalidArgument` naming the binding, a `UniformBuffer` range above a limit of
+  its own, which is at least 16384 bytes.
 - `createBindGroup` returns `InvalidArgument` naming the binding when a texture's `dimension` is not its
   layout binding's; the message names both.
 - These `createBindGroup` errors, which take the device to find, name the binding alone, with no array
@@ -144,6 +148,9 @@ frames that end by presenting to the swap chain.
   group alive; binding the group afterwards is misuse (see *CommandList*).
 - `beginFrame` while a frame is being recorded, or `endFrame` without one, reports an `Error`
   message to the sink and returns `InvalidArgument`.
+- The `beginFrame` or `endFrame` that finds the surface lost returns `SurfaceLost`; `beginFrame` then returns
+  `nullptr` until `onResumed` succeeds. The one that finds the device lost returns `DeviceLost`, as a texture
+  upload may, and so does every `beginFrame` after it.
 - After `onResized`, the next `beginFrame` presents at the new size (the resize applies there); after `onSuspended`,
   `beginFrame` returns `nullptr` until `onResumed` succeeds.
 - `onSuspended` while a frame is being recorded takes effect once `endFrame` has ended that frame, so
@@ -163,9 +170,9 @@ frames that end by presenting to the swap chain.
   and store ops apply to that image, and a pass whose `store` is `Store` also resolves it into the swap
   chain image when the pass ends. The barrier target `SwapChainImage` names the two together, so commands
   and tracked states are the same at every sample count.
-- A device given `pipelineCache` bytes it cannot use is created with an empty cache, and sends one `Info`
-  message saying why. A device that uses them sends one `Info` message giving their size. One given none
-  sends neither.
+- A device that compiles pipelines, given `pipelineCache` bytes it cannot use, is created with an empty cache, and sends one `Info`
+  message saying why. One that uses them sends one `Info` message giving their size, and one given
+  none sends neither. A device that compiles nothing sends neither.
 - `framesFinished()` never counts the frame being recorded or one the GPU may still be executing, and it
   never decreases. It is brought up to date by each `beginFrame` and `waitIdle` at least, and between them
   may be behind the GPU. When `beginFrame` returns a command list it is at least `framesBegun()` −

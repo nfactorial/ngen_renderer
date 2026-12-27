@@ -34,7 +34,7 @@ records the command list's barriers. A device can also be created with no window
   `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`; Vulkan types appear in no public
   header.
 - The CMake target is `ngen_rhi_vulkan`, alias `ngen::rhi_vulkan`, depending on `ngen::rhi`,
-  `ngen::platform` and Vulkan. It does not depend on SDL.
+  `ngen::platform`, Vulkan and, privately, the Vulkan Memory Allocator. It does not depend on SDL.
 - Shaders are SPIR-V 1.3.
 - `attachWindow` and `onResumed` confirm that the context's queue family can present to the
   surface with `vkGetPhysicalDeviceSurfaceSupportKHR`. The swap chain's transform is reported

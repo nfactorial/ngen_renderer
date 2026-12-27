@@ -18,7 +18,7 @@ command list shares it, so every backend refuses the same commands with the same
 - The vertex and index range checks a draw makes.
 
 **Out (non-goals):**
-- Whether the command list is recording or inside a pass, and whether a handle is live.
+- Whether the command list is recording or inside a pass, and whether the handle a command is given is live.
 - Recording anything: it only checks and remembers.
 
 ## Constraints and key decisions
@@ -73,8 +73,8 @@ The bind groups, push constants, index buffer and vertex buffers a command list 
   layout differs from the bound pipeline's layout at that slot. Layouts are equal when their
   bindings are equal in order.
 - `pushConstants` fails with no pipeline bound in the pass, or when `size` is not exactly the
-  bound pipeline's `pushConstantSize`; a pipeline with `pushConstantSize` 0 accepts an empty
-  `data`.
+  bound pipeline's `pushConstantSize`; a pipeline with `pushConstantSize` 0 accepts a
+  `size` of 0.
 - `bindIndexBuffer` fails for a buffer lacking `BufferUsage::Index` (the message names the
   usage), or an offset at or past the buffer's size or not a multiple of the index size.
 - `bindVertexBuffer` fails for a buffer lacking `BufferUsage::Vertex`, an offset at or past the

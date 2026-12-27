@@ -58,8 +58,9 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
   same release. The fetch is pinned to `release-3.2.30`, with SDL's test library off.
 - The Android build uses the NDK's toolchain, the Vulkan headers and `libvulkan` of the NDK's
   sysroot, and the host's `slangc`; it builds no test target.
-- Tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
-  with `gtest_discover_tests`, and run by `ctest`. A test target is built only when the CMake
+- Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
+  with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools registered with
+  `add_test`. `ctest` runs both. A test target is built only when the CMake
   option `NGEN_BUILD_TESTS` is on (default ON), beside `NGEN_BUILD_EXAMPLE`. The test target is
   `ngen_platform_tests`.
 
@@ -138,7 +139,7 @@ the application.
 - Native handles come from the SDL3 window properties (`SDL_PROP_WINDOW_WIN32_HWND_POINTER` and
   `SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER`, `SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER`) and, on
   Apple, the `CAMetalLayer` of a Metal view made with `SDL_Metal_CreateView`. A missing Win32
-  handle gives `Internal`, a missing Metal layer gives `Internal` with SDL's error text, a missing Android window gives `SurfaceLost`, and any other platform
+  window handle gives `Internal`, a missing Metal layer gives `Internal` with SDL's error text, a missing Android window gives `SurfaceLost`, and any other platform
   gives `Unsupported`.
 - SDL's `SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED` for this window becomes `Resized` from the window's
   event watch, before the event is queued, because during a live resize SDL raises it only inside the

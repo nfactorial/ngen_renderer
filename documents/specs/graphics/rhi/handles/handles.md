@@ -59,7 +59,7 @@ destroyed values until they are finished with.
 **Requirements:**
 - The null handle is `{0, 0}`; issued handles have a generation of 1 or more.
 - Removing a value increments its slot's generation; a later `insert` may reuse the slot, and
-  the earlier handle stays stale.
+  the earlier handle stays stale until the slot's generation, which wraps past 0 to 1, comes round to its own.
 - A retired value is destroyed only by `freeFinished`, `clear` or the pool's destructor; its
   handle is stale from `retire` on.
 

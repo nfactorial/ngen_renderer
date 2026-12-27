@@ -130,8 +130,8 @@ that can be checked before a driver sees them.
   or hash does not match; or whose driver data does not begin with a `VkPipelineCacheHeaderVersionOne`
   of this GPU's vendor ID, device ID and pipeline cache UUID, with a `headerSize` of 32 and header version
   one.
-- The messages are `pipeline cache: starting from <n> bytes`, `<n>` being the size of `saved`, and
-  `pipeline cache: starting empty, because <why>`. `create` sends its message only once
+- `create` sends one `Info` message, or none when `saved` is empty: `pipeline cache: starting from <n> bytes`, `<n>` being the size of `saved`, or
+  `pipeline cache: starting empty, because <why>`. It is sent only once
   `vkCreatePipelineCache` has succeeded; a failure of that call returns the error alone.
 - `data()` accepts `VK_INCOMPLETE` from the `vkGetPipelineCacheData` call that reads the data, because
   what was written is still valid initial data.

@@ -240,6 +240,8 @@ share.
   `Continue`; `Skipped` and a `SurfaceLost` error are `Wait`; any other error is `Fail`. The frame
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
+- `loadShader(path)`, in `example/support/shader.h`: a compiled shader's bytes, the path being relative to the
+  working directory, or on Android to the APK's assets; `NotFound`, naming the path, when it cannot be read.
 - `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
   perspective projection the mesh, materials and instances examples share, as *Constraints* gives it for the mesh
   example's camera.
@@ -399,8 +401,9 @@ their own parameter values and textures.
   being the spacing: its `world` is the translation × Rx(0.5 rad) × Ry(ωt + 0.2 × (12r + c)) × the scale, ω
   being the turn speed and t the seconds since the scene's `create`, read when the frame is drawn. The camera,
   set on Opaque, looks down −Z from (0, 0, 8.5) with `makeProjection`.
-- Each frame's list holds the 96 mesh items in row order, a black clear, ambient (0.1, 0.1, 0.1) and one white
-  directional light of direction (−0.4, −1, −0.6) and the *Tunables*' intensity, which lights every cube.
+- Each frame's list holds the 96 mesh items in row order, ambient (0.1, 0.1, 0.1) and one white
+  directional light of direction (−0.4, −1, −0.6) and the *Tunables*' intensity, which lights every cube. The frame clears to the
+  renderer configuration's default, black.
 
 **Acceptance:**
 - On a `FakeDevice` with a window attached, once `create` returns there is one more live pipeline and one more

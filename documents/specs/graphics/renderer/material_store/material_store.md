@@ -209,10 +209,10 @@ and bind group, named by a handle.
   `InvalidArgument` naming `base`, `parameters` and `resources` in turn, and create nothing.
 - An instance of a material with no parameters and no resources has a null group.
 
-**Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material from each
-test material, with `depth` true and false, sends no `Warning` or `Error` to the sink; among them
-are a material whose block has values and two textures, at bindings 0 to 4 of set 2, and one whose
-block has one texture and no values, at bindings 0 and 1. A material of each `MaterialBlend`, and a
+**Acceptance (a `gpu` test: real Vulkan device, validation on):** creating a material, with
+`depth` true and false, sends no `Warning` or `Error` to the sink for each of these: one whose block has values
+and two textures, at bindings 0 to 4 of set 2; one whose block has one texture and no values, at bindings 0
+and 1; one whose block has values alone; and one with no parameters and no resources. A material of each `MaterialBlend`, and a
 `Masked` one with `alphaToCoverage`, made on a device of 4 samples, send no `Warning` or `Error` either.
 
 **Acceptance (a `gpu` test that reads the image back):** an `Unlit` material of colour

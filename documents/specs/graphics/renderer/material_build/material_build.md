@@ -249,10 +249,11 @@ check its parameter struct and resources against it at compile time.
   `kParameterSize` 16, `fields::tint` {0, 16}, and `baseTexture` {1, SampledTexture, 1, Texture2D},
   `baseSampler` {2, Sampler, 1, Texture2D}, `maskTexture` {3, SampledTexture, 1, Texture2D}, `maskSampler`
   {4, Sampler, 1, Texture2D}. A
-  C++ struct matching it, checked with every macro, compiles; a struct with its fields swapped,
-  one with an extra field that changes its size, and a texture checked at the wrong index each
+  C++ struct matching it, checked with every macro, compiles; a struct
+  with an extra field that changes its size, and a texture checked at the wrong index each
   fail the build, with the compiler output naming the field or texture, or, for the size, the
   struct and the layout. A resource checked with the wrong kind, count or dimension fails the build too,
+  naming the field. For a material whose block has two values, a struct with the two swapped fails the build,
   naming the field.
 - For a test material whose block has a `float4`, then a field of every readable resource (each texture type and
   its array form, a `SamplerState`, a `StructuredBuffer`, a `ByteAddressBuffer`, a `Buffer<float4>`, a

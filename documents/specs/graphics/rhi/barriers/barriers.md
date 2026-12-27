@@ -38,7 +38,7 @@ What a barrier is and the rules it keeps, independent of how a backend records i
 - `struct SwapChainImage {}`: names this frame's swap chain image, together with the multisampled
   image passes render to when the device's sample count is above 1, comparable with `==`.
 - `struct SwapChainDepth {}`: names the swap chain's depth image, comparable with `==`.
-- `struct TestImage { uint32_t id; }`: a test-only target, comparable with `==`, for code that
+- `struct TestImage { uint32_t id = 0; }`: a test-only target, comparable with `==`, for code that
   only computes barriers. Shaders may read it.
 - `using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TestImage>`: what a barrier applies to.
 - `struct Barrier { BarrierTarget target; ResourceState before = ResourceState::Undefined; ResourceState after = ResourceState::Undefined; }`,

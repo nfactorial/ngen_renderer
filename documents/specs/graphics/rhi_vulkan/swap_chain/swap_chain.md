@@ -44,10 +44,11 @@ multisampled colour image.
 - `static create(const VulkanContext&, RenderPassCache&, VkSurfaceKHR, windowSize, const SwapChain *old) → std::expected<std::unique_ptr<SwapChain>, ngen::Error>`:
   makes a swap chain passing `old` as `oldSwapchain`; the caller has waited for the GPU to finish
   with `old` and destroys it afterwards, whether or not this succeeds. An empty pointer (no
-  error) when the surface's extent is 0 in either dimension.
+  error) when the surface's extent is 0 in either dimension; `Unsupported` when the surface offers no formats.
 - `handle()`, `format()`, `extent()` (native orientation), `transform()`, `depthImage()`, `multisampledImage()`, and
-  each image's view, colour-only framebuffer, colour-and-depth framebuffer, render-finished
-  semaphore and the fence of the frame that last rendered it.
+  `images()`: each `VkImage` with its view, colour-only framebuffer, colour-and-depth framebuffer and
+  render-finished semaphore, and a place for the fence of the frame that last rendered it, null until the caller
+  sets it.
 
 **Requirements:**
 - The format is `B8G8R8A8_UNORM` with sRGB non-linear colour space when offered, else the first
