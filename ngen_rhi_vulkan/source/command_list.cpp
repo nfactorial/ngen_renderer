@@ -296,7 +296,6 @@ namespace ngen::rhi::vulkan
             transition(*pass->depth);
         }
         state_.beginRendering(*pass);
-        passTarget_ = pass->target.color;
         passKind_ = images->kind;
 
         // Indexed by attachment: colour, then depth. The image a multisampled pass resolves into is never cleared.
@@ -372,11 +371,8 @@ namespace ngen::rhi::vulkan
             return;
         }
         const GraphicsPipelineDescription &description = target->description();
-        const auto drawsTo = [&description](const PipelineTarget &drawnTo) {
-            return std::ranges::find(description.targets, drawnTo) != description.targets.end();
-        };
         // BindingState refuses a pipeline that does not draw to the pass's target, for which no variant is made.
-        if (!drawsTo(passTarget_))
+        if (!state_.bindings().drawsToPassTarget(description))
         {
             (void)passes(state_.bindings().bindPipeline(description));
             return;
@@ -384,7 +380,9 @@ namespace ngen::rhi::vulkan
         // createPipeline made a variant for each texture target. A swap chain recreation may have changed the format of
         // the swap chain's; the variant for it is made on first use, which can stall the frame, so it is reported. A
         // pass to a texture makes it too, because the pipeline stays bound for a later pass to the swap chain.
-        if (drawsTo(SwapChainTarget{}) && !target->hasVariant(target_.kind))
+        const bool drawsToSwapChain = std::ranges::find(description.targets, PipelineTarget(SwapChainTarget{})) !=
+                                      description.targets.end();
+        if (drawsToSwapChain && !target->hasVariant(target_.kind))
         {
             if (const auto made = target->variant(device_.renderPasses(), target_.kind); !made)
             {

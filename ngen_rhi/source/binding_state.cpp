@@ -137,9 +137,14 @@ namespace ngen::rhi
         refusedFor_ = nullptr;
         if (!usable)
         {
-            refusedFor_ = pipelineDrawsToPassTarget() ? "its depth use" : "its targets";
+            refusedFor_ = drawsToPassTarget(pipeline) ? "its depth use" : "its targets";
         }
         return usable;
+    }
+
+    bool BindingState::drawsToPassTarget(const GraphicsPipelineDescription &pipeline) const
+    {
+        return includesPassTarget(pipeline.targets);
     }
 
     bool BindingState::pipelineBound() const
@@ -336,14 +341,14 @@ namespace ngen::rhi
         return {};
     }
 
-    bool BindingState::pipelineDrawsToPassTarget() const
+    bool BindingState::includesPassTarget(const std::span<const PipelineTarget> targets) const
     {
-        return std::ranges::find(pipelineTargets_, passTarget_.color) != pipelineTargets_.end();
+        return std::ranges::find(targets, passTarget_.color) != targets.end();
     }
 
     std::expected<void, ngen::Error> BindingState::checkPassUse(const char *const command) const
     {
-        if (!pipelineDrawsToPassTarget())
+        if (!includesPassTarget(pipelineTargets_))
         {
             const std::string target =
                 std::visit([](const auto &alternative) { return alternativeName(alternative); }, passTarget_.color);

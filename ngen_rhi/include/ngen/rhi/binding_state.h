@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace ngen::rhi
@@ -70,6 +71,10 @@ namespace ngen::rhi
         // any later one, until a matching pipeline is bound. The description must have passed validate (its vertex
         // binding numbers are below kMaxVertexBindings).
         [[nodiscard]] std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription &pipeline);
+
+        // Whether the pipeline's targets include the pass's, the first thing bindPipeline requires. After a pass has
+        // ended it still answers for that pass, and before a frame's first pass for one that draws to the swap chain.
+        [[nodiscard]] bool drawsToPassTarget(const GraphicsPipelineDescription &pipeline) const;
 
         // Whether a pipeline has been bound in this frame.
         [[nodiscard]] bool pipelineBound() const;
@@ -140,7 +145,8 @@ namespace ngen::rhi
         // per-vertex) that the pipeline reads.
         [[nodiscard]] std::expected<void, ngen::Error> checkVertexRanges(const char *command, bool perInstance,
                                                                          uint32_t count, uint32_t first) const;
-        [[nodiscard]] bool pipelineDrawsToPassTarget() const;
+        // drawsToPassTarget, given a pipeline's targets: a draw has only the bound pipeline's, copied.
+        [[nodiscard]] bool includesPassTarget(std::span<const PipelineTarget> targets) const;
         // Whether the pass can use the bound pipeline: its targets, then its depth use.
         [[nodiscard]] std::expected<void, ngen::Error> checkPassUse(const char *command) const;
         void clearPassBindings();

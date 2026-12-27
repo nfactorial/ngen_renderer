@@ -131,8 +131,8 @@ namespace ngen::rhi
         // Ends recording, submits and presents. Called only after a beginFrame that returned a command list.
         [[nodiscard]] virtual std::expected<void, ngen::Error> endFrame() = 0;
 
-        // The size of the images being presented, in the display's native orientation; viewports and scissors
-        // are in these image pixels. {0, 0} with no swap chain.
+        // The size of the images being presented, in the display's native orientation; viewports and scissors in a
+        // pass to the swap chain are in these image pixels. {0, 0} with no swap chain.
         [[nodiscard]] virtual ngen::platform::PixelSize swapChainSize() const = 0;
 
         // The swap chain's transform: the rotation content must be drawn with. Identity with no swap chain.
@@ -153,8 +153,9 @@ namespace ngen::rhi
         // The samples per pixel the swap chain image is rendered with, chosen when the device is created and fixed
         // for its life: the largest count the GPU supports that is not above the one asked for. Above 1, the depth
         // image has the same count, and the device owns one multisampled colour image of swapChainSize() beside it.
-        // A pass renders to that image, its load and store ops apply to it, and a pass that Stores also resolves it
-        // into the swap chain image when the pass ends. Commands and tracked states are the same at every count.
+        // In a pass to the swap chain, rendering goes to that image, the load and store ops apply to it, and a pass
+        // that Stores also resolves it into the swap chain image when the pass ends. Commands and tracked states are
+        // the same at every count.
         [[nodiscard]] virtual uint32_t sampleCount() const = 0;
 
         // The device's pipeline cache, for a later device's DeviceDescription. The bytes are opaque, and are used only

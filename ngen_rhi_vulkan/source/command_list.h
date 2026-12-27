@@ -176,8 +176,7 @@ namespace ngen::rhi::vulkan
         VkRect2D scissor_{};
         uint32_t pipelineBarrierCount_ = 0;
 
-        // The target of the pass last begun, and what its attachments are.
-        PipelineTarget passTarget_;
+        // What the attachments of the pass last begun are.
         AttachmentKind passKind_{VK_FORMAT_UNDEFINED, 1};
 
         VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;

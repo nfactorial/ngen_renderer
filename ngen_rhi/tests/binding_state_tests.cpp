@@ -57,6 +57,49 @@ namespace
     }
 } // namespace
 
+TEST(BindingState, APipelineDrawsToThePassTargetWhenItListsItWhateverItsDepthUse)
+{
+    constexpr TextureTarget texture{TextureFormat::R16G16B16A16Float, 4};
+    GraphicsPipelineDescription toSwapChain;
+    toSwapChain.targets = {SwapChainTarget{}};
+    GraphicsPipelineDescription toTexture;
+    toTexture.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, 1}, texture};
+    BindingState state;
+    state.beginFrame();
+
+    state.beginPass(PassTarget{SwapChainTarget{}});
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+
+    state.beginPass(PassTarget{texture, true});
+    EXPECT_FALSE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_TRUE(state.drawsToPassTarget(toTexture));
+
+    // It asks about the pipeline given, whichever is bound, and binds nothing.
+    EXPECT_FALSE(state.pipelineBound());
+    EXPECT_FALSE(state.bindPipeline(toSwapChain).has_value());
+    EXPECT_TRUE(state.drawsToPassTarget(toTexture));
+}
+
+TEST(BindingState, BeforeAFramesFirstPassAPipelineIsAskedAboutTheSwapChain)
+{
+    constexpr TextureTarget texture{TextureFormat::R16G16B16A16Float, 4};
+    GraphicsPipelineDescription toSwapChain;
+    toSwapChain.targets = {SwapChainTarget{}};
+    GraphicsPipelineDescription toTexture;
+    toTexture.targets = {texture};
+    BindingState state;
+    state.beginFrame();
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+
+    // The last pass of the frame before is forgotten.
+    state.beginPass(PassTarget{texture});
+    state.beginFrame();
+    EXPECT_TRUE(state.drawsToPassTarget(toSwapChain));
+    EXPECT_FALSE(state.drawsToPassTarget(toTexture));
+}
+
 TEST(BindingState, WithEverythingBoundADrawIsAccepted)
 {
     const TestLiveness resources;
