@@ -116,6 +116,69 @@ TEST(GraphicsPipelineDescription, TheSameConstantIdInTheVertexAndFragmentEntries
     EXPECT_TRUE(validate(description).has_value());
 }
 
+TEST(GraphicsPipelineDescription, ByDefaultItDrawsToTheSwapChain)
+{
+    EXPECT_EQ(GraphicsPipelineDescription{}.targets, (std::vector<PipelineTarget>{SwapChainTarget{}}));
+}
+
+TEST(GraphicsPipelineDescription, NoTargetsOrARepeatedOneIsInvalidNamingTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.targets.clear();
+    expectInvalidNaming(validate(description), "targets");
+    description.targets = {SwapChainTarget{}, SwapChainTarget{}};
+    expectInvalidNaming(validate(description), "targets[1]");
+    const TextureTarget texture{TextureFormat::R8G8B8A8Unorm, 4};
+    description.targets = {texture, SwapChainTarget{}, texture};
+    expectInvalidNaming(validate(description), "targets[2]");
+}
+
+TEST(GraphicsPipelineDescription, ATextureTargetOfDepthOrOfAnUnknownFormatIsInvalidNamingTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    for (const int format : {static_cast<int>(TextureFormat::Depth), static_cast<int>(TextureFormat::Depth) + 1, -1})
+    {
+        SCOPED_TRACE(format);
+        description.targets = {TextureTarget{static_cast<TextureFormat>(format)}};
+        expectInvalidNaming(validate(description), "targets[0]");
+    }
+}
+
+TEST(GraphicsPipelineDescription, ATextureTargetsSampleCountIs1Or2Or4Or8)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    for (const uint32_t samples : {0u, 3u, 5u, 16u})
+    {
+        SCOPED_TRACE(samples);
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        expectInvalidNaming(validate(description), "targets[0]");
+    }
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        SCOPED_TRACE(samples);
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        EXPECT_TRUE(validate(description).has_value());
+    }
+}
+
+TEST(GraphicsPipelineDescription, TheSwapChainAndTexturesOfOneFormatAndTwoSampleCountsAreValidTargets)
+{
+    GraphicsPipelineDescription description = validPipeline();
+    description.targets = {SwapChainTarget{}, TextureTarget{TextureFormat::R16G16B16A16Float},
+                           TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+    EXPECT_TRUE(validate(description).has_value());
+}
+
+TEST(PipelineTarget, ComparesByKindFormatAndSampleCount)
+{
+    const PipelineTarget texture = TextureTarget{TextureFormat::R8G8B8A8Unorm};
+    EXPECT_EQ(PipelineTarget(SwapChainTarget{}), PipelineTarget(SwapChainTarget{}));
+    EXPECT_NE(PipelineTarget(SwapChainTarget{}), texture);
+    EXPECT_EQ(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Unorm, 1}));
+    EXPECT_NE(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Srgb, 1}));
+    EXPECT_NE(texture, PipelineTarget(TextureTarget{TextureFormat::R8G8B8A8Unorm, 4}));
+}
+
 TEST(ShaderConstant, ComparesByIdAndValue)
 {
     EXPECT_EQ((ShaderConstant{1, 2}), (ShaderConstant{1, 2}));

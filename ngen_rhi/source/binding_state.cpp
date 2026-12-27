@@ -53,6 +53,34 @@ namespace ngen::rhi
         {
             return texels.range.buffer;
         }
+
+        std::string name(const TextureFormat format)
+        {
+            switch (format)
+            {
+            case TextureFormat::R8G8B8A8Unorm:
+                return "R8G8B8A8Unorm";
+            case TextureFormat::R8G8B8A8Srgb:
+                return "R8G8B8A8Srgb";
+            case TextureFormat::R16G16B16A16Float:
+                return "R16G16B16A16Float";
+            case TextureFormat::Depth:
+                return "Depth";
+            }
+            return "an unknown format";
+        }
+
+        // How a message names each kind of target. One overload per PipelineTarget alternative, named apart from the
+        // visit that calls them so a target added later has no viable overload and fails to compile here.
+        std::string alternativeName(const SwapChainTarget &)
+        {
+            return "SwapChainTarget";
+        }
+
+        std::string alternativeName(const TextureTarget &target)
+        {
+            return "TextureTarget{" + name(target.format) + ", " + std::to_string(target.sampleCount) + "}";
+        }
     } // namespace
 
     bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry)
@@ -64,18 +92,19 @@ namespace ngen::rhi
     void BindingState::beginFrame()
     {
         pipelineBound_ = false;
+        pipelineTargets_.clear();
         pipelineUsesDepth_ = false;
-        pipelineRefused_ = false;
-        passHasDepth_ = false;
+        refusedFor_ = nullptr;
+        passTarget_ = PassTarget{};
         pipelineBoundInPass_ = false;
         clearPassBindings();
         indexBuffer_.reset();
         vertexBuffers_.fill(std::nullopt);
     }
 
-    void BindingState::beginPass(const bool hasDepth)
+    void BindingState::beginPass(const PassTarget &target)
     {
-        passHasDepth_ = hasDepth;
+        passTarget_ = target;
         pipelineBoundInPass_ = false;
         clearPassBindings();
         indexBuffer_.reset();
@@ -86,6 +115,7 @@ namespace ngen::rhi
         pipelineBound_ = true;
         pipelineGroups_ = pipeline.groups;
         pushConstantSize_ = pipeline.pushConstantSize;
+        pipelineTargets_ = pipeline.targets;
         pipelineUsesDepth_ = pipeline.depth.test;
         pipelineVertexBindings_.clear();
         for (const VertexBinding &binding : pipeline.bindings)
@@ -102,9 +132,14 @@ namespace ngen::rhi
         }
         clearPassBindings();
         // A pipeline the pass cannot use is no pipeline bound in the pass: bindGroup and pushConstants refuse too.
-        pipelineBoundInPass_ = pipelineUsesDepth_ == passHasDepth_;
-        pipelineRefused_ = !pipelineBoundInPass_;
-        return pipelineBoundInPass_ ? std::expected<void, ngen::Error>() : checkDepthUse("bindPipeline");
+        auto usable = checkPassUse("bindPipeline");
+        pipelineBoundInPass_ = usable.has_value();
+        refusedFor_ = nullptr;
+        if (!usable)
+        {
+            refusedFor_ = pipelineDrawsToPassTarget() ? "its depth use" : "its targets";
+        }
+        return usable;
     }
 
     bool BindingState::pipelineBound() const
@@ -268,13 +303,14 @@ namespace ngen::rhi
         {
             return invalid(name + ": no pipeline is bound");
         }
-        if (auto matching = checkDepthUse(command); !matching)
+        if (auto matching = checkPassUse(command); !matching)
         {
             return matching;
         }
-        if (pipelineRefused_)
+        if (refusedFor_ != nullptr)
         {
-            return invalid(name + ": the last pipeline bound was refused for its depth use, so no pipeline is bound");
+            return invalid(name + ": the last pipeline bound was refused for " + refusedFor_ +
+                           ", so no pipeline is bound");
         }
         for (const PipelineVertexBinding &binding : pipelineVertexBindings_)
         {
@@ -300,9 +336,21 @@ namespace ngen::rhi
         return {};
     }
 
-    std::expected<void, ngen::Error> BindingState::checkDepthUse(const char *const command) const
+    bool BindingState::pipelineDrawsToPassTarget() const
     {
-        if (pipelineUsesDepth_ == passHasDepth_)
+        return std::ranges::find(pipelineTargets_, passTarget_.color) != pipelineTargets_.end();
+    }
+
+    std::expected<void, ngen::Error> BindingState::checkPassUse(const char *const command) const
+    {
+        if (!pipelineDrawsToPassTarget())
+        {
+            const std::string target =
+                std::visit([](const auto &alternative) { return alternativeName(alternative); }, passTarget_.color);
+            return invalid(std::string(command) + ": the pass draws to " + target +
+                           ", which is not one of the pipeline's targets");
+        }
+        if (pipelineUsesDepth_ == passTarget_.hasDepth)
         {
             return {};
         }

@@ -334,9 +334,7 @@ namespace ngen::rhi::vulkan
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
         limits_ = properties.limits;
-        // A pass's colour and depth attachments have the same count.
-        sampleCount_ = chooseSampleCount(requestedSampleCount,
-                                         limits_.framebufferColorSampleCounts & limits_.framebufferDepthSampleCounts);
+        sampleCount_ = chooseSampleCount(requestedSampleCount, drawableSampleCounts(limits_));
 
         std::vector<DepthFormat> supportedDepth;
         for (const DepthFormat format : {DepthFormat::D32Float, DepthFormat::X8D24Unorm, DepthFormat::D16Unorm})

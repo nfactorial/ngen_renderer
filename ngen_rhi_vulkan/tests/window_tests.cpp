@@ -1458,7 +1458,7 @@ TEST_F(VulkanDeviceWindowTest, ASwapChainHasAMultisampledImageOnlyWithMoreThanOn
         const auto context = VulkanContext::create("ngen_rhi_vulkan_tests", true, true, log_.sink(), sampleCount);
         ASSERT_TRUE(context.has_value()) << context.error().message;
         ASSERT_EQ((*context)->sampleCount(), sampleCount);
-        RenderPassCache passes((*context)->device(), toVulkan((*context)->depthFormat()), (*context)->sampleCount());
+        RenderPassCache passes((*context)->device(), toVulkan((*context)->depthFormat()));
         const auto surface = createSurface((*context)->instance(), *handles);
         ASSERT_TRUE(surface.has_value()) << surface.error().message;
         {
@@ -1497,6 +1497,7 @@ namespace
     {
         PipelineHandle pipeline;         // the test pipeline: vertex binding 0, no depth
         PipelineHandle depthPipeline;    // the test pipeline with depth test and write
+        PipelineHandle texturePipeline;  // the test pipeline, drawing only to a texture
         PipelineHandle texturedPipeline; // Frame and Material layouts, 8 bytes of push constants
         PipelineHandle instancePipeline; // the test pipeline with its vertex binding per-instance
         PipelineHandle stalePipeline;
@@ -1528,6 +1529,9 @@ namespace
         GraphicsPipelineDescription depthDescription = description;
         depthDescription.depth = DepthState{true, true};
         resources.depthPipeline = made(device.createPipeline(depthDescription), "depth pipeline");
+        GraphicsPipelineDescription textureDescription = description;
+        textureDescription.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+        resources.texturePipeline = made(device.createPipeline(textureDescription), "texture pipeline");
         resources.texturedPipeline =
             made(device.createPipeline(test_support::texturedPipelineDescription(textured)), "textured pipeline");
         GraphicsPipelineDescription instanceDescription = description;
@@ -1669,6 +1673,22 @@ namespace
                  c.bindPipeline(r.stalePipeline);
                  c.endRendering();
              }},
+            {"bindPipeline of a pipeline not made for the swap chain",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindPipeline(r.texturePipeline);
+                 c.endRendering();
+             }},
+            // The refused bindPipeline is its own misuse, so this case sends two messages.
+            {"draw after a bindPipeline of a pipeline not made for the swap chain",
+             [](CommandList &c, const ParityResources &r) {
+                 c.beginRendering(ColorTarget{});
+                 c.bindVertexBuffer(0, r.vertices);
+                 c.bindPipeline(r.texturePipeline);
+                 c.draw(3);
+                 c.endRendering();
+             },
+             false, 2},
             {"bindPipeline using depth in a pass without depth",
              [](CommandList &c, const ParityResources &r) {
                  c.beginRendering(ColorTarget{});

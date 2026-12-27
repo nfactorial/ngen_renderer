@@ -1,6 +1,7 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #pragma once
 
+#include "render_pass_cache.h"
 #include "swap_chain.h"
 
 #include <ngen/rhi/command_list.h>
@@ -56,7 +57,7 @@ namespace ngen::rhi::vulkan
         SwapChainImageResources *image = nullptr;
         VkImage multisampledImage = VK_NULL_HANDLE;
         VkImage depthImage = VK_NULL_HANDLE;
-        VkFormat format = VK_FORMAT_UNDEFINED;
+        AttachmentKind kind{VK_FORMAT_UNDEFINED, 1}; // the swap chain's format and the device's sample count
         VkExtent2D extent{0, 0};
     };
 

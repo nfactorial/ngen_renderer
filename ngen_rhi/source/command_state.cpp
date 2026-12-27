@@ -93,6 +93,7 @@ namespace ngen::rhi
         }
 
         PassBegin pass;
+        pass.target = PassTarget{SwapChainTarget{}, depth != nullptr};
         if (swapChainImage_ != ResourceState::ColorAttachment)
         {
             pass.color = Barrier{SwapChainImage{}, swapChainImage_, ResourceState::ColorAttachment};
@@ -104,7 +105,7 @@ namespace ngen::rhi
         return pass;
     }
 
-    void CommandState::beginRendering(const PassBegin &pass, const bool hasDepth)
+    void CommandState::beginRendering(const PassBegin &pass)
     {
         if (pass.color)
         {
@@ -115,7 +116,7 @@ namespace ngen::rhi
             apply(*pass.depth);
         }
         rendering_ = true;
-        bindings_.beginPass(hasDepth);
+        bindings_.beginPass(pass.target);
     }
 
     std::expected<void, ngen::Error> CommandState::endRendering()

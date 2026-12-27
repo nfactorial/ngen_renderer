@@ -216,7 +216,7 @@ namespace ngen::rhi::vulkan
             depthOps = DepthOps{passLoad(depth->load, startState(pass->depth, SwapChainDepth{})), depth->store};
         }
         const auto renderPass = device_.renderPasses().get(
-            target_.format, passLoad(target.load, startState(pass->color, SwapChainImage{})), target.store, depthOps);
+            target_.kind, passLoad(target.load, startState(pass->color, SwapChainImage{})), target.store, depthOps);
         if (!renderPass)
         {
             device_.report(Severity::Error, "beginRendering: " + renderPass.error().message);
@@ -232,7 +232,7 @@ namespace ngen::rhi::vulkan
         {
             transition(*pass->depth);
         }
-        state_.beginRendering(*pass, depth != nullptr);
+        state_.beginRendering(*pass);
 
         // Indexed by attachment: colour, then depth. The image a multisampled pass resolves into is never cleared.
         std::array<VkClearValue, 2> clears{};
@@ -298,10 +298,18 @@ namespace ngen::rhi::vulkan
             device_.report(Severity::Error, "bindPipeline: the pipeline handle is null or stale");
             return;
         }
+        const GraphicsPipelineDescription &description = target->description();
+        // Every pass draws to the swap chain. BindingState refuses a pipeline that does not, for which no variant is
+        // made.
+        if (std::ranges::find(description.targets, PipelineTarget(SwapChainTarget{})) == description.targets.end())
+        {
+            (void)passes(state_.bindings().bindPipeline(description));
+            return;
+        }
         // A swap chain recreation may have changed the format; the variant for it is made on first use, which can
         // stall the frame, so it is reported.
-        const bool makesVariant = !target->hasVariant(target_.format);
-        const auto variant = target->variant(device_.renderPasses(), target_.format);
+        const bool makesVariant = !target->hasVariant(target_.kind);
+        const auto variant = target->variant(device_.renderPasses(), target_.kind);
         if (!variant)
         {
             device_.report(Severity::Error, "bindPipeline: " + variant.error().message);
@@ -313,7 +321,7 @@ namespace ngen::rhi::vulkan
                                               "for the swap chain's format");
         }
         // A pipeline whose depth use differs from the pass's is not bound in Vulkan either, and refuses the draws.
-        if (!passes(state_.bindings().bindPipeline(target->description())))
+        if (!passes(state_.bindings().bindPipeline(description)))
         {
             return;
         }

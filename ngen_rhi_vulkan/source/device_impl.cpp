@@ -64,8 +64,7 @@ namespace ngen::rhi::vulkan
 
     DeviceImpl::DeviceImpl(std::unique_ptr<VulkanContext> context, PipelineCache pipelineCache)
         : context_(std::move(context)), pipelineCache_(std::move(pipelineCache)),
-          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()),
-                                                          context_->sampleCount())),
+          renderPasses_(std::make_unique<RenderPassCache>(context_->device(), toVulkan(context_->depthFormat()))),
           commandList_(std::make_unique<VulkanCommandList>(*this))
     {
     }
@@ -602,7 +601,9 @@ namespace ngen::rhi::vulkan
         slot.frameNumber = framesBegun_;
         recording_ = true;
         commandList_->begin(FrameTarget{slot.commandBuffer, &image, swapChain_->multisampledImage(),
-                                        swapChain_->depthImage(), swapChain_->format(), swapChain_->extent()});
+                                        swapChain_->depthImage(),
+                                        AttachmentKind{swapChain_->format(), context_->sampleCount()},
+                                        swapChain_->extent()});
         return commandList_.get();
     }
 

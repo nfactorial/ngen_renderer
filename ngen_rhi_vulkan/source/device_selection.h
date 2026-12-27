@@ -55,9 +55,15 @@ namespace ngen::rhi::vulkan
     [[nodiscard]] std::expected<void, ngen::Error> checkCubeArraySupport(
         std::span<const ngen::rhi::BindGroupLayout> layouts, bool imageCubeArray);
 
-    // A render target of a sampleCount that is not in supported (the counts a device draws colour and depth with) is
-    // Unsupported.
+    // The sample counts a device with these limits can draw with: a pass's colour and depth attachments have the same
+    // count, so both support it.
+    [[nodiscard]] VkSampleCountFlags drawableSampleCounts(const VkPhysicalDeviceLimits &limits);
+
+    // A render target of a sampleCount that is not in supported (the device's drawableSampleCounts) is Unsupported,
+    // and so is a pipeline with a TextureTarget of one.
     [[nodiscard]] std::expected<void, ngen::Error> checkSampleCountSupport(const TextureDescription &description,
+                                                                           VkSampleCountFlags supported);
+    [[nodiscard]] std::expected<void, ngen::Error> checkSampleCountSupport(std::span<const PipelineTarget> targets,
                                                                            VkSampleCountFlags supported);
 
     // The largest sample count in supported that is not above requested; 1 when there is none.

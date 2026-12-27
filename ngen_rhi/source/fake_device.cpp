@@ -97,7 +97,7 @@ namespace ngen::rhi
             {
                 commands_.push_back(*pass->depth);
             }
-            state_.beginRendering(*pass, depth != nullptr);
+            state_.beginRendering(*pass);
             commands_.push_back(BeginRenderingCommand{
                 target, depth != nullptr ? std::optional<DepthTarget>(*depth) : std::nullopt});
         }

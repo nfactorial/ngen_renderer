@@ -121,6 +121,12 @@ namespace ngen::rhi::vulkan
             return std::unexpected(std::move(supported.error()));
         }
 
+        if (auto supported = checkSampleCountSupport(description.targets, drawableSampleCounts(context_.limits()));
+            !supported)
+        {
+            return std::unexpected(std::move(supported.error()));
+        }
+
         std::array<VkDescriptorSetLayout, kBindingSlotCount> setLayouts{};
         for (size_t slot = 0; slot < setLayouts.size(); ++slot)
         {
@@ -132,8 +138,15 @@ namespace ngen::rhi::vulkan
             setLayouts[slot] = *setLayout;
         }
 
+        std::vector<AttachmentKind> kinds;
+        kinds.reserve(description.targets.size());
+        for (const PipelineTarget &target : description.targets)
+        {
+            kinds.push_back(std::visit([this, swapChainFormat](const auto &alternative)
+                                       { return attachmentKind(alternative, swapChainFormat); }, target));
+        }
         auto pipeline = Pipeline::create(context_.device(), renderPasses_, description, *vertex, *fragment,
-                                         setLayouts, pipelineCache_, swapChainFormat);
+                                         setLayouts, pipelineCache_, kinds);
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
@@ -151,10 +164,7 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(std::move(supported.error()));
         }
-        const VkPhysicalDeviceLimits &limits = context_.limits();
-        if (auto supported = checkSampleCountSupport(
-                description, limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts);
-            !supported)
+        if (auto supported = checkSampleCountSupport(description, drawableSampleCounts(context_.limits())); !supported)
         {
             return std::unexpected(std::move(supported.error()));
         }
@@ -259,6 +269,16 @@ namespace ngen::rhi::vulkan
             return std::unexpected(std::move(group.error()));
         }
         return bindGroups_.insert(std::move(*group));
+    }
+
+    AttachmentKind DeviceResourcePools::attachmentKind(const SwapChainTarget &, const VkFormat swapChainFormat) const
+    {
+        return AttachmentKind{swapChainFormat, context_.sampleCount()};
+    }
+
+    AttachmentKind DeviceResourcePools::attachmentKind(const TextureTarget &target, const VkFormat) const
+    {
+        return AttachmentKind{vulkanFormat(target.format, toVulkan(context_.depthFormat())), target.sampleCount};
     }
 
     BoundDescription DeviceResourcePools::findBound(const BufferHandle buffer) const

@@ -160,12 +160,13 @@ namespace ngen::rhi::vulkan
         swapChain->extent_ = extent;
         swapChain->transform_ = transform;
 
-        const auto renderPass = renderPasses.compatible(format.format, false);
+        const AttachmentKind kind{format.format, context.sampleCount()};
+        const auto renderPass = renderPasses.compatible(kind, false);
         if (!renderPass)
         {
             return std::unexpected(renderPass.error());
         }
-        const auto depthRenderPass = renderPasses.compatible(format.format, true);
+        const auto depthRenderPass = renderPasses.compatible(kind, true);
         if (!depthRenderPass)
         {
             return std::unexpected(depthRenderPass.error());

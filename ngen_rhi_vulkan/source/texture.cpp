@@ -10,24 +10,24 @@
 
 namespace ngen::rhi::vulkan
 {
+    VkFormat vulkanFormat(const TextureFormat format, const VkFormat depthFormat)
+    {
+        switch (format)
+        {
+        case TextureFormat::R8G8B8A8Unorm:
+            return VK_FORMAT_R8G8B8A8_UNORM;
+        case TextureFormat::R8G8B8A8Srgb:
+            return VK_FORMAT_R8G8B8A8_SRGB;
+        case TextureFormat::R16G16B16A16Float:
+            return VK_FORMAT_R16G16B16A16_SFLOAT;
+        case TextureFormat::Depth:
+            return depthFormat;
+        }
+        return VK_FORMAT_R8G8B8A8_UNORM;
+    }
+
     namespace
     {
-        VkFormat vulkanFormat(const TextureFormat format, const VkFormat depthFormat)
-        {
-            switch (format)
-            {
-            case TextureFormat::R8G8B8A8Unorm:
-                return VK_FORMAT_R8G8B8A8_UNORM;
-            case TextureFormat::R8G8B8A8Srgb:
-                return VK_FORMAT_R8G8B8A8_SRGB;
-            case TextureFormat::R16G16B16A16Float:
-                return VK_FORMAT_R16G16B16A16_SFLOAT;
-            case TextureFormat::Depth:
-                return depthFormat;
-            }
-            return VK_FORMAT_R8G8B8A8_UNORM;
-        }
-
         // A cube is a 2D image whose layers are its faces.
         VkImageType vulkanImageType(const TextureDimension dimension)
         {

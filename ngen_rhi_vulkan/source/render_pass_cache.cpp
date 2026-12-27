@@ -46,29 +46,29 @@ namespace ngen::rhi::vulkan
         }
     } // namespace
 
-    std::vector<VkAttachmentDescription> passAttachments(const VkFormat format, const VkFormat depthFormat,
-                                                         const uint32_t sampleCount, const LoadOp load,
+    std::vector<VkAttachmentDescription> passAttachments(const AttachmentKind kind, const VkFormat depthFormat,
+                                                         const LoadOp load,
                                                          const StoreOp store, const std::optional<DepthOps> depth)
     {
         std::vector<VkAttachmentDescription> attachments;
-        attachments.push_back(attachment(format, sampleCount, toVulkan(load), toVulkan(store),
+        attachments.push_back(attachment(kind.format, kind.sampleCount, toVulkan(load), toVulkan(store),
                                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         if (depth.has_value())
         {
             // DEPTH_STENCIL_ATTACHMENT_OPTIMAL, not the depth-only layouts, which are Vulkan 1.2.
-            attachments.push_back(attachment(depthFormat, sampleCount, toVulkan(depth->load), toVulkan(depth->store),
-                                             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
+            attachments.push_back(attachment(depthFormat, kind.sampleCount, toVulkan(depth->load),
+                                             toVulkan(depth->store), VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL));
         }
-        if (sampleCount > 1)
+        if (kind.sampleCount > 1)
         {
-            attachments.push_back(attachment(format, 1, VK_ATTACHMENT_LOAD_OP_DONT_CARE, toVulkan(store),
+            attachments.push_back(attachment(kind.format, 1, VK_ATTACHMENT_LOAD_OP_DONT_CARE, toVulkan(store),
                                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
         }
         return attachments;
     }
 
-    RenderPassCache::RenderPassCache(const VkDevice device, const VkFormat depthFormat, const uint32_t sampleCount)
-        : device_(device), depthFormat_(depthFormat), sampleCount_(sampleCount)
+    RenderPassCache::RenderPassCache(const VkDevice device, const VkFormat depthFormat)
+        : device_(device), depthFormat_(depthFormat)
     {
     }
 
@@ -80,20 +80,20 @@ namespace ngen::rhi::vulkan
         }
     }
 
-    std::expected<VkRenderPass, ngen::Error> RenderPassCache::get(const VkFormat format, const LoadOp load,
+    std::expected<VkRenderPass, ngen::Error> RenderPassCache::get(const AttachmentKind kind, const LoadOp load,
                                                                   const StoreOp store,
                                                                   const std::optional<DepthOps> depth)
     {
         for (const Entry &entry : entries_)
         {
-            if (entry.format == format && entry.load == load && entry.store == store && entry.depth == depth)
+            if (entry.kind == kind && entry.load == load && entry.store == store && entry.depth == depth)
             {
                 return entry.renderPass;
             }
         }
 
         const std::vector<VkAttachmentDescription> attachments =
-            passAttachments(format, depthFormat_, sampleCount_, load, store, depth);
+            passAttachments(kind, depthFormat_, load, store, depth);
         const auto attachmentCount = static_cast<uint32_t>(attachments.size());
 
         VkAttachmentReference reference{};
@@ -112,7 +112,7 @@ namespace ngen::rhi::vulkan
         subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
         subpass.colorAttachmentCount = 1;
         subpass.pColorAttachments = &reference;
-        subpass.pResolveAttachments = sampleCount_ > 1 ? &resolveReference : nullptr;
+        subpass.pResolveAttachments = kind.sampleCount > 1 ? &resolveReference : nullptr;
 
         // Orders the attachments' loads after any earlier pass's writes to the same images in this frame, so a
         // pass that follows another with no barrier between them is still ordered after it. A resolve reads and
@@ -153,7 +153,7 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(vulkanError("vkCreateRenderPass", result));
         }
-        entries_.push_back(Entry{format, load, store, depth, renderPass});
+        entries_.push_back(Entry{kind, load, store, depth, renderPass});
         return renderPass;
     }
 } // namespace ngen::rhi::vulkan

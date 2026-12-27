@@ -46,9 +46,9 @@ namespace ngen::rhi
         // recorded only between beginRendering and endRendering. bindPipeline clears every bound group and the push
         // constants; beginRendering also clears the index buffer.
         //
-        // bindPipeline skips a pipeline that uses depth in a pass without depth, or one that does not in a pass
-        // with depth, with an Error message saying which; the draws that follow are skipped until a matching
-        // pipeline is bound.
+        // bindPipeline skips a pipeline whose targets do not include the one the pass draws to, with an Error message
+        // naming that target, and one that uses depth in a pass without depth, or does not in a pass with depth, with
+        // an Error message saying which; the draws that follow are skipped until a matching pipeline is bound.
         virtual void bindPipeline(PipelineHandle pipeline) = 0;
         virtual void bindVertexBuffer(uint32_t binding, BufferHandle buffer, uint64_t offset = 0) = 0;
 

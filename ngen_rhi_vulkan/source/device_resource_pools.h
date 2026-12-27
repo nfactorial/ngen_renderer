@@ -49,7 +49,7 @@ namespace ngen::rhi::vulkan
         [[nodiscard]] std::expected<BindGroupHandle, ngen::Error> createBindGroup(
             const BindGroupDescription &description);
 
-        // As the Device's; the pipeline's first variant is made for swapChainFormat.
+        // As the Device's; the SwapChainTarget's variant is made for swapChainFormat.
         [[nodiscard]] std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description, VkFormat swapChainFormat);
 
@@ -89,6 +89,11 @@ namespace ngen::rhi::vulkan
     private:
         DeviceResourcePools(const VulkanContext &context, RenderPassCache &renderPasses, VkPipelineCache pipelineCache,
                             Uploader uploader);
+
+        // What a pipeline draws with for a target. One overload per alternative of PipelineTarget; the swap chain's has
+        // swapChainFormat and the context's sample count.
+        [[nodiscard]] AttachmentKind attachmentKind(const SwapChainTarget &target, VkFormat swapChainFormat) const;
+        [[nodiscard]] AttachmentKind attachmentKind(const TextureTarget &target, VkFormat swapChainFormat) const;
 
         // What a bind group entry's resource names, for validate. One overload per alternative of BoundResource.
         [[nodiscard]] BoundDescription findBound(BufferHandle buffer) const;

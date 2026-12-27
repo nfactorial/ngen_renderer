@@ -16,6 +16,9 @@
 
 namespace ngen::rhi::vulkan
 {
+    // The Vulkan format of a texture format; Depth's is depthFormat, the device's.
+    [[nodiscard]] VkFormat vulkanFormat(TextureFormat format, VkFormat depthFormat);
+
     // A texture handle's resource: an Image of its dimension's type and layers, whose view is of its dimension's view
     // type, and which shaders sample; a colour render target of more than one sample has a multisampled Image besides,
     // which is drawn to and resolved into it. A Depth texture of more than one sample is the one Image of that count,

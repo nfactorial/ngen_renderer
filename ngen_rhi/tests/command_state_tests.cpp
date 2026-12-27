@@ -36,7 +36,7 @@ namespace
     {
         const auto pass = state.checkBeginRendering(depth);
         ASSERT_TRUE(pass.has_value()) << pass.error().message;
-        state.beginRendering(*pass, depth != nullptr);
+        state.beginRendering(*pass);
     }
 
     GraphicsPipelineDescription depthPipeline()
@@ -143,6 +143,8 @@ TEST(CommandState, CheckBeginRenderingReturnsTheTransitionsColourFirstWithoutMak
 
     const auto pass = state.checkBeginRendering(&depth);
     ASSERT_TRUE(pass.has_value()) << pass.error().message;
+    EXPECT_EQ(pass->target.color, PipelineTarget(SwapChainTarget{}));
+    EXPECT_TRUE(pass->target.hasDepth);
     EXPECT_EQ(pass->color, (Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment}));
     EXPECT_EQ(pass->depth, (Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment}));
     EXPECT_EQ(stateOf(state, SwapChainImage{}), ResourceState::Undefined);
@@ -151,6 +153,7 @@ TEST(CommandState, CheckBeginRenderingReturnsTheTransitionsColourFirstWithoutMak
 
     const auto colorOnly = state.checkBeginRendering(nullptr);
     ASSERT_TRUE(colorOnly.has_value());
+    EXPECT_FALSE(colorOnly->target.hasDepth);
     EXPECT_EQ(colorOnly->color, (Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment}));
     EXPECT_FALSE(colorOnly->depth.has_value());
 }
@@ -174,9 +177,13 @@ TEST(CommandState, BeginRenderingMakesTheTransitionsAndOpensAPassWithItsDepthUse
     EXPECT_EQ(stateOf(state, SwapChainImage{}), ResourceState::ColorAttachment);
     EXPECT_EQ(stateOf(state, SwapChainDepth{}), ResourceState::DepthAttachment);
     EXPECT_TRUE(state.require("draw", true).has_value());
-    // bindings().beginPass(true): a pipeline using depth is accepted, one that does not is refused.
+    // The pass has depth: a pipeline using depth is accepted, one that does not is refused.
     EXPECT_TRUE(state.bindings().bindPipeline(depthPipeline()).has_value());
     EXPECT_FALSE(state.bindings().bindPipeline(GraphicsPipelineDescription{}).has_value());
+    // It draws to the swap chain: a pipeline made only for a texture is refused.
+    GraphicsPipelineDescription texturePipeline = depthPipeline();
+    texturePipeline.targets = {TextureTarget{TextureFormat::R8G8B8A8Unorm}};
+    EXPECT_FALSE(state.bindings().bindPipeline(texturePipeline).has_value());
 
     // The images are already attachments, so the next pass makes no transition.
     ASSERT_TRUE(state.endRendering().has_value());
@@ -184,6 +191,21 @@ TEST(CommandState, BeginRenderingMakesTheTransitionsAndOpensAPassWithItsDepthUse
     ASSERT_TRUE(next.has_value());
     EXPECT_FALSE(next->color.has_value());
     EXPECT_FALSE(next->depth.has_value());
+}
+
+TEST(CommandState, BeginRenderingOpensThePassWithTheTargetItIsGiven)
+{
+    CommandState state;
+    state.beginFrame();
+    const TextureTarget texture{TextureFormat::R16G16B16A16Float, 4};
+    CommandState::PassBegin pass;
+    pass.target = PassTarget{texture, true};
+    state.beginRendering(pass);
+
+    GraphicsPipelineDescription pipeline = depthPipeline();
+    EXPECT_NE(failure(state.bindings().bindPipeline(pipeline)).find("R16G16B16A16Float, 4"), std::string::npos);
+    pipeline.targets = {texture};
+    EXPECT_TRUE(state.bindings().bindPipeline(pipeline).has_value());
 }
 
 TEST(CommandState, BeginRenderingClearsThePassBindings)

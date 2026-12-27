@@ -55,20 +55,21 @@ namespace ngen::rhi::vulkan
         std::vector<uint32_t> code;
     };
 
-    // A pipeline handle's resource: one VkPipeline per colour format it has been used with, each made against
-    // that format's Clear/Store render pass (with depth when the pipeline uses depth), all sharing one layout. Move-only; destroying it destroys them.
+    // A pipeline handle's resource: one VkPipeline per AttachmentKind it draws with, each made against that kind's
+    // Clear/Store render pass (with depth when the pipeline uses depth), all sharing one layout. Move-only; destroying
+    // it destroys them.
     class Pipeline
     {
     public:
         // Makes the layout, from the set layouts of description.groups (indexed by BindingSlot, so set numbers
-        // match the slots) and one push-constant range when pushConstantSize is above 0, and the variant for
-        // initialFormat. vertex and fragment are the stages' SPIR-V; description names each stage's entry point and
+        // match the slots) and one push-constant range when pushConstantSize is above 0, and a variant for
+        // each of kinds. vertex and fragment are the stages' SPIR-V; description names each stage's entry point and
         // constants. Every variant is made with cache. The set layouts and cache outlive the pipeline.
         [[nodiscard]] static std::expected<Pipeline, ngen::Error> create(
             VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
             VulkanShader vertex, VulkanShader fragment,
             const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, VkPipelineCache cache,
-            VkFormat initialFormat);
+            std::span<const AttachmentKind> kinds);
 
         Pipeline(Pipeline &&other) noexcept;
         Pipeline &operator=(Pipeline &&other) noexcept;
@@ -76,11 +77,12 @@ namespace ngen::rhi::vulkan
         Pipeline &operator=(const Pipeline &) = delete;
         ~Pipeline();
 
-        // Whether the pipeline has a variant for the colour format.
-        [[nodiscard]] bool hasVariant(VkFormat format) const;
+        // Whether the pipeline has a variant for the kind.
+        [[nodiscard]] bool hasVariant(AttachmentKind kind) const;
 
-        // The variant for the colour format, created when the pipeline has none for it yet.
-        [[nodiscard]] std::expected<VkPipeline, ngen::Error> variant(RenderPassCache &renderPasses, VkFormat format);
+        // The variant for the kind, created when the pipeline has none for it yet.
+        [[nodiscard]] std::expected<VkPipeline, ngen::Error> variant(RenderPassCache &renderPasses,
+                                                                     AttachmentKind kind);
 
         [[nodiscard]] const GraphicsPipelineDescription &description() const
         {
@@ -95,15 +97,15 @@ namespace ngen::rhi::vulkan
     private:
         struct Variant
         {
-            VkFormat format;
+            AttachmentKind kind;
             VkPipeline pipeline;
         };
 
         Pipeline(VkDevice device, GraphicsPipelineDescription description, VulkanShader vertex, VulkanShader fragment,
                  VkPipelineCache cache);
         void release();
-        // The variant made for the colour format; null when there is none.
-        [[nodiscard]] const Variant *findVariant(VkFormat format) const;
+        // The variant made for the kind; null when there is none.
+        [[nodiscard]] const Variant *findVariant(AttachmentKind kind) const;
 
         VkDevice device_ = VK_NULL_HANDLE;
         GraphicsPipelineDescription description_;

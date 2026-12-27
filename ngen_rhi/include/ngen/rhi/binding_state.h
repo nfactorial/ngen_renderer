@@ -33,6 +33,13 @@ namespace ngen::rhi
     // resource.
     [[nodiscard]] bool isLive(const ResourceLiveness &resources, const BindGroupEntry &entry);
 
+    // What a pass draws to, and whether it has depth.
+    struct PassTarget
+    {
+        PipelineTarget color;
+        bool hasDepth = false;
+    };
+
     // A command list's bind group, push-constant, index buffer and vertex buffer state, and the CommandList rules
     // about it, for every command list to share as validate(Barrier, ...) is. The bound pipeline and the vertex
     // buffers last the frame (as they do in a GPU command buffer); a pipeline bound in the pass, its groups, its push
@@ -49,15 +56,16 @@ namespace ngen::rhi
         // A new frame: no pipeline is bound, and no vertex buffer.
         void beginFrame();
 
-        // A new pass, with or without a depth target: no pipeline is bound in it, and no group or push constants
-        // are set. The frame's pipeline stays bound.
-        void beginPass(bool hasDepth);
+        // A new pass drawing to the target: no pipeline is bound in it, and no group, push constants or index buffer
+        // are set. The frame's pipeline and vertex buffers stay bound.
+        void beginPass(const PassTarget &target);
 
-        // Binds the pipeline for the frame, clearing every group and the push constants. What the rules need of it
-        // is copied, as the pipeline may be destroyed while it is bound. A pipeline that uses depth in a pass
-        // without depth, or one that does not in a pass with depth, is InvalidArgument: it is bound for the frame
-        // but not in this pass, so every draw is refused, in this pass and any later one, until a matching pipeline is
-        // bound. The description must have passed validate (its vertex binding numbers are below kMaxVertexBindings).
+        // Binds the pipeline for the frame, clearing every group and the push constants. What the rules need of it is
+        // copied, as the pipeline may be destroyed while it is bound. A pipeline whose targets do not include the
+        // pass's, then one that uses depth in a pass without depth, or one that does not in a pass with depth, is
+        // InvalidArgument: it is bound for the frame but not in this pass, so every draw is refused, in this pass and
+        // any later one, until a matching pipeline is bound. The description must have passed validate (its vertex
+        // binding numbers are below kMaxVertexBindings).
         [[nodiscard]] std::expected<void, ngen::Error> bindPipeline(const GraphicsPipelineDescription &pipeline);
 
         // Whether a pipeline has been bound in this frame.
@@ -73,13 +81,13 @@ namespace ngen::rhi
         // push constants are set until the pass ends or a pipeline is bound.
         [[nodiscard]] std::expected<void, ngen::Error> pushConstants(size_t size);
 
-        // draw's rules, in this order: a pipeline is bound in the frame, its depth use matches the pass's, its last
-        // bindPipeline was not refused, every vertex binding it reads has a buffer bound in the frame, every slot
-        // whose layout is non-empty has a group, the push constants are set if the pipeline has any, then the draw
-        // stays inside every bound vertex buffer it reads: a binding's extent is the largest offset + formatSize of
-        // the pipeline's attributes on it; with vertexCount (per-vertex) or instanceCount (per-instance) above 0, the
-        // binding's buffer offset + (first + count - 1) * stride + extent must be at most the buffer's size, where
-        // overflow counts as past the end. A binding with no attributes is not read.
+        // draw's rules, in this order: a pipeline is bound in the frame, its targets include the pass's, its depth use
+        // matches the pass's, its last bindPipeline was not refused, every vertex binding it reads has a buffer bound
+        // in the frame, every slot whose layout is non-empty has a group, the push constants are set if the pipeline
+        // has any, then the draw stays inside every bound vertex buffer it reads: a binding's extent is the largest
+        // offset + formatSize of the pipeline's attributes on it; with vertexCount (per-vertex) or instanceCount
+        // (per-instance) above 0, the binding's buffer offset + (first + count - 1) * stride + extent must be at most
+        // the buffer's size, where overflow counts as past the end. A binding with no attributes is not read.
         [[nodiscard]] std::expected<void, ngen::Error> draw(uint32_t vertexCount, uint32_t instanceCount,
                                                             uint32_t firstVertex, uint32_t firstInstance) const;
 
@@ -129,7 +137,9 @@ namespace ngen::rhi
         // per-vertex) that the pipeline reads.
         [[nodiscard]] std::expected<void, ngen::Error> checkVertexRanges(const char *command, bool perInstance,
                                                                          uint32_t count, uint32_t first) const;
-        [[nodiscard]] std::expected<void, ngen::Error> checkDepthUse(const char *command) const;
+        [[nodiscard]] bool pipelineDrawsToPassTarget() const;
+        // Whether the pass can use the bound pipeline: its targets, then its depth use.
+        [[nodiscard]] std::expected<void, ngen::Error> checkPassUse(const char *command) const;
         void clearPassBindings();
 
         // The bound pipeline's, kept apart from pipelineBound_ so their storage is reused from frame to frame.
@@ -137,12 +147,13 @@ namespace ngen::rhi
         std::array<BindGroupLayout, kBindingSlotCount> pipelineGroups_;
         uint32_t pushConstantSize_ = 0;
         std::vector<PipelineVertexBinding> pipelineVertexBindings_; // the vertex bindings the pipeline reads
+        std::vector<PipelineTarget> pipelineTargets_;
         bool pipelineUsesDepth_ = false;
-        // The last bindPipeline was refused for its depth use: draws are refused, in any pass, until a pipeline is
-        // bound that the pass can use.
-        bool pipelineRefused_ = false;
+        // What the last bindPipeline was refused for, for a message; null when it was not. While it is set draws are
+        // refused, in any pass, until a pipeline is bound that the pass can use.
+        const char *refusedFor_ = nullptr;
 
-        bool passHasDepth_ = false;
+        PassTarget passTarget_;
         bool pipelineBoundInPass_ = false;
         std::array<bool, kBindingSlotCount> groupBound_{};
         bool pushConstantsSet_ = false;

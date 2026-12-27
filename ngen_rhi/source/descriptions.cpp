@@ -101,6 +101,12 @@ namespace ngen::rhi
             return true;
         }
 
+        // Whether a texture or a pipeline's target can have this many samples per pixel.
+        bool isSampleCount(const uint32_t samples)
+        {
+            return samples == 1 || samples == 2 || samples == 4 || samples == 8;
+        }
+
         // The push-constant size every Vulkan device supports.
         constexpr uint32_t kMaxPushConstantSize = 128;
 
@@ -336,6 +342,40 @@ namespace ngen::rhi
                     return invalid(field + " has " + std::to_string(limit.count) + " " + std::string(limit.kinds) +
                                    " bindings, counting each array element, but at most " + std::to_string(limit.max) +
                                    " are allowed");
+                }
+            }
+            return {};
+        }
+
+        // What a pipeline draws to: at least one target, each listed once, and a texture's of a colour format and a
+        // number of samples a texture can have.
+        std::expected<void, ngen::Error> validateTargets(const std::span<const PipelineTarget> targets)
+        {
+            if (targets.empty())
+            {
+                return invalid("GraphicsPipelineDescription.targets must not be empty");
+            }
+            for (size_t i = 0; i < targets.size(); ++i)
+            {
+                const std::string prefix = "GraphicsPipelineDescription.targets[" + std::to_string(i) + "]";
+                const std::span<const PipelineTarget> earlier = targets.first(i);
+                if (std::ranges::find(earlier, targets[i]) != earlier.end())
+                {
+                    return invalid(prefix + " is listed more than once");
+                }
+                const TextureTarget *const texture = std::get_if<TextureTarget>(&targets[i]);
+                if (texture == nullptr)
+                {
+                    continue;
+                }
+                if (texture->format < TextureFormat::R8G8B8A8Unorm || texture->format >= TextureFormat::Depth)
+                {
+                    return invalid(prefix + ".format is not a colour TextureFormat");
+                }
+                if (!isSampleCount(texture->sampleCount))
+                {
+                    return invalid(prefix + ".sampleCount is " + std::to_string(texture->sampleCount) +
+                                   ", but must be 1, 2, 4 or 8");
                 }
             }
             return {};
@@ -626,7 +666,7 @@ namespace ngen::rhi
             return invalid("GraphicsPipelineDescription.depth.write needs depth.test, because depth is written only by "
                            "fragments that pass the test");
         }
-        return {};
+        return validateTargets(description.targets);
     }
 
     std::expected<void, ngen::Error> validate(const DepthTarget &target)
@@ -709,7 +749,7 @@ namespace ngen::rhi
             return invalid("TextureDescription.format is Depth, which only a renderTarget can have");
         }
         const uint32_t samples = description.sampleCount;
-        if (samples != 1 && samples != 2 && samples != 4 && samples != 8)
+        if (!isSampleCount(samples))
         {
             return invalid("TextureDescription.sampleCount is " + std::to_string(samples) + ", but must be 1, 2, 4 or 8");
         }

@@ -21,10 +21,11 @@ namespace ngen::rhi
     class CommandState
     {
     public:
-        // The transitions a pass makes for itself, colour first: each is present only when its image is not
-        // already in its attachment state.
+        // What a pass draws to, and the transitions it makes for itself, colour first: each is present only when its
+        // image is not already in its attachment state.
         struct PassBegin
         {
+            PassTarget target;
             std::optional<Barrier> color;
             std::optional<Barrier> depth;
         };
@@ -51,13 +52,14 @@ namespace ngen::rhi
         // trackedState). On success the target's state is `after`.
         [[nodiscard]] std::expected<void, ngen::Error> barrier(const Barrier &barrier);
 
-        // beginRendering's rules: recording, no pass open, and a valid depth target when one is given. Returns the
-        // transitions the pass makes for itself, without making them, so a command list that cannot begin the pass
-        // for a reason of its own leaves every state as it was by not calling beginRendering.
+        // beginRendering's rules: recording, no pass open, and a valid depth target when one is given. Returns what the
+        // pass draws to and the transitions it makes for itself, without making them, so a command list that cannot
+        // begin the pass for a reason of its own leaves every state as it was by not calling beginRendering.
         [[nodiscard]] std::expected<PassBegin, ngen::Error> checkBeginRendering(const DepthTarget *depth) const;
 
-        // Makes the transitions checkBeginRendering returned, opens the pass and calls bindings().beginPass(hasDepth).
-        void beginRendering(const PassBegin &pass, bool hasDepth);
+        // Makes the transitions checkBeginRendering returned, opens the pass and calls bindings().beginPass with its
+        // target.
+        void beginRendering(const PassBegin &pass);
 
         // endRendering's rules: recording, then a pass open. On success the pass is closed.
         [[nodiscard]] std::expected<void, ngen::Error> endRendering();

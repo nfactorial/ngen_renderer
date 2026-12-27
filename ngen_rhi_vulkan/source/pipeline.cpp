@@ -206,7 +206,7 @@ namespace ngen::rhi::vulkan
         const VkDevice device, RenderPassCache &renderPasses, GraphicsPipelineDescription description,
         VulkanShader vertex, VulkanShader fragment,
         const std::array<VkDescriptorSetLayout, kBindingSlotCount> &setLayouts, const VkPipelineCache cache,
-        const VkFormat initialFormat)
+        const std::span<const AttachmentKind> kinds)
     {
         const VkPushConstantRange pushConstants{kBindingStages, 0, description.pushConstantSize};
         const bool hasPushConstants = description.pushConstantSize > 0;
@@ -226,9 +226,12 @@ namespace ngen::rhi::vulkan
             return std::unexpected(vulkanError("vkCreatePipelineLayout", result));
         }
 
-        if (auto created = pipeline.variant(renderPasses, initialFormat); !created)
+        for (const AttachmentKind kind : kinds)
         {
-            return std::unexpected(std::move(created.error()));
+            if (auto created = pipeline.variant(renderPasses, kind); !created)
+            {
+                return std::unexpected(std::move(created.error()));
+            }
         }
         return pipeline;
     }
@@ -283,27 +286,28 @@ namespace ngen::rhi::vulkan
         }
     }
 
-    const Pipeline::Variant *Pipeline::findVariant(const VkFormat format) const
+    const Pipeline::Variant *Pipeline::findVariant(const AttachmentKind kind) const
     {
-        const auto found = std::ranges::find(variants_, format, &Variant::format);
+        const auto found = std::ranges::find(variants_, kind, &Variant::kind);
         return found != variants_.end() ? &*found : nullptr;
     }
 
-    bool Pipeline::hasVariant(const VkFormat format) const
+    bool Pipeline::hasVariant(const AttachmentKind kind) const
     {
-        return findVariant(format) != nullptr;
+        return findVariant(kind) != nullptr;
     }
 
-    std::expected<VkPipeline, ngen::Error> Pipeline::variant(RenderPassCache &renderPasses, const VkFormat format)
+    std::expected<VkPipeline, ngen::Error> Pipeline::variant(RenderPassCache &renderPasses,
+                                                                    const AttachmentKind kind)
     {
-        if (const Variant *const existing = findVariant(format); existing != nullptr)
+        if (const Variant *const existing = findVariant(kind); existing != nullptr)
         {
             return existing->pipeline;
         }
 
         // A pipeline that uses depth is made against a pass with depth, and one that does not against a pass
-        // without; the pipeline's depth state is fixed, so a variant is per colour format only.
-        const auto renderPass = renderPasses.compatible(format, description_.depth.test);
+        // without; the pipeline's depth state is fixed, so a variant is per AttachmentKind only.
+        const auto renderPass = renderPasses.compatible(kind, description_.depth.test);
         if (!renderPass)
         {
             return std::unexpected(renderPass.error());
@@ -379,7 +383,7 @@ namespace ngen::rhi::vulkan
         rasterization.lineWidth = 1.0f;
 
         const VkPipelineMultisampleStateCreateInfo multisample =
-            multisampleState(renderPasses.sampleCount(), description_.alphaToCoverage);
+            multisampleState(kind.sampleCount, description_.alphaToCoverage);
 
         const VkPipelineColorBlendAttachmentState blendAttachment = toVulkan(description_.blend);
 
@@ -420,7 +424,7 @@ namespace ngen::rhi::vulkan
         {
             return std::unexpected(vulkanError("vkCreateGraphicsPipelines", result));
         }
-        variants_.push_back(Variant{format, created});
+        variants_.push_back(Variant{kind, created});
         return created;
     }
 } // namespace ngen::rhi::vulkan

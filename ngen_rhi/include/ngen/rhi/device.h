@@ -68,7 +68,8 @@ namespace ngen::rhi
         [[nodiscard]] virtual std::expected<ShaderHandle, ngen::Error> createShader(
             const ShaderDescription &description) = 0;
 
-        // Unsupported for a pipeline whose layouts have a TextureCubeArray on a device without cube arrays.
+        // Unsupported for a pipeline whose layouts have a TextureCubeArray on a device without cube arrays, and for a
+        // TextureTarget of a sampleCount that createTexture refuses as one the device cannot draw with.
         [[nodiscard]] virtual std::expected<PipelineHandle, ngen::Error> createPipeline(
             const GraphicsPipelineDescription &description) = 0;
 

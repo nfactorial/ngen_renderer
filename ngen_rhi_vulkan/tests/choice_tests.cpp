@@ -23,10 +23,13 @@
 using namespace ngen::rhi::vulkan;
 using ngen::rhi::BindGroupLayout;
 using ngen::rhi::BindingKind;
+using ngen::rhi::PipelineTarget;
 using ngen::rhi::SurfaceTransform;
+using ngen::rhi::SwapChainTarget;
 using ngen::rhi::TextureDescription;
 using ngen::rhi::TextureDimension;
 using ngen::rhi::TextureFormat;
+using ngen::rhi::TextureTarget;
 
 namespace
 {
@@ -336,13 +339,13 @@ TEST(RenderPassAttachments, WithOneSampleTheyAreTheColorAndDepthImagesOnly)
 {
     using ngen::rhi::LoadOp;
     using ngen::rhi::StoreOp;
-    const auto colorOnly = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 1, LoadOp::Load,
+    const auto colorOnly = passAttachments({VK_FORMAT_B8G8R8A8_UNORM, 1}, VK_FORMAT_D32_SFLOAT, LoadOp::Load,
                                            StoreOp::Store, std::nullopt);
     ASSERT_EQ(colorOnly.size(), 1u);
     expectAttachment(colorOnly[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
                      VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    const auto withDepth = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 1, LoadOp::DontCare,
+    const auto withDepth = passAttachments({VK_FORMAT_B8G8R8A8_UNORM, 1}, VK_FORMAT_D32_SFLOAT, LoadOp::DontCare,
                                            StoreOp::DontCare, DepthOps{LoadOp::Clear, StoreOp::Store});
     ASSERT_EQ(withDepth.size(), 2u);
     expectAttachment(withDepth[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
@@ -357,7 +360,7 @@ TEST(RenderPassAttachments, WithMoreSamplesASingleSampledResolveAttachmentIsLast
 {
     using ngen::rhi::LoadOp;
     using ngen::rhi::StoreOp;
-    const auto colorOnly = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 4, LoadOp::Load,
+    const auto colorOnly = passAttachments({VK_FORMAT_B8G8R8A8_UNORM, 4}, VK_FORMAT_D32_SFLOAT, LoadOp::Load,
                                            StoreOp::Store, std::nullopt);
     ASSERT_EQ(colorOnly.size(), 2u);
     expectAttachment(colorOnly[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_LOAD,
@@ -365,7 +368,7 @@ TEST(RenderPassAttachments, WithMoreSamplesASingleSampledResolveAttachmentIsLast
     expectAttachment(colorOnly[1], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE,
                      VK_ATTACHMENT_STORE_OP_STORE, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
-    const auto withDepth = passAttachments(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_D32_SFLOAT, 4, LoadOp::Clear,
+    const auto withDepth = passAttachments({VK_FORMAT_B8G8R8A8_UNORM, 4}, VK_FORMAT_D32_SFLOAT, LoadOp::Clear,
                                            StoreOp::DontCare, DepthOps{LoadOp::Load, StoreOp::Store});
     ASSERT_EQ(withDepth.size(), 3u);
     expectAttachment(withDepth[0], VK_FORMAT_B8G8R8A8_UNORM, VK_SAMPLE_COUNT_4_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR,
@@ -575,5 +578,35 @@ TEST(SampleCountChoice, ARenderTargetOfACountTheDeviceCannotDrawWithIsUnsupporte
         ASSERT_FALSE(checked.has_value()) << samples;
         EXPECT_EQ(checked.error().code, ngen::ErrorCode::Unsupported);
         EXPECT_NE(checked.error().message.find("sampleCount"), std::string::npos) << checked.error().message;
+    }
+}
+
+TEST(SampleCountChoice, ADeviceDrawsWithTheCountsBothItsColourAndDepthAttachmentsHave)
+{
+    VkPhysicalDeviceLimits limits{};
+    limits.framebufferColorSampleCounts = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT;
+    limits.framebufferDepthSampleCounts = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT | VK_SAMPLE_COUNT_8_BIT;
+    EXPECT_EQ(drawableSampleCounts(limits),
+              static_cast<VkSampleCountFlags>(VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT));
+}
+
+TEST(SampleCountChoice, APipelineForATextureOfACountTheDeviceCannotDrawWithIsUnsupported)
+{
+    constexpr VkSampleCountFlags oneAndFour = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_4_BIT;
+    const auto check = [](const uint32_t samples) {
+        const std::vector<PipelineTarget> targets = {SwapChainTarget{},
+                                                     TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        return checkSampleCountSupport(targets, oneAndFour);
+    };
+    for (const uint32_t samples : {1u, 4u})
+    {
+        EXPECT_TRUE(check(samples).has_value()) << samples;
+    }
+    for (const uint32_t samples : {2u, 8u})
+    {
+        const auto checked = check(samples);
+        ASSERT_FALSE(checked.has_value()) << samples;
+        EXPECT_EQ(checked.error().code, ngen::ErrorCode::Unsupported);
+        EXPECT_NE(checked.error().message.find("targets[1]"), std::string::npos) << checked.error().message;
     }
 }

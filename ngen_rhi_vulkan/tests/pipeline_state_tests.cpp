@@ -246,3 +246,60 @@ TEST_F(VulkanDeviceOffscreenTest, BindingAPipelineNotMadeForTheFramesFormatWarns
     expectColor(render(draw), {0.25, 0.25, 0.25, 1.0}, 1);
     EXPECT_EQ(log().problems(), "");
 }
+
+// A pipeline made for the swap chain and for textures draws in a swap chain pass, whose attachments have the device's
+// sample count, with the variant createPipeline made: binding it warns of none.
+TEST_F(VulkanDeviceOffscreenTest, APipelineMadeForTheSwapChainAndTexturesDrawsToTheSwapChain)
+{
+    ASSERT_NO_FATAL_FAILURE(create(4));
+    GraphicsPipelineDescription description = constantsDescription(*this);
+    description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float}, SwapChainTarget{},
+                           TextureTarget{TextureFormat::R16G16B16A16Float, 4}};
+    const PipelineHandle pipeline = makePipeline(description);
+    expectColor(render([&](CommandList &commands) { drawOverBlack(commands, pipeline); }), {0.25, 0.25, 0.25, 1.0}, 1);
+    EXPECT_EQ(log().problems(), "");
+}
+
+// In a pass that draws to the swap chain, a pipeline made only for textures is refused, whether or not it has a variant
+// that would fit, and none is made for it. Nothing it draws reaches the image.
+TEST_F(VulkanDeviceOffscreenTest, BindingAPipelineNotMadeForTheSwapChainIsRefusedAndMakesNoVariant)
+{
+    constexpr AttachmentKind swapChain{VK_FORMAT_R8G8B8A8_UNORM, 1};
+    ASSERT_NO_FATAL_FAILURE(create(1, swapChain.format));
+    const PipelineHandle bound = makePipeline(constantsDescription(*this));
+    (void)render([&](CommandList &commands) { drawOverBlack(commands, bound); }); // makes its variant
+    log().clear();
+
+    struct Case
+    {
+        const char *name;
+        TextureTarget target;
+        bool fits;
+    };
+    const std::array<Case, 2> cases = {{{"another format", {TextureFormat::R16G16B16A16Float}, false},
+                                        {"the swap chain's format", {TextureFormat::R8G8B8A8Unorm}, true}}};
+    for (const Case &current : cases)
+    {
+        SCOPED_TRACE(current.name);
+        GraphicsPipelineDescription description = constantsDescription(*this);
+        description.targets = {current.target};
+        const PipelineHandle pipeline = makePipeline(description);
+        ASSERT_EQ(hasVariant(pipeline, swapChain), current.fits);
+
+        const std::vector<Pixel> pixels = render([&](CommandList &commands) {
+            commands.beginRendering(ColorTarget{});
+            commands.bindVertexBuffer(0, fullImageVertices());
+            commands.bindPipeline(bound); // which the refused one replaces
+            commands.bindPipeline(pipeline);
+            commands.draw(3);
+            commands.endRendering();
+        });
+        expectColor(pixels, {0.0, 0.0, 0.0, 1.0}, 0);
+        EXPECT_EQ(log().problems(), "[error] bindPipeline: the pass draws to SwapChainTarget, which is not one of the "
+                                    "pipeline's targets\n"
+                                    "[error] draw: the pass draws to SwapChainTarget, which is not one of the "
+                                    "pipeline's targets\n");
+        EXPECT_EQ(hasVariant(pipeline, swapChain), current.fits);
+        log().clear();
+    }
+}

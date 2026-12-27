@@ -136,7 +136,7 @@ namespace ngen::rhi::vulkan::test_support
             frame.commandBuffer = commandBuffer;
             frame.image = &image;
             frame.multisampledImage = multisampled_.image;
-            frame.format = format_;
+            frame.kind = {format_, device_->sampleCount()};
             frame.extent = kExtent;
             VulkanCommandList commands(*impl_);
             commands.begin(frame);
@@ -205,7 +205,7 @@ namespace ngen::rhi::vulkan::test_support
                 attachments.insert(attachments.begin(), multisampled_.view);
             }
 
-            const auto renderPass = impl_->renderPasses().compatible(format_, false);
+            const auto renderPass = impl_->renderPasses().compatible({format_, sampleCount}, false);
             ASSERT_TRUE(renderPass.has_value()) << renderPass.error().message;
             VkFramebufferCreateInfo framebufferInfo{};
             framebufferInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
@@ -264,6 +264,14 @@ namespace ngen::rhi::vulkan::test_support
         [[nodiscard]] const MessageLog &log() const
         {
             return log_;
+        }
+
+        // Whether the pipeline has a variant for the kind; a null or stale handle fails the test.
+        [[nodiscard]] bool hasVariant(const PipelineHandle pipeline, const AttachmentKind kind) const
+        {
+            const Pipeline *const found = impl_->resources().find(pipeline);
+            EXPECT_NE(found, nullptr);
+            return found != nullptr && found->hasVariant(kind);
         }
 
         // The full-image triangle's three float3 positions, for a test that records its own pass.

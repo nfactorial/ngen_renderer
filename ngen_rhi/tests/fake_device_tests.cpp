@@ -1446,6 +1446,35 @@ TEST_F(FakeDeviceTest, ADepthlessPipelineBoundInAPassWithDepthRecordsNothingAndS
     }
 }
 
+TEST_F(FakeDeviceTest, APipelineNotMadeForTheSwapChainRecordsNothingAndSendsOneErrorAndDrawsAreSkipped)
+{
+    GraphicsPipelineDescription description;
+    description.vertex = {makeShader(), "main"};
+    description.fragment = {makeShader(), "main"};
+    for (const uint32_t samples : {1u, 2u, 4u, 8u})
+    {
+        description.targets = {TextureTarget{TextureFormat::R16G16B16A16Float, samples}};
+        EXPECT_TRUE(device.createPipeline(description).has_value()) << samples;
+    }
+    const auto pipeline = device.createPipeline(description);
+    ASSERT_TRUE(pipeline.has_value());
+
+    attach();
+    CommandList *const commands = begin();
+    ASSERT_NE(commands, nullptr);
+    commands->beginRendering(ColorTarget{});
+    commands->bindPipeline(*pipeline);
+    ASSERT_EQ(errorCount(), 1u);
+    EXPECT_NE(messages.back().text.find("SwapChainTarget"), std::string::npos) << messages.back().text;
+    commands->draw(3);
+    EXPECT_EQ(errorCount(), 2u);
+    commands->endRendering();
+    ASSERT_TRUE(device.endFrame().has_value());
+    // The image's barrier, beginRendering and endRendering.
+    ASSERT_EQ(device.frames().size(), 1u);
+    EXPECT_EQ(device.frames()[0].size(), 3u);
+}
+
 TEST_F(FakeDeviceTest, ADrawAfterARefusedPipelineIsSkippedEvenWhenAMatchingPipelineWasBoundBefore)
 {
     attach();

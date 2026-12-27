@@ -236,8 +236,36 @@ namespace ngen::rhi
         friend bool operator==(const DepthState &, const DepthState &) = default;
     };
 
-    // The pipeline renders to the swap chain's colour format and, when its depth state tests, to its depth image;
-    // viewport and scissor are set while recording.
+    // Rows top to bottom, tightly packed. Depth is the device's depthFormat(): a shader reads its depth in the red
+    // channel, through a sampler with Nearest filters, because a device need not filter depth.
+    enum class TextureFormat
+    {
+        R8G8B8A8Unorm,
+        R8G8B8A8Srgb,
+        R16G16B16A16Float,
+        Depth,
+    };
+
+    // The swap chain, whatever its format and sample count.
+    struct SwapChainTarget
+    {
+        friend bool operator==(const SwapChainTarget &, const SwapChainTarget &) = default;
+    };
+
+    // Any render target texture of the format and sample count.
+    struct TextureTarget
+    {
+        TextureFormat format;
+        uint32_t sampleCount = 1;
+
+        friend bool operator==(const TextureTarget &, const TextureTarget &) = default;
+    };
+
+    // What a pipeline draws to.
+    using PipelineTarget = std::variant<SwapChainTarget, TextureTarget>;
+
+    // The pipeline draws to each of its targets, and when its depth state tests, to the pass's depth image; viewport
+    // and scissor are set while recording.
     struct GraphicsPipelineDescription
     {
         ShaderEntry vertex;
@@ -259,16 +287,9 @@ namespace ngen::rhi
         // Bytes of push constants, visible to the vertex and fragment stages: a multiple of 4, at most 128.
         uint32_t pushConstantSize = 0;
         DepthState depth;
-    };
-
-    // Rows top to bottom, tightly packed. Depth is the device's depthFormat(): a shader reads its depth in the red
-    // channel, through a sampler with Nearest filters, because a device need not filter depth.
-    enum class TextureFormat
-    {
-        R8G8B8A8Unorm,
-        R8G8B8A8Srgb,
-        R16G16B16A16Float,
-        Depth,
+        // What the pipeline draws to: at least one target, each listed once. A TextureTarget's format is not Depth, and
+        // its sampleCount is 1, 2, 4 or 8. A pass drawing to anything else refuses the pipeline.
+        std::vector<PipelineTarget> targets = {SwapChainTarget{}};
     };
 
     // The bytes a pixel of the format takes: 4, 4 and 8; 0 for Depth, whose pixels are never given, and for a value
