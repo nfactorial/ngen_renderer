@@ -26,6 +26,9 @@ namespace ngen::renderer
     [[nodiscard]] const std::vector<StageDescription> &stagesOf(const RendererConfiguration &configuration,
                                                                 StageListId stageList);
 
+    // Whether the stage list is an action's, which draws to textures, rather than the main one.
+    [[nodiscard]] bool isAction(StageListId stageList);
+
     // What messages and passes call the frame's action of that index: "action <index>".
     [[nodiscard]] std::string actionName(size_t index);
 

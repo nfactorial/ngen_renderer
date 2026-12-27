@@ -141,7 +141,7 @@ namespace ngen::renderer
             const RenderList &list = *request.list;
             rhi::SurfaceTransform transform = device.swapChainTransform();
             platform::PixelSize size = device.swapChainWindowSize();
-            if (!request.color.isNull())
+            if (isAction(request.stageList))
             {
                 const rhi::TextureDescription color = device.textureDescription(request.color).value();
                 transform = rhi::SurfaceTransform::Identity;

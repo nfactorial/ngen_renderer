@@ -56,6 +56,13 @@ namespace ngen::renderer
             return std::unexpected(makeError(ErrorCode::InvalidArgument, std::move(message)));
         }
 
+        // The texture stage list of an id that isAction and is one of the configuration's.
+        const TextureStageList &textureStageList(const RendererConfiguration &configuration,
+                                                 const StageListId stageList)
+        {
+            return configuration.textureLists[stageList.index - 1];
+        }
+
         // Whether a stage of any of the configuration's lists has the material. A material names at least one, so a live
         // one has.
         bool isLive(const MaterialHandle material, const RendererConfiguration &configuration,
@@ -213,8 +220,12 @@ namespace ngen::renderer
     const std::vector<StageDescription> &stagesOf(const RendererConfiguration &configuration,
                                                   const StageListId stageList)
     {
-        return stageList == StageListId{} ? configuration.stages
-                                          : configuration.textureLists[stageList.index - 1].stages;
+        return isAction(stageList) ? textureStageList(configuration, stageList).stages : configuration.stages;
+    }
+
+    bool isAction(const StageListId stageList)
+    {
+        return stageList != StageListId{};
     }
 
     std::string actionName(const size_t index)
@@ -235,7 +246,7 @@ namespace ngen::renderer
                 return invalid(call + "stageList " + std::to_string(action.stageList.index) +
                                " is not a configured texture stage list");
             }
-            const TextureStageList &stageList = configuration.textureLists[action.stageList.index - 1];
+            const TextureStageList &stageList = textureStageList(configuration, action.stageList);
             if (auto valid = checkTextures(action, stageList, device, call); !valid)
             {
                 return valid;
@@ -355,12 +366,6 @@ namespace ngen::renderer
             }
         }
 
-        // Whether the list is an action's, and so draws to textures.
-        bool isAction(const ListDraws &list)
-        {
-            return list.stageList != StageListId{};
-        }
-
         // The images a frame's lists draw to. Each is imported when it is first asked for, and once, however many lists
         // draw to it: the graph refuses a second import.
         class DrawnImages
@@ -372,14 +377,14 @@ namespace ngen::renderer
 
             ResourceId color(const ListDraws &list)
             {
-                return isAction(list) ? importTexture(list.color)
-                                      : importOnce(rhi::SwapChainImage{}, rhi::ResourceState::Undefined);
+                return isAction(list.stageList) ? importTexture(list.color)
+                                                : importOnce(rhi::SwapChainImage{}, rhi::ResourceState::Undefined);
             }
 
             ResourceId depth(const ListDraws &list)
             {
-                return isAction(list) ? importTexture(list.depth)
-                                      : importOnce(rhi::SwapChainDepth{}, rhi::ResourceState::Undefined);
+                return isAction(list.stageList) ? importTexture(list.depth)
+                                                : importOnce(rhi::SwapChainDepth{}, rhi::ResourceState::Undefined);
             }
 
         private:
@@ -420,7 +425,7 @@ namespace ngen::renderer
         int32_t firstOrder = 0;
         for (const ListDraws &list : lists)
         {
-            if (isAction(list))
+            if (isAction(list.stageList))
             {
                 firstOrder -= static_cast<int32_t>(list.stages.size());
             }
@@ -432,11 +437,11 @@ namespace ngen::renderer
         for (size_t i = 0; i < lists.size(); ++i)
         {
             const ListDraws &list = lists[i];
-            const bool toTexture = isAction(list);
+            const bool toTexture = isAction(list.stageList);
             const std::vector<StageDescription> &stages = stagesOf(configuration, list.stageList);
             const std::string prefix = toTexture ? actionName(i) + ": " : "";
             const std::array<float, 4> &clearColor =
-                toTexture ? configuration.textureLists[list.stageList.index - 1].clearColor : configuration.clearColor;
+                toTexture ? textureStageList(configuration, list.stageList).clearColor : configuration.clearColor;
 
             // Every pass of the list draws to its colour image, and any of its draws may sample what an earlier action
             // drew.

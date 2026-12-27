@@ -71,12 +71,11 @@ namespace example
         [[nodiscard]] std::expected<void, ngen::Error> createEffects();
         [[nodiscard]] std::expected<void, ngen::Error> createMaterials();
         [[nodiscard]] std::expected<void, ngen::Error> createSized(ngen::platform::PixelSize size);
-        [[nodiscard]] std::expected<void, ngen::Error> createTarget(ngen::platform::PixelSize size,
-                                                                    ngen::rhi::TextureFormat format,
-                                                                    uint32_t sampleCount,
-                                                                    ngen::rhi::TextureHandle &texture);
-        [[nodiscard]] std::expected<void, ngen::Error> createGroup(
-            std::span<const ngen::rhi::TextureHandle> textures, ngen::rhi::BindGroupHandle &group);
+        [[nodiscard]] std::expected<ngen::rhi::TextureHandle, ngen::Error> createTarget(ngen::platform::PixelSize size,
+                                                                                        ngen::rhi::TextureFormat format,
+                                                                                        uint32_t sampleCount);
+        [[nodiscard]] std::expected<ngen::rhi::BindGroupHandle, ngen::Error> createGroup(
+            std::span<const ngen::rhi::TextureHandle> textures);
         void destroySized() noexcept;
         void addCubes(SceneFrame &frame) const;
         void addEffects(SceneFrame &frame) const;

@@ -448,7 +448,7 @@ TEST_F(MeshScene, DestroyAfterAFrameLeavesNoMaterialTextureSamplerOrPipelineOfTh
     EXPECT_EQ(device.liveShaders(), shadersBefore);
 }
 
-TEST_F(MeshScene, DestroyTakesTheSpritesThenTheMaterialThenTheTextureAndSamplerThenTheBuffers)
+TEST_F(MeshScene, DestroyTakesTheSpritesThenTheMaterialThenTheTexturesAndSamplerThenTheBuffers)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     forwarding.destroyed.clear();

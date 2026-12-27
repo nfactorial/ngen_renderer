@@ -289,24 +289,18 @@ namespace example
         return {};
     }
 
-    std::expected<void, ngen::Error> PostEffects::createTarget(const PixelSize size, const TextureFormat format,
-                                                               const uint32_t sampleCount,
-                                                               ngen::rhi::TextureHandle &texture)
+    std::expected<ngen::rhi::TextureHandle, ngen::Error> PostEffects::createTarget(const PixelSize size,
+                                                                                   const TextureFormat format,
+                                                                                   const uint32_t sampleCount)
     {
         ngen::rhi::TextureDescription description{size.width, size.height, format};
         description.renderTarget = true;
         description.sampleCount = sampleCount;
-        auto created = device_->createTexture(description);
-        if (!created)
-        {
-            return std::unexpected(std::move(created.error()));
-        }
-        texture = *created;
-        return {};
+        return device_->createTexture(description);
     }
 
-    std::expected<void, ngen::Error> PostEffects::createGroup(const std::span<const ngen::rhi::TextureHandle> textures,
-                                                              ngen::rhi::BindGroupHandle &group)
+    std::expected<ngen::rhi::BindGroupHandle, ngen::Error> PostEffects::createGroup(
+        const std::span<const ngen::rhi::TextureHandle> textures)
     {
         ngen::rhi::BindGroupDescription description{effectGroupLayout(static_cast<uint32_t>(textures.size())),
                                                     {{0, sampler_}}};
@@ -314,51 +308,61 @@ namespace example
         {
             description.entries.push_back({i + 1, textures[i]});
         }
-        auto created = device_->createBindGroup(description);
-        if (!created)
-        {
-            return std::unexpected(std::move(created.error()));
-        }
-        group = *created;
-        return {};
+        return device_->createBindGroup(description);
     }
 
     // Each handle is kept as soon as it is made, so destroySized releases what a failure leaves.
     std::expected<void, ngen::Error> PostEffects::createSized(const PixelSize size)
     {
         const PixelSize half = halfSize(size);
-        if (auto made = createTarget(size, kHdrFormat, kSceneSampleCount, sized_.scene); !made)
+        auto scene = createTarget(size, kHdrFormat, kSceneSampleCount);
+        if (!scene)
         {
-            return made;
+            return std::unexpected(std::move(scene.error()));
         }
-        if (auto made = createTarget(size, TextureFormat::Depth, kSceneSampleCount, sized_.sceneDepth); !made)
+        sized_.scene = *scene;
+        auto sceneDepth = createTarget(size, TextureFormat::Depth, kSceneSampleCount);
+        if (!sceneDepth)
         {
-            return made;
+            return std::unexpected(std::move(sceneDepth.error()));
         }
-        if (auto made = createTarget(half, kHdrFormat, 1, sized_.bloomA); !made)
+        sized_.sceneDepth = *sceneDepth;
+        auto bloomA = createTarget(half, kHdrFormat, 1);
+        if (!bloomA)
         {
-            return made;
+            return std::unexpected(std::move(bloomA.error()));
         }
-        if (auto made = createTarget(half, kHdrFormat, 1, sized_.bloomB); !made)
+        sized_.bloomA = *bloomA;
+        auto bloomB = createTarget(half, kHdrFormat, 1);
+        if (!bloomB)
         {
-            return made;
+            return std::unexpected(std::move(bloomB.error()));
         }
-        if (auto made = createGroup(std::array{sized_.scene}, sized_.bright); !made)
+        sized_.bloomB = *bloomB;
+        auto bright = createGroup(std::array{sized_.scene});
+        if (!bright)
         {
-            return made;
+            return std::unexpected(std::move(bright.error()));
         }
-        if (auto made = createGroup(std::array{sized_.bloomA}, sized_.blurAcross); !made)
+        sized_.bright = *bright;
+        auto blurAcross = createGroup(std::array{sized_.bloomA});
+        if (!blurAcross)
         {
-            return made;
+            return std::unexpected(std::move(blurAcross.error()));
         }
-        if (auto made = createGroup(std::array{sized_.bloomB}, sized_.blurDown); !made)
+        sized_.blurAcross = *blurAcross;
+        auto blurDown = createGroup(std::array{sized_.bloomB});
+        if (!blurDown)
         {
-            return made;
+            return std::unexpected(std::move(blurDown.error()));
         }
-        if (auto made = createGroup(std::array{sized_.scene, sized_.bloomA}, sized_.toneMap); !made)
+        sized_.blurDown = *blurDown;
+        auto toneMap = createGroup(std::array{sized_.scene, sized_.bloomA});
+        if (!toneMap)
         {
-            return made;
+            return std::unexpected(std::move(toneMap.error()));
         }
+        sized_.toneMap = *toneMap;
         sized_.size = size;
         return {};
     }
