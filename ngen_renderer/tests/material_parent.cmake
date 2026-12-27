@@ -39,7 +39,7 @@ foreach (name IN ITEMS first second)
 endforeach()
 
 # Each of ngen's modules is compiled once for both materials, and both link the shared files.
-foreach (module IN ITEMS lighting shading unlit standard)
+foreach (module IN ITEMS lighting mesh shading unlit standard)
     string(REGEX MATCHALL "Compiling Slang module ${module}\\.slang-module" compiles "${output}")
     list(LENGTH compiles count)
     if (NOT count EQUAL 1)

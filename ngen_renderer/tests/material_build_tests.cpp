@@ -54,7 +54,8 @@ TEST(MaterialBuildTest, EachTestMaterialIsSpirv13WithVertexMainAndFragmentMain)
     constexpr uint32_t kFragment = 4;
     const std::set<std::pair<uint32_t, std::string>> expected{{kVertex, "vertexMain"}, {kFragment, "fragmentMain"}};
     for (const char *const path :
-         {NGEN_TEST_UNLIT_MATERIAL_PATH, NGEN_TEST_STANDARD_MATERIAL_PATH, NGEN_TEST_MODEL_MATERIAL_PATH})
+         {NGEN_TEST_UNLIT_MATERIAL_PATH, NGEN_TEST_STANDARD_MATERIAL_PATH, NGEN_TEST_MODEL_MATERIAL_PATH,
+          NGEN_TEST_HELPERS_MATERIAL_PATH, NGEN_TEST_HELPED_MODEL_MATERIAL_PATH})
     {
         const std::vector<uint32_t> words = readWords(path);
         ASSERT_GE(words.size(), 5u) << path << " is missing or too short";
