@@ -10,9 +10,18 @@
 #include <cstdint>
 #include <expected>
 #include <string>
+#include <vector>
 
 namespace example
 {
+    // What a scene fills for one frame: the main stage list's request and the frame's render-to-texture actions, in
+    // the order they are drawn.
+    struct SceneFrame
+    {
+        ngen::renderer::RenderList list;
+        std::vector<ngen::renderer::RenderToTextureAction> actions;
+    };
+
     // What one example draws. example::run owns the window, device and renderer; the scene owns its own resources.
     class Scene
     {
@@ -27,9 +36,11 @@ namespace example
         [[nodiscard]] virtual std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                                       ngen::renderer::Renderer &renderer) = 0;
 
-        // Adds the scene's draw items and sprites to a cleared list. `size` is the window's pixel size when the frame
-        // is drawn.
-        virtual void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const = 0;
+        // Adds the scene's draw items and sprites to a cleared frame. `size` is the window's pixel size when the frame
+        // is drawn; a resource of the scene that depends on it is remade first when it has changed. A failure ends the
+        // example.
+        [[nodiscard]] virtual std::expected<void, ngen::Error> draw(SceneFrame &frame,
+                                                                    ngen::platform::PixelSize size) = 0;
 
         // Destroys what create made; safe after a failed or missing create, and when called twice. run calls it
         // before it destroys the renderer and device, which the scene's destructor (running in the caller) is too

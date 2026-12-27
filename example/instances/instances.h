@@ -38,7 +38,8 @@ namespace example
         // Creates the cube's vertex and index buffers, the patterns and their sampler, then the cubes' materials.
         [[nodiscard]] std::expected<void, ngen::Error> create(ngen::rhi::Device &device,
                                                               ngen::renderer::Renderer &renderer) override;
-        void draw(ngen::renderer::RenderList &list, ngen::platform::PixelSize size) const override;
+        [[nodiscard]] std::expected<void, ngen::Error> draw(SceneFrame &frame,
+                                                            ngen::platform::PixelSize size) override;
         void destroy() noexcept override;
 
     private:

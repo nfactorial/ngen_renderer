@@ -219,8 +219,9 @@ namespace example
         return {};
     }
 
-    void Instances::draw(ngen::renderer::RenderList &list, const ngen::platform::PixelSize size) const
+    std::expected<void, ngen::Error> Instances::draw(SceneFrame &frame, const ngen::platform::PixelSize size)
     {
+        auto &list = frame.list;
         list.setCamera(opaque_, {kView, makeProjection(size)});
 
         list.setAmbient({0.1f, 0.1f, 0.1f});
@@ -241,6 +242,7 @@ namespace example
             item.lights.count = 1;
             list.add(std::move(item));
         }
+        return {};
     }
 
     void Instances::destroy() noexcept

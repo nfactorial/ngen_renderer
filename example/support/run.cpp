@@ -1,8 +1,8 @@
 // Spec: example. Behaviour changes go through it.
 #include "scene.h"
 
+#include "draw_frame.h"
 #include "failure.h"
-#include "frame_step.h"
 #include "message_sink.h"
 #include "pipeline_cache_file.h"
 
@@ -10,7 +10,6 @@
 #include <ngen/platform/event_loop.h>
 #include <ngen/platform/sdl_window.h>
 #include <ngen/platform/window.h>
-#include <ngen/renderer/render_list.h>
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
@@ -117,26 +116,20 @@ namespace
     std::expected<void, ngen::Error> runFrameLoop(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
                                                   ngen::renderer::Renderer &renderer, example::Scene &scene)
     {
-        ngen::renderer::RenderList list;
+        example::SceneFrame frame;
         auto result = ngen::platform::runEventLoop(
             window,
             [&](const std::span<const ngen::platform::WindowEvent> events)
             { return forwardWindowEvents(window, device, events); },
             [&]() -> std::expected<ngen::platform::FramePace, ngen::Error>
             {
-                list.clear();
-                scene.draw(list, window.pixelSize());
-                const auto frame = renderer.render(list);
-                switch (example::frameStep(frame))
+                const auto step = example::drawFrame(scene, renderer, frame, window.pixelSize());
+                if (!step)
                 {
-                case example::FrameStep::Continue:
-                    return ngen::platform::FramePace::Continue;
-                case example::FrameStep::Wait:
-                    return ngen::platform::FramePace::Wait;
-                case example::FrameStep::Fail:
-                    break;
+                    return std::unexpected(step.error());
                 }
-                return std::unexpected(frame.error());
+                return *step == example::FrameStep::Wait ? ngen::platform::FramePace::Wait
+                                                         : ngen::platform::FramePace::Continue;
             });
         device.waitIdle();
         return result;

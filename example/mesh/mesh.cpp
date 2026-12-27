@@ -231,8 +231,9 @@ namespace example
         return sprites_.create(device, renderer);
     }
 
-    void Mesh::draw(ngen::renderer::RenderList &list, const ngen::platform::PixelSize size) const
+    std::expected<void, ngen::Error> Mesh::draw(SceneFrame &frame, const ngen::platform::PixelSize size)
     {
+        auto &list = frame.list;
         list.setCamera(opaque_, {kView, example::makeProjection(size)});
 
         list.setAmbient({0.05f, 0.05f, 0.05f});
@@ -251,7 +252,7 @@ namespace example
         item.lights.count = 1;
         list.add(std::move(item));
 
-        sprites_.draw(list, size);
+        return sprites_.draw(frame, size);
     }
 
     void Mesh::destroy() noexcept

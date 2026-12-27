@@ -217,8 +217,9 @@ namespace example
         return {};
     }
 
-    void Materials::draw(ngen::renderer::RenderList &list, const ngen::platform::PixelSize size) const
+    std::expected<void, ngen::Error> Materials::draw(SceneFrame &frame, const ngen::platform::PixelSize size)
     {
+        auto &list = frame.list;
         const ngen::renderer::Camera camera{kView, makeProjection(size)};
         list.setCamera(opaque_, camera);
         list.setCamera(transparent_, camera);
@@ -248,6 +249,7 @@ namespace example
         {
             add(kTiles[i].transparent ? transparent_ : opaque_, tiles_[i], tileWorld(i, seconds));
         }
+        return {};
     }
 
     void Materials::destroy() noexcept

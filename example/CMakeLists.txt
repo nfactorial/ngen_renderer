@@ -7,7 +7,7 @@ target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 # shutdown, the saved pipeline cache, and the geometry, material parameter, texture, matrix and projection helpers,
 # shared by the examples.
 # Each example executable supplies only its scene.
-add_library(example_support STATIC support/run.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
+add_library(example_support STATIC support/run.cpp support/draw_frame.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
     support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
@@ -152,6 +152,26 @@ if (NGEN_BUILD_TESTS)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
     )
     if (NOT ANDROID)
+        # One frame of the frame loop, with a scene of the test's own on the fake device.
+        add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp)
+        target_link_libraries(example_draw_frame_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        example_copy_runtime_dlls(example_draw_frame_tests)
+        gtest_discover_tests(example_draw_frame_tests)
+
+        # The triangle's scene on the fake device.
+        add_executable(example_triangle_tests tests/triangle_tests.cpp triangle/triangle.cpp)
+        # The shader is example_triangle's build output.
+        add_dependencies(example_triangle_tests example_triangle)
+        target_include_directories(example_triangle_tests PRIVATE triangle)
+        target_link_libraries(example_triangle_tests PRIVATE
+            example_support ngen_renderer_test_support GTest::gtest_main)
+        target_compile_definitions(example_triangle_tests PRIVATE
+            NGEN_TEST_TRIANGLE_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_triangle_shaders/triangle.spv"
+        )
+        example_copy_runtime_dlls(example_triangle_tests)
+        gtest_discover_tests(example_triangle_tests)
+
         add_test(NAME example_mesh_missing_material
             COMMAND ${CMAKE_COMMAND}
                 -DEXAMPLE=$<TARGET_FILE:example_mesh>

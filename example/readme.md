@@ -20,6 +20,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
 - **Tests:** `example_missing_shader`, `example_mesh_missing_material`, `example_materials_missing_material` and
   `example_instances_missing_material` (`tests/missing_shader.cmake`), which run an example without its shader or
   material; `example_support_tests` (the frame step, the projection and the parameter bytes);
+  `example_draw_frame_tests` (one frame of the frame loop on the fake device);
+  `example_triangle_tests` (the triangle scene on the fake device);
   `example_mesh_tests` (the mesh scene on the fake device and, labelled `gpu`, its material's output);
   `example_materials_tests` (the materials scene on the fake device, its cache file and messages, and, labelled `gpu`,
   its material's output); and `example_instances_tests` (the instances scene on the fake device and, labelled

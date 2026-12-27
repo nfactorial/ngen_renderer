@@ -3,6 +3,7 @@
 // renderer and the scene on it, and what was live before the scene was created.
 #pragma once
 
+#include "../support/scene.h"
 #include "../support/shader.h"
 #include "checked_fake_device.h"
 #include "forwarding_device.h"
@@ -63,11 +64,14 @@ namespace example::tests
             ASSERT_TRUE(created.has_value()) << created.error().message;
         }
 
+        // The list the scene drew into a frame of that size. The draw succeeds and adds no action.
         [[nodiscard]] ngen::renderer::RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
         {
-            ngen::renderer::RenderList list;
-            scene->draw(list, size);
-            return list;
+            example::SceneFrame frame;
+            const auto result = scene->draw(frame, size);
+            EXPECT_TRUE(result.has_value()) << result.error().message;
+            EXPECT_TRUE(frame.actions.empty());
+            return std::move(frame.list);
         }
 
         // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
