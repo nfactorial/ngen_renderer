@@ -20,10 +20,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Render to texture
-
-Check: the example draws its lit die into a texture and shows that texture on a sprite in the window, and a second example adds bloom and tone mapping written entirely in its own code.
-
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
