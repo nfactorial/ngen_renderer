@@ -1,6 +1,6 @@
 // Spec: lighting. Behaviour changes go through it.
 //
-// The lights of a frame and how a shader sums them. The pool (the Frame group's binding 1) holds the frame's ambient
+// The lights of one view and how a shader sums them. The pool (the Frame group's binding 1) holds the view's ambient
 // colour and up to 256 lights; a LightSetData, pushed or bound by the caller, names up to 8 of them. A surface
 // provides its response to one light through ILitSurface, and sumLights adds the responses up.
 module lighting;

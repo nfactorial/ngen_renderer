@@ -4,8 +4,10 @@
 #include "device_resources.h"
 
 #include <ngen/error.h>
+#include <ngen/platform/window.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/command_list.h>
+#include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
@@ -18,7 +20,7 @@
 
 namespace ngen::renderer
 {
-    // One frame's sprite resources: the instance buffer and the bind groups, and the batches that draw them. Owns
+    // One render list's sprite resources for a frame: the instance buffer and the bind groups, and the batches that draw them. Owns
     // the buffer and groups, through `DeviceResources`, and destroys them with itself, so the renderer keeps it alive
     // until after endFrame.
     class SpriteFrame
@@ -50,23 +52,29 @@ namespace ngen::renderer
         rhi::PipelineHandle pipeline_;
         rhi::PipelineHandle depthPipeline_;
         rhi::BufferHandle instances_;
-        std::array<float, 2> targetSize_{}; // the window's size in pixels, in window orientation
-        std::vector<std::vector<Batch>> stages_; // indexed by stage; empty when the frame has no sprites
+        std::array<float, 2> targetSize_{}; // in pixels; the window's is in window orientation
+        std::vector<std::vector<Batch>> stages_; // indexed by stage; empty when the list has no sprites
     };
 
     // The renderer's sprite shader and pipelines, on a device, destroyed with it.
     class SpritePath
     {
     public:
-        // Creates the shader and the sprite pipeline and, when `withDepth`, a second pipeline for passes with depth.
-        // A failure leaves nothing it created live.
-        [[nodiscard]] static std::expected<SpritePath, ngen::Error> create(rhi::Device &device, bool withDepth);
+        // Creates the shader and the sprite pipeline, which draws to `targets`, and, when there are any `depthTargets`,
+        // a second pipeline for passes with depth, which draws to those. Each target is listed once, and there is at
+        // least one in `targets`. A failure leaves nothing it created live.
+        [[nodiscard]] static std::expected<SpritePath, ngen::Error> create(
+            rhi::Device &device, std::vector<rhi::PipelineTarget> targets,
+            std::vector<rhi::PipelineTarget> depthTargets);
 
-        // Sorts each stage's sprites by layer, batches them, and creates the frame's instance buffer and bind
-        // groups. Called after beginFrame; the sprites' stages must be below stageCount. An empty span creates
-        // nothing.
-        [[nodiscard]] std::expected<SpriteFrame, ngen::Error> prepare(std::span<const Sprite> sprites,
-                                                                      size_t stageCount) const;
+        // Sorts each stage's sprites, all of one render list, by layer, batches them, and creates their instance buffer
+        // and bind groups. `targetSize` is the size of what they are drawn to, the window's in window orientation.
+        // Called after beginFrame; the sprites' stages must be below stageCount. An empty span creates nothing. `frame`
+        // is empty, and owns whatever is created, also when a step fails, so the caller decides when it is released:
+        // after endFrame. A frame whose prepare failed is only destroyed.
+        [[nodiscard]] std::expected<void, ngen::Error> prepare(std::span<const Sprite> sprites, size_t stageCount,
+                                                               platform::PixelSize targetSize,
+                                                               SpriteFrame &frame) const;
 
     private:
         explicit SpritePath(rhi::Device &device);

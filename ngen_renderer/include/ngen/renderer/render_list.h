@@ -1,6 +1,7 @@
 // Spec: renderer. Behaviour changes go through it.
 #pragma once
 
+#include <ngen/renderer/configuration.h>
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
 #include <ngen/rhi/descriptions.h>
@@ -14,9 +15,11 @@
 
 namespace ngen::renderer
 {
+    // A stage, by its place in its stage list.
     struct StageId
     {
         uint32_t index;
+        StageListId list = {};
 
         friend bool operator==(const StageId &, const StageId &) = default;
     };
@@ -34,8 +37,8 @@ namespace ngen::renderer
 
     // A stage's view and projection. The view is rigid (a rotation and a translation only); render does not check this.
     // The projection produces Vulkan's clip space (x right, y down, depth 1 at the
-    // near plane to 0 at the far plane, for the RHI's reversed-Z) for the window's orientation, because the frame's
-    // rotation is applied after it.
+    // near plane to 0 at the far plane, for the RHI's reversed-Z) for its target's size: an action's texture's, or the
+    // window's in its own orientation, because the frame's rotation is applied after it.
     struct Camera
     {
         Matrix4 view{};
@@ -55,8 +58,9 @@ namespace ngen::renderer
         uint64_t offset = 0;
     };
 
-    // A draw item's pipeline declares the renderer's frameGroupLayout() at BindingSlot::Frame, and its depth use
-    // matches its stage's `depth`; its vertex shader applies the frame's rotation to its clip position. The item gives a
+    // A draw item's pipeline declares the renderer's frameGroupLayout() at BindingSlot::Frame, its depth use matches
+    // its stage's `depth`, and its `targets` hold its stage list's; its vertex shader applies the frame's rotation to
+    // its clip position. The item gives a
     // `group` exactly when its pipeline declares a Material layout, and `pushConstants` of exactly its pipeline's
     // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; the renderer does not.
     struct DrawItem
@@ -74,8 +78,9 @@ namespace ngen::renderer
 
     // An indexed draw from buffers the game created, placed by `world` and drawn through its stage's camera: its clip
     // position is projection * view * world * position. It is drawn with its material's pipeline and group, which must
-    // be live in the renderer's MaterialStore; the material is made with `depth` set exactly when the item's stage has
-    // depth. Its stage must have a camera in the list. `lights` names the pool lights that light it, none by default.
+    // be live in the renderer's MaterialStore; the material names its stage's list, and is made with `depth` set exactly
+    // when its stage has depth. Its stage must have a camera in the list. `lights` names the pool lights that light it,
+    // none by default.
     // `vertexLayout` is the layout of the vertices in its buffer, and must be its material's.
     struct MeshItem
     {
@@ -91,9 +96,9 @@ namespace ngen::renderer
         VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
-    // A textured, tinted rectangle. `position` is its top-left corner in window pixels, from the window's top-left,
-    // y down; `size` is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and bottom-right corners. The
-    // texture's colour is multiplied by `tint`.
+    // A textured, tinted rectangle. `position` is its top-left corner in the target's pixels, the window's for the main
+    // stage list, from its top-left, y down; `size` is in pixels; `uv` is (u0, v0, u1, v1), mapped to the top-left and
+    // bottom-right corners. The texture's colour is multiplied by `tint`.
     struct Sprite
     {
         StageId stage;
@@ -106,8 +111,8 @@ namespace ngen::renderer
         std::array<float, 4> tint = {1, 1, 1, 1};
     };
 
-    // One frame's request: the draw items, mesh items and sprites, each in the order the game added them, a
-    // camera for each stage that has one, and the frame's ambient colour and light pool.
+    // One stage list's request for a frame: the draw items, mesh items and sprites, each in the order the game added
+    // them, a camera for each stage that has one, and its own ambient colour and light pool.
     class RenderList
     {
     public:
@@ -138,5 +143,17 @@ namespace ngen::renderer
         std::vector<Sprite> sprites_;
         std::array<float, 3> ambient_{};
         std::vector<Light> lights_;
+    };
+
+    // One use of a texture stage list in a frame. `color` is drawn to; `depth` is the depth its stages with `depth`
+    // use, null when it has none, and its contents are undefined after the action. Both are the game's: render target
+    // textures, `color` of the stage list's target and `depth` a Depth one of `color`'s size and sample count. The
+    // list's items sample only textures that are not drawn to by the action itself.
+    struct RenderToTextureAction
+    {
+        StageListId stageList;
+        rhi::TextureHandle color;
+        rhi::TextureHandle depth;
+        RenderList list;
     };
 } // namespace ngen::renderer

@@ -38,10 +38,17 @@ namespace ngen::renderer::tests
         return matrix;
     }
 
+    // The stage list withView() gives a renderer beside the main one, its stages and its target.
+    inline constexpr StageListId kView{1};
+    inline constexpr StageId kViewOpaque{0, kView};
+    inline constexpr StageId kViewUi{1, kView};
+    inline constexpr TextureTarget kViewTarget{TextureFormat::R16G16B16A16Float, 1};
+
     class RendererTest : public ::testing::Test
     {
     protected:
-        RendererTest()
+        // The device has `sampleCount` samples per pixel.
+        explicit RendererTest(const uint32_t sampleCount = 1) : checked(sampleCount)
         {
             auto created = Renderer::create(device, RendererConfiguration{});
             EXPECT_TRUE(created.has_value());
@@ -82,14 +89,40 @@ namespace ngen::renderer::tests
             return configuration;
         }
 
+        // The default main stages and a texture stage list "View", whose stages are Opaque, with depth, and UI.
+        static RendererConfiguration withView()
+        {
+            RendererConfiguration configuration;
+            configuration.textureLists = {{"View", kViewTarget, {{"Opaque", true}, {"UI"}}, {0, 0, 1, 1}}};
+            return configuration;
+        }
+
+        // A colour texture an action of "View" can draw to, with the size given.
+        TextureHandle makeViewColor(const uint32_t width = 64, const uint32_t height = 32)
+        {
+            TextureDescription description{width, height, kViewTarget.format};
+            description.renderTarget = true;
+            return device.createTexture(description).value();
+        }
+
+        TextureHandle makeViewDepth(const uint32_t width = 64, const uint32_t height = 32)
+        {
+            TextureDescription description{width, height, TextureFormat::Depth};
+            description.renderTarget = true;
+            return device.createTexture(description).value();
+        }
+
         // A material a mesh item can use, made through the renderer's store: a test material with `parameterBytes`
-        // parameter bytes (so a group when above 0) and no resources, made with `depth` when asked.
-        static MaterialHandle makeMaterial(Renderer &target, const bool depth = true, const size_t parameterBytes = 16)
+        // parameter bytes (so a group when above 0) and no resources, made with `depth` when asked, for the main stage
+        // list unless others are given.
+        static MaterialHandle makeMaterial(Renderer &target, const bool depth = true, const size_t parameterBytes = 16,
+                                           std::vector<StageListId> stageLists = {StageListId{}})
         {
             MaterialDescription description;
             description.spirv = kBytecode;
             description.parameters.assign(parameterBytes, std::byte{0x2a});
             description.depth = depth;
+            description.stageLists = std::move(stageLists);
             return target.materials().create(description).value();
         }
 
@@ -99,17 +132,23 @@ namespace ngen::renderer::tests
         }
 
         // An item of `indexCount` Uint16 indices from offset 0, with the world matrix counting from 33.
-        MeshItem mesh(const char *const stageName, const MaterialHandle material, const BufferHandle vertices,
-                      const BufferHandle indices, const uint32_t indexCount = 36)
+        static MeshItem mesh(const StageId stage, const MaterialHandle material, const BufferHandle vertices,
+                             const BufferHandle indices, const uint32_t indexCount = 36)
         {
             MeshItem result;
-            result.stage = renderer->stage(stageName).value();
+            result.stage = stage;
             result.material = material;
             result.vertexBuffers = {{0, vertices}};
             result.indexBuffer = {indices, IndexType::Uint16, 0};
             result.indexCount = indexCount;
             result.world = countingMatrix(33);
             return result;
+        }
+
+        MeshItem mesh(const char *const stageName, const MaterialHandle material, const BufferHandle vertices,
+                      const BufferHandle indices, const uint32_t indexCount = 36)
+        {
+            return mesh(renderer->stage(stageName).value(), material, vertices, indices, indexCount);
         }
 
         static Camera camera()
@@ -133,17 +172,23 @@ namespace ngen::renderer::tests
             return draw;
         }
 
-        Sprite sprite(const char *const stageName, const TextureHandle texture, const SamplerHandle sampler,
-                      const int32_t layer = 0)
+        static Sprite sprite(const StageId stage, const TextureHandle texture, const SamplerHandle sampler,
+                             const int32_t layer = 0)
         {
             Sprite result;
-            result.stage = renderer->stage(stageName).value();
+            result.stage = stage;
             result.layer = layer;
             result.texture = texture;
             result.sampler = sampler;
             result.position = {10, 20};
             result.size = {30, 40};
             return result;
+        }
+
+        Sprite sprite(const char *const stageName, const TextureHandle texture, const SamplerHandle sampler,
+                      const int32_t layer = 0)
+        {
+            return sprite(renderer->stage(stageName).value(), texture, sampler, layer);
         }
 
         TextureHandle makeTexture()

@@ -3,8 +3,8 @@
 // sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, with or without a group and push
 // constants of its own, and that a mesh item drawn through a
-// Standard test material draws with depth, and that a material's pipeline from each test material, and of each blend on
-// a multisampled device, is accepted.
+// Standard test material draws with depth, into the window and into a texture, and that a material's pipeline from each
+// test material, and of each blend on a multisampled device, is accepted.
 // Labelled gpu.
 #include "spirv_file.h"
 
@@ -35,6 +35,9 @@ using ngen::rhi::vulkan::test_support::loadSpirv;
 
 namespace
 {
+    // Column-major, as every Matrix4 is.
+    constexpr Matrix4 kIdentityMatrix{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
     // A real SDL window and a Vulkan device with validation on, attached to it. Every message above Info the device
     // sends is kept in `problems`. A test hands each handle it creates to `own`; TearDown destroys them, newest first,
     // before the device, so a failed assertion leaks nothing. A renderer or store a test makes is a local of the test
@@ -95,6 +98,70 @@ namespace
         {
             owned_.emplace_back(handle);
             return handle;
+        }
+
+        // A buffer holding the data.
+        BufferHandle makeBuffer(const std::span<const std::byte> data, const BufferUsage usage)
+        {
+            const auto buffer = device->createBuffer({data.size(), usage});
+            EXPECT_TRUE(buffer.has_value()) << (buffer.has_value() ? "" : buffer.error().message);
+            const BufferHandle handle = own(buffer.value_or(BufferHandle{}));
+            EXPECT_TRUE(device->writeBuffer(handle, 0, data).has_value());
+            return handle;
+        }
+
+        // A mesh item of a cube of side 1 about the origin, with no lights.
+        MeshItem cubeItem(const StageId stage, const MaterialHandle material)
+        {
+            // A cube of side 2 about the origin: 8 corners, 12 triangles. Each vertex is the material's 48 bytes:
+            // position, normal, tangent (with its sign) and uv0.
+            const std::array<float, 24> corners{-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1,
+                                                -1, -1, 1,  1, -1, 1,  -1, 1, 1,  1, 1, 1};
+            std::array<float, 8 * 12> vertices{};
+            for (size_t corner = 0; corner < 8; ++corner)
+            {
+                const std::array<float, 12> vertex{corners[corner * 3], corners[corner * 3 + 1], corners[corner * 3 + 2],
+                                                   0, 0, 1, 1, 0, 0, 1, 0, 0};
+                std::ranges::copy(vertex, vertices.begin() + static_cast<std::ptrdiff_t>(corner * 12));
+            }
+            const std::array<uint16_t, 36> indices{0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 2, 4, 4, 2, 6,
+                                                   1, 5, 3, 3, 5, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7};
+            MeshItem cube;
+            cube.stage = stage;
+            cube.material = material;
+            cube.vertexBuffers = {{0, makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex)}};
+            cube.indexBuffer = {makeBuffer(std::as_bytes(std::span(indices)), BufferUsage::Index), IndexType::Uint16};
+            cube.indexCount = static_cast<uint32_t>(indices.size());
+            cube.world = kIdentityMatrix;
+            cube.world[0] = cube.world[5] = cube.world[10] = 0.5f; // scales the cube by a half
+            return cube;
+        }
+
+        // An identity view, and a projection keeping x and y and mapping z from -1..1 to the reversed-Z range 1..0.
+        static Camera cubeCamera()
+        {
+            Camera camera{kIdentityMatrix, kIdentityMatrix};
+            camera.projection[10] = -0.5f;
+            camera.projection[14] = 0.5f;
+            return camera;
+        }
+
+        // A texture of one white pixel.
+        TextureHandle makeWhiteTexture()
+        {
+            const auto texture = device->createTexture(TextureDescription{1, 1});
+            EXPECT_TRUE(texture.has_value()) << (texture.has_value() ? "" : texture.error().message);
+            const TextureHandle handle = own(texture.value_or(TextureHandle{}));
+            const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
+            EXPECT_TRUE(device->writeTexture(handle, white).has_value());
+            return handle;
+        }
+
+        SamplerHandle makeSampler()
+        {
+            const auto sampler = device->createSampler(SamplerDescription{});
+            EXPECT_TRUE(sampler.has_value()) << (sampler.has_value() ? "" : sampler.error().message);
+            return own(sampler.value_or(SamplerHandle{}));
         }
 
         std::vector<std::string> problems;
@@ -254,37 +321,6 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWithAGroupAndPushConstantsWith
 
 TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWithoutAWarningOrError)
 {
-    // A cube of side 2 about the origin: 8 corners, 12 triangles. Each vertex is the material's 48 bytes: position,
-    // normal, tangent (with its sign) and uv0.
-    const std::array<float, 24> corners{-1, -1, -1, 1, -1, -1, -1, 1, -1, 1, 1, -1,
-                                        -1, -1, 1,  1, -1, 1,  -1, 1, 1,  1, 1, 1};
-    std::array<float, 8 * 12> vertices{};
-    for (size_t corner = 0; corner < 8; ++corner)
-    {
-        const std::array<float, 12> vertex{corners[corner * 3], corners[corner * 3 + 1], corners[corner * 3 + 2],
-                                           0, 0, 1, 1, 0, 0, 1, 0, 0};
-        std::ranges::copy(vertex, vertices.begin() + static_cast<std::ptrdiff_t>(corner * 12));
-    }
-    const std::array<uint16_t, 36> indices{0, 1, 2, 2, 1, 3, 4, 6, 5, 5, 6, 7, 0, 2, 4, 4, 2, 6,
-                                           1, 5, 3, 3, 5, 7, 0, 4, 1, 1, 4, 5, 2, 3, 6, 6, 3, 7};
-    const auto vertexBuffer = device->createBuffer({sizeof(vertices), BufferUsage::Vertex});
-    ASSERT_TRUE(vertexBuffer.has_value()) << vertexBuffer.error().message;
-    own(*vertexBuffer);
-    ASSERT_TRUE(device->writeBuffer(*vertexBuffer, 0, std::as_bytes(std::span(vertices))).has_value());
-    const auto indexBuffer = device->createBuffer({sizeof(indices), BufferUsage::Index});
-    ASSERT_TRUE(indexBuffer.has_value()) << indexBuffer.error().message;
-    own(*indexBuffer);
-    ASSERT_TRUE(device->writeBuffer(*indexBuffer, 0, std::as_bytes(std::span(indices))).has_value());
-
-    const auto texture = device->createTexture(TextureDescription{1, 1});
-    ASSERT_TRUE(texture.has_value()) << texture.error().message;
-    own(*texture);
-    const std::array<std::byte, 4> white{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}};
-    ASSERT_TRUE(device->writeTexture(*texture, white).has_value());
-    const auto sampler = device->createSampler(SamplerDescription{});
-    ASSERT_TRUE(sampler.has_value()) << sampler.error().message;
-    own(*sampler);
-
     RendererConfiguration configuration;
     const auto opaqueStage = std::ranges::find_if(
         configuration.stages, [](const StageDescription &stage) { return stage.name == "Opaque"; });
@@ -303,34 +339,19 @@ TEST_F(VulkanRendererTest, RenderPresentsAMeshItemAndASpriteInAStageWithDepthWit
     const auto material = (*renderer)->materials().create(materialDescription);
     ASSERT_TRUE(material.has_value()) << material.error().message;
 
-    // Column-major matrices: an identity view, and a projection keeping x and y and mapping z from -1..1 to the
-    // reversed-Z range 1..0; the world scales the cube by a half.
-    const Matrix4 identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-    Matrix4 projection = identity;
-    projection[10] = -0.5f;
-    projection[14] = 0.5f;
-    Matrix4 world = identity;
-    world[0] = world[5] = world[10] = 0.5f;
-
     RenderList list;
-    list.setCamera(opaque, {identity, projection});
+    list.setCamera(opaque, cubeCamera());
     list.setAmbient({0.1f, 0.1f, 0.1f});
     const uint32_t directional = list.addLight(DirectionalLight{});
     const uint32_t point = list.addLight(PointLight{});
-    MeshItem cube;
-    cube.stage = opaque;
-    cube.material = *material;
-    cube.vertexBuffers = {{0, *vertexBuffer}};
-    cube.indexBuffer = {*indexBuffer, IndexType::Uint16};
-    cube.indexCount = static_cast<uint32_t>(indices.size());
-    cube.world = world;
+    MeshItem cube = cubeItem(opaque, *material);
     cube.lights.count = 2;
     cube.lights.indices = {directional, point};
     list.add(cube);
     Sprite sprite;
     sprite.stage = opaque;
-    sprite.texture = *texture;
-    sprite.sampler = *sampler;
+    sprite.texture = makeWhiteTexture();
+    sprite.sampler = makeSampler();
     sprite.position = {20, 20};
     sprite.size = {100, 60};
     list.add(sprite);
@@ -435,4 +456,93 @@ TEST_F(VulkanRendererMultisampledTest, MaterialStoreCreatesAMaterialOfEachBlendW
         }
     }
     EXPECT_EQ(store.size(), 2 * cases.size());
+}
+
+TEST_F(VulkanRendererMultisampledTest, RenderDrawsAnActionIntoATextureTheMainListShowsWithoutAWarningOrError)
+{
+    ASSERT_EQ(device->sampleCount(), 4u);
+    const std::vector<std::byte> materialCode = loadSpirv(NGEN_TEST_STANDARD_MATERIAL_PATH);
+    ASSERT_FALSE(materialCode.empty()) << "the compiled material is missing: " << NGEN_TEST_STANDARD_MATERIAL_PATH;
+    const std::vector<std::byte> shaderCode = loadSpirv(NGEN_TEST_FRAME_SHADER_PATH);
+    ASSERT_FALSE(shaderCode.empty()) << "the compiled frame shader is missing: " << NGEN_TEST_FRAME_SHADER_PATH;
+    const auto shader = device->createShader({shaderCode});
+    ASSERT_TRUE(shader.has_value()) << shader.error().message;
+    own(*shader);
+    const std::array<float, 6> triangle{0.0f, -0.5f, 0.5f, 0.5f, -0.5f, 0.5f};
+    const BufferHandle triangleVertices = makeBuffer(std::as_bytes(std::span(triangle)), BufferUsage::Vertex);
+    const SamplerHandle sampler = makeSampler();
+
+    for (const uint32_t samples : {1u, 4u})
+    {
+        SCOPED_TRACE(samples);
+        const TextureTarget target{TextureFormat::R16G16B16A16Float, samples};
+        RendererConfiguration configuration;
+        configuration.textureLists = {{"View", target, {{"Opaque", true}}, {0, 0, 1, 1}}};
+        auto renderer = Renderer::create(*device, configuration);
+        ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+        const StageListId view = (*renderer)->stageList("View").value();
+        const StageId opaque = (*renderer)->stage("Opaque", view).value();
+
+        TextureDescription textureDescription{64, 32, target.format};
+        textureDescription.renderTarget = true;
+        textureDescription.sampleCount = samples;
+        const auto color = device->createTexture(textureDescription);
+        ASSERT_TRUE(color.has_value()) << color.error().message;
+        own(*color);
+        textureDescription.format = TextureFormat::Depth;
+        const auto depth = device->createTexture(textureDescription);
+        ASSERT_TRUE(depth.has_value()) << depth.error().message;
+        own(*depth);
+
+        MaterialDescription materialDescription;
+        materialDescription.spirv = materialCode;
+        materialDescription.stageLists = {view};
+        const auto material = (*renderer)->materials().create(materialDescription);
+        ASSERT_TRUE(material.has_value()) << material.error().message;
+
+        GraphicsPipelineDescription pipelineDescription;
+        pipelineDescription.vertex = {*shader, "vertexMain"};
+        pipelineDescription.fragment = {*shader, "fragmentMain"};
+        pipelineDescription.bindings = {{0, 2 * sizeof(float)}};
+        pipelineDescription.attributes = {{0, 0, Format::R32G32Float, 0}};
+        pipelineDescription.cull = CullMode::None;
+        pipelineDescription.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
+        pipelineDescription.depth = {true, true, CompareOp::GreaterOrEqual};
+        pipelineDescription.targets = {target};
+        const auto pipeline = device->createPipeline(pipelineDescription);
+        ASSERT_TRUE(pipeline.has_value()) << pipeline.error().message;
+        own(*pipeline);
+
+        RenderToTextureAction action{view, *color, *depth, {}};
+        action.list.setCamera(opaque, cubeCamera());
+        action.list.add(cubeItem(opaque, *material));
+        DrawItem item;
+        item.stage = opaque;
+        item.pipeline = *pipeline;
+        item.vertexBuffers = {{0, triangleVertices}};
+        item.vertexCount = 3;
+        action.list.add(item);
+        Sprite sprite;
+        sprite.stage = opaque;
+        sprite.texture = makeWhiteTexture();
+        sprite.sampler = sampler;
+        sprite.position = {4, 4};
+        sprite.size = {10, 6};
+        action.list.add(sprite);
+
+        RenderList list;
+        Sprite shown = sprite;
+        shown.stage = (*renderer)->stage("UI").value();
+        shown.texture = *color;
+        shown.position = {100, 80};
+        shown.size = {256, 128};
+        list.add(shown);
+
+        for (int frame = 0; frame < 3; ++frame)
+        {
+            const auto result = (*renderer)->render(list, {&action, 1});
+            ASSERT_TRUE(result.has_value()) << result.error().message;
+            EXPECT_EQ(*result, FrameResult::Presented);
+        }
+    }
 }

@@ -10,6 +10,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace ngen::renderer
@@ -22,10 +23,10 @@ namespace ngen::renderer
 
     class SpritePath;
 
-    // Turns a render list into a frame on the device: one render graph pass per stage that has draw items, mesh items
-    // or sprites, in stage order. Uses the device it was created with, does not own it, and must be destroyed before
-    // it. It owns the sprite shader and pipelines and its materials, created on the device, and destroys them with
-    // itself.
+    // Turns render lists into a frame on the device: one render graph pass per stage that has draw items, mesh items
+    // or sprites, in stage order, each action's before the main stage list's. Uses the device it was created with, does
+    // not own it, and must be destroyed before it. It owns the sprite shader and pipelines and its materials, created
+    // on the device, and destroys them with itself.
     class Renderer
     {
     public:
@@ -39,15 +40,23 @@ namespace ngen::renderer
         [[nodiscard]] static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(
             rhi::Device &device, RendererConfiguration configuration);
 
-        // The stage of that name.
-        [[nodiscard]] std::optional<StageId> stage(std::string_view name) const;
+        // The texture stage list of that name.
+        [[nodiscard]] std::optional<StageListId> stageList(std::string_view name) const;
 
-        [[nodiscard]] std::expected<FrameResult, ngen::Error> render(const RenderList &list);
+        // The stage of that name in that list, the main one unless given.
+        [[nodiscard]] std::optional<StageId> stage(std::string_view name, StageListId list = {}) const;
+
+        // Draws the actions, in order, then `list`, the main stage list's request, and presents. A later action or the
+        // main list can sample what an earlier action drew. The request is checked before the frame begins: a breach is
+        // InvalidArgument naming what is wrong, starting `render: action <i>: ` for an action's.
+        [[nodiscard]] std::expected<FrameResult, ngen::Error> render(
+            const RenderList &list, std::span<const RenderToTextureAction> actions = {});
 
         [[nodiscard]] const RendererConfiguration &configuration() const;
 
         // The materials made on the renderer's device, which a mesh item names. Made with frameGroupLayout() and
-        // passGroupLayout() as their Frame and Pass layouts, and destroyed with the renderer.
+        // passGroupLayout() as their Frame and Pass layouts, and each stage list's target, and destroyed with the
+        // renderer.
         [[nodiscard]] MaterialStore &materials();
         [[nodiscard]] const MaterialStore &materials() const;
 
@@ -55,7 +64,8 @@ namespace ngen::renderer
         // UniformBuffer, 1: UniformBuffer}. Binding 0's block is 16 bytes holding a float4 `rotation` (a, b, c, d);
         // binding 1's is the light pool, `kLightPoolBytes` in `LightPoolData`'s layout. A draw item's pipeline declares
         // it at that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
-        // c*x + d*y), so the frame is drawn pre-rotated to the swap chain's transform.
+        // c*x + d*y), so the main stage list is drawn pre-rotated to the swap chain's transform. An action's rotation is
+        // the identity.
         [[nodiscard]] static rhi::BindGroupLayout frameGroupLayout();
 
         // The layout of the camera group (`BindingSlot::Pass`) the renderer binds after a mesh item's bindPipeline:

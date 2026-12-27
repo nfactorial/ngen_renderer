@@ -27,24 +27,11 @@ namespace ngen::renderer
     // (a*x + b*y, c*x + d*y).
     [[nodiscard]] std::array<float, 4> frameRotation(rhi::SurfaceTransform transform);
 
-    // One frame's uniform buffers and a bind group over them, buffer i at binding i: the frame group, or a stage's
-    // camera group. Owns them all, through `DeviceResources`, and destroys
-    // them with itself, so the renderer keeps it alive until after endFrame.
-    class UniformGroup
-    {
-    public:
-        // Creates a host-visible uniform buffer holding each of `blocks`, and a group of `layout` (whose bindings are
-        // UniformBuffers at 0 to blocks.size() - 1) over them. Called after beginFrame. A failure frees what was
-        // created.
-        [[nodiscard]] static std::expected<UniformGroup, ngen::Error> create(
-            rhi::Device &device, const rhi::BindGroupLayout &layout, std::span<const std::span<const std::byte>> blocks);
-
-        [[nodiscard]] rhi::BindGroupHandle handle() const;
-
-    private:
-        explicit UniformGroup(rhi::Device &device);
-
-        DeviceResources resources_; // owns the buffers and the group
-        rhi::BindGroupHandle group_;
-    };
+    // Creates a host-visible uniform buffer holding each of `blocks`, and a group of `layout` (whose bindings are
+    // UniformBuffers at 0 to blocks.size() - 1) over them, buffer i at binding i: a render list's frame group, or a
+    // stage's camera group. Called after beginFrame. `owner`, made on `device`, owns whatever is created, also when a
+    // step fails, so the caller decides when it is released: after endFrame.
+    [[nodiscard]] std::expected<rhi::BindGroupHandle, ngen::Error> createUniformGroup(
+        rhi::Device &device, const rhi::BindGroupLayout &layout, std::span<const std::span<const std::byte>> blocks,
+        DeviceResources &owner);
 } // namespace ngen::renderer
