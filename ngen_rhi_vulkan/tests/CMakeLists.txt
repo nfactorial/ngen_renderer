@@ -1,5 +1,6 @@
 add_executable(ngen_rhi_vulkan_tests
     choice_tests.cpp
+    image_tests.cpp
     multisample_tests.cpp
     pipeline_cache_tests.cpp
     pipeline_state_tests.cpp
