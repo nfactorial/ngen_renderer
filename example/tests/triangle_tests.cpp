@@ -31,8 +31,12 @@ TEST_F(TriangleScene, DrawAddsOneDrawItemOfThreeVerticesInTheOpaqueStage)
     ASSERT_EQ(list.items().size(), 1u);
     EXPECT_EQ(list.items()[0].stage, renderer->stage("Opaque").value());
     EXPECT_EQ(list.items()[0].vertexCount, 3u);
-    ASSERT_EQ(list.items()[0].vertexBuffers.size(), 1u);
-    EXPECT_EQ(list.items()[0].vertexBuffers[0].binding, 0u);
+    const auto &vertexBuffers = list.items()[0].vertexBuffers;
+    EXPECT_FALSE(vertexBuffers[0].buffer.isNull());
+    for (size_t binding = 1; binding < vertexBuffers.size(); ++binding)
+    {
+        EXPECT_TRUE(vertexBuffers[binding].buffer.isNull()) << binding;
+    }
     EXPECT_TRUE(list.meshes().empty());
     EXPECT_TRUE(list.sprites().empty());
     EXPECT_EQ(renderer->render(list).value(), FrameResult::Presented);

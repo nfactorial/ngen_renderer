@@ -1,6 +1,7 @@
 // Spec: lighting. Behaviour changes go through it.
 #include <ngen/renderer/lighting.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <optional>
@@ -141,8 +142,9 @@ namespace ngen::renderer
         };
     } // namespace
 
-    std::expected<std::vector<std::byte>, ngen::Error> packLightPool(const std::array<float, 3> &ambient,
-                                                                      const std::span<const Light> lights)
+    std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient,
+                                                   const std::span<const Light> lights,
+                                                   const std::span<std::byte, kLightPoolBytes> pool)
     {
         if (lights.size() > kMaxLights)
         {
@@ -161,14 +163,14 @@ namespace ngen::renderer
             }
         }
 
-        std::vector<std::byte> bytes(kLightPoolBytes);
-        put(bytes.data(), ambient[0], ambient[1], ambient[2], 0.0f);
-        put(bytes.data() + 16, static_cast<uint32_t>(lights.size()), 0u, 0u, 0u);
+        put(pool.data(), ambient[0], ambient[1], ambient[2], 0.0f);
+        put(pool.data() + 16, static_cast<uint32_t>(lights.size()), 0u, 0u, 0u);
         for (size_t i = 0; i < lights.size(); ++i)
         {
-            std::visit(LightWriter{bytes.data() + kPoolHeaderBytes + i * kLightBytes}, lights[i]);
+            std::visit(LightWriter{pool.data() + kPoolHeaderBytes + i * kLightBytes}, lights[i]);
         }
-        return bytes;
+        std::ranges::fill(pool.subspan(kPoolHeaderBytes + lights.size() * kLightBytes), std::byte{0});
+        return {};
     }
 
     std::expected<std::array<std::byte, kLightSetBytes>, ngen::Error> packLightSet(const LightSet &set,

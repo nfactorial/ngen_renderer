@@ -16,6 +16,7 @@ target_link_libraries(ngen_renderer_test_support INTERFACE
 )
 
 add_executable(ngen_renderer_tests
+    frame_constants_tests.cpp
     lighting_tests.cpp
     material_bindings_tests.cpp
     material_shading_tests.cpp
@@ -44,6 +45,7 @@ add_executable(ngen_renderer_tests
 target_link_libraries(ngen_renderer_tests PRIVATE
     ngen_renderer_test_support
     ngen::platform_sdl
+    ngen_allocation_counter
     GTest::gtest_main
 )
 

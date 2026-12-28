@@ -303,10 +303,9 @@ namespace ngen::rhi
 
     std::expected<void, ngen::Error> BindingState::checkDraw(const char *const command) const
     {
-        const std::string name = command;
         if (!pipelineBound_)
         {
-            return invalid(name + ": no pipeline is bound");
+            return invalid(std::string(command) + ": no pipeline is bound");
         }
         if (auto matching = checkPassUse(command); !matching)
         {
@@ -314,29 +313,29 @@ namespace ngen::rhi
         }
         if (refusedFor_ != nullptr)
         {
-            return invalid(name + ": the last pipeline bound was refused for " + refusedFor_ +
+            return invalid(std::string(command) + ": the last pipeline bound was refused for " + refusedFor_ +
                            ", so no pipeline is bound");
         }
         for (const PipelineVertexBinding &binding : pipelineVertexBindings_)
         {
             if (!vertexBuffers_[binding.binding])
             {
-                return invalid(name + ": the bound pipeline reads vertex binding " + std::to_string(binding.binding) +
-                               ", which has no buffer bound");
+                return invalid(std::string(command) + ": the bound pipeline reads vertex binding " +
+                               std::to_string(binding.binding) + ", which has no buffer bound");
             }
         }
         for (uint32_t slot = 0; slot < kBindingSlotCount; ++slot)
         {
             if (!pipelineGroups_[slot].bindings.empty() && !groupBound_[slot])
             {
-                return invalid(name + ": the bound pipeline's layout at slot " + std::to_string(slot) +
+                return invalid(std::string(command) + ": the bound pipeline's layout at slot " + std::to_string(slot) +
                                " has bindings, but no group is bound there in this pass");
             }
         }
         if (pushConstantSize_ > 0 && !pushConstantsSet_)
         {
-            return invalid(name + ": the bound pipeline has push constants, but none were set in this pass since it "
-                                  "was bound");
+            return invalid(std::string(command) + ": the bound pipeline has push constants, but none were set in this "
+                                                  "pass since it was bound");
         }
         return {};
     }

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "offscreen_test.h"
+#include "packed_light_pool.h"
 
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/render_list.h>
@@ -72,7 +73,7 @@ namespace ngen::renderer::tests
     {
         rhi::Device &device = test.device();
         const std::array<float, 4> rotation{1, 0, 0, 1};
-        const auto pool = packLightPool(draw.ambient, draw.lights);
+        const auto pool = packedLightPool(draw.ambient, draw.lights);
         EXPECT_TRUE(pool.has_value()) << (pool.has_value() ? "" : pool.error().message);
         // The view, the projection, then the camera's position.
         std::array<float, 36> camera{};

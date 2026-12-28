@@ -66,9 +66,14 @@ namespace ngen::renderer::tests
         // A pipeline a draw item can use: one vertex binding and the Frame group, with that depth state.
         GraphicsPipelineDescription drawItemPipeline(const DepthState depth = {})
         {
+            return drawItemPipelineOn(device, depth);
+        }
+
+        static GraphicsPipelineDescription drawItemPipelineOn(FakeDevice &target, const DepthState depth = {})
+        {
             GraphicsPipelineDescription description;
-            description.vertex = {device.createShader(ShaderDescription{kBytecode}).value(), "main"};
-            description.fragment = {device.createShader(ShaderDescription{kBytecode}).value(), "main"};
+            description.vertex = {target.createShader(ShaderDescription{kBytecode}).value(), "main"};
+            description.fragment = {target.createShader(ShaderDescription{kBytecode}).value(), "main"};
             description.bindings = {{0, 12}};
             description.attributes = {{0, 0, Format::R32G32B32Float, 0}};
             description.groups[static_cast<size_t>(BindingSlot::Frame)] = Renderer::frameGroupLayout();
@@ -138,7 +143,7 @@ namespace ngen::renderer::tests
             MeshItem result;
             result.stage = stage;
             result.material = material;
-            result.vertexBuffers = {{0, vertices}};
+            result.vertexBuffer = {vertices};
             result.indexBuffer = {indices, IndexType::Uint16, 0};
             result.indexCount = indexCount;
             result.world = countingMatrix(33);
@@ -167,7 +172,7 @@ namespace ngen::renderer::tests
             DrawItem draw;
             draw.stage = renderer->stage(stageName).value();
             draw.pipeline = pipeline;
-            draw.vertexBuffers = {{0, buffer}};
+            draw.vertexBuffers[0] = {buffer};
             draw.vertexCount = vertexCount;
             return draw;
         }

@@ -1,4 +1,5 @@
 // Spec: rhi-command-state. Behaviour changes go through it.
+#include "allocation_counter.h"
 #include "test_liveness.h"
 
 #include <ngen/rhi/command_state.h>
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -560,6 +562,27 @@ TEST(CommandState, BindGroupRefusesATextureDrawnToUntilABarrierMovesItBackToShad
     EXPECT_TRUE(state.bindings().draw(0, 0, 0, 0).has_value());
 }
 
+TEST(CommandState, ABarrierOnATextureOfAnyHandleAllocatesNothingOnceWarmedUp)
+{
+    ASSERT_EQ(allocationsDuring([] { ::operator delete(::operator new(1)); }), 1u);
+
+    // The longest handle there is, so that nothing built from it would fit in a string's own storage.
+    constexpr uint32_t largest = std::numeric_limits<uint32_t>::max();
+    const TextureHandle texture{largest, largest};
+    TestLiveness resources;
+    resources.addTexture(texture, renderTarget(TextureFormat::R16G16B16A16Float));
+    const Barrier toColor{texture, ResourceState::ShaderRead, ResourceState::ColorAttachment};
+    CommandState state;
+    state.beginFrame();
+    ASSERT_TRUE(state.barrier(toColor, resources).has_value());
+    static_cast<void>(state.endFrame(resources));
+
+    state.beginFrame();
+    bool accepted = false;
+    EXPECT_EQ(allocationsDuring([&] { accepted = state.barrier(toColor, resources).has_value(); }), 0u);
+    EXPECT_TRUE(accepted);
+}
+
 TEST(CommandState, BindGroupPassesOnBindingStatesRefusals)
 {
     TestLiveness resources;
@@ -609,10 +632,34 @@ TEST(CommandState, EndFrameMovesEachLiveTextureDrawnToBackToShaderReadInTheOrder
     resources.deadTextures = {destroyed};
 
     const CommandState::FrameEnd end = state.endFrame(resources);
-    EXPECT_EQ(end.textures,
+    EXPECT_EQ(std::vector<Barrier>(end.textures.begin(), end.textures.end()),
               (std::vector<Barrier>{{first, ResourceState::ColorAttachment, ResourceState::ShaderRead},
                                     {depth, ResourceState::DepthAttachment, ResourceState::ShaderRead},
                                     {last, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
     EXPECT_EQ(stateOf(state, first, resources), ResourceState::ShaderRead);
     EXPECT_EQ(end.present, (Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::Present}));
+}
+
+TEST(CommandState, ASecondFramesEndFrameGivesItsOwnTransitionsAloneInTheSameStorage)
+{
+    TestLiveness resources;
+    const TextureHandle first = resources.makeTexture(renderTarget(TextureFormat::R16G16B16A16Float));
+    const TextureHandle second = resources.makeTexture(renderTarget(TextureFormat::R16G16B16A16Float));
+    CommandState state;
+    state.beginFrame();
+    drawTo(state, resources, colorTo(first));
+    drawTo(state, resources, colorTo(second));
+    const CommandState::FrameEnd earlier = state.endFrame(resources);
+    ASSERT_EQ(earlier.textures.size(), 2u);
+    const Barrier *const storage = earlier.textures.data();
+
+    state.beginFrame();
+    drawTo(state, resources, colorTo(second));
+    const CommandState::FrameEnd later = state.endFrame(resources);
+    EXPECT_EQ(std::vector<Barrier>(later.textures.begin(), later.textures.end()),
+              (std::vector<Barrier>{{second, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
+    EXPECT_EQ(later.textures.data(), storage);
+
+    state.beginFrame();
+    EXPECT_TRUE(state.endFrame(resources).textures.empty());
 }

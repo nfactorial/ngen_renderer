@@ -11,8 +11,7 @@ namespace ngen::renderer
 {
     // The buffers, bind groups, pipelines and shaders created on one device, owned in one place: it records each as
     // it is created and destroys them all when it is destroyed, bind groups first, then pipelines, then buffers,
-    // then shaders. A frame's is made after beginFrame, so the renderer keeps it alive until after endFrame and the
-    // device frees its handles once the frame has finished. A default-constructed or moved-from one owns nothing.
+    // then shaders. A default-constructed or moved-from one owns nothing.
     class DeviceResources
     {
     public:

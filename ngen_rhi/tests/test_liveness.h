@@ -13,8 +13,8 @@
 
 namespace ngen::rhi::test_support
 {
-    // Every handle is live except those named dead. A texture has the description it was made from by makeTexture, or
-    // else that of an ordinary 1 x 1 texture.
+    // Every handle is live except those named dead. A texture has the description it was made from by makeTexture or
+    // addTexture, or else that of an ordinary 1 x 1 texture.
     class TestLiveness final : public ResourceLiveness
     {
     public:
@@ -47,8 +47,14 @@ namespace ngen::rhi::test_support
         [[nodiscard]] TextureHandle makeTexture(const TextureDescription &description)
         {
             const TextureHandle texture{100 + static_cast<uint32_t>(made_.size()), 1};
-            made_.emplace_back(texture, description);
+            addTexture(texture, description);
             return texture;
+        }
+
+        // For a test that chooses the handle.
+        void addTexture(const TextureHandle texture, const TextureDescription &description)
+        {
+            made_.emplace_back(texture, description);
         }
 
         std::vector<BufferHandle> deadBuffers;

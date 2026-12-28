@@ -167,8 +167,8 @@ TEST_F(MaterialsScene, DrawsTheWallThenEightTilesInTheirStagesAndPlaces)
         EXPECT_EQ(item.indexCount, 6u);
         EXPECT_EQ(item.indexBuffer.type, IndexType::Uint16);
         EXPECT_EQ(item.indexBuffer.buffer, meshes[0].indexBuffer.buffer);
-        ASSERT_EQ(item.vertexBuffers.size(), 1u);
-        EXPECT_EQ(item.vertexBuffers[0].buffer, meshes[0].vertexBuffers[0].buffer);
+        EXPECT_FALSE(item.vertexBuffer.buffer.isNull());
+        EXPECT_EQ(item.vertexBuffer.buffer, meshes[0].vertexBuffer.buffer);
     }
     EXPECT_EQ(renderer->render(list).value(), FrameResult::Presented);
 }

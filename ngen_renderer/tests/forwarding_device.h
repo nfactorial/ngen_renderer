@@ -4,11 +4,13 @@
 #include <ngen/error.h>
 #include <ngen/rhi/fake_device.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace ngen::renderer::tests
@@ -50,6 +52,7 @@ namespace ngen::renderer::tests
         std::vector<rhi::BufferDescription> bufferDescriptions;
         std::vector<std::vector<std::byte>> bufferWrites;
         std::vector<uint64_t> bufferWriteOffsets; // the offset of each of bufferWrites
+        std::vector<uint64_t> bufferWriteFramesFinished; // framesFinished() at each of bufferWrites
         size_t bindGroupsCreated = 0;
         std::vector<rhi::BindGroupDescription> bindGroupDescriptions;
         std::vector<rhi::BindGroupHandle> createdBindGroups;
@@ -58,16 +61,15 @@ namespace ngen::renderer::tests
         std::vector<rhi::TextureHandle> createdTextures;
         std::vector<rhi::SamplerDescription> samplerDescriptions;
         std::vector<Destroyed> destroyed; // each destroy call, in order
-        // How many of the destroy calls came before the last endFrame call; none until there is one.
-        std::optional<size_t> destroyedBeforeEndFrame;
 
         // Forgets the buffers, textures, samplers, writes and bind groups seen so far (not the pipelines), so a test
-        // that made its materials first counts only what a frame does.
+        // that made its materials first counts only what a frame does. What boundRange and boundBytes give is kept.
         void forgetResourceCalls()
         {
             bufferDescriptions.clear();
             bufferWrites.clear();
             bufferWriteOffsets.clear();
+            bufferWriteFramesFinished.clear();
             bindGroupsCreated = 0;
             bindGroupDescriptions.clear();
             createdBindGroups.clear();
@@ -76,6 +78,53 @@ namespace ngen::renderer::tests
             createdTextures.clear();
             samplerDescriptions.clear();
         }
+
+        // The buffer range the group was made with at that binding; none when it was not made here or has no range there.
+        std::optional<rhi::BufferRange> boundRange(const rhi::BindGroupHandle group, const uint32_t binding) const
+        {
+            const auto made = std::ranges::find(groups_, group, &MadeGroup::handle);
+            if (made == groups_.end())
+            {
+                return std::nullopt;
+            }
+            for (const rhi::BindGroupEntry &entry : made->description.entries)
+            {
+                if (const auto *const range = std::get_if<rhi::BufferRange>(&entry.resource);
+                    range != nullptr && entry.binding == binding)
+                {
+                    return *range;
+                }
+            }
+            return std::nullopt;
+        }
+
+        // The resource of the first entry the group was made with; throws for one not made here.
+        rhi::BoundResource firstResource(const rhi::BindGroupHandle group) const
+        {
+            const auto made = std::ranges::find(groups_, group, &MadeGroup::handle);
+            return groups_.at(static_cast<size_t>(made - groups_.begin())).description.entries.at(0).resource;
+        }
+
+        // What the range of its buffer holds now, a byte never written being kUnwritten. Empty for one not made here.
+        std::vector<std::byte> bytesIn(const rhi::BufferRange &range) const
+        {
+            const auto made = std::ranges::find(buffers_, range.buffer, &MadeBuffer::handle);
+            if (made == buffers_.end())
+            {
+                return {};
+            }
+            const auto first = made->bytes.begin() + static_cast<std::ptrdiff_t>(range.offset);
+            return {first, first + static_cast<std::ptrdiff_t>(range.size)};
+        }
+
+        // What the group's range at that binding holds now; empty when it has none there.
+        std::vector<std::byte> boundBytes(const rhi::BindGroupHandle group, const uint32_t binding) const
+        {
+            const auto range = boundRange(group, binding);
+            return range ? bytesIn(*range) : std::vector<std::byte>{};
+        }
+
+        static constexpr std::byte kUnwritten{0xcd};
 
         static ngen::Error lost(const char *const what)
         {
@@ -92,6 +141,7 @@ namespace ngen::renderer::tests
             if (created)
             {
                 bufferDescriptions.push_back(d);
+                buffers_.push_back({*created, std::vector<std::byte>(d.size, kUnwritten)});
             }
             return created;
         }
@@ -104,7 +154,13 @@ namespace ngen::renderer::tests
             }
             bufferWrites.emplace_back(data.begin(), data.end());
             bufferWriteOffsets.push_back(offset);
-            return inner_.writeBuffer(b, offset, data);
+            bufferWriteFramesFinished.push_back(inner_.framesFinished());
+            auto written = inner_.writeBuffer(b, offset, data);
+            if (const auto made = std::ranges::find(buffers_, b, &MadeBuffer::handle); written && made != buffers_.end())
+            {
+                std::ranges::copy(data, made->bytes.begin() + static_cast<std::ptrdiff_t>(offset));
+            }
+            return written;
         }
         std::expected<rhi::ShaderHandle, ngen::Error> createShader(const rhi::ShaderDescription &d) override
         {
@@ -167,6 +223,7 @@ namespace ngen::renderer::tests
                 ++bindGroupsCreated;
                 bindGroupDescriptions.push_back(d);
                 createdBindGroups.push_back(*created);
+                groups_.push_back({*created, d});
             }
             return created;
         }
@@ -215,7 +272,6 @@ namespace ngen::renderer::tests
         std::expected<rhi::CommandList *, ngen::Error> beginFrame() override { return inner_.beginFrame(); }
         std::expected<void, ngen::Error> endFrame() override
         {
-            destroyedBeforeEndFrame = destroyed.size();
             if (failEndFrame)
             {
                 return std::unexpected(lost("endFrame failed for the test"));
@@ -237,6 +293,20 @@ namespace ngen::renderer::tests
         uint64_t framesFinished() const override { return inner_.framesFinished(); }
 
     private:
+        struct MadeBuffer
+        {
+            rhi::BufferHandle handle;
+            std::vector<std::byte> bytes;
+        };
+
+        struct MadeGroup
+        {
+            rhi::BindGroupHandle handle;
+            rhi::BindGroupDescription description;
+        };
+
         rhi::FakeDevice &inner_;
+        std::vector<MadeBuffer> buffers_;
+        std::vector<MadeGroup> groups_;
     };
 } // namespace ngen::renderer::tests

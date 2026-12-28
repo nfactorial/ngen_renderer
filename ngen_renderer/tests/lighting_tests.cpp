@@ -2,6 +2,7 @@
 #include <ngen/renderer/lighting.h>
 
 #include "error_mentions.h"
+#include "packed_light_pool.h"
 
 #include <gtest/gtest.h>
 
@@ -14,6 +15,7 @@
 
 using namespace ngen::renderer;
 using ngen::renderer::tests::mentions;
+using ngen::renderer::tests::packedLightPool;
 
 namespace
 {
@@ -49,7 +51,7 @@ namespace
     void expectLightOneRejected(const Light &bad)
     {
         const std::vector<Light> lights{DirectionalLight{}, bad};
-        const auto result = packLightPool({0, 0, 0}, lights);
+        const auto result = packedLightPool({0, 0, 0}, lights);
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
         EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u) << result.error().message;
@@ -94,7 +96,7 @@ TEST(PackLightPool, AmbientADirectionalAndAPointLightGiveTheSpecifiedBytes)
     point.range = 10;
     const std::vector<Light> lights{directional, point};
 
-    const auto result = packLightPool({0.1f, 0.2f, 0.3f}, lights);
+    const auto result = packedLightPool({0.1f, 0.2f, 0.3f}, lights);
 
     ASSERT_TRUE(result.has_value());
     const auto &bytes = *result;
@@ -110,12 +112,45 @@ TEST(PackLightPool, AmbientADirectionalAndAPointLightGiveTheSpecifiedBytes)
 
 TEST(PackLightPool, NoLightsGiveACountOfZeroAndZeroBytesFrom32)
 {
-    const auto result = packLightPool({0, 0, 0}, {});
+    const auto result = packedLightPool({0, 0, 0}, {});
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), kLightPoolBytes);
     EXPECT_EQ(uintsAt(result->data(), 16), (std::array<uint32_t, 4>{0, 0, 0, 0}));
     EXPECT_TRUE(allZeroFrom(*result, 32));
+}
+
+TEST(PackLightPool, NoLightsPackedOver256GiveTheBytesTheyGiveInAZeroedPool)
+{
+    PointLight light;
+    light.position = {7, 8, 9};
+    const std::vector<Light> lights(kMaxLights, light);
+    std::array<std::byte, kLightPoolBytes> used{};
+    ASSERT_TRUE(packLightPool({1, 2, 3}, lights, used).has_value());
+    std::array<std::byte, kLightPoolBytes> zeroed{};
+    ASSERT_NE(used, zeroed);
+
+    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, {}, used).has_value());
+    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, {}, zeroed).has_value());
+    EXPECT_EQ(used, zeroed);
+}
+
+TEST(PackLightPool, AFailedPackingLeavesThePoolsBytesAsTheyWere)
+{
+    PointLight noRange;
+    noRange.range = 0;
+    const std::vector<Light> oneBad{DirectionalLight{}, noRange};
+    const std::vector<Light> tooMany(kMaxLights + 1, PointLight{});
+    std::array<std::byte, kLightPoolBytes> pool{};
+    ASSERT_TRUE(packLightPool({1, 2, 3}, std::vector<Light>(3, PointLight{}), pool).has_value());
+    const std::array<std::byte, kLightPoolBytes> before = pool;
+
+    EXPECT_FALSE(packLightPool({0, 0, 0}, oneBad, pool).has_value());
+    EXPECT_EQ(pool, before);
+    EXPECT_FALSE(packLightPool({0, 0, 0}, tooMany, pool).has_value());
+    EXPECT_EQ(pool, before);
+    EXPECT_FALSE(packLightPool({-1, 0, 0}, {}, pool).has_value());
+    EXPECT_EQ(pool, before);
 }
 
 TEST(PackLightPool, DirectionIsNormalised)
@@ -124,7 +159,7 @@ TEST(PackLightPool, DirectionIsNormalised)
     directional.direction = {3, 0, 4};
     const std::vector<Light> lights{directional};
 
-    const auto result = packLightPool({0, 0, 0}, lights);
+    const auto result = packedLightPool({0, 0, 0}, lights);
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(floatsAt(*result, 32), (std::array<float, 4>{0.6f, 0, 0.8f, 0}));
@@ -137,7 +172,7 @@ TEST(PackLightPool, TwoHundredFiftySixLightsPackAndTheLastIsAtTheEnd)
     std::vector<Light> lights(kMaxLights, PointLight{});
     lights.back() = last;
 
-    const auto result = packLightPool({0, 0, 0}, lights);
+    const auto result = packedLightPool({0, 0, 0}, lights);
 
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), kLightPoolBytes);
@@ -149,7 +184,7 @@ TEST(PackLightPool, TwoHundredFiftySevenLightsReturnInvalidArgumentNamingTheCoun
 {
     const std::vector<Light> lights(kMaxLights + 1, PointLight{});
 
-    const auto result = packLightPool({0, 0, 0}, lights);
+    const auto result = packedLightPool({0, 0, 0}, lights);
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -224,7 +259,7 @@ TEST(PackLightPool, AmbientBelowZeroOrNonFiniteIsRejectedNamingAmbient)
 {
     for (const std::array<float, 3> ambient : {std::array<float, 3>{-0.1f, 0, 0}, std::array<float, 3>{0, kNaN, 0}})
     {
-        const auto result = packLightPool(ambient, {});
+        const auto result = packedLightPool(ambient, {});
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
         EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u);

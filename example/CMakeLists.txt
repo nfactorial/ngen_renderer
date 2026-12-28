@@ -271,5 +271,34 @@ if (NGEN_BUILD_TESTS)
                 NGEN_TEST_POST_EFFECTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/post_effects.spv"
             GPU_TESTS "PostEffectsShader*"
         )
+
+        # The heap allocations of a warmed-up frame of three scenes, on a real device. Windows alone, because on macOS
+        # the driver's own allocations go through the same operator new, and run in RelWithDebInfo only.
+        if (WIN32)
+            add_executable(example_allocation_tests tests/allocation_tests.cpp instances/instances.cpp mesh/mesh.cpp
+                post_effects/post_effects.cpp sprites/sprites.cpp)
+            add_dependencies(example_allocation_tests example_instances example_mesh example_post_effects)
+            foreach (example example_instances example_mesh example_post_effects)
+                # Its materials' layout headers, which the scene's source includes.
+                get_target_property(layoutDirectories ${example} INCLUDE_DIRECTORIES)
+                target_include_directories(example_allocation_tests PRIVATE ${layoutDirectories})
+            endforeach()
+            target_link_libraries(example_allocation_tests PRIVATE example_support GTest::gtest_main)
+            target_compile_definitions(example_allocation_tests PRIVATE
+                NGEN_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+                NGEN_TEST_CUBE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_instances_shaders/cube.spv"
+                NGEN_TEST_MESH_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_mesh_shaders/mesh.spv"
+                NGEN_TEST_GLOW_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/glow.spv"
+                NGEN_TEST_POST_EFFECTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/post_effects.spv")
+            example_copy_runtime_dlls(example_allocation_tests)
+            # add_test rather than gtest_discover_tests, which cannot keep a test to one configuration. A filter that
+            # matches nothing passes on its own, so it is made to fail.
+            foreach (scene Instances Mesh PostEffects)
+                set(test ExampleAllocations.${scene}FrameStaysWithinItsLimit)
+                add_test(NAME ${test} COMMAND example_allocation_tests --gtest_filter=${test}
+                    CONFIGURATIONS RelWithDebInfo)
+                set_tests_properties(${test} PROPERTIES LABELS "gpu;allocation" FAIL_REGULAR_EXPRESSION "Running 0 tests")
+            endforeach()
+        endif()
     endif()
 endif()

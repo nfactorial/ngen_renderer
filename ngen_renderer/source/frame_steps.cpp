@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace ngen::renderer
@@ -78,11 +82,27 @@ namespace ngen::renderer
             return false;
         }
 
-        // checkList, whose messages start with `call`.
+        // Appends "action <index>".
+        void appendActionName(std::string &text, const size_t index)
+        {
+            std::array<char, std::numeric_limits<size_t>::digits10 + 1> digits;
+            char *const end = std::to_chars(digits.data(), digits.data() + digits.size(), index).ptr;
+            text.append("action ").append(digits.data(), end);
+        }
+
+        // What a message about the frame's action of that index starts with, or about the main list for none.
+        std::string messageStart(const std::optional<size_t> action)
+        {
+            return action ? "render: " + actionName(*action) + ": " : "render: ";
+        }
+
+        // checkList for the list of the frame's action of that index, or for the main one for none.
         [[nodiscard]] std::expected<void, ngen::Error> checkDraws(const RenderList &list,
                                                                   const RendererConfiguration &configuration,
                                                                   const MaterialStore &materials,
-                                                                  const StageListId stageList, const std::string &call)
+                                                                  const FrameConstants &constants,
+                                                                  const StageListId stageList,
+                                                                  const std::optional<size_t> action)
         {
             const std::vector<StageDescription> &stages = stagesOf(configuration, stageList);
             const auto isConfigured = [&stages, stageList](const StageId stage) {
@@ -98,11 +118,17 @@ namespace ngen::renderer
             {
                 if (!isConfigured(items[i].stage))
                 {
-                    return invalid(call + "draw item " + std::to_string(i) + " names " + notConfigured(items[i].stage));
+                    return invalid(messageStart(action) + "draw item " + std::to_string(i) + " names " +
+                                   notConfigured(items[i].stage));
                 }
                 if (items[i].vertexCount == 0)
                 {
-                    return invalid(call + "draw item " + std::to_string(i) + " has no vertices");
+                    return invalid(messageStart(action) + "draw item " + std::to_string(i) + " has no vertices");
+                }
+                if (!constants.bytes(items[i].pushConstants))
+                {
+                    return invalid(messageStart(action) + "draw item " + std::to_string(i) +
+                                   " has pushConstants from an earlier frame");
                 }
             }
 
@@ -110,7 +136,7 @@ namespace ngen::renderer
             {
                 if (!isConfigured(entry.stage))
                 {
-                    return invalid(call + "a camera is set for " + notConfigured(entry.stage));
+                    return invalid(messageStart(action) + "a camera is set for " + notConfigured(entry.stage));
                 }
             }
 
@@ -119,35 +145,36 @@ namespace ngen::renderer
             {
                 if (!isConfigured(meshes[i].stage))
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) + " names " +
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) + " names " +
                                    notConfigured(meshes[i].stage));
                 }
                 if (meshes[i].indexCount == 0)
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) + " has no indices");
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) + " has no indices");
                 }
                 if (cameraOf(list, meshes[i].stage) == nullptr)
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) + " is in stage \"" +
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) + " is in stage \"" +
                                    stages[meshes[i].stage.index].name + "\", which has no camera in the list");
                 }
                 const MaterialBinding *const material = materials.find(meshes[i].material, stageList);
                 if (material == nullptr)
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) +
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) +
                                    (isLive(meshes[i].material, configuration, materials)
-                                        ? " has a material that does not name the stage list " + std::to_string(stageList.index)
+                                        ? " has a material that does not name the stage list " +
+                                              std::to_string(stageList.index)
                                         : " names a material that is not live in the renderer"));
                 }
                 if (material->vertexLayout != meshes[i].vertexLayout)
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) +
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) +
                                    " has a vertexLayout that is not its material's");
                 }
                 if (const auto packed = packLightSet(meshes[i].lights, list.lights().size()); !packed)
                 {
-                    return invalid(call + "mesh item " + std::to_string(i) + " has lights that are not valid: " +
-                                   packed.error().message);
+                    return invalid(messageStart(action) + "mesh item " + std::to_string(i) +
+                                   " has lights that are not valid: " + packed.error().message);
                 }
             }
 
@@ -156,35 +183,39 @@ namespace ngen::renderer
             {
                 if (!isConfigured(sprites[i].stage))
                 {
-                    return invalid(call + "sprite " + std::to_string(i) + " names " + notConfigured(sprites[i].stage));
+                    return invalid(messageStart(action) + "sprite " + std::to_string(i) + " names " +
+                                   notConfigured(sprites[i].stage));
                 }
                 // Written so a NaN component is rejected too.
                 if (!(sprites[i].size[0] > 0) || !(sprites[i].size[1] > 0))
                 {
-                    return invalid(call + "sprite " + std::to_string(i) + " has a width or height that is not above 0");
+                    return invalid(messageStart(action) + "sprite " + std::to_string(i) +
+                                   " has a width or height that is not above 0");
                 }
             }
             return {};
         }
 
-        // The action's textures are what its stage list, which is configured, draws to. `call` starts the messages.
+        // The action's textures are what its stage list, which is configured, draws to. `index` is the action's in the
+        // frame.
         [[nodiscard]] std::expected<void, ngen::Error> checkTextures(const RenderToTextureAction &action,
                                                                      const TextureStageList &stageList,
                                                                      const rhi::Device &device,
-                                                                     const std::string &call)
+                                                                     const size_t index)
         {
             const auto color = device.textureDescription(action.color);
             if (!color)
             {
-                return invalid(call + "color is a null or destroyed texture");
+                return invalid(messageStart(index) + "color is a null or destroyed texture");
             }
             if (!color->renderTarget)
             {
-                return invalid(call + "color is not a render target");
+                return invalid(messageStart(index) + "color is not a render target");
             }
             if (rhi::TextureTarget{color->format, color->sampleCount} != stageList.target)
             {
-                return invalid(call + "color does not have the format and sampleCount of the target of stage list \"" +
+                return invalid(messageStart(index) +
+                               "color does not have the format and sampleCount of the target of stage list \"" +
                                stageList.name + "\"");
             }
 
@@ -192,26 +223,26 @@ namespace ngen::renderer
             {
                 if (!action.depth.isNull())
                 {
-                    return invalid(call + "depth is given, but no stage of stage list \"" + stageList.name +
-                                   "\" has depth");
+                    return invalid(messageStart(index) + "depth is given, but no stage of stage list \"" +
+                                   stageList.name + "\" has depth");
                 }
                 return {};
             }
             const auto depth = device.textureDescription(action.depth);
             if (!depth)
             {
-                return invalid(call + "depth is a null or destroyed texture, but stage list \"" + stageList.name +
-                               "\" has a stage with depth");
+                return invalid(messageStart(index) + "depth is a null or destroyed texture, but stage list \"" +
+                               stageList.name + "\" has a stage with depth");
             }
             // Every Depth texture is a render target.
             if (depth->format != rhi::TextureFormat::Depth)
             {
-                return invalid(call + "depth is not a Depth texture");
+                return invalid(messageStart(index) + "depth is not a Depth texture");
             }
             if (depth->width != color->width || depth->height != color->height ||
                 depth->sampleCount != color->sampleCount)
             {
-                return invalid(call + "depth does not have color's width, height and sampleCount");
+                return invalid(messageStart(index) + "depth does not have color's width, height and sampleCount");
             }
             return {};
         }
@@ -228,30 +259,43 @@ namespace ngen::renderer
         return stageList != StageListId{};
     }
 
+    size_t mostStages(const RendererConfiguration &configuration)
+    {
+        size_t most = configuration.stages.size();
+        for (const TextureStageList &list : configuration.textureLists)
+        {
+            most = std::max(most, list.stages.size());
+        }
+        return most;
+    }
+
     std::string actionName(const size_t index)
     {
-        return "action " + std::to_string(index);
+        std::string name;
+        appendActionName(name, index);
+        return name;
     }
 
     std::expected<void, ngen::Error> checkActions(const std::span<const RenderToTextureAction> actions,
                                                   const RendererConfiguration &configuration,
-                                                  const MaterialStore &materials, const rhi::Device &device)
+                                                  const MaterialStore &materials, const FrameConstants &constants,
+                                                  const rhi::Device &device)
     {
         for (size_t i = 0; i < actions.size(); ++i)
         {
             const RenderToTextureAction &action = actions[i];
-            const std::string call = "render: " + actionName(i) + ": ";
             if (action.stageList == StageListId{} || action.stageList.index > configuration.textureLists.size())
             {
-                return invalid(call + "stageList " + std::to_string(action.stageList.index) +
+                return invalid(messageStart(i) + "stageList " + std::to_string(action.stageList.index) +
                                " is not a configured texture stage list");
             }
             const TextureStageList &stageList = textureStageList(configuration, action.stageList);
-            if (auto valid = checkTextures(action, stageList, device, call); !valid)
+            if (auto valid = checkTextures(action, stageList, device, i); !valid)
             {
                 return valid;
             }
-            if (auto valid = checkDraws(action.list, configuration, materials, action.stageList, call); !valid)
+            if (auto valid = checkDraws(action.list, configuration, materials, constants, action.stageList, i);
+                !valid)
             {
                 return valid;
             }
@@ -260,27 +304,95 @@ namespace ngen::renderer
     }
 
     std::expected<void, ngen::Error> checkList(const RenderList &list, const RendererConfiguration &configuration,
-                                               const MaterialStore &materials, const StageListId stageList)
+                                               const MaterialStore &materials, const FrameConstants &constants,
+                                               const StageListId stageList)
     {
-        return checkDraws(list, configuration, materials, stageList, "render: ");
-    }
-
-    std::vector<StageDraws> stageDraws(const RenderList &list, const size_t stageCount)
-    {
-        std::vector<StageDraws> stages(stageCount);
-        for (const DrawItem &item : list.items())
-        {
-            stages[item.stage.index].items.push_back(&item);
-        }
-        for (const MeshItem &mesh : list.meshes())
-        {
-            stages[mesh.stage.index].meshes.push_back(&mesh);
-        }
-        return stages;
+        return checkDraws(list, configuration, materials, constants, stageList, std::nullopt);
     }
 
     namespace
     {
+        // Writes the places of the list's draws of one kind to the front of `places`, stage by stage and each stage's
+        // in list order, and points each stage's `part` at its own. Returns how many it wrote.
+        template <typename Draw>
+        size_t placeByStage(const std::span<const Draw> draws, const std::span<uint32_t> places,
+                            const std::span<StageDraws> stages, std::span<const uint32_t> StageDraws::*const part)
+        {
+            // Counted first, in the parts' sizes, for where each stage's places start.
+            for (StageDraws &stage : stages)
+            {
+                stage.*part = {};
+            }
+            for (const Draw &draw : draws)
+            {
+                std::span<const uint32_t> &own = stages[draw.stage.index].*part;
+                own = places.first(own.size() + 1);
+            }
+            size_t start = 0;
+            for (StageDraws &stage : stages)
+            {
+                const size_t count = (stage.*part).size();
+                stage.*part = places.subspan(start, 0);
+                start += count;
+            }
+            for (uint32_t place = 0; place < draws.size(); ++place)
+            {
+                std::span<const uint32_t> &own = stages[draws[place].stage.index].*part;
+                places[static_cast<size_t>(own.data() - places.data()) + own.size()] = place;
+                own = {own.data(), own.size() + 1};
+            }
+            return draws.size();
+        }
+    } // namespace
+
+    size_t stageDraws(const RenderList &list, const std::span<uint32_t> places, const std::span<StageDraws> stages)
+    {
+        const size_t items = placeByStage(list.items(), places, stages, &StageDraws::items);
+        const size_t meshes = placeByStage(list.meshes(), places.subspan(items), stages, &StageDraws::meshes);
+        for (StageDraws &stage : stages)
+        {
+            stage.cameraGroup = {};
+        }
+        return items + meshes;
+    }
+
+    namespace
+    {
+        // The name of the one pass of a list that draws nothing.
+        constexpr std::string_view kClearPassName = "Clear";
+
+        // Writes the name of a pass of the frame's action of that index, or of the main list for none, over `name`,
+        // which allocates only for one longer than it has room for.
+        void writePassName(std::string &name, const std::optional<size_t> action, const std::string_view stage)
+        {
+            name.clear();
+            if (action)
+            {
+                appendActionName(name, *action);
+                name.append(": ");
+            }
+            name.append(stage);
+        }
+
+        // The length of the longest name a pass has in any frame within the configuration's budget.
+        size_t longestPassName(const RendererConfiguration &configuration)
+        {
+            std::string_view longest = kClearPassName;
+            for (uint32_t list = 0; list <= configuration.textureLists.size(); ++list)
+            {
+                for (const StageDescription &stage : stagesOf(configuration, StageListId{list}))
+                {
+                    if (stage.name.size() > longest.size())
+                    {
+                        longest = stage.name;
+                    }
+                }
+            }
+            std::string name;
+            writePassName(name, configuration.budget.renderLists - 1, longest);
+            return name.size();
+        }
+
         // The forward shader's push constants: a mesh's world matrix then its packed light set.
         constexpr size_t kMeshPushBytes = sizeof(Matrix4) + kLightSetBytes;
 
@@ -295,131 +407,137 @@ namespace ngen::renderer
             }
         }
 
-        // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass. Binding a
-        // pipeline clears every group and the push constants, so the frame group is bound after each one, an item's
-        // group is bound again, and each item with push constants pushes its own.
-        void recordItems(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
-                         const std::span<const DrawItem *const> items)
+        // Draws the stage's draw items in order, binding a pipeline only when it differs from the one bound in this
+        // pass. Binding a pipeline clears every group and the push constants, so the frame group is bound after each
+        // one, an item's group is bound again, and each item with push constants pushes its own.
+        // `checkList` guarantees `constants` holds every item's push constants.
+        void recordItems(rhi::CommandList &commands, const ListDraws &list, const StageDraws &draws,
+                         const FrameConstants &constants)
         {
             std::optional<rhi::PipelineHandle> bound;
             rhi::BindGroupHandle boundGroup; // null while no material group is bound
-            for (const DrawItem *item : items)
+            for (const uint32_t place : draws.items)
             {
-                if (!bound || !(*bound == item->pipeline))
+                const DrawItem &item = list.list->items()[place];
+                if (!bound || !(*bound == item.pipeline))
                 {
-                    commands.bindPipeline(item->pipeline);
-                    commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
-                    bound = item->pipeline;
+                    commands.bindPipeline(item.pipeline);
+                    commands.bindGroup(rhi::BindingSlot::Frame, list.frameGroup);
+                    bound = item.pipeline;
                     boundGroup = {};
                 }
-                bindMaterialGroup(commands, item->group, boundGroup);
-                for (const VertexBufferBinding &vertexBuffer : item->vertexBuffers)
+                bindMaterialGroup(commands, item.group, boundGroup);
+                for (uint32_t binding = 0; binding < kMaxItemVertexBuffers; ++binding)
                 {
-                    commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
+                    const VertexBufferBinding &vertexBuffer = item.vertexBuffers[binding];
+                    if (!vertexBuffer.buffer.isNull())
+                    {
+                        commands.bindVertexBuffer(binding, vertexBuffer.buffer, vertexBuffer.offset);
+                    }
                 }
-                if (!item->pushConstants.empty())
+                if (const auto pushed = constants.bytes(item.pushConstants).value(); !pushed.empty())
                 {
-                    commands.pushConstants(item->pushConstants);
+                    commands.pushConstants(pushed);
                 }
-                commands.draw(item->vertexCount, item->instanceCount, item->firstVertex, item->firstInstance);
+                commands.draw(item.vertexCount, item.instanceCount, item.firstVertex, item.firstInstance);
             }
         }
 
-        // Draws the mesh items in order with their materials' pipelines and groups. They track their own bound pipeline
-        // and material group, starting unbound, so the first one binds its pipeline even when a draw item left the same
-        // one bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass layout.
+        // Draws the stage's mesh items in order with their materials' pipelines and groups. They track their own bound
+        // pipeline and material group, starting unbound, so the first one binds its pipeline even when a draw item left
+        // the same one bound: that bind is what the camera group follows, since a draw item's pipeline declares no Pass
+        // layout.
         // Binding a pipeline clears every group, so the frame and camera groups are bound after each one, and the
         // material group is bound again.
-        // `checkList` guarantees every material is live and names `stageList`, whose pipeline is the one bound, and every
-        // light set fits the pool of `poolSize` lights, and nothing destroys a material while the graph runs.
-        void recordMeshes(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
-                          const rhi::BindGroupHandle cameraGroup, const MaterialStore &materials,
-                          const StageListId stageList, const size_t poolSize,
-                          const std::span<const MeshItem *const> meshes)
+        // `checkList` guarantees every material is live and names the list's stage list, whose pipeline is the one
+        // bound, and every light set fits the list's pool, and nothing destroys a material while the graph runs.
+        void recordMeshes(rhi::CommandList &commands, const ListDraws &list, const StageDraws &draws,
+                          const MaterialStore &materials)
         {
             std::optional<rhi::PipelineHandle> boundPipeline;
             rhi::BindGroupHandle boundGroup; // null while no material group is bound
-            for (const MeshItem *mesh : meshes)
+            for (const uint32_t place : draws.meshes)
             {
-                const MaterialBinding &binding = *materials.find(mesh->material, stageList);
+                const MeshItem &mesh = list.list->meshes()[place];
+                const MaterialBinding &binding = *materials.find(mesh.material, list.stageList);
                 if (!boundPipeline || !(*boundPipeline == binding.pipeline))
                 {
                     commands.bindPipeline(binding.pipeline);
-                    commands.bindGroup(rhi::BindingSlot::Frame, frameGroup);
-                    commands.bindGroup(rhi::BindingSlot::Pass, cameraGroup);
+                    commands.bindGroup(rhi::BindingSlot::Frame, list.frameGroup);
+                    commands.bindGroup(rhi::BindingSlot::Pass, draws.cameraGroup);
                     boundPipeline = binding.pipeline;
                     boundGroup = {};
                 }
                 bindMaterialGroup(commands, binding.group, boundGroup);
-                for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
-                {
-                    commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
-                }
-                commands.bindIndexBuffer(mesh->indexBuffer.buffer, mesh->indexBuffer.type, mesh->indexBuffer.offset);
+                commands.bindVertexBuffer(0, mesh.vertexBuffer.buffer, mesh.vertexBuffer.offset);
+                commands.bindIndexBuffer(mesh.indexBuffer.buffer, mesh.indexBuffer.type, mesh.indexBuffer.offset);
                 std::array<std::byte, kMeshPushBytes> push;
-                const std::span<const std::byte> world = std::as_bytes(std::span(mesh->world));
-                const auto lights = packLightSet(mesh->lights, poolSize).value();
+                const std::span<const std::byte> world = std::as_bytes(std::span(mesh.world));
+                const auto lights = packLightSet(mesh.lights, list.lightCount).value();
                 std::ranges::copy(world, push.begin());
                 std::ranges::copy(lights, push.begin() + world.size());
                 commands.pushConstants(push);
-                commands.drawIndexed(mesh->indexCount, 1, mesh->firstIndex, mesh->vertexOffset, 0);
+                commands.drawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.vertexOffset, 0);
             }
         }
-
-        // The images a frame's lists draw to. Each is imported when it is first asked for, and once, however many lists
-        // draw to it: the graph refuses a second import.
-        class DrawnImages
-        {
-        public:
-            explicit DrawnImages(RenderGraph &graph) : graph_(graph)
-            {
-            }
-
-            ResourceId color(const ListDraws &list)
-            {
-                return isAction(list.stageList) ? importTexture(list.color)
-                                                : importOnce(rhi::SwapChainImage{}, rhi::ResourceState::Undefined);
-            }
-
-            ResourceId depth(const ListDraws &list)
-            {
-                return isAction(list.stageList) ? importTexture(list.depth)
-                                                : importOnce(rhi::SwapChainDepth{}, rhi::ResourceState::Undefined);
-            }
-
-        private:
-            struct Imported
-            {
-                rhi::BarrierTarget target;
-                ResourceId id;
-            };
-
-            // A texture is in ShaderRead between frames.
-            ResourceId importTexture(const rhi::TextureHandle texture)
-            {
-                return importOnce(texture, rhi::ResourceState::ShaderRead);
-            }
-
-            ResourceId importOnce(const rhi::BarrierTarget &target, const rhi::ResourceState state)
-            {
-                const auto found = std::ranges::find(imported_, target, &Imported::target);
-                if (found != imported_.end())
-                {
-                    return found->id;
-                }
-                const ResourceId id = graph_.importTarget(target, state);
-                imported_.push_back({target, id});
-                return id;
-            }
-
-            RenderGraph &graph_;
-            std::vector<Imported> imported_;
-        };
     } // namespace
 
-    RenderGraph buildFrameGraph(const RendererConfiguration &configuration, const std::span<const ListDraws> lists,
-                                const MaterialStore &materials)
+    GraphLimits graphLimits(const RendererConfiguration &configuration)
     {
+        const size_t stageCount = mostStages(configuration);
+        const size_t lists = configuration.budget.renderLists;
+        const size_t passes = lists * stageCount;
+        return {.passes = passes,
+                .imports = 2 * lists, // a colour and a depth image for each
+                // Each pass reads the colour of every earlier list: 0 of them for the first list, 1 for the second, ...
+                .reads = stageCount * (lists * (lists - 1) / 2),
+                .nameBytes = passes * longestPassName(configuration)};
+    }
+
+    FrameGraph::FrameGraph(const RendererConfiguration &configuration) : graph_(graphLimits(configuration))
+    {
+        const GraphLimits limits = graphLimits(configuration);
+        passDraws_.reserve(limits.passes);
+        imports_.reserve(limits.imports);
+        // Every list but the main one is an action, and a pass reads what the actions before it drew to.
+        drawn_.reserve(configuration.budget.renderLists - 1);
+        pass_.reads.reserve(configuration.budget.renderLists - 1);
+        pass_.name.reserve(longestPassName(configuration));
+    }
+
+    // A texture is in ShaderRead between frames.
+    ResourceId FrameGraph::importColor(const ListDraws &list)
+    {
+        return isAction(list.stageList) ? importOnce(list.color, rhi::ResourceState::ShaderRead)
+                                        : importOnce(rhi::SwapChainImage{}, rhi::ResourceState::Undefined);
+    }
+
+    ResourceId FrameGraph::importDepth(const ListDraws &list)
+    {
+        return isAction(list.stageList) ? importOnce(list.depth, rhi::ResourceState::ShaderRead)
+                                        : importOnce(rhi::SwapChainDepth{}, rhi::ResourceState::Undefined);
+    }
+
+    ResourceId FrameGraph::importOnce(const rhi::BarrierTarget &target, const rhi::ResourceState state)
+    {
+        const auto found = std::ranges::find(imports_, target, &Import::target);
+        if (found != imports_.end())
+        {
+            return found->id;
+        }
+        const ResourceId id = graph_.importTarget(target, state);
+        imports_.push_back({target, id});
+        return id;
+    }
+
+    RenderGraph &buildFrameGraph(const RendererConfiguration &configuration, const std::span<const ListDraws> lists,
+                                 const MaterialStore &materials, const FrameConstants &constants, FrameGraph &frame)
+    {
+        frame.graph_.clear();
+        frame.passDraws_.clear();
+        frame.imports_.clear();
+        frame.drawn_.clear();
+
         // A pass of the main stage list has its stage's index as its order, and the actions' passes come before it: each
         // action takes as many orders as its stage list has stages, ending at -1 for the last.
         int32_t firstOrder = 0;
@@ -431,24 +549,23 @@ namespace ngen::renderer
             }
         }
 
-        RenderGraph graph;
-        DrawnImages images(graph);
-        std::vector<ResourceId> drawn; // what the earlier actions drew to, each once
+        // One description, for its storage. Every member is written for each pass, so none keeps an earlier one's.
+        PassDescription &pass = frame.pass_;
         for (size_t i = 0; i < lists.size(); ++i)
         {
             const ListDraws &list = lists[i];
             const bool toTexture = isAction(list.stageList);
+            const std::optional<size_t> action = toTexture ? std::optional(i) : std::nullopt;
             const std::vector<StageDescription> &stages = stagesOf(configuration, list.stageList);
-            const std::string prefix = toTexture ? actionName(i) + ": " : "";
             const std::array<float, 4> &clearColor =
                 toTexture ? textureStageList(configuration, list.stageList).clearColor : configuration.clearColor;
 
             // Every pass of the list draws to its colour image, and any of its draws may sample what an earlier action
             // drew.
-            PassDescription common;
-            common.color.target = images.color(list);
-            common.reads = drawn;
-            std::erase(common.reads, common.color.target);
+            const ResourceId color = frame.importColor(list);
+            pass.color.target = color;
+            pass.reads.clear();
+            std::ranges::remove_copy(frame.drawn_, std::back_inserter(pass.reads), color);
 
             bool addedPass = false;
             bool addedDepth = false;
@@ -460,47 +577,46 @@ namespace ngen::renderer
                     continue;
                 }
                 const bool hasDepth = stages[stage].depth;
-                PassDescription pass = common;
-                pass.name = prefix + stages[stage].name;
+                writePassName(pass.name, action, stages[stage].name);
                 pass.order = firstOrder + static_cast<int32_t>(stage);
-                if (!addedPass)
-                {
-                    pass.color.clear = clearColor;
-                    addedPass = true;
-                }
+                pass.color.clear = addedPass ? std::nullopt : std::optional(clearColor);
+                addedPass = true;
+                pass.depth.reset();
                 if (hasDepth)
                 {
                     // An action asks for the clear, as an earlier one may have drawn to the same depth.
-                    pass.depth = DepthWrite{images.depth(list), 0, toTexture && !addedDepth};
+                    pass.depth = DepthWrite{frame.importDepth(list), 0, toTexture && !addedDepth};
                     addedDepth = true;
                 }
-                pass.record = [&draws, &list, stage, hasDepth, &materials](rhi::CommandList &recorder) {
-                    recordItems(recorder, list.frameGroup, draws.items);
-                    recordMeshes(recorder, list.frameGroup, draws.cameraGroup, materials, list.stageList,
-                                 list.lightCount, draws.meshes);
-                    list.sprites->record(stage, hasDepth, list.frameGroup, recorder);
+                frame.passDraws_.push_back({&list, stage, hasDepth, &materials, &constants});
+                pass.record = [drawn = &frame.passDraws_.back()](rhi::CommandList &recorder) {
+                    const ListDraws &from = *drawn->list;
+                    const StageDraws &own = from.stages[drawn->stage];
+                    recordItems(recorder, from, own, *drawn->constants);
+                    recordMeshes(recorder, from, own, *drawn->materials);
+                    from.sprites->record(drawn->stage, drawn->depth, from.frameGroup, recorder);
                 };
-                graph.addPass(std::move(pass));
+                frame.graph_.addPass(pass);
             }
             if (!addedPass)
             {
-                PassDescription pass = common;
-                pass.name = prefix + "Clear";
+                writePassName(pass.name, action, kClearPassName);
                 pass.order = firstOrder;
                 pass.color.clear = clearColor;
+                pass.depth.reset();
                 pass.record = [](rhi::CommandList &) {};
-                graph.addPass(std::move(pass));
+                frame.graph_.addPass(pass);
             }
 
             if (toTexture)
             {
                 firstOrder += static_cast<int32_t>(stages.size());
-                if (std::ranges::find(drawn, common.color.target) == drawn.end())
+                if (std::ranges::find(frame.drawn_, color) == frame.drawn_.end())
                 {
-                    drawn.push_back(common.color.target);
+                    frame.drawn_.push_back(color);
                 }
             }
         }
-        return graph;
+        return frame.graph_;
     }
 } // namespace ngen::renderer

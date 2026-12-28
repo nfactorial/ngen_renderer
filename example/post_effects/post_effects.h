@@ -80,7 +80,7 @@ namespace example
             std::span<const ngen::rhi::TextureHandle> textures);
         void destroySized() noexcept;
         void addCubes(SceneFrame &frame) const;
-        void addEffects(SceneFrame &frame) const;
+        [[nodiscard]] std::expected<void, ngen::Error> addEffects(SceneFrame &frame) const;
 
         std::vector<std::byte> materialBytes_;
         std::vector<std::byte> effectBytes_;

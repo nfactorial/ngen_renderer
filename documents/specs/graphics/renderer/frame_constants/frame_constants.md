@@ -1,7 +1,7 @@
 # Frame constants — Spec
 
 > - **Template:** v1 · **ID:** frame-constants
-> - **Status:** ready
+> - **Status:** built
 > - **Blocked by:** none
 > - **Background (not needed to build):** Feature: [Renderer](../README.md) · Design: [renderer](../../../../design/renderer.md) · Technical: [renderer](../../../../technical/renderer.md) · Inputs: none
 
@@ -26,7 +26,10 @@ fragment. What does not fit is an error, and the amounts used can be read at any
 - It is in namespace `ngen::renderer`, in the `ngen_renderer` target, and calls nothing on a device.
 - Its memory is allocated when it is made, and no other call allocates but one that returns an error.
 - A reference is an offset and a size with the number of the frame it was made in, so one kept past its frame is
-  detected.
+  detected. A reference is valid only with the `FrameConstants` that made it: one made by another is not detected.
+- The frame number is a `uint32_t`, 1 for the first frame and one more after each `nextFrame`, wrapping after 2^32
+  frames. It starts above 0, so a `ConstantsRef` a caller filled in by hand with a size is not taken for one of the first
+  frame.
 
 ## Modules and interfaces
 
@@ -51,10 +54,12 @@ Owns the memory and hands out references to the bytes copied into it.
 - The first `add` of a frame is at offset 0, and each other one starts where the one before it ended.
 - An `add` that does not fit in what is left returns `InvalidArgument` naming the size asked for, the bytes in use and
   the capacity, and changes nothing. The check cannot overflow, whatever the size.
-- An `add` of no bytes returns a reference of size 0 and uses nothing, even when the memory is full.
+- An `add` of no bytes returns a reference of size 0, at the current offset and frame, and uses nothing, even when the
+  memory is full.
 - `bytes` of a reference of size 0 is an empty span, whatever its frame. It is empty (no value) for a reference made in
   another frame, or whose range ends past what is in use.
 - After `nextFrame`, `used()` is 0 and `usedLastFrame()` is what `used()` was.
+- A moved-from `FrameConstants` has a capacity of 0 and counts 0, and keeps its frame number.
 
 **Acceptance:**
 - With a capacity of 32: adding 16 bytes, then 12, gives offsets 0 and 16, and each reads back as given. A further 8
@@ -62,31 +67,3 @@ Owns the memory and hands out references to the bytes copied into it.
 - After `nextFrame`, those references have no value, an `add` is at offset 0, `usedLastFrame()` is 32, and `mostUsed()`
   stays 32 after a frame that uses 4.
 - With a capacity of 0, `add` of no bytes succeeds and of 1 byte is an error.
-
-## Build
-
-**Milestone:** [Zero-allocation frames](../../../README.md)
-
-**Read first:** `ngen_renderer/include/ngen/renderer/lighting.h` and `ngen_renderer/source/lighting.cpp`, for how a public
-type of the module and its errors are written.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/frame_constants.h` | create | code |
-| `ngen_renderer/source/frame_constants.cpp` | create | code |
-| `ngen_renderer/tests/frame_constants_tests.cpp` | create | code |
-| `ngen_renderer/CMakeLists.txt`, `ngen_renderer/tests/CMakeLists.txt` | modify | config |
-
-**Fixed:** the interface above; each new file opens with `// Spec: frame-constants. Behaviour changes go through it.`
-**Free:** how the memory is held, and the tests.
-**Guardrails:** the first frame's number is above 0, so a `ConstantsRef` a caller filled in by hand with a size is not
-taken for one of the first frame.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test · tests and build pass,
-  existing ones each checking what it checked
-- *Human check:* none: nothing uses it until the renderer's `Push constants from frame constants`, whose check shows it.
-
-**Delegation:** Sonnet implementer, light review. A small class with stated requirements that nothing uses yet.

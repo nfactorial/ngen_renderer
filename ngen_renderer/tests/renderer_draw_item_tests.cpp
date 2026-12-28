@@ -118,7 +118,8 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
     const BufferHandle c = makeBuffer();
 
     DrawItem draw = item("Opaque", p, b, 9);
-    draw.vertexBuffers = {{0, b, 16}, {1, c, 8}};
+    draw.vertexBuffers[0] = {b, 16};
+    draw.vertexBuffers[2] = {c, 8};
     draw.instanceCount = 4;
     draw.firstVertex = 2;
     draw.firstInstance = 3;
@@ -134,11 +135,57 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
         BindPipelineCommand{p},
         BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, b, 16},
-        BindVertexBufferCommand{1, c, 8},
+        BindVertexBufferCommand{2, c, 8},
         DrawCommand{9, 4, 2, 3},
         EndRenderingCommand{},
     };
     EXPECT_EQ(onlyFrame(), expected);
+}
+
+TEST_F(RendererTest, RenderBindsADrawItemsVertexBufferInItsLastBinding)
+{
+    const PipelineHandle p = makePipeline();
+    const BufferHandle b = makeBuffer();
+
+    DrawItem draw = item("Opaque", p, b, 3);
+    draw.vertexBuffers[kMaxItemVertexBuffers - 1] = {b, 4};
+    RenderList list;
+    list.add(draw);
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const std::vector<BindVertexBufferCommand> expected{{0, b, 0}, {3, b, 4}};
+    EXPECT_EQ(commandsOf<BindVertexBufferCommand>(onlyFrame()), expected);
+}
+
+TEST_F(RendererTest, ClearKeepsTheListsStorageForAsMuchAgain)
+{
+    RenderList list;
+    const auto fill = [&list]
+    {
+        for (uint32_t i = 0; i < 32; ++i)
+        {
+            list.add(DrawItem{});
+            list.add(MeshItem{});
+            list.add(Sprite{});
+            list.setCamera(StageId{i}, Camera{});
+            list.addLight(Light{});
+        }
+    };
+    fill();
+    const DrawItem *const items = list.items().data();
+    const MeshItem *const meshes = list.meshes().data();
+    const Sprite *const sprites = list.sprites().data();
+    const StageCamera *const cameras = list.cameras().data();
+    const Light *const lights = list.lights().data();
+
+    list.clear();
+    fill();
+
+    EXPECT_EQ(list.items().data(), items);
+    EXPECT_EQ(list.meshes().data(), meshes);
+    EXPECT_EQ(list.sprites().data(), sprites);
+    EXPECT_EQ(list.cameras().data(), cameras);
+    EXPECT_EQ(list.lights().data(), lights);
 }
 
 namespace
@@ -178,7 +225,7 @@ namespace
             draw.pipeline = pipeline;
             draw.vertexCount = 3;
             draw.group = group;
-            draw.pushConstants.assign(16, value);
+            draw.pushConstants = renderer->frameConstants().add(std::vector<std::byte>(16, value)).value();
             return draw;
         }
 
@@ -229,7 +276,7 @@ TEST_F(RendererDrawItemResourceTest, RenderBindsTheGroupThenTheVertexBuffersThen
     const BufferHandle b = makeBuffer();
 
     DrawItem draw = resourceItem(p, g, std::byte{1});
-    draw.vertexBuffers = {{0, b}};
+    draw.vertexBuffers[0] = {b};
     RenderList list;
     list.add(draw);
     ASSERT_TRUE(renderer->render(list).has_value());
@@ -276,6 +323,121 @@ TEST_F(RendererDrawItemResourceTest, RenderBindsASharedGroupAgainAfterAnotherPip
     ASSERT_TRUE(renderer->render(list).has_value());
 
     EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Material), (std::vector<BindGroupHandle>{g, g}));
+}
+
+TEST_F(RendererTest, TheFrameConstantsHaveTheCapacityOfTheConfiguredBudget)
+{
+    EXPECT_EQ(RendererConfiguration{}.budget, (FrameBudget{65536, 16, 1024, 4096}));
+    EXPECT_NE((FrameBudget{32, 16}), FrameBudget{});
+    EXPECT_NE((FrameBudget{65536, 15}), FrameBudget{});
+    EXPECT_NE((FrameBudget{65536, 16, 1023}), FrameBudget{});
+    EXPECT_NE((FrameBudget{65536, 16, 1024, 4095}), FrameBudget{});
+    EXPECT_EQ(renderer->frameConstants().capacity(), 65536u);
+
+    RendererConfiguration custom;
+    custom.budget.pushConstantBytes = 32;
+    const auto created = Renderer::create(device, custom);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ((*created)->frameConstants().capacity(), 32u);
+}
+
+TEST_F(RendererTest, ANewRenderersUsageIsAllZeroWhateverItsBudget)
+{
+    EXPECT_EQ(FrameAmounts{}, (FrameAmounts{0, 0, 0, 0}));
+    EXPECT_NE((FrameAmounts{1, 0, 0, 0}), FrameAmounts{});
+    EXPECT_NE((FrameAmounts{0, 1, 0, 0}), FrameAmounts{});
+    EXPECT_NE((FrameAmounts{0, 0, 1, 0}), FrameAmounts{});
+    EXPECT_NE((FrameAmounts{0, 0, 0, 1}), FrameAmounts{});
+    EXPECT_EQ(renderer->usage().last, FrameAmounts{});
+    EXPECT_EQ(renderer->usage().most, FrameAmounts{});
+
+    RendererConfiguration custom;
+    custom.budget = {32, 3, 5, 7};
+    const auto created = Renderer::create(device, custom);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ((*created)->usage().last, FrameAmounts{});
+    EXPECT_EQ((*created)->usage().most, FrameAmounts{});
+}
+
+TEST_F(RendererDrawItemResourceTest, RenderDrawsEachItemsBytesWithinTheBudgetAndReportsWhatFramesUse)
+{
+    RendererConfiguration custom;
+    custom.budget.pushConstantBytes = 32;
+    auto created = Renderer::create(device, custom);
+    ASSERT_TRUE(created.has_value());
+    renderer = std::move(*created);
+    EXPECT_EQ(renderer->usage().last, (FrameAmounts{0, 0, 0, 0}));
+    EXPECT_EQ(renderer->usage().most, (FrameAmounts{0, 0, 0, 0}));
+    const PipelineHandle p = makeResourcePipeline();
+    const BindGroupHandle g = makeGroup();
+
+    const DrawItem first = resourceItem(p, g, std::byte{1});
+    RenderList list;
+    list.add(first);
+    list.add(resourceItem(p, g, std::byte{2}));
+    const auto over = renderer->frameConstants().add(std::vector<std::byte>(16));
+    ASSERT_FALSE(over.has_value());
+    EXPECT_EQ(over.error().code, ngen::ErrorCode::InvalidArgument);
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    std::vector<std::vector<std::byte>> pushed;
+    for (const PushConstantsCommand &command : commandsOf<PushConstantsCommand>(onlyFrame()))
+    {
+        pushed.push_back(command.data);
+    }
+    EXPECT_EQ(pushed, (std::vector{kFirstPush, kSecondPush}));
+    EXPECT_EQ(renderer->usage().last, (FrameAmounts{32, 1, 0, 2}));
+    EXPECT_EQ(renderer->usage().most, (FrameAmounts{32, 1, 0, 2}));
+
+    RenderList smaller;
+    smaller.add(resourceItem(p, g, std::byte{2}));
+    ASSERT_TRUE(renderer->render(smaller).has_value());
+    EXPECT_EQ(renderer->usage().last, (FrameAmounts{16, 1, 0, 1}));
+    EXPECT_EQ(renderer->usage().most, (FrameAmounts{32, 1, 0, 2}));
+
+    RenderList stale;
+    stale.add(first);
+    const auto result = renderer->render(stale);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "draw item 0")) << result.error().message;
+    EXPECT_EQ(device.frames().size(), 2u);
+}
+
+TEST_F(RendererTest, RenderGivesTheConstantsBackAndRecordsThemWhenItDrawsNothing)
+{
+    const std::vector<std::byte> bytes(16);
+    DrawItem bad = item("Opaque", makePipeline(), makeBuffer(), 3);
+    bad.stage = StageId{9};
+    RenderList refused;
+    refused.add(bad);
+    ASSERT_TRUE(renderer->frameConstants().add(bytes).has_value());
+    ASSERT_FALSE(renderer->render(refused).has_value());
+    EXPECT_EQ(renderer->frameConstants().used(), 0u);
+    EXPECT_EQ(renderer->usage().last, (FrameAmounts{16, 1, 0, 1}));
+
+    device.onSuspended();
+    ASSERT_TRUE(renderer->frameConstants().add(std::vector<std::byte>(8)).has_value());
+    ASSERT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Presented), FrameResult::Skipped);
+    EXPECT_EQ(renderer->frameConstants().used(), 0u);
+    EXPECT_EQ(renderer->usage().last, (FrameAmounts{8, 1, 0, 0}));
+    EXPECT_EQ(renderer->usage().most, (FrameAmounts{16, 1, 0, 1}));
+}
+
+TEST_F(RendererTest, RenderGivesTheConstantsBackWhenItFailsAfterBeginningAFrame)
+{
+    ForwardingDevice failing(device);
+    auto created = Renderer::create(failing, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    failing.failWriteBuffer = true;
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    ASSERT_TRUE((*created)->frameConstants().add(std::vector<std::byte>(16)).has_value());
+
+    ASSERT_FALSE((*created)->render(list).has_value());
+
+    EXPECT_EQ((*created)->frameConstants().used(), 0u);
+    EXPECT_EQ((*created)->usage().last, (FrameAmounts{16, 1, 0, 1}));
 }
 
 TEST_F(RendererTest, RenderClearsToConfiguredColorOnTheFirstPassOnly)
@@ -386,7 +548,7 @@ TEST_F(RendererTest, RenderRecordsTheSameFrameTwiceWhenGivenTheSameListTwice)
     ASSERT_TRUE(renderer->render(list).has_value());
     ASSERT_TRUE(renderer->render(list).has_value());
     ASSERT_EQ(device.frames().size(), 2u);
-    // Each frame makes its own frame group, so the two differ only in that handle.
+    // The two frames may be in flight at once, so each has its own frame group, and they differ only in that handle.
     std::vector<RecordedCommand> first = device.frames()[0];
     std::vector<RecordedCommand> second = device.frames()[1];
     EXPECT_NE(frameGroupIn(first), frameGroupIn(second));

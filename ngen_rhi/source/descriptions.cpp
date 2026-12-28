@@ -57,7 +57,6 @@ namespace ngen::rhi
         BarrierTargetTraits alternativeTraits(const SwapChainImage &)
         {
             return {.name = "the swap chain image",
-                    .spelling = "SwapChainImage",
                     .shaderReadable = false,
                     .deviceImage = true,
                     .colorRenderable = true,
@@ -68,7 +67,6 @@ namespace ngen::rhi
         BarrierTargetTraits alternativeTraits(const SwapChainDepth &)
         {
             return {.name = "the swap chain's depth image",
-                    .spelling = "SwapChainDepth",
                     .shaderReadable = false,
                     .deviceImage = true,
                     .colorRenderable = false,
@@ -76,11 +74,9 @@ namespace ngen::rhi
                     .presentable = false};
         }
 
-        BarrierTargetTraits alternativeTraits(const TextureHandle &texture)
+        BarrierTargetTraits alternativeTraits(const TextureHandle &)
         {
             return {.name = "a render target texture",
-                    .spelling = "Texture{" + std::to_string(texture.index) + ", " +
-                                std::to_string(texture.generation) + "}",
                     .shaderReadable = true,
                     .deviceImage = true,
                     .colorRenderable = true,
@@ -88,15 +84,35 @@ namespace ngen::rhi
                     .presentable = false};
         }
 
-        BarrierTargetTraits alternativeTraits(const TestImage &image)
+        BarrierTargetTraits alternativeTraits(const TestImage &)
         {
             return {.name = "a TestImage",
-                    .spelling = "TestImage{" + std::to_string(image.id) + "}",
                     .shaderReadable = true,
                     .deviceImage = false,
                     .colorRenderable = true,
                     .depthRenderable = true,
                     .presentable = true};
+        }
+
+        // How each kind of target is spelled, one overload per alternative as for the traits.
+        std::string alternativeSpelling(const SwapChainImage &)
+        {
+            return "SwapChainImage";
+        }
+
+        std::string alternativeSpelling(const SwapChainDepth &)
+        {
+            return "SwapChainDepth";
+        }
+
+        std::string alternativeSpelling(const TextureHandle &texture)
+        {
+            return "Texture{" + std::to_string(texture.index) + ", " + std::to_string(texture.generation) + "}";
+        }
+
+        std::string alternativeSpelling(const TestImage &image)
+        {
+            return "TestImage{" + std::to_string(image.id) + "}";
         }
 
         // Whether a target with these traits ever takes the state.
@@ -849,6 +865,11 @@ namespace ngen::rhi
     BarrierTargetTraits barrierTargetTraits(const BarrierTarget &target)
     {
         return std::visit([](const auto &alternative) { return alternativeTraits(alternative); }, target);
+    }
+
+    std::string barrierTargetSpelling(const BarrierTarget &target)
+    {
+        return std::visit([](const auto &alternative) { return alternativeSpelling(alternative); }, target);
     }
 
     std::expected<void, ngen::Error> validate(const Barrier &barrier, const ResourceState trackedState)

@@ -7,19 +7,57 @@
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace example
 {
     // What a scene fills for one frame: the main stage list's request and the frame's render-to-texture actions, in
-    // the order they are drawn.
-    struct SceneFrame
+    // the order they are drawn. It is kept from frame to frame: every list keeps its storage, so a frame that adds as
+    // much as an earlier one allocates nothing.
+    class SceneFrame
     {
+    public:
         ngen::renderer::RenderList list;
-        std::vector<ngen::renderer::RenderToTextureAction> actions;
+
+        // Appends an action with an empty list, for the scene to fill. The reference is valid until the next addAction.
+        ngen::renderer::RenderToTextureAction &addAction(const ngen::renderer::StageListId stageList,
+                                                         const ngen::rhi::TextureHandle color,
+                                                         const ngen::rhi::TextureHandle depth = {})
+        {
+            if (actionCount_ == actions_.size())
+            {
+                actions_.emplace_back();
+            }
+            ngen::renderer::RenderToTextureAction &action = actions_[actionCount_++];
+            action.stageList = stageList;
+            action.color = color;
+            action.depth = depth;
+            action.list.clear();
+            return action;
+        }
+
+        // In the order added.
+        [[nodiscard]] std::span<const ngen::renderer::RenderToTextureAction> actions() const
+        {
+            return std::span(actions_).first(actionCount_);
+        }
+
+        // Empties the list and removes the actions.
+        void clear()
+        {
+            list.clear();
+            actionCount_ = 0;
+        }
+
+    private:
+        // The first actionCount_ are the frame's; the rest are kept for their lists' storage.
+        std::vector<ngen::renderer::RenderToTextureAction> actions_;
+        size_t actionCount_ = 0;
     };
 
     // What one example draws. example::run owns the window, device and renderer; the scene owns its own resources.

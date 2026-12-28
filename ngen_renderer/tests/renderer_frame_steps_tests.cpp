@@ -33,14 +33,28 @@ namespace
         EXPECT_EQ(device.liveBindGroups(), before.groups);
     }
 
+    // A list's draws of each stage, as stageDraws gives them, with the storage that holds them.
+    struct StagedDraws
+    {
+        StagedDraws(const RenderList &list, const size_t stageCount)
+            : places(list.items().size() + list.meshes().size()), stages(stageCount)
+        {
+            EXPECT_EQ(stageDraws(list, places, stages), places.size());
+        }
+
+        std::vector<uint32_t> places;
+        std::vector<StageDraws> stages;
+    };
+
     // Builds the graph of a list's draws as `render` does, with no device frame, and compiles it.
     CompiledGraph compiled(const Renderer &renderer, const RenderList &list, const RendererConfiguration &config,
                            const SpriteFrame &sprites)
     {
-        const ListDraws draws{
-            {}, {}, {}, stageDraws(list, config.stages.size()), &sprites, BindGroupHandle{}, list.lights().size()};
-        const RenderGraph graph = buildFrameGraph(config, {&draws, 1}, renderer.materials());
-        auto result = graph.compile();
+        const StagedDraws staged(list, config.stages.size());
+        const ListDraws draws{{}, {}, {}, &list, staged.stages, &sprites, BindGroupHandle{}, list.lights().size()};
+        FrameGraph frame(config);
+        auto result =
+            buildFrameGraph(config, {&draws, 1}, renderer.materials(), renderer.frameConstants(), frame).compile();
         return std::move(result).value();
     }
 }
@@ -53,7 +67,7 @@ TEST_F(RendererTest, CheckListNamesDrawItemZeroForAnItemOfAStageThatIsNotConfigu
     list.add(draw);
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -67,7 +81,7 @@ TEST_F(RendererTest, CheckListNamesMeshItemZeroForAMeshItemWhoseStageHasNoCamera
     list.add(mesh("Opaque", makeMaterial(*renderer), makeBuffer(), makeIndexBuffer()));
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -84,7 +98,7 @@ TEST_F(RendererTest, CheckListNamesSpriteZeroForASpriteOfWidthZero)
     list.add(flat);
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -98,7 +112,8 @@ TEST_F(RendererTest, CheckListSucceedsOnAListWithOneValidDrawItem)
     list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
     const DeviceCounts before = snapshot(device);
 
-    EXPECT_TRUE(checkList(list, renderer->configuration(), renderer->materials()).has_value());
+    EXPECT_TRUE(
+        checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants()).has_value());
 
     expectDeviceUntouched(device, before);
 }
@@ -111,12 +126,41 @@ TEST_F(RendererTest, CheckActionsNamesTheActionAtFaultAndSucceedsOnAValidOne)
     const std::vector<RenderToTextureAction> wrong{{kView, color, depth, {}}, {StageListId{2}, color, depth, {}}};
     const DeviceCounts before = snapshot(device);
 
-    EXPECT_TRUE(checkActions(valid, withView(), renderer->materials(), device).has_value());
-    const auto result = checkActions(wrong, withView(), renderer->materials(), device);
+    const FrameConstants &constants = renderer->frameConstants();
+    EXPECT_TRUE(checkActions(valid, withView(), renderer->materials(), constants, device).has_value());
+    const auto result = checkActions(wrong, withView(), renderer->materials(), constants, device);
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_TRUE(result.error().message.starts_with("render: action 1: ")) << result.error().message;
+    expectDeviceUntouched(device, before);
+}
+
+TEST_F(RendererTest, CheckListAndCheckActionsNameADrawItemWhoseConstantsAreFromAnEarlierFrame)
+{
+    FrameConstants constants(16);
+    DrawItem draw = item("Opaque", makePipeline(), makeBuffer(), 3);
+    draw.pushConstants = constants.add(std::vector<std::byte>(16)).value();
+    RenderList list;
+    list.add(draw);
+    draw.stage = kViewOpaque;
+    std::vector<RenderToTextureAction> actions{{kView, makeViewColor(), makeViewDepth(), {}}};
+    actions[0].list.add(draw);
+    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), constants).has_value());
+    EXPECT_TRUE(checkActions(actions, withView(), renderer->materials(), constants, device).has_value());
+
+    constants.nextFrame();
+    const DeviceCounts before = snapshot(device);
+    const auto inList = checkList(list, withView(), renderer->materials(), constants);
+    const auto inAction = checkActions(actions, withView(), renderer->materials(), constants, device);
+
+    ASSERT_FALSE(inList.has_value());
+    EXPECT_EQ(inList.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(inList.error(), "draw item 0")) << inList.error().message;
+    EXPECT_TRUE(mentions(inList.error(), "earlier frame")) << inList.error().message;
+    ASSERT_FALSE(inAction.has_value());
+    EXPECT_EQ(inAction.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(inAction.error().message.starts_with("render: action 0: draw item 0")) << inAction.error().message;
     expectDeviceUntouched(device, before);
 }
 
@@ -125,8 +169,8 @@ TEST_F(RendererTest, CheckListTakesTheStagesOfTheStageListGiven)
     RenderList list;
     list.add(sprite(kViewUi, makeTexture(), makeSampler()));
 
-    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), kView).has_value());
-    const auto inMain = checkList(list, withView(), renderer->materials());
+    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), renderer->frameConstants(), kView).has_value());
+    const auto inMain = checkList(list, withView(), renderer->materials(), renderer->frameConstants());
     ASSERT_FALSE(inMain.has_value());
     EXPECT_TRUE(mentions(inMain.error(), "sprite 0")) << inMain.error().message;
 }
@@ -145,15 +189,21 @@ TEST_F(RendererTest, BuildFrameGraphGivesTheActionsPassesInOrderBeforeTheMainLis
     const TextureHandle color = makeViewColor();
     const TextureHandle depth = makeViewDepth();
     const SpriteFrame sprites;
+    const RenderList empty;
+    const StagedDraws viewDraws(viewList, 2);
+    const StagedDraws noDraws(empty, 2);
+    const StagedDraws mainDraws(mainList, 5);
     const std::vector<ListDraws> lists{
-        {kView, color, depth, stageDraws(viewList, 2), &sprites, {}, 0},
-        {kView, color, depth, stageDraws(RenderList{}, 2), &sprites, {}, 0},
-        {kView, color, depth, stageDraws(viewList, 2), &sprites, {}, 0},
-        {{}, {}, {}, stageDraws(mainList, 5), &sprites, {}, 0},
+        {kView, color, depth, &viewList, viewDraws.stages, &sprites, {}, 0},
+        {kView, color, depth, &empty, noDraws.stages, &sprites, {}, 0},
+        {kView, color, depth, &viewList, viewDraws.stages, &sprites, {}, 0},
+        {{}, {}, {}, &mainList, mainDraws.stages, &sprites, {}, 0},
     };
+    FrameGraph frame(withView());
     const DeviceCounts before = snapshot(device);
 
-    const auto graph = buildFrameGraph(withView(), lists, renderer->materials()).compile();
+    const auto graph =
+        buildFrameGraph(withView(), lists, renderer->materials(), renderer->frameConstants(), frame).compile();
 
     ASSERT_TRUE(graph.has_value()) << graph.error().message;
     struct Expected
@@ -198,12 +248,15 @@ TEST_F(RendererTest, BuildFrameGraphClearsOneDepthOnlyInTheFirstDepthPassOfEachA
     const TextureHandle color = makeViewColor();
     const TextureHandle depth = makeViewDepth();
     const SpriteFrame sprites;
+    const StagedDraws draws(list, 2);
     const std::vector<ListDraws> lists{
-        {kView, color, depth, stageDraws(list, 2), &sprites, {}, 0},
-        {kView, color, depth, stageDraws(list, 2), &sprites, {}, 0},
+        {kView, color, depth, &list, draws.stages, &sprites, {}, 0},
+        {kView, color, depth, &list, draws.stages, &sprites, {}, 0},
     };
+    FrameGraph frame(config);
 
-    const auto graph = buildFrameGraph(config, lists, renderer->materials()).compile();
+    const auto graph =
+        buildFrameGraph(config, lists, renderer->materials(), renderer->frameConstants(), frame).compile();
 
     ASSERT_TRUE(graph.has_value()) << graph.error().message;
     ASSERT_EQ(graph->passes.size(), 4u);
@@ -215,6 +268,112 @@ TEST_F(RendererTest, BuildFrameGraphClearsOneDepthOnlyInTheFirstDepthPassOfEachA
         EXPECT_EQ(pass.depthTarget->texture, depth) << pass.name;
         EXPECT_EQ(pass.depthTarget->load, loads[i]) << pass.name;
     }
+}
+
+TEST(GraphLimitsOfConfiguration, AreWhatAFrameOfEveryListDrawingInEveryStageNeeds)
+{
+    RendererConfiguration configuration;
+    configuration.textureLists = {{"View"}};
+    configuration.budget.renderLists = 3;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 15, .imports = 6, .reads = 15, .nameBytes = 15 * 21})); // "action 2: Transparent"
+
+    // An action's index of two digits.
+    configuration.budget.renderLists = 11;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 55, .imports = 22, .reads = 275, .nameBytes = 55 * 22})); // "action 10: Trans..."
+}
+
+TEST(GraphLimitsOfConfiguration, TakeTheMostStagesAndTheLongestNameFromWhicheverListHasThem)
+{
+    // The texture list has the most stages, and the main one the longest name.
+    RendererConfiguration configuration;
+    configuration.stages = {{"The main stage"}};
+    configuration.textureLists = {{"Short", {}, {{"A"}, {"B"}}}, {"Long", {}, {{"A"}, {"B"}, {"C"}}}};
+    configuration.budget.renderLists = 2;
+    EXPECT_EQ(graphLimits(configuration), (GraphLimits{.passes = 6, .imports = 4, .reads = 3, .nameBytes = 6 * 24}));
+
+    // The other way round.
+    configuration.stages = {{"A"}, {"B"}, {"C"}, {"D"}};
+    configuration.textureLists = {{"Named", {}, {{"The view stage"}}}, {"Short", {}, {{"A"}, {"B"}}}};
+    EXPECT_EQ(graphLimits(configuration), (GraphLimits{.passes = 8, .imports = 4, .reads = 4, .nameBytes = 8 * 24}));
+}
+
+TEST(GraphLimitsOfConfiguration, HaveRoomForAClearPassWhoseNameIsLongerThanEveryStages)
+{
+    RendererConfiguration configuration;
+    configuration.stages = {{"UI"}};
+    configuration.budget.renderLists = 1;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 1, .imports = 2, .reads = 0, .nameBytes = 15})); // "action 0: Clear"
+}
+
+TEST_F(RendererTest, BuildFrameGraphOfTheLargestFrameOfTheBudgetFillsTheGraphsLimits)
+{
+    constexpr size_t kActions = 29;
+    RendererConfiguration configuration;
+    for (StageDescription &stage : configuration.stages)
+    {
+        stage.depth = true;
+    }
+    configuration.textureLists = {{"View", kViewTarget, configuration.stages}};
+    configuration.budget.renderLists = kActions + 1;
+    // The names are at most 150 of "action 29: Transparent".
+    ASSERT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 150, .imports = 60, .reads = 2175, .nameBytes = 150 * 22}));
+
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
+    const auto drawingIn = [&](const size_t stageCount) {
+        RenderList list;
+        for (uint32_t stage = 0; stage < stageCount; ++stage)
+        {
+            DrawItem draw = item("Opaque", pipeline, buffer, 3);
+            draw.stage = StageId{stage};
+            list.add(draw);
+        }
+        return list;
+    };
+    const RenderList everyStage = drawingIn(5);
+    const RenderList allButTheLast = drawingIn(4);
+    const StagedDraws inEveryStage(everyStage, 5);
+    const StagedDraws inAllButTheLast(allButTheLast, 5);
+    const SpriteFrame sprites;
+    std::vector<ListDraws> lists;
+    for (size_t i = 0; i < kActions; ++i)
+    {
+        lists.push_back(
+            {kView, makeViewColor(), makeViewDepth(), &everyStage, inEveryStage.stages, &sprites, {}, 0});
+    }
+    lists.push_back({{}, {}, {}, &everyStage, inEveryStage.stages, &sprites, {}, 0});
+    FrameGraph frame(configuration);
+    const auto build = [&]() -> RenderGraph & {
+        return buildFrameGraph(configuration, lists, renderer->materials(), renderer->frameConstants(), frame);
+    };
+
+    RenderGraph &graph = build();
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+    EXPECT_EQ(compiled->passes.size(), 150u);
+
+    // It has 60 imports: one more is refused.
+    graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    const auto oneImportMore = graph.compile();
+    ASSERT_FALSE(oneImportMore.has_value());
+    EXPECT_TRUE(mentions(oneImportMore.error(), "61 imports, above its limit of 60")) << oneImportMore.error().message;
+
+    // It has 2175 reads: with the main list's last pass, which reads the 29 actions' colours, replaced by one of 30
+    // reads, there is one too many.
+    lists.back().list = &allButTheLast;
+    lists.back().stages = inAllButTheLast.stages;
+    RenderGraph &oneReadMore = build();
+    PassDescription last;
+    last.name = "last";
+    last.reads.assign(kActions + 1, ResourceId{0});
+    oneReadMore.addPass(last);
+    const auto refused = oneReadMore.compile();
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_TRUE(mentions(refused.error(), "2176 reads, above its limit of 2175")) << refused.error().message;
 }
 
 TEST_F(RendererTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingOneForUi)
@@ -274,14 +433,15 @@ TEST_F(RendererTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthers
     list.add(item("Opaque", pipeline, buffer, 6));
     list.add(item("UI", pipeline, buffer, 9));
 
-    const std::vector<StageDraws> stages = stageDraws(list, renderer->configuration().stages.size());
+    const StagedDraws staged(list, renderer->configuration().stages.size());
+    const std::vector<StageDraws> &stages = staged.stages;
 
     ASSERT_EQ(stages.size(), 5u);
     ASSERT_EQ(stages[1].items.size(), 2u);
-    EXPECT_EQ(stages[1].items[0], &list.items()[0]);
-    EXPECT_EQ(stages[1].items[1], &list.items()[1]);
+    EXPECT_EQ(&list.items()[stages[1].items[0]], &list.items()[0]);
+    EXPECT_EQ(&list.items()[stages[1].items[1]], &list.items()[1]);
     ASSERT_EQ(stages[4].items.size(), 1u);
-    EXPECT_EQ(stages[4].items[0], &list.items()[2]);
+    EXPECT_EQ(&list.items()[stages[4].items[0]], &list.items()[2]);
     for (const size_t empty : {0u, 2u, 3u})
     {
         EXPECT_TRUE(stages[empty].items.empty());
@@ -291,6 +451,54 @@ TEST_F(RendererTest, StageDrawsHoldsEachStagesItemsInListOrderAndLeavesTheOthers
     {
         EXPECT_TRUE(stage.cameraGroup.isNull());
     }
+}
+
+TEST_F(RendererTest, StageDrawsWritesOverAnEarlierListsAtTheFrontOfThePlacesAndGivesHowMany)
+{
+    const auto listOf = [](const std::vector<uint32_t> &itemStages, const std::vector<uint32_t> &meshStages) {
+        RenderList list;
+        for (const uint32_t stage : itemStages)
+        {
+            DrawItem draw;
+            draw.stage = StageId{stage};
+            list.add(draw);
+        }
+        for (const uint32_t stage : meshStages)
+        {
+            MeshItem drawn;
+            drawn.stage = StageId{stage};
+            list.add(drawn);
+        }
+        return list;
+    };
+    constexpr uint32_t kUntouched = 99;
+    std::vector<uint32_t> places(12, kUntouched);
+    std::vector<StageDraws> stages(3);
+    ASSERT_EQ(stageDraws(listOf({0, 0, 0, 1}, {1, 1, 2}), places, stages), 7u);
+    for (StageDraws &stage : stages)
+    {
+        stage.cameraGroup = BindGroupHandle{1, 1};
+    }
+    std::ranges::fill(places, kUntouched);
+
+    EXPECT_EQ(stageDraws(listOf({2, 0, 2}, {0, 2, 0, 0}), places, stages), 7u);
+
+    const auto held = [](const std::span<const uint32_t> drawn) {
+        return std::vector<uint32_t>(drawn.begin(), drawn.end());
+    };
+    using Places = std::vector<uint32_t>;
+    EXPECT_EQ(held(stages[0].items), (Places{1}));
+    EXPECT_EQ(held(stages[0].meshes), (Places{0, 2, 3}));
+    EXPECT_EQ(held(stages[1].items), Places{});
+    EXPECT_EQ(held(stages[1].meshes), Places{});
+    EXPECT_EQ(held(stages[2].items), (Places{0, 2}));
+    EXPECT_EQ(held(stages[2].meshes), (Places{1}));
+    for (const StageDraws &stage : stages)
+    {
+        EXPECT_TRUE(stage.cameraGroup.isNull());
+    }
+    EXPECT_EQ(std::ranges::count(places, kUntouched), 5);
+    EXPECT_EQ(std::ranges::find(places, kUntouched) - places.begin(), 7);
 }
 
 TEST_F(RendererTest, CameraBlockHoldsTheViewThenTheProjectionThenTheWorldPosition)

@@ -497,8 +497,9 @@ namespace ngen::rhi
     };
 
     // What a barrier applies to. A TextureHandle names a render target texture, with its multisampled image when it has
-    // one. What is true of every target of a kind is asked of barrierTargetTraits; any other std::visit has one case per
-    // alternative, so a target added later is a compile error wherever it is unhandled.
+    // one. What is true of every target of a kind is asked of barrierTargetTraits, and how one is spelled of
+    // barrierTargetSpelling; any other std::visit has one case per alternative, so a target added later is a compile
+    // error wherever it is unhandled.
     using BarrierTarget = std::variant<SwapChainImage, SwapChainDepth, TextureHandle, TestImage>;
 
     // What holds for a barrier target. A TextureHandle's hold for every render target texture: that a colour one never
@@ -506,7 +507,6 @@ namespace ngen::rhi
     struct BarrierTargetTraits
     {
         const char *name = "";       // what a message calls the target
-        std::string spelling;        // how the target's value is spelled
         bool shaderReadable = false; // shaders may read it
         bool deviceImage = false;    // a device has an image behind it
         bool colorRenderable = false;
@@ -514,7 +514,11 @@ namespace ngen::rhi
         bool presentable = false; // it is presented
     };
 
+    // Allocates nothing.
     [[nodiscard]] BarrierTargetTraits barrierTargetTraits(const BarrierTarget &target);
+
+    // How a target's value is spelled in a message. It builds a string, so it is for when a message needs it.
+    [[nodiscard]] std::string barrierTargetSpelling(const BarrierTarget &target);
 
     // Makes every earlier use of the target in `before` finish before any later use in `after`, and leaves the
     // target in `after`.
@@ -552,6 +556,6 @@ namespace ngen::rhi
     // target never takes (ColorAttachment, DepthAttachment, ShaderRead or Present where its traits say it is not
     // colour renderable, depth renderable, shader readable or presentable), `after` of Undefined, then `before` not
     // the tracked state. Each failure is InvalidArgument; a wrong `before` names both states. Where barrier may be
-    // called (outside a pass) is the command list's to check.
+    // called (outside a pass) is the command list's to check. A barrier that passes allocates nothing.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const Barrier &barrier, ResourceState trackedState);
 } // namespace ngen::rhi

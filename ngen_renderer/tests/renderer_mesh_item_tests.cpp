@@ -62,15 +62,15 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
     };
     EXPECT_EQ(frame, expected);
 
-    // The frame group's rotation and light pool buffers are made first, then the camera's: view, projection, then the
-    // camera's world position, -Rᵀ·t of the view's 1 to 16 (rotation columns (1, 2, 3), (5, 6, 7), (9, 10, 11) and
-    // translation (13, 14, 15)).
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 3u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 16u);
-    EXPECT_EQ(forwarding.bufferDescriptions[1].size, kLightPoolBytes);
-    EXPECT_EQ(forwarding.bufferDescriptions[2].usage, BufferUsage::Uniform);
-    EXPECT_EQ(forwarding.bufferDescriptions[2].size, 144u);
-    ASSERT_EQ(forwarding.bufferWrites.size(), 3u);
+    // The camera's block holds its view, projection, then the camera's world position, -Rᵀ·t of the view's 1 to 16
+    // (rotation columns (1, 2, 3), (5, 6, 7), (9, 10, 11) and translation (13, 14, 15)).
+    ASSERT_TRUE(forwarding.boundRange(f, 0).has_value());
+    ASSERT_TRUE(forwarding.boundRange(f, 1).has_value());
+    ASSERT_TRUE(forwarding.boundRange(c, 0).has_value());
+    EXPECT_EQ(forwarding.boundRange(f, 0)->size, 16u);
+    EXPECT_EQ(forwarding.boundRange(f, 1)->size, kLightPoolBytes);
+    EXPECT_EQ(forwarding.boundRange(c, 0)->size, 144u);
+    EXPECT_EQ(forwarding.bufferWrites.size(), 3u);
     std::vector<float> oneTo32AndPosition(36);
     for (size_t index = 0; index < 32; ++index)
     {
@@ -80,7 +80,7 @@ TEST_F(RendererTest, RenderDrawsAMeshItemThroughItsStagesCameraInAPassWithDepth)
     oneTo32AndPosition[33] = -254;
     oneTo32AndPosition[34] = -422;
     oneTo32AndPosition[35] = 1;
-    EXPECT_EQ(floatsOf(forwarding.bufferWrites[2]), oneTo32AndPosition);
+    EXPECT_EQ(floatsOf(forwarding.boundBytes(c, 0)), oneTo32AndPosition);
 }
 
 TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
@@ -91,10 +91,9 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
 
     const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
-    const BufferHandle w = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     MeshItem item = mesh("Opaque", m, v, i, 12);
-    item.vertexBuffers = {{0, v, 16}, {1, w, 8}};
+    item.vertexBuffer = {v, 16};
     item.indexBuffer = {i, IndexType::Uint32, 8};
     item.firstIndex = 3;
     item.vertexOffset = -2;
@@ -104,14 +103,13 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    ASSERT_EQ(frame.size(), 13u);
+    ASSERT_EQ(frame.size(), 12u);
     EXPECT_EQ(frame[7], RecordedCommand(BindVertexBufferCommand{0, v, 16}));
-    EXPECT_EQ(frame[8], RecordedCommand(BindVertexBufferCommand{1, w, 8}));
-    EXPECT_EQ(frame[9], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
-    EXPECT_EQ(frame[11], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
+    EXPECT_EQ(frame[8], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
+    EXPECT_EQ(frame[10], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
 }
 
-TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHoldingOnlyAMeshItem)
+TEST_F(RendererTest, RenderBindsTheFrameAndCameraGroupsForAListHoldingOnlyAMeshItem)
 {
     auto created = Renderer::create(device, opaqueDepth());
     ASSERT_TRUE(created.has_value());
@@ -119,16 +117,12 @@ TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHolding
     const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
 
     RenderList list;
     list.setCamera(renderer->stage("Opaque").value(), camera());
     list.add(mesh("Opaque", m, v, i));
     ASSERT_TRUE(renderer->render(list).has_value());
 
-    EXPECT_EQ(device.liveBuffers(), buffers + 3);   // the frame's rotation and light pool, and the camera's
-    EXPECT_EQ(device.liveBindGroups(), groups + 2); // the frame group and the camera group
     const std::vector<BindGroupHandle> frameGroups = groupsAt(onlyFrame(), BindingSlot::Frame);
     const std::vector<BindGroupHandle> passGroups = groupsAt(onlyFrame(), BindingSlot::Pass);
     ASSERT_FALSE(frameGroups.empty());
@@ -348,7 +342,7 @@ TEST_F(RendererTest, RenderDrawsSpritesWithTheDepthSpritePipelineOnlyInPassesWit
     // TearDown checks that no warning or error reached the sink.
 }
 
-TEST_F(RendererTest, RenderImportsDepthOnceAndMakesOneCameraGroupPerStageWithMeshItems)
+TEST_F(RendererTest, RenderImportsDepthOnceAndBindsOneCameraGroupPerStageWithMeshItems)
 {
     ForwardingDevice forwarding(device);
     RendererConfiguration configuration = opaqueDepth();
@@ -385,14 +379,17 @@ TEST_F(RendererTest, RenderImportsDepthOnceAndMakesOneCameraGroupPerStageWithMes
     const std::vector<Barrier> barriers = commandsOf<Barrier>(frame);
     EXPECT_EQ(barriers, (std::vector<Barrier>{kInitial, kDepthInitial, kBetween, depthBetween}));
 
-    // Uniform buffers: the frame's two, then Opaque's camera, then Transparent's, each holding its stage's camera.
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 4u);
-    ASSERT_EQ(forwarding.bufferWrites.size(), 4u);
-    EXPECT_EQ(floatsOf(forwarding.bufferWrites[2]).front(), 1.0f);
-    EXPECT_EQ(floatsOf(forwarding.bufferWrites[3]).front(), 201.0f);
+    // Written: the frame's rotation and pool, then Opaque's camera and Transparent's, each to its stage's own block.
+    EXPECT_EQ(forwarding.bufferWrites.size(), 4u);
     const std::vector<BindGroupHandle> passGroups = groupsAt(frame, BindingSlot::Pass);
     ASSERT_EQ(passGroups.size(), 2u);
     EXPECT_NE(passGroups[0], passGroups[1]);
+    const std::vector<float> opaqueBlock = floatsOf(forwarding.boundBytes(passGroups[0], 0));
+    const std::vector<float> transparentBlock = floatsOf(forwarding.boundBytes(passGroups[1], 0));
+    ASSERT_EQ(opaqueBlock.size(), 36u);
+    ASSERT_EQ(transparentBlock.size(), 36u);
+    EXPECT_EQ(opaqueBlock.front(), 1.0f);
+    EXPECT_EQ(transparentBlock.front(), 201.0f);
 }
 
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsStageHasNoCamera)
@@ -517,6 +514,7 @@ TEST_F(RendererTest, RenderRecordsOnlyTheClearPassAndCreatesNothingForAListHoldi
     ASSERT_TRUE(created.has_value());
     const size_t buffers = device.liveBuffers();
     const size_t groups = device.liveBindGroups();
+    forwarding.forgetResourceCalls();
 
     RenderList list;
     list.setCamera((*created)->stage("Opaque").value(), camera());
@@ -559,26 +557,4 @@ TEST_F(RendererTest, SetCameraReplacesAStagesCameraAndClearRemovesMeshItemsAndCa
     list.clear();
     EXPECT_TRUE(list.meshes().empty());
     EXPECT_TRUE(list.cameras().empty());
-}
-
-TEST_F(RendererTest, RenderFreesTheFrameAndCameraGroupsOnceAFrameWithMeshItemsHasFinished)
-{
-    auto created = Renderer::create(device, opaqueDepth());
-    ASSERT_TRUE(created.has_value());
-    renderer = std::move(*created);
-    const MaterialHandle m = makeMaterial(*renderer);
-    const BufferHandle v = makeBuffer();
-    const BufferHandle i = makeIndexBuffer();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
-
-    RenderList list;
-    list.setCamera(renderer->stage("Opaque").value(), camera());
-    list.add(mesh("Opaque", m, v, i));
-    ASSERT_TRUE(renderer->render(list).has_value());
-    EXPECT_EQ(device.liveBuffers(), buffers + 3); // in flight
-
-    finishFrames();
-    EXPECT_EQ(device.liveBuffers(), buffers);
-    EXPECT_EQ(device.liveBindGroups(), groups);
 }

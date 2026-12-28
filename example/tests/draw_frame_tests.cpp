@@ -61,7 +61,7 @@ namespace
         [[nodiscard]] std::expected<void, ngen::Error> draw(example::SceneFrame &frame, const PixelSize size) override
         {
             sizes.push_back(size);
-            held.push_back(frame.list.sprites().size() + frame.list.lights().size() + frame.actions.size());
+            held.push_back(frame.list.sprites().size() + frame.list.lights().size() + frame.actions().size());
             if (failure)
             {
                 return std::unexpected(*failure);
@@ -74,7 +74,7 @@ namespace
             sprite.size = {4, 4};
             frame.list.add(sprite);
             frame.list.addLight(ngen::renderer::DirectionalLight{{0, -1, 0}, {1, 1, 1}, 1});
-            frame.actions.push_back({view, target, {}, {}});
+            frame.addAction(view, target);
             return {};
         }
 
@@ -162,7 +162,84 @@ TEST_F(DrawFrame, EachFrameReachesTheSceneClearedWithTheSizeGiven)
     EXPECT_EQ(scene.sizes[0].height, 480u);
     EXPECT_EQ(scene.sizes[1].width, 320u);
     EXPECT_EQ(scene.sizes[1].height, 200u);
-    EXPECT_EQ(frame.actions.size(), 1u);
+    EXPECT_EQ(frame.actions().size(), 1u);
+}
+
+TEST(SceneFrame, AnActionAddedAfterAClearHasAnEmptyListAndWhatItWasAddedWith)
+{
+    const ngen::renderer::StageListId firstList{1};
+    const ngen::renderer::StageListId secondList{2};
+    const ngen::rhi::TextureHandle firstColor{1, 1};
+    const ngen::rhi::TextureHandle firstDepth{2, 1};
+    const ngen::rhi::TextureHandle secondColor{3, 1};
+    example::SceneFrame frame;
+    const ngen::renderer::DirectionalLight light{{0, -1, 0}, {1, 1, 1}, 1};
+    // Everything a list can hold.
+    const auto fill = [&light](ngen::renderer::RenderList &list)
+    {
+        list.add(ngen::renderer::DrawItem{});
+        list.add(ngen::renderer::MeshItem{});
+        list.add(ngen::renderer::Sprite{});
+        list.setCamera(ngen::renderer::StageId{0}, {});
+        list.setAmbient({1, 1, 1});
+        list.addLight(light);
+    };
+    fill(frame.list);
+    for (int i = 0; i < 2; ++i)
+    {
+        fill(frame.addAction(firstList, firstColor, firstDepth).list);
+    }
+    ASSERT_EQ(frame.actions().size(), 2u);
+
+    frame.clear();
+
+    EXPECT_TRUE(frame.actions().empty());
+    EXPECT_TRUE(frame.list.items().empty());
+    EXPECT_TRUE(frame.list.meshes().empty());
+    EXPECT_TRUE(frame.list.sprites().empty());
+    EXPECT_TRUE(frame.list.cameras().empty());
+    EXPECT_TRUE(frame.list.lights().empty());
+    EXPECT_EQ(frame.list.ambient(), (std::array<float, 3>{}));
+
+    ngen::renderer::RenderToTextureAction &added = frame.addAction(secondList, secondColor);
+
+    ASSERT_EQ(frame.actions().size(), 1u);
+    EXPECT_EQ(&frame.actions()[0], &added);
+    EXPECT_EQ(added.stageList, secondList);
+    EXPECT_EQ(added.color, secondColor);
+    EXPECT_TRUE(added.depth.isNull());
+    EXPECT_TRUE(added.list.items().empty());
+    EXPECT_TRUE(added.list.meshes().empty());
+    EXPECT_TRUE(added.list.sprites().empty());
+    EXPECT_TRUE(added.list.cameras().empty());
+    EXPECT_TRUE(added.list.lights().empty());
+    EXPECT_EQ(added.list.ambient(), (std::array<float, 3>{}));
+    added.list.add(ngen::renderer::MeshItem{});
+    EXPECT_EQ(frame.actions()[0].list.meshes().size(), 1u);
+}
+
+TEST(SceneFrame, TheActionsAddedAfterAClearUseTheStorageOfTheListsBefore)
+{
+    example::SceneFrame frame;
+    std::vector<const ngen::renderer::MeshItem *> storage;
+    for (int i = 0; i < 2; ++i)
+    {
+        frame.addAction({}, {}).list.add(ngen::renderer::MeshItem{});
+    }
+    for (const auto &action : frame.actions())
+    {
+        storage.push_back(action.list.meshes().data());
+    }
+
+    frame.clear();
+    for (int i = 0; i < 2; ++i)
+    {
+        frame.addAction({}, {}).list.add(ngen::renderer::MeshItem{});
+    }
+
+    ASSERT_EQ(frame.actions().size(), 2u);
+    EXPECT_EQ(frame.actions()[0].list.meshes().data(), storage[0]);
+    EXPECT_EQ(frame.actions()[1].list.meshes().data(), storage[1]);
 }
 
 TEST_F(DrawFrame, ALostSurfaceWaits)

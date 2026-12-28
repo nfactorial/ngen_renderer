@@ -309,7 +309,7 @@ namespace example
         ngen::renderer::MeshItem item;
         item.stage = opaque_;
         item.material = material_;
-        item.vertexBuffers = {{0, vertexBuffer_}};
+        item.vertexBuffer = {vertexBuffer_};
         item.vertexLayout = ngen::renderer::VertexLayout::TwoUvSets;
         item.indexBuffer = {indexBuffer_, ngen::rhi::IndexType::Uint32};
         item.indexCount = kCubeIndexCount;
@@ -319,13 +319,12 @@ namespace example
         list.add(item);
 
         // The same die at the same moment from the side, in a list with its own camera and light pool.
-        ngen::renderer::RenderToTextureAction action{view_, viewColor_, viewDepth_, {}};
+        ngen::renderer::RenderToTextureAction &action = frame.addAction(view_, viewColor_, viewDepth_);
         action.list.setCamera(viewOpaque_, {sideView(), example::makeProjection(kViewSize)});
         action.list.setAmbient(ambient);
         item.stage = viewOpaque_;
         item.lights.indices[0] = action.list.addLight(sun);
-        action.list.add(std::move(item));
-        frame.actions.push_back(std::move(action));
+        action.list.add(item);
 
         if (auto sprites = sprites_.draw(frame, size); !sprites)
         {

@@ -1,6 +1,7 @@
 // Spec: renderer, material-store. Behaviour changes go through them.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
-// sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
+// sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that the groups kept for sprites
+// outlive the textures the game destroys safely, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, with or without a group and push
 // constants of its own, and that a mesh item drawn through a
 // Standard test material draws with depth, into the window and into a texture, and that a material's pipeline from each
@@ -129,7 +130,7 @@ namespace
             MeshItem cube;
             cube.stage = stage;
             cube.material = material;
-            cube.vertexBuffers = {{0, makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex)}};
+            cube.vertexBuffer = {makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex)};
             cube.indexBuffer = {makeBuffer(std::as_bytes(std::span(indices)), BufferUsage::Index), IndexType::Uint16};
             cube.indexCount = static_cast<uint32_t>(indices.size());
             cube.world = kIdentityMatrix;
@@ -220,6 +221,37 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
     }
 }
 
+// The renderer keeps the groups of the textures drawn. Each frame here destroys the texture the last one drew, while
+// that frame may still be executing, and draws a new one that may take its slot, beside one that stays.
+TEST_F(VulkanRendererTest, RenderPresentsSpritesWhoseTexturesAreReplacedEveryFrameWithoutAWarningOrError)
+{
+    auto renderer = Renderer::create(*device, RendererConfiguration{});
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+    Sprite kept;
+    kept.stage = (*renderer)->stage("UI").value();
+    kept.texture = makeWhiteTexture();
+    kept.sampler = makeSampler();
+    kept.position = {20, 20};
+    kept.size = {100, 60};
+    Sprite replaced = kept;
+    replaced.position = {200, 20};
+
+    for (int frame = 0; frame < 8; ++frame)
+    {
+        // Not written, because writing a texture waits for the GPU.
+        const auto texture = device->createTexture(TextureDescription{4, 4});
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        replaced.texture = own(*texture);
+        RenderList list;
+        list.add(replaced);
+        list.add(kept);
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
+        device->destroy(*texture);
+    }
+}
+
 TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupWithoutAWarningOrError)
 {
     const std::vector<std::byte> code = loadSpirv(NGEN_TEST_FRAME_SHADER_PATH);
@@ -252,7 +284,7 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
     DrawItem item;
     item.stage = (*renderer)->stage("Opaque").value();
     item.pipeline = *pipeline;
-    item.vertexBuffers = {{0, *buffer}};
+    item.vertexBuffers[0] = {*buffer};
     item.vertexCount = 3;
     list.add(item);
 
@@ -307,12 +339,16 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWithAGroupAndPushConstantsWith
     item.pipeline = *pipeline;
     item.vertexCount = 3;
     item.group = *group;
-    const auto tintBytes = std::as_bytes(std::span(tint));
-    item.pushConstants.assign(tintBytes.begin(), tintBytes.end());
-    list.add(item);
 
     for (int frame = 0; frame < 3; ++frame)
     {
+        // The constants last one render, so each frame adds them again.
+        const auto pushed = (*renderer)->frameConstants().add(std::as_bytes(std::span(tint)));
+        ASSERT_TRUE(pushed.has_value()) << pushed.error().message;
+        item.pushConstants = *pushed;
+        list.clear();
+        list.add(item);
+
         const auto result = (*renderer)->render(list);
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);
@@ -519,7 +555,7 @@ TEST_F(VulkanRendererMultisampledTest, RenderDrawsAnActionIntoATextureTheMainLis
         DrawItem item;
         item.stage = opaque;
         item.pipeline = *pipeline;
-        item.vertexBuffers = {{0, triangleVertices}};
+        item.vertexBuffers[0] = {triangleVertices};
         item.vertexCount = 3;
         action.list.add(item);
         Sprite sprite;
