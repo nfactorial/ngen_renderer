@@ -83,15 +83,17 @@ someone can assemble their own.
 - **2D sprites and 3D meshes** from the start, sharing stages, passes and materials.
 - **Lighting:** forward lighting first; deferred lighting later. Transparent objects use forward
   lighting on both paths.
+- **Light in real units:** directional lights in lux, point lights in candela, and ambient and emitted light in nits.
+  Each view has a camera exposure (EV100), which the renderer applies as it shades. A view with none set is not scaled.
 - **Render resolution:** a game can draw its scene below the display's resolution (at 1080p on a 4K
   display, say) and have it upscaled, to save GPU cost on slower machines. UI is drawn at the
   display's own resolution. Later work.
 - **Multisampling:** a sample count the game chooses, 1 by default.
 - **Post effects belong to the game:** bloom, tone mapping and the like are not features of the
   renderer. It gives a game what it needs to make them: high-dynamic-range textures to draw a view
-  into, and full-screen draws, with the game's own shader, that sample them. The renderer may offer a
-  default for an effect most games need, such as tone mapping, but the game can always replace it
-  or leave it out. Later work.
+  into, and full-screen draws, with the game's own shader, that sample them. ngen offers a
+  default for an effect most games need, tone mapping, as a separate piece the game adds to its frame
+  itself, so replacing it or leaving it out means not using it.
 
 ## Foundations
 

@@ -190,6 +190,35 @@ needing no compute) and the deferred path read, replacing only the per-mesh indi
 - **Clustered forward now:** not rejected but deferred: it suits many lights, which this
   milestone doesn't have, and the pool keeps the way open.
 
+## Photometric light: exposed as it is shaded, in the units other engines use
+
+**Selected:** directional lights are in lux, point lights in candela, ambient and emitted light in nits. Each render list has an
+exposure, from an EV100, that is multiplied into its lights as they are packed and into emitted light in the shader. Unlit
+colours are nits too, and are exposed. The aim is that someone who knows another engine finds what they expect, unless
+something else is clearly better.
+
+- **Exposing in the tone mapping pass:** deemed unacceptable because sunlight, about 100,000 lux, gives values past 65504, the
+  largest 16-bit float, so highlights would clip before they are exposed.
+- **Point lights in lumens:** a sound alternative. Candela is Unreal's default and glTF's only unit, and is what the shader needs;
+  Unity's HDRP and Frostbite offer both. `candelaOf` converts lumens.
+- **A unit chosen for each light:** deemed unacceptable because every reader of a light would handle every unit, for a
+  conversion a game can make once.
+- **Unlit colours left unexposed:** deemed unacceptable because unlit materials are exposed in Unreal, by its users' accounts, and one rule
+  for every material is simpler. A material divides by `exposure()` to opt out, as Unreal's divide by its eye adaptation.
+
+## Tone mapping: an optional class with a fitted ACES curve
+
+**Selected:** `ToneMapper`, apart from the renderer, gives a draw item the game adds to its frame. Its curve is Stephen Hill's fit of
+the ACES output transform, with its input divided by 0.6 to keep mid-grey's brightness.
+
+- **A setting in the renderer's configuration:** deemed unacceptable because the renderer would own and resize the texture the
+  scene is drawn to, which is the game's.
+- **Khronos PBR Neutral:** keeps authored colours truer, but was made for showing products. Engines disagree (Unreal's default is
+  ACES, Unity offers ACES and Neutral, Frostbite has a neutral curve of its own), and none is clearly better, so the best known is
+  used. ACES shifts the hue of very bright saturated colours; a game that minds draws its own pass.
+- **The tone mapper keeping a bind group for each texture:** deemed unacceptable because the textures are the game's, so it
+  could not know when one is remade.
+
 ## Materials: owned by the renderer, on a fixed set of vertex layouts
 
 **Selected:** a material is created by the renderer from a description (its compiled

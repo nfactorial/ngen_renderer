@@ -11,10 +11,10 @@ The examples are ngen's visual checks: small executables, each a window that dra
 through ngen and keeps drawing it as the window is resized, minimised and restored. This spec is
 what they share: the static library `example_support` in `example/support/`, which creates the SDL
 window, the Vulkan device and the renderer and ties them to a scene, and the rules every example
-keeps. It mounts six scenes, each with its own spec and executable: the
+keeps. It mounts seven scenes, each with its own spec and executable: the
 [triangle](triangle/triangle.md), the [sprites](sprites/sprites.md), the [mesh](mesh/mesh.md), the
-[materials](materials/materials.md), the [instances](instances/instances.md) and the
-[post effects](post_effects/post_effects.md).
+[materials](materials/materials.md), the [instances](instances/instances.md), the
+[post effects](post_effects/post_effects.md) and the [photometric](photometric/photometric.md).
 
 ## Scope
 
@@ -222,3 +222,65 @@ share.
   before the call.
 - A frame given two actions with a mesh item each, cleared, then given one action has one action, whose list is empty
   until filled, with the textures and stage list it was added with.
+
+## Pending changes
+
+### Shared die  [ready]
+
+**Blocked by:** [Mesh example](mesh/mesh.md)
+**Milestone:** [Photometric lighting](../README.md)
+
+**Brief:** The mesh example's die, its vertices and its spots' texture, moves to `example_support`, so that more than one example can
+draw it. What the mesh example draws stays the same.
+
+**Changes:**
+- **Add** (Example support, Interface, after `createCubeBuffers`): "- `createDieBuffers(device)`, in `example/support/die.h`: the shared die in two
+  buffers, a `CubeBuffers`, which the caller destroys; on failure nothing is left on the device. `createDieSpots(device)`, there too: its spots'
+  texture, which the caller destroys."
+- **Add** (Example support, Requirements): "- The shared die is the shared cube with two UV sets, in one buffer of stride 56, each shared vertex, then
+  its `uv1`. Its faces are numbered in the order +X 1, −X 6, +Y 2, −Y 5, +Z 3, −Z 4, so opposite faces add up to 7. The face numbered k has the
+  cell at column (k − 1) mod 3 and row (k − 1) div 3 of a grid of 3 columns and 2 rows over the texture: `uv1` is ((column + uv0.x) / 3,
+  (row + uv0.y) / 2)."
+- **Add** (Example support, Requirements): "- The spots' texture is 192 × 128 `R8G8B8A8Unorm`, generated in code, opaque: white where a texel's centre
+  is within 7 texels of a spot's centre, else black. Cell k is 64 × 64 texels and has k spots, laid out as on a die, at 16, 32 and 48 texels
+  across and down it: 1 the middle; 2 the opposite corners at (16, 16) and (48, 48); 3 those and the middle; 4 the corners; 5 those and the
+  middle; 6 two columns of three."
+- **Add** (Example support, Acceptance): "- `createDieBuffers` makes a `Vertex` buffer of 24 × 56 bytes and an `Index` buffer holding `cubeIndices()`. The +X
+  face's `uv1` spans (0, 0) to (1/3, 1/2), and the −X face's (2/3, 1/2) to (1, 1). The spots' texture's cell k has k separate white spots. When
+  creating or writing either buffer fails, `createDieBuffers` returns that error and leaves nothing live once the pending frames are finished."
+- **Replace** (example-mesh › Scope, In): "the die's vertices, spots' texture, material, cameras and light," with "the die's material, cameras and
+  light,".
+- **Replace** (example-mesh › Constraints): the item that begins "It draws the shared cube with two UV sets, in one `Vertex` buffer of stride 56" with
+  "- It draws the [Example application](../example.md)'s shared die, its two buffers written once at start-up. Its material and its mesh item have
+  `vertexLayout` `TwoUvSets`."
+- **Replace** (example-mesh › Constraints): the item that begins "The spots' texture is 192 × 128 `R8G8B8A8Unorm`" with "- The spots' texture is the
+  shared die's. Its sampler has `Linear` filters and `ClampToEdge` addressing."
+- **Remove** (example-mesh › Acceptance): "the vertex buffer `create` writes is 24 × 56 bytes. The +X face's `uv1` spans (0, 0) to (1/3, 1/2), and the
+  −X face's (2/3, 1/2) to (1, 1). The texture's cell k has k separate white spots.", leaving that item's last sentence as "On a `FakeDevice`
+  with a window attached, a frame renders with no `Warning` or `Error`, and after the scene's `destroy` and its frames finish nothing of it is live."
+
+**Read first:** `example/mesh/mesh.cpp`, `example/support/geometry.h`, `example/support/geometry.cpp`, `example/support/texture.h`, `example/tests/mesh_tests.cpp`,
+`example/tests/geometry_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/die.h`, `example/support/die.cpp` | create | code |
+| `example/mesh/mesh.h`, `example/mesh/mesh.cpp` | modify | code |
+| `example/tests/die_tests.cpp` | create | code |
+| `example/tests/mesh_tests.cpp` | modify | code |
+| `example/CMakeLists.txt` | modify | config |
+| `example/readme.md` | modify | code |
+
+**Fixed:** the two functions and their header. Each created file opens with `// Spec: example. Behaviour changes go through it.`
+**Free:** whether the die's pixels and vertices have functions of their own.
+**Guardrails:**
+- The mesh tests that check the die's vertices and texture move to `die_tests.cpp`, each checking what it checked.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · CLAUDE.md's checks pass for the machine in use, existing
+  tests each checking what they checked.
+- *Human check:* run `example_mesh`: it looks as before and prints nothing.
+
+**Delegation:** Sonnet implementer, light review: code moved within the examples, with nothing outside them relying on it.

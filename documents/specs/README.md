@@ -15,16 +15,15 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
-- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances and a scene with bloom and tone mapping of its own drawn through ngen, the visual checks.
+- [Tone mapper](graphics/tone_mapper.md): the optional tone mapping pass a game can add to its frame.
+- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances, a scene with bloom and tone mapping of its own and a die lit in real units, drawn through ngen, the visual checks.
 - [Android example](example_android.md): the Gradle project that packages the triangle example as an APK, with the validation layer in debug builds.
 
 ## Not yet planned
 
 ### Milestone: Photometric lighting
 
-Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
-
-- Photometric lights and exposure (change to `lighting` and `renderer`; needs render targets): light values in lux, lumens or candela and nits, with a physical camera exposure (EV100) and tone mapping into an HDR target. Review this line and the milestone's check with the user before planning it: tone mapping may have a default, but a game must be able to replace it or leave it out, so what the renderer does itself and what it leaves to the game is still to be settled.
+Check: `example_photometric` shows the same die in 100,000 lux sunlight and by an 800 lumen bulb, each at its own camera exposure and tone mapped, and both look correctly exposed.
 
 ### Milestone: Material hot reload
 

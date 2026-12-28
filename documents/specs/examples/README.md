@@ -16,6 +16,7 @@ milestones and later work are listed in the [ngen index](../README.md).
 - [Materials example](materials/materials.md): `example_materials`, a tile of each material setting to compare, in front of a wall.
 - [Instances example](instances/instances.md): `example_instances`, a grid of cubes that are instances of one material.
 - [Post effects example](post_effects/post_effects.md): `example_post_effects`, a high-dynamic-range scene with bloom and tone mapping in the example's own code.
+- [Photometric example](photometric/photometric.md): `example_photometric`, a die in sunlight and by a bulb, lit in real units, each at its own exposure.
 
 ## Not yet planned
 

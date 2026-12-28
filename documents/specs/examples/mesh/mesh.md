@@ -111,3 +111,7 @@ compiled into `example_mesh` too.
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
 | View clear colour (alpha 1) | each 0 – 1 | (0.15, 0.15, 0.2) | |
+
+## Pending changes
+
+### Shared die  (in [Example application](../example.md))
