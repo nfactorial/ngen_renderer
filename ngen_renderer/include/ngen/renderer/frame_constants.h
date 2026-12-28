@@ -12,7 +12,8 @@
 
 namespace ngen::renderer
 {
-    // Where bytes copied into FrameConstants are, and in which frame. A `size` of 0 is no constants.
+    // Where bytes copied into FrameConstants are, and in which frame. A `size` of 0 is no constants. A reference is
+    // valid only with the FrameConstants that made it: one made by another is not detected.
     struct ConstantsRef
     {
         uint32_t offset = 0;
