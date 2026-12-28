@@ -92,12 +92,12 @@ namespace example
         return buffer;
     }
 
-    std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device)
+    std::expected<CubeBuffers, ngen::Error> createCubeBuffersHolding(ngen::rhi::Device &device,
+                                                                     const std::span<const std::byte> vertices)
     {
         using ngen::rhi::BufferUsage;
 
-        const auto vertices = cubeVertices();
-        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, std::as_bytes(std::span(vertices)));
+        auto vertexBuffer = createFilledBuffer(device, BufferUsage::Vertex, vertices);
         if (!vertexBuffer)
         {
             return std::unexpected(std::move(vertexBuffer.error()));
@@ -111,5 +111,11 @@ namespace example
             return std::unexpected(std::move(indexBuffer.error()));
         }
         return CubeBuffers{*vertexBuffer, *indexBuffer};
+    }
+
+    std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device)
+    {
+        const auto vertices = cubeVertices();
+        return createCubeBuffersHolding(device, std::as_bytes(std::span(vertices)));
     }
 } // namespace example

@@ -2,7 +2,7 @@
 // The mesh example without a GPU: its scene on the fake device.
 #include "mesh.h"
 
-#include "../support/geometry.h"
+#include "../support/die.h"
 #include "../support/projection.h"
 #include "../support/scene.h"
 #include "scene_fixture.h"
@@ -13,7 +13,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -30,9 +29,6 @@ using ngen::renderer::tests::Destroyed;
 
 namespace
 {
-    constexpr uint32_t kSpotsWidth = 192;
-    constexpr uint32_t kSpotsHeight = 128;
-
     class MeshScene : public example::tests::SceneFixture<example::Mesh>
     {
     protected:
@@ -83,20 +79,6 @@ namespace
             ASSERT_NO_FATAL_FAILURE(finishFrames());
             expectNothingLive(pages);
         }
-
-        // The die's vertices as written to its buffer, 14 floats each: position, normal, tangent, uv0, uv1.
-        [[nodiscard]] std::array<std::array<float, 14>, 24> writtenVertices()
-        {
-            std::array<std::array<float, 14>, 24> vertices{};
-            EXPECT_FALSE(forwarding.bufferWrites.empty());
-            if (!forwarding.bufferWrites.empty())
-            {
-                EXPECT_EQ(forwarding.bufferWrites[0].size(), sizeof(vertices));
-                std::memcpy(vertices.data(), forwarding.bufferWrites[0].data(),
-                            std::min(forwarding.bufferWrites[0].size(), sizeof(vertices)));
-            }
-            return vertices;
-        }
     };
 } // namespace
 
@@ -121,99 +103,23 @@ TEST(MeshConfiguration, IsTheOpaqueDepthConfigurationWithTheDieViewList)
     EXPECT_EQ(view.clearColor, (std::array{0.15f, 0.15f, 0.2f, 1.0f}));
 }
 
-TEST_F(MeshScene, TheVertexBufferIsTheSharedCubeWithASecondUvSetOfStride56)
+TEST_F(MeshScene, ItDrawsTheSharedDiesBuffersAndSpots)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_GE(forwarding.bufferWrites.size(), 2u);
-    ASSERT_EQ(forwarding.bufferWrites[0].size(), 24 * 56u);
-    const auto vertices = writtenVertices();
-    const auto cube = example::cubeVertices();
-    for (size_t i = 0; i < vertices.size(); ++i)
-    {
-        SCOPED_TRACE(i);
-        EXPECT_EQ(std::memcmp(vertices[i].data(), &cube[i], sizeof(cube[i])), 0);
-    }
-    const auto indices = example::cubeIndices();
-    ASSERT_EQ(forwarding.bufferWrites[1].size(), sizeof(indices));
-    EXPECT_EQ(std::memcmp(forwarding.bufferWrites[1].data(), indices.data(), sizeof(indices)), 0);
-}
+    const example::SceneFrame frame = drawnFrame();
+    ASSERT_EQ(frame.list.meshes().size(), 1u);
+    const MeshItem &item = frame.list.meshes()[0];
 
-TEST_F(MeshScene, EachFacesUv1IsTheCellOfItsNumber)
-{
-    // A face's outward normal, and the cell of its number: opposite faces add up to 7.
-    struct Face
-    {
-        std::array<float, 3> normal;
-        float column;
-        float row;
-    };
-    const std::array<Face, 6> faces = {{
-        {{1, 0, 0}, 0, 0},  // 1
-        {{-1, 0, 0}, 2, 1}, // 6
-        {{0, 1, 0}, 1, 0},  // 2
-        {{0, -1, 0}, 1, 1}, // 5
-        {{0, 0, 1}, 2, 0},  // 3
-        {{0, 0, -1}, 0, 1}, // 4
-    }};
-    ASSERT_NO_FATAL_FAILURE(createScene());
-    const auto vertices = writtenVertices();
-    for (const Face &face : faces)
-    {
-        SCOPED_TRACE(::testing::Message() << face.normal[0] << ", " << face.normal[1] << ", " << face.normal[2]);
-        size_t corners = 0;
-        for (const auto &vertex : vertices)
-        {
-            if (std::array{vertex[3], vertex[4], vertex[5]} != face.normal)
-            {
-                continue;
-            }
-            ++corners;
-            EXPECT_FLOAT_EQ(vertex[12], (face.column + vertex[10]) / 3);
-            EXPECT_FLOAT_EQ(vertex[13], (face.row + vertex[11]) / 2);
-        }
-        EXPECT_EQ(corners, 4u);
-    }
-}
+    // What the die's functions write, on a device of their own.
+    ngen::renderer::tests::CheckedFakeDevice other;
+    ngen::renderer::tests::ForwardingDevice die{other.device};
+    ASSERT_TRUE(example::createDieBuffers(die).has_value());
+    ASSERT_TRUE(example::createDieSpots(die).has_value());
 
-TEST_F(MeshScene, TheSpotsTextureHasEachNumbersSpotsInItsCell)
-{
-    ASSERT_NO_FATAL_FAILURE(createScene());
-    ASSERT_FALSE(forwarding.textureDescriptions.empty());
+    EXPECT_EQ(forwarding.bytesIn({item.vertexBuffer.buffer, 0, die.bufferWrites.at(0).size()}), die.bufferWrites.at(0));
+    EXPECT_EQ(forwarding.bytesIn({item.indexBuffer.buffer, 0, die.bufferWrites.at(1).size()}), die.bufferWrites.at(1));
     ASSERT_FALSE(forwarding.textureWrites.empty());
-    // The spots' texture is made before the sprites'.
-    const TextureDescription &description = forwarding.textureDescriptions[0];
-    EXPECT_EQ(description.width, kSpotsWidth);
-    EXPECT_EQ(description.height, kSpotsHeight);
-    EXPECT_EQ(description.format, TextureFormat::R8G8B8A8Unorm);
-    const auto &pixels = forwarding.textureWrites[0];
-    ASSERT_EQ(pixels.size(), kSpotsWidth * kSpotsHeight * 4u);
-
-    // The spots' centres in each cell, from 16, 32 and 48 texels across and down it.
-    const std::array<std::vector<std::pair<int, int>>, 6> cells = {{
-        {{32, 32}},
-        {{16, 16}, {48, 48}},
-        {{16, 16}, {32, 32}, {48, 48}},
-        {{16, 16}, {48, 16}, {16, 48}, {48, 48}},
-        {{16, 16}, {48, 16}, {32, 32}, {16, 48}, {48, 48}},
-        {{16, 16}, {16, 32}, {16, 48}, {48, 16}, {48, 32}, {48, 48}},
-    }};
-    for (uint32_t y = 0; y < kSpotsHeight; ++y)
-    {
-        for (uint32_t x = 0; x < kSpotsWidth; ++x)
-        {
-            const float centreX = static_cast<float>(x % 64) + 0.5f;
-            const float centreY = static_cast<float>(y % 64) + 0.5f;
-            const bool white = std::ranges::any_of(cells[y / 64 * 3 + x / 64], [&](const auto &spot) {
-                return std::hypot(centreX - spot.first, centreY - spot.second) <= 7;
-            });
-            const std::byte value{static_cast<unsigned char>(white ? 255 : 0)};
-            const size_t texel = (size_t{y} * kSpotsWidth + x) * 4;
-            ASSERT_EQ(pixels[texel], value) << x << ", " << y;
-            ASSERT_EQ(pixels[texel + 1], value) << x << ", " << y;
-            ASSERT_EQ(pixels[texel + 2], value) << x << ", " << y;
-            ASSERT_EQ(pixels[texel + 3], std::byte{255}) << x << ", " << y;
-        }
-    }
+    EXPECT_EQ(forwarding.textureWrites[0], die.textureWrites.at(0));
 }
 
 TEST_F(MeshScene, TheDiesMaterialHasItsValuesTextureSamplerAndTwoUvSets)

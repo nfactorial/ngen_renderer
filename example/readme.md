@@ -16,7 +16,7 @@ The examples: small applications that each draw one scene through ngen, as ngen'
     drawn to a high-dynamic-range texture, then bloomed and tone mapped by the example's own full-screen draws, with
     the sprites over the result. The pattern a game copies to make effects of its own. Not built for Android.
   - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading,
-    the cube, material parameters, textures, matrices, projection and the pipeline cache file).
+    the cube, the die, material parameters, textures, matrices, projection and the pipeline cache file).
     Each executable supplies a `Scene`.
 - **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's and the post effects' are in
   `shaders/`, and the mesh's, materials', instances' and post effects' materials are beside their
@@ -26,7 +26,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   `example_instances_missing_material`, `example_post_effects_missing_material` and
   `example_post_effects_missing_shader` (`tests/missing_shader.cmake`), which run an example without its shader or
   material; `example_support_tests` (the frame step, the projection and the parameter bytes);
-  `example_draw_frame_tests` (one frame of the frame loop on the fake device);
+  `example_draw_frame_tests` (one frame of the frame loop, the cube's buffers and the die's buffers and texture, on
+  the fake device);
   `example_allocation_tests` (the heap allocations of a warmed-up frame of the instances, mesh and post effects scenes
   on a real device; Windows only, run in `RelWithDebInfo` only, labelled `gpu` and `allocation`);
   `example_triangle_tests` (the triangle scene on the fake device);

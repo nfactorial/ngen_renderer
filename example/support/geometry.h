@@ -56,6 +56,11 @@ namespace example
         ngen::rhi::BufferHandle indices;
     };
 
+    // Buffers holding `vertices` and cubeIndices(), for a cube whose vertices carry more than a Vertex does. On failure
+    // nothing is left on the device.
+    [[nodiscard]] std::expected<CubeBuffers, ngen::Error> createCubeBuffersHolding(
+        ngen::rhi::Device &device, std::span<const std::byte> vertices);
+
     // Buffers holding cubeVertices() and cubeIndices(). On failure nothing is left on the device.
     [[nodiscard]] std::expected<CubeBuffers, ngen::Error> createCubeBuffers(ngen::rhi::Device &device);
 } // namespace example

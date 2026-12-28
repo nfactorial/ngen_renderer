@@ -4,11 +4,11 @@ target_include_directories(example_frame_step PUBLIC support)
 target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading,
-# shutdown, the saved pipeline cache, and the geometry, material parameter, texture, matrix and projection helpers,
-# shared by the examples.
+# shutdown, the saved pipeline cache, and the geometry, die, material parameter, texture, matrix and projection
+# helpers, shared by the examples.
 # Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/draw_frame.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
-    support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
+    support/die.cpp support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
@@ -208,8 +208,9 @@ if (NGEN_BUILD_TESTS)
 
     example_add_missing_file_test(example_missing_shader EXAMPLE example_triangle MISSING triangle)
     if (NOT ANDROID)
-        # One frame of the frame loop, with a scene of the test's own, and the shared cube's buffers, on the fake device.
-        add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp tests/geometry_tests.cpp)
+        # One frame of the frame loop, with a scene of the test's own, the shared cube's buffers, and the shared die's
+        # buffers and texture, on the fake device.
+        add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp tests/geometry_tests.cpp tests/die_tests.cpp)
         target_link_libraries(example_draw_frame_tests PRIVATE
             example_support ngen_renderer_test_support GTest::gtest_main)
         example_copy_runtime_dlls(example_draw_frame_tests)
