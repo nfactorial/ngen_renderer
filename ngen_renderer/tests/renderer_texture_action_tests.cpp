@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -186,6 +187,68 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionUnrotatedWithItsOwnLightPoo
     EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packedLightPool({0, 0, 0}, {}).value());
     // Each list's rotation, light pool and sprite instances, and no more.
     EXPECT_EQ(forwarding.bufferWrites.size(), 6u);
+}
+
+TEST_F(RendererTextureActionTest, RenderPacksEachListsOwnExposureIntoItsLightPool)
+{
+    const TextureHandle t = makeViewColor();
+    forwarding.forgetResourceCalls();
+
+    RenderToTextureAction action{kView, t, makeViewDepth(), spriteList(kViewUi, makeTexture())};
+    action.list.setEv100(15);
+    action.list.setAmbient({100, 200, 300});
+    RenderList main = spriteList(StageId{4}, t);
+    main.setEv100(3);
+    main.setAmbient({100, 200, 300});
+    ASSERT_TRUE(renderer->render(main, {&action, 1}).has_value());
+
+    const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Frame);
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_EQ(forwarding.boundBytes(bound[0], 1), packedLightPool({100, 200, 300}, {}, exposureOf(15)).value());
+    EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packedLightPool({100, 200, 300}, {}, exposureOf(3)).value());
+}
+
+TEST_F(RendererTextureActionTest, RenderLeavesClearColoursAndSpriteTintsUnscaledByAListsExposure)
+{
+    RendererConfiguration configuration = withView();
+    configuration.clearColor = {0.5f, 0.25f, 0.75f, 1.0f};
+    configuration.textureLists[0].clearColor = {0.2f, 0.4f, 0.6f, 1.0f};
+    recreate(configuration);
+    const TextureHandle t = makeViewColor();
+    const auto tinted = [this](const StageId stage, const TextureHandle texture, const std::array<float, 4> &tint) {
+        Sprite result = sprite(stage, texture, sampler);
+        result.tint = tint;
+        return result;
+    };
+    RenderToTextureAction action{kView, t, makeViewDepth(), {}};
+    action.list.setEv100(15);
+    action.list.add(tinted(kViewUi, makeTexture(), {0.1f, 0.3f, 0.5f, 0.7f}));
+    RenderList main;
+    main.setEv100(3);
+    main.add(tinted(StageId{4}, t, {0.9f, 0.8f, 0.6f, 0.4f}));
+    forwarding.forgetResourceCalls();
+    ASSERT_TRUE(renderer->render(main, {&action, 1}).has_value());
+
+    // The action's clear, then the main list's.
+    std::vector<std::array<float, 4>> clears;
+    for (const BeginRenderingCommand &begin : commandsOf<BeginRenderingCommand>(onlyFrame()))
+    {
+        if (begin.target.load == LoadOp::Clear)
+        {
+            clears.push_back(begin.target.clearColor);
+        }
+    }
+    EXPECT_EQ(clears, (std::vector<std::array<float, 4>>{{0.2f, 0.4f, 0.6f, 1.0f}, {0.5f, 0.25f, 0.75f, 1.0f}}));
+
+    // One instance of 12 floats for each list, its tint the last 4.
+    const std::vector<BindVertexBufferCommand> bound = commandsOf<BindVertexBufferCommand>(onlyFrame());
+    ASSERT_EQ(bound.size(), 2u);
+    const std::vector<float> instances = floatsOf(forwarding.bytesIn({bound[0].buffer, 0, 2 * 48}));
+    ASSERT_EQ(instances.size(), 24u);
+    EXPECT_EQ(std::vector<float>(instances.begin() + 8, instances.begin() + 12),
+              (std::vector<float>{0.1f, 0.3f, 0.5f, 0.7f}));
+    EXPECT_EQ(std::vector<float>(instances.begin() + 20, instances.end()),
+              (std::vector<float>{0.9f, 0.8f, 0.6f, 0.4f}));
 }
 
 TEST_F(RendererTextureActionTest, RenderBindsAFrameGroupOverItsOwnPoolForEachActionOfOneStageList)
@@ -590,6 +653,7 @@ TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsLis
          "mesh item 0 has a material that does not name the stage list"},
         {"destroyed material", [&](RenderList &list) { list = viewMeshList(destroyed); }, "not live"},
         {"light", [&](RenderList &list) { list.addLight(unreaching); }, "light 0"},
+        {"exposure", [&](RenderList &list) { list.setEv100(std::numeric_limits<float>::quiet_NaN()); }, "exposure"},
     };
     for (const Case &current : cases)
     {

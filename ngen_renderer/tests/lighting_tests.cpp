@@ -48,10 +48,10 @@ namespace
     }
 
     // Light 1 of two, after a valid directional light.
-    void expectLightOneRejected(const Light &bad)
+    void expectLightOneRejected(const Light &bad, const float exposure = 1)
     {
         const std::vector<Light> lights{DirectionalLight{}, bad};
-        const auto result = packedLightPool({0, 0, 0}, lights);
+        const auto result = packedLightPool({0, 0, 0}, lights, exposure);
         ASSERT_FALSE(result.has_value());
         EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
         EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u) << result.error().message;
@@ -83,31 +83,106 @@ TEST(Lighting, DefaultsMatchTheInterface)
     EXPECT_EQ(set.count, 0u);
 }
 
+namespace
+{
+    // The lights of the specified bytes: a directional light of colour (1, 0.5, 0.25) and intensity 2, then a point
+    // light at (1, 2, 3) of intensity 4 and range 10.
+    std::vector<Light> specifiedLights()
+    {
+        DirectionalLight directional;
+        directional.direction = {0, -2, 0};
+        directional.color = {1, 0.5f, 0.25f};
+        directional.intensity = 2;
+        PointLight point;
+        point.position = {1, 2, 3};
+        point.color = {1, 1, 1};
+        point.intensity = 4;
+        point.range = 10;
+        return {directional, point};
+    }
+} // namespace
+
 TEST(PackLightPool, AmbientADirectionalAndAPointLightGiveTheSpecifiedBytes)
 {
-    DirectionalLight directional;
-    directional.direction = {0, -2, 0};
-    directional.color = {1, 0.5f, 0.25f};
-    directional.intensity = 2;
-    PointLight point;
-    point.position = {1, 2, 3};
-    point.color = {1, 1, 1};
-    point.intensity = 4;
-    point.range = 10;
-    const std::vector<Light> lights{directional, point};
-
-    const auto result = packedLightPool({0.1f, 0.2f, 0.3f}, lights);
+    const auto result = packedLightPool({0.1f, 0.2f, 0.3f}, specifiedLights(), 1);
 
     ASSERT_TRUE(result.has_value());
     const auto &bytes = *result;
     EXPECT_EQ(bytes.size(), 8224u);
-    EXPECT_EQ(floatsAt(bytes, 0), (std::array<float, 4>{0.1f, 0.2f, 0.3f, 0}));
+    EXPECT_EQ(floatsAt(bytes, 0), (std::array<float, 4>{0.1f, 0.2f, 0.3f, 1}));
     EXPECT_EQ(uintsAt(bytes.data(), 16), (std::array<uint32_t, 4>{2, 0, 0, 0}));
     EXPECT_EQ(floatsAt(bytes, 32), (std::array<float, 4>{0, -1, 0, 0}));
     EXPECT_EQ(floatsAt(bytes, 48), (std::array<float, 4>{2, 1, 0.5f, 0}));
     EXPECT_EQ(floatsAt(bytes, 64), (std::array<float, 4>{1, 2, 3, 1}));
     EXPECT_EQ(floatsAt(bytes, 80), (std::array<float, 4>{4, 4, 4, 10}));
     EXPECT_TRUE(allZeroFrom(bytes, 96));
+}
+
+TEST(PackLightPool, AnExposureOfAHalfHalvesTheAmbientColourAndEveryLightAndIsWritten)
+{
+    const auto result = packedLightPool({0.1f, 0.2f, 0.3f}, specifiedLights(), 0.5f);
+
+    ASSERT_TRUE(result.has_value());
+    const auto &bytes = *result;
+    EXPECT_EQ(floatsAt(bytes, 0), (std::array<float, 4>{0.05f, 0.1f, 0.15f, 0.5f}));
+    EXPECT_EQ(uintsAt(bytes.data(), 16), (std::array<uint32_t, 4>{2, 0, 0, 0}));
+    EXPECT_EQ(floatsAt(bytes, 32), (std::array<float, 4>{0, -1, 0, 0}));
+    EXPECT_EQ(floatsAt(bytes, 48), (std::array<float, 4>{1, 0.5f, 0.25f, 0}));
+    EXPECT_EQ(floatsAt(bytes, 64), (std::array<float, 4>{1, 2, 3, 1}));
+    EXPECT_EQ(floatsAt(bytes, 80), (std::array<float, 4>{2, 2, 2, 10}));
+    EXPECT_TRUE(allZeroFrom(bytes, 96));
+}
+
+TEST(PackLightPool, AnExposureThatIsNotFiniteAndAboveZeroIsRejectedNamingExposure)
+{
+    for (const float exposure : {0.0f, -1.0f, kNaN, std::numeric_limits<float>::infinity()})
+    {
+        SCOPED_TRACE(exposure);
+        const auto result = packedLightPool({0, 0, 0}, {}, exposure);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_EQ(result.error().message.rfind("packLightPool:", 0), 0u) << result.error().message;
+        EXPECT_TRUE(mentions(result.error(), "exposure")) << result.error().message;
+    }
+}
+
+TEST(PackLightPool, AnExposedRadianceOverflowingToInfinityAsLightOneIsRejectedNamingIt)
+{
+    PointLight point;
+    point.color = {1e30f, 1, 1};
+    expectLightOneRejected(point, 1e10f);
+    DirectionalLight directional;
+    directional.color = {1e30f, 1, 1};
+    expectLightOneRejected(directional, 1e10f);
+}
+
+// Color times intensity is taken first, so it must not overflow however small the exposure.
+TEST(PackLightPool, ColorTimesIntensityOverflowingIsRejectedUnderAnExposureThatWouldBringItBack)
+{
+    PointLight point;
+    point.color = {3e38f, 1, 1};
+    point.intensity = 2;
+    expectLightOneRejected(point, 0.1f);
+}
+
+TEST(PackLightPool, AmbientTimesExposureOverflowingToInfinityIsRejectedNamingAmbient)
+{
+    const auto result = packedLightPool({1e30f, 0, 0}, {}, 1e10f);
+
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "ambient")) << result.error().message;
+}
+
+TEST(Exposure, ExposureOfAnEv100IsOneOverOnePointTwoTimesTwoToThatPower)
+{
+    EXPECT_NEAR(exposureOf(0), 0.8333f, 0.00005f);
+    EXPECT_NEAR(exposureOf(15), 2.543e-5f, 0.0005e-5f);
+}
+
+TEST(Exposure, CandelaOfLumensIsTheLumensOverFourPi)
+{
+    EXPECT_NEAR(candelaOf(800), 63.66f, 0.005f);
 }
 
 TEST(PackLightPool, NoLightsGiveACountOfZeroAndZeroBytesFrom32)
@@ -126,12 +201,12 @@ TEST(PackLightPool, NoLightsPackedOver256GiveTheBytesTheyGiveInAZeroedPool)
     light.position = {7, 8, 9};
     const std::vector<Light> lights(kMaxLights, light);
     std::array<std::byte, kLightPoolBytes> used{};
-    ASSERT_TRUE(packLightPool({1, 2, 3}, lights, used).has_value());
+    ASSERT_TRUE(packLightPool({1, 2, 3}, 1, lights, used).has_value());
     std::array<std::byte, kLightPoolBytes> zeroed{};
     ASSERT_NE(used, zeroed);
 
-    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, {}, used).has_value());
-    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, {}, zeroed).has_value());
+    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, 1, {}, used).has_value());
+    ASSERT_TRUE(packLightPool({0.5f, 0, 0}, 1, {}, zeroed).has_value());
     EXPECT_EQ(used, zeroed);
 }
 
@@ -142,14 +217,16 @@ TEST(PackLightPool, AFailedPackingLeavesThePoolsBytesAsTheyWere)
     const std::vector<Light> oneBad{DirectionalLight{}, noRange};
     const std::vector<Light> tooMany(kMaxLights + 1, PointLight{});
     std::array<std::byte, kLightPoolBytes> pool{};
-    ASSERT_TRUE(packLightPool({1, 2, 3}, std::vector<Light>(3, PointLight{}), pool).has_value());
+    ASSERT_TRUE(packLightPool({1, 2, 3}, 1, std::vector<Light>(3, PointLight{}), pool).has_value());
     const std::array<std::byte, kLightPoolBytes> before = pool;
 
-    EXPECT_FALSE(packLightPool({0, 0, 0}, oneBad, pool).has_value());
+    EXPECT_FALSE(packLightPool({0, 0, 0}, 1, oneBad, pool).has_value());
     EXPECT_EQ(pool, before);
-    EXPECT_FALSE(packLightPool({0, 0, 0}, tooMany, pool).has_value());
+    EXPECT_FALSE(packLightPool({0, 0, 0}, 1, tooMany, pool).has_value());
     EXPECT_EQ(pool, before);
-    EXPECT_FALSE(packLightPool({-1, 0, 0}, {}, pool).has_value());
+    EXPECT_FALSE(packLightPool({-1, 0, 0}, 1, {}, pool).has_value());
+    EXPECT_EQ(pool, before);
+    EXPECT_FALSE(packLightPool({0, 0, 0}, 0, {}, pool).has_value());
     EXPECT_EQ(pool, before);
 }
 

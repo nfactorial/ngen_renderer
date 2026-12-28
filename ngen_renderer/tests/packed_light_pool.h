@@ -16,11 +16,11 @@ namespace ngen::renderer::tests
     // packLightPool's bytes, or its error. The pool it packs into holds none of them before: every byte is one it must
     // write.
     [[nodiscard]] inline std::expected<std::vector<std::byte>, ngen::Error> packedLightPool(
-        const std::array<float, 3> &ambient, const std::span<const Light> lights)
+        const std::array<float, 3> &ambient, const std::span<const Light> lights, const float exposure = 1)
     {
         std::array<std::byte, kLightPoolBytes> pool;
         pool.fill(std::byte{0xcd});
-        if (auto packed = packLightPool(ambient, lights, pool); !packed)
+        if (auto packed = packLightPool(ambient, exposure, lights, pool); !packed)
         {
             return std::unexpected(std::move(packed.error()));
         }

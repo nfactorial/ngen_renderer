@@ -53,6 +53,11 @@ namespace ngen::renderer
         ambient_ = ambient;
     }
 
+    void RenderList::setEv100(const float ev100)
+    {
+        exposure_ = exposureOf(ev100);
+    }
+
     uint32_t RenderList::addLight(const Light &light)
     {
         lights_.push_back(light);
@@ -66,6 +71,7 @@ namespace ngen::renderer
         cameras_.clear();
         sprites_.clear();
         ambient_ = {};
+        exposure_ = 1;
         lights_.clear();
     }
 
@@ -92,6 +98,11 @@ namespace ngen::renderer
     std::array<float, 3> RenderList::ambient() const
     {
         return ambient_;
+    }
+
+    float RenderList::exposure() const
+    {
+        return exposure_;
     }
 
     std::span<const Light> RenderList::lights() const
@@ -421,13 +432,15 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // The render lists in the order they are drawn, each with its lights packed. prepareLists gives them the rest.
+        // The render lists in the order they are drawn, each with its light pool packed. prepareLists gives them the
+        // rest.
         std::vector<ListDraws> &lists = storage_->lists;
         lists.clear();
         for (size_t i = 0; i < actions.size(); ++i)
         {
             const RenderToTextureAction &action = actions[i];
-            if (auto packed = packLightPool(action.list.ambient(), action.list.lights(), storage_->lightPools[i]);
+            if (auto packed = packLightPool(action.list.ambient(), action.list.exposure(), action.list.lights(),
+                                            storage_->lightPools[i]);
                 !packed)
             {
                 return std::unexpected(makeError(ErrorCode::InvalidArgument, "render: " + actionName(i) + ": " +
@@ -439,7 +452,9 @@ namespace ngen::renderer
                              .list = &action.list,
                              .lightCount = action.list.lights().size()});
         }
-        if (auto packed = packLightPool(list.ambient(), list.lights(), storage_->lightPools[actions.size()]); !packed)
+        if (auto packed = packLightPool(list.ambient(), list.exposure(), list.lights(),
+                                        storage_->lightPools[actions.size()]);
+            !packed)
         {
             return std::unexpected(std::move(packed.error()));
         }

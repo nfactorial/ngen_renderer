@@ -119,7 +119,8 @@ namespace ngen::renderer
     };
 
     // One stage list's request for a frame: the draw items, mesh items and sprites, each in the order the game added
-    // them, a camera for each stage that has one, and its own ambient colour and light pool.
+    // them, a camera for each stage that has one, and its own ambient colour, exposure and light pool. Light is in the
+    // photometric units lighting.h gives.
     class RenderList
     {
     public:
@@ -128,12 +129,16 @@ namespace ngen::renderer
         void add(const Sprite &sprite);
         // Setting a stage's camera again replaces it.
         void setCamera(StageId stage, const Camera &camera);
-        // Black until set.
+        // The luminance in nits of light arriving evenly from every direction. Black until set.
         void setAmbient(const std::array<float, 3> &ambient);
+        // Sets the exposure to exposureOf(ev100). It scales what materials shade; a clear colour, a sprite and a draw
+        // item's output are written as they are given, and a draw item's shader can read the exposure in the frame
+        // group's light pool.
+        void setEv100(float ev100);
         // Appends a light to the pool and returns its index, which a mesh item's `lights` names.
         uint32_t addLight(const Light &light);
-        // Removes the mesh items, cameras and sprites too, and resets the ambient colour and the lights. It keeps the
-        // list's storage, so filling it again with as much allocates nothing.
+        // Removes the mesh items, cameras and sprites too, and resets the exposure, the ambient colour and the lights.
+        // It keeps the list's storage, so filling it again with as much allocates nothing.
         void clear();
         [[nodiscard]] std::span<const DrawItem> items() const;
         [[nodiscard]] std::span<const MeshItem> meshes() const;
@@ -141,6 +146,8 @@ namespace ngen::renderer
         [[nodiscard]] std::span<const StageCamera> cameras() const;
         [[nodiscard]] std::span<const Sprite> sprites() const;
         [[nodiscard]] std::array<float, 3> ambient() const;
+        // 1 until set.
+        [[nodiscard]] float exposure() const;
         // The pool, in the order the lights were added.
         [[nodiscard]] std::span<const Light> lights() const;
 
@@ -150,6 +157,7 @@ namespace ngen::renderer
         std::vector<StageCamera> cameras_;
         std::vector<Sprite> sprites_;
         std::array<float, 3> ambient_{};
+        float exposure_ = 1;
         std::vector<Light> lights_;
     };
 

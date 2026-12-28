@@ -102,10 +102,11 @@ namespace ngen::renderer
 
         // The layout of the Frame group (`BindingSlot::Frame`) the renderer binds after every bindPipeline: {0:
         // UniformBuffer, 1: UniformBuffer}. Binding 0's block is 16 bytes holding a float4 `rotation` (a, b, c, d);
-        // binding 1's is the light pool, `kLightPoolBytes` in `LightPoolData`'s layout. A draw item's pipeline declares
-        // it at that slot and its vertex shader (set 0, binding 0) rotates its clip position (x, y) to (a*x + b*y,
-        // c*x + d*y), so the main stage list is drawn pre-rotated to the swap chain's transform. An action's rotation is
-        // the identity.
+        // binding 1's is the light pool, `kLightPoolBytes` in `LightPoolData`'s layout, its light values in the
+        // photometric units lighting.h gives, multiplied by the list's exposure, and the exposure in `ambient.a`. A
+        // draw item's pipeline declares it at that slot and its vertex shader (set 0, binding 0) rotates its clip
+        // position (x, y) to (a*x + b*y, c*x + d*y), so the main stage list is drawn pre-rotated to the swap chain's
+        // transform. An action's rotation is the identity.
         [[nodiscard]] static rhi::BindGroupLayout frameGroupLayout();
 
         // The layout of the camera group (`BindingSlot::Pass`) the renderer binds after a mesh item's bindPipeline:

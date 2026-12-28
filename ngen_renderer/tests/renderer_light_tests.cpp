@@ -2,6 +2,8 @@
 #include "packed_light_pool.h"
 #include "renderer_test_fixture.h"
 
+#include <limits>
+
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
 using namespace ngen::rhi;
@@ -43,6 +45,53 @@ TEST_F(RendererTest, RenderListHoldsAmbientAndLightsInOrderAndClearResetsThem)
     EXPECT_EQ(list.ambient(), (std::array<float, 3>{0, 0, 0}));
     EXPECT_TRUE(list.lights().empty());
     EXPECT_EQ(list.addLight(DirectionalLight{}), 0u);
+}
+
+TEST_F(RendererTest, RenderListsExposureIsOneUntilItsEv100IsSetAndAfterClear)
+{
+    RenderList list;
+    EXPECT_EQ(list.exposure(), 1.0f);
+
+    list.setEv100(15);
+    EXPECT_EQ(list.exposure(), exposureOf(15));
+
+    list.clear();
+    EXPECT_EQ(list.exposure(), 1.0f);
+}
+
+TEST_F(RendererTest, RenderPacksTheListsExposureIntoItsFrameGroupsLightPool)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, opaqueDepth());
+    ASSERT_TRUE(created.has_value());
+    const MaterialHandle m = makeMaterial(**created);
+    forwarding.forgetResourceCalls();
+
+    RenderList list;
+    list.setEv100(15);
+    list.setAmbient({100, 200, 300});
+    list.setCamera((*created)->stage("Opaque").value(), camera());
+    MeshItem lit = mesh("Opaque", m, makeBuffer(), makeIndexBuffer());
+    lit.lights.count = 1;
+    lit.lights.indices[0] = list.addLight(somePointLight());
+    list.add(lit);
+    ASSERT_TRUE((*created)->render(list).has_value());
+
+    const auto expectedPool = packedLightPool({100, 200, 300}, list.lights(), exposureOf(15));
+    ASSERT_TRUE(expectedPool.has_value());
+    EXPECT_EQ(forwarding.boundBytes(frameGroupIn(onlyFrame()), 1), *expectedPool);
+}
+
+TEST_F(RendererTest, RenderNamesTheExposureAndBeginsNoFrameWhenTheListsEv100IsNaN)
+{
+    RenderList list;
+    list.setEv100(std::numeric_limits<float>::quiet_NaN());
+
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "exposure")) << result.error().message;
+    EXPECT_TRUE(device.frames().empty());
 }
 
 TEST_F(RendererTest, RenderUploadsThePackedLightPoolAndPushesTheMeshItemsPackedLightSet)

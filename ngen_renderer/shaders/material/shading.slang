@@ -38,8 +38,9 @@ public interface IShadingModel
     // That surface's alpha.
     public float alphaOf(Surface surface);
 
-    // That surface's colour; `lights` is the mesh's light set, for lighting's sumLights. `opacity`, from 0 to 1, scales
-    // the light the surface scatters diffusely, and not what it reflects or emits; a model with no such split scales
-    // its whole colour.
+    // That surface's colour, scaled by the view's exposure: what `sumLights` and `ambientLight` give is scaled already,
+    // and a model multiplies any other light it adds by `lighting`'s `exposure()`. `lights` is the mesh's light set,
+    // for lighting's sumLights. `opacity`, from 0 to 1, scales the light the surface scatters diffusely, and not what
+    // it reflects or emits; a model with no such split scales its whole colour.
     public float3 shade(Surface surface, MaterialInput input, LightSetData lights, float opacity);
 }
