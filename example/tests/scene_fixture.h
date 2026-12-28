@@ -26,7 +26,8 @@
 
 namespace example::tests
 {
-    // A fixture derives from this, and calls makeRenderer and then makeScene, or takeScene, before its test runs.
+    // A fixture derives from this, and calls makeRenderer, or remakeRenderer, and then makeScene, or takeScene, before
+    // its test runs.
     template <typename Scene> class SceneFixture : public ::testing::Test
     {
     protected:
@@ -42,6 +43,16 @@ namespace example::tests
             auto created = ngen::renderer::Renderer::create(forwarding, configuration);
             ASSERT_TRUE(created.has_value()) << created.error().message;
             renderer = std::move(*created);
+        }
+
+        // Drops any scene and renderer of before, then makes a renderer of that configuration.
+        void remakeRenderer(const ngen::renderer::RendererConfiguration &configuration)
+        {
+            scene.reset();
+            renderer.reset();
+            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
+            // Frees what an earlier renderer left for the frames to finish with.
+            ASSERT_NO_FATAL_FAILURE(finishFrames());
         }
 
         // Makes the scene with the compiled material at `materialPath`, then takes it.

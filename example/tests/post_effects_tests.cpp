@@ -54,11 +54,7 @@ namespace
         // Makes a renderer of that configuration and a scene, and notes what is live before the scene is created.
         void createRenderer(const RendererConfiguration &configuration)
         {
-            scene.reset();
-            renderer.reset();
-            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
-            // Frees what an earlier renderer left for the frames to finish with.
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
+            ASSERT_NO_FATAL_FAILURE(remakeRenderer(configuration));
             auto material = example::loadShader(NGEN_TEST_GLOW_MATERIAL_PATH);
             ASSERT_TRUE(material.has_value()) << material.error().message;
             auto effects = example::loadShader(NGEN_TEST_POST_EFFECTS_SHADER_PATH);

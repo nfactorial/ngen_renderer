@@ -45,11 +45,7 @@ namespace
         // Makes a renderer of that configuration and a scene, and notes what is live before the scene is created.
         void createRenderer(const RendererConfiguration &configuration)
         {
-            scene.reset();
-            renderer.reset();
-            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
-            // Frees what an earlier renderer left for the frames to finish with.
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
+            ASSERT_NO_FATAL_FAILURE(remakeRenderer(configuration));
             makeScene(NGEN_TEST_IVORY_MATERIAL_PATH);
         }
 
