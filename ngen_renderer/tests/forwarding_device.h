@@ -98,6 +98,13 @@ namespace ngen::renderer::tests
             return std::nullopt;
         }
 
+        // The resource of the first entry the group was made with; throws for one not made here.
+        rhi::BoundResource firstResource(const rhi::BindGroupHandle group) const
+        {
+            const auto made = std::ranges::find(groups_, group, &MadeGroup::handle);
+            return groups_.at(static_cast<size_t>(made - groups_.begin())).description.entries.at(0).resource;
+        }
+
         // What the range of its buffer holds now, a byte never written being kUnwritten. Empty for one not made here.
         std::vector<std::byte> bytesIn(const rhi::BufferRange &range) const
         {

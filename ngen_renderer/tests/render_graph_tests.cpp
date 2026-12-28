@@ -1238,7 +1238,7 @@ TEST(RenderGraphReuseTest, FillingAClearedGraphAgainRecordsTheSameFrame)
     EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
 }
 
-TEST(RenderGraphReuseTest, AGraphThatGrowsAfterASmallerFrameRecordsWhatANewGraphDoes)
+TEST(RenderGraphReuseTest, ALargerFrameAfterASmallerOneRecordsWhatANewGraphDoes)
 {
     CheckedFakeDevice checked;
     const TextureTargets targets = createTextureTargets(checked.device);

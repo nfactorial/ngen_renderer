@@ -762,9 +762,7 @@ TEST_F(RendererTextureActionTest, RenderDrawsThePairsOfEveryListWhenAnActionsNew
         std::vector<BoundResource> drawn;
         for (const BindGroupHandle group : groupsAt(device.frames().back(), BindingSlot::Material))
         {
-            const auto made = std::ranges::find(forwarding.createdBindGroups, group);
-            const auto place = static_cast<size_t>(made - forwarding.createdBindGroups.begin());
-            drawn.push_back(forwarding.bindGroupDescriptions.at(place).entries[0].resource);
+            drawn.push_back(forwarding.firstResource(group));
         }
         EXPECT_EQ(drawn, (std::vector<BoundResource>{c, a}));
         EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 2u);

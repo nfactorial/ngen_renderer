@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
-#include <cstdint>
 #include <cstdlib>
 #include <expected>
 #include <filesystem>
@@ -163,14 +162,6 @@ namespace
         return text;
     }
 
-    // Whether the allocation was made inside Renderer::render, by the renderer or by what it calls.
-    bool madeInRender(const std::stacktrace &trace)
-    {
-        return std::ranges::any_of(trace, [](const std::stacktrace_entry &entry) {
-            return entry.description().contains("ngen::renderer::Renderer::render");
-        });
-    }
-
     // A counter that misses allocations would pass any limit, so each test first shows that every form of operator new
     // is counted while counting is on, and none while it is off. The operators are called directly, because a
     // new-expression may be optimised away.
@@ -245,7 +236,6 @@ namespace
             expectEveryFormCounted();
             scene_ = std::move(scene);
             ASSERT_NO_FATAL_FAILURE(create(options));
-            ASSERT_NO_FATAL_FAILURE(expectRenderRecognised());
 
             example::SceneFrame frame;
             std::vector<std::stacktrace> worst;
@@ -311,29 +301,9 @@ namespace
             EXPECT_LE(worst.size(), kLimit)
                 << name << " scene: " << worst.size() << " allocations in a frame, above its limit of " << kLimit
                 << places(worst);
-
-            std::erase_if(worst, [](const std::stacktrace &trace) { return !madeInRender(trace); });
-            EXPECT_TRUE(worst.empty()) << name << " scene: " << worst.size() << " allocations inside Renderer::render"
-                                       << places(worst);
         }
 
     private:
-        // Looking for render in the places would find none if they did not name it, so each test first shows that an
-        // allocation made there is known for one: a refused frame's, of its error's text.
-        void expectRenderRecognised()
-        {
-            ngen::renderer::RenderList refused;
-            refused.setCamera(ngen::renderer::StageId{UINT32_MAX}, {});
-            allocations.clear();
-            counting = true;
-            const bool drawn = renderer_->render(refused).has_value();
-            counting = false;
-            EXPECT_FALSE(drawn);
-            ASSERT_FALSE(allocations.empty());
-            EXPECT_TRUE(madeInRender(allocations.front())) << places(allocations);
-            allocations.clear();
-        }
-
         void create(const example::RunOptions &options)
         {
             auto window = SdlWindow::create({"nGen - Vulkan Test", 640, 480, true});

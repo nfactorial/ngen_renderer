@@ -2,7 +2,6 @@
 #include "renderer_test_fixture.h"
 #include "uncounted_device.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <vector>
 
@@ -369,10 +368,7 @@ namespace
             std::vector<TextureHandle> textures;
             for (const BindGroupHandle group : groupsAt(device.frames().back(), BindingSlot::Material))
             {
-                const auto made = std::ranges::find(forwarding.createdBindGroups, group);
-                const auto place = static_cast<size_t>(made - forwarding.createdBindGroups.begin());
-                textures.push_back(
-                    std::get<TextureHandle>(forwarding.bindGroupDescriptions.at(place).entries[0].resource));
+                textures.push_back(std::get<TextureHandle>(forwarding.firstResource(group)));
             }
             return textures;
         }
