@@ -116,9 +116,9 @@ namespace ngen::renderer
         class RenderScope
         {
         public:
-            RenderScope(FrameConstants &constants, const uint32_t renderLists, const uint32_t sprites,
-                        FrameUsage &usage)
-                : constants_(constants), renderLists_(renderLists), sprites_(sprites), usage_(usage)
+            // `given`'s pushConstantBytes is read from the constants when the call returns, not from `given`.
+            RenderScope(FrameConstants &constants, const FrameBudget &given, FrameUsage &usage)
+                : constants_(constants), given_(given), usage_(usage)
             {
             }
 
@@ -127,18 +127,18 @@ namespace ngen::renderer
 
             ~RenderScope()
             {
-                usage_.last = {
-                    .pushConstantBytes = constants_.used(), .renderLists = renderLists_, .sprites = sprites_};
+                usage_.last = given_;
+                usage_.last.pushConstantBytes = constants_.used();
                 usage_.most.pushConstantBytes = std::max(usage_.most.pushConstantBytes, usage_.last.pushConstantBytes);
                 usage_.most.renderLists = std::max(usage_.most.renderLists, usage_.last.renderLists);
                 usage_.most.sprites = std::max(usage_.most.sprites, usage_.last.sprites);
+                usage_.most.draws = std::max(usage_.most.draws, usage_.last.draws);
                 constants_.nextFrame();
             }
 
         private:
             FrameConstants &constants_;
-            uint32_t renderLists_;
-            uint32_t sprites_;
+            FrameBudget given_;
             FrameUsage &usage_;
         };
 
@@ -345,12 +345,17 @@ namespace ngen::renderer
     {
         const size_t listCount = actions.size() + 1;
         size_t spriteCount = list.sprites().size();
+        size_t drawCount = list.items().size() + list.meshes().size();
         for (const RenderToTextureAction &action : actions)
         {
             spriteCount += action.list.sprites().size();
+            drawCount += action.list.items().size() + action.list.meshes().size();
         }
         // Declared first, so the constants are given back after the graph, which reads them, has run.
-        const RenderScope scope(constants_, static_cast<uint32_t>(listCount), static_cast<uint32_t>(spriteCount),
+        const RenderScope scope(constants_,
+                                {.renderLists = static_cast<uint32_t>(listCount),
+                                 .sprites = static_cast<uint32_t>(spriteCount),
+                                 .draws = static_cast<uint32_t>(drawCount)},
                                 usage_);
 
         if (listCount > configuration_.budget.renderLists)
@@ -367,6 +372,14 @@ namespace ngen::renderer
                                              "render: the frame has " + std::to_string(spriteCount) +
                                                  " sprites, over all its render lists, above the budget's sprites of " +
                                                  std::to_string(configuration_.budget.sprites)));
+        }
+        if (drawCount > configuration_.budget.draws)
+        {
+            return std::unexpected(makeError(
+                ErrorCode::InvalidArgument,
+                "render: the frame has " + std::to_string(drawCount) +
+                    " draw items and mesh items, over all its render lists, above the budget's draws of " +
+                    std::to_string(configuration_.budget.draws)));
         }
         if (auto valid = checkActions(actions, configuration_, materials_, constants_, *device_); !valid)
         {

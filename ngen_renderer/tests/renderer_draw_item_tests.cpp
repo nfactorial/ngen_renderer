@@ -327,10 +327,11 @@ TEST_F(RendererDrawItemResourceTest, RenderBindsASharedGroupAgainAfterAnotherPip
 
 TEST_F(RendererTest, TheFrameConstantsHaveTheCapacityOfTheConfiguredBudget)
 {
-    EXPECT_EQ(RendererConfiguration{}.budget, (FrameBudget{65536, 16, 1024}));
+    EXPECT_EQ(RendererConfiguration{}.budget, (FrameBudget{65536, 16, 1024, 4096}));
     EXPECT_NE((FrameBudget{32, 16}), FrameBudget{});
     EXPECT_NE((FrameBudget{65536, 15}), FrameBudget{});
     EXPECT_NE((FrameBudget{65536, 16, 1023}), FrameBudget{});
+    EXPECT_NE((FrameBudget{65536, 16, 1024, 4095}), FrameBudget{});
     EXPECT_EQ(renderer->frameConstants().capacity(), 65536u);
 
     RendererConfiguration custom;
@@ -351,9 +352,11 @@ TEST_F(RendererDrawItemResourceTest, RenderDrawsEachItemsBytesWithinTheBudgetAnd
     EXPECT_EQ(renderer->usage().last.pushConstantBytes, 0u);
     EXPECT_EQ(renderer->usage().last.renderLists, 0u);
     EXPECT_EQ(renderer->usage().last.sprites, 0u);
+    EXPECT_EQ(renderer->usage().last.draws, 0u);
     EXPECT_EQ(renderer->usage().most.pushConstantBytes, 0u);
     EXPECT_EQ(renderer->usage().most.renderLists, 0u);
     EXPECT_EQ(renderer->usage().most.sprites, 0u);
+    EXPECT_EQ(renderer->usage().most.draws, 0u);
     const PipelineHandle p = makeResourcePipeline();
     const BindGroupHandle g = makeGroup();
 
@@ -372,14 +375,14 @@ TEST_F(RendererDrawItemResourceTest, RenderDrawsEachItemsBytesWithinTheBudgetAnd
         pushed.push_back(command.data);
     }
     EXPECT_EQ(pushed, (std::vector{kFirstPush, kSecondPush}));
-    EXPECT_EQ(renderer->usage().last, (FrameBudget{32, 1, 0}));
-    EXPECT_EQ(renderer->usage().most, (FrameBudget{32, 1, 0}));
+    EXPECT_EQ(renderer->usage().last, (FrameBudget{32, 1, 0, 2}));
+    EXPECT_EQ(renderer->usage().most, (FrameBudget{32, 1, 0, 2}));
 
     RenderList smaller;
     smaller.add(resourceItem(p, g, std::byte{2}));
     ASSERT_TRUE(renderer->render(smaller).has_value());
-    EXPECT_EQ(renderer->usage().last, (FrameBudget{16, 1, 0}));
-    EXPECT_EQ(renderer->usage().most, (FrameBudget{32, 1, 0}));
+    EXPECT_EQ(renderer->usage().last, (FrameBudget{16, 1, 0, 1}));
+    EXPECT_EQ(renderer->usage().most, (FrameBudget{32, 1, 0, 2}));
 
     RenderList stale;
     stale.add(first);
@@ -400,14 +403,14 @@ TEST_F(RendererTest, RenderGivesTheConstantsBackAndRecordsThemWhenItDrawsNothing
     ASSERT_TRUE(renderer->frameConstants().add(bytes).has_value());
     ASSERT_FALSE(renderer->render(refused).has_value());
     EXPECT_EQ(renderer->frameConstants().used(), 0u);
-    EXPECT_EQ(renderer->usage().last, (FrameBudget{16, 1, 0}));
+    EXPECT_EQ(renderer->usage().last, (FrameBudget{16, 1, 0, 1}));
 
     device.onSuspended();
     ASSERT_TRUE(renderer->frameConstants().add(std::vector<std::byte>(8)).has_value());
     ASSERT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Presented), FrameResult::Skipped);
     EXPECT_EQ(renderer->frameConstants().used(), 0u);
-    EXPECT_EQ(renderer->usage().last, (FrameBudget{8, 1, 0}));
-    EXPECT_EQ(renderer->usage().most, (FrameBudget{16, 1, 0}));
+    EXPECT_EQ(renderer->usage().last, (FrameBudget{8, 1, 0, 0}));
+    EXPECT_EQ(renderer->usage().most, (FrameBudget{16, 1, 0, 1}));
 }
 
 TEST_F(RendererTest, RenderGivesTheConstantsBackWhenItFailsAfterBeginningAFrame)
@@ -423,7 +426,7 @@ TEST_F(RendererTest, RenderGivesTheConstantsBackWhenItFailsAfterBeginningAFrame)
     ASSERT_FALSE((*created)->render(list).has_value());
 
     EXPECT_EQ((*created)->frameConstants().used(), 0u);
-    EXPECT_EQ((*created)->usage().last, (FrameBudget{16, 1, 0}));
+    EXPECT_EQ((*created)->usage().last, (FrameBudget{16, 1, 0, 1}));
 }
 
 TEST_F(RendererTest, RenderClearsToConfiguredColorOnTheFirstPassOnly)

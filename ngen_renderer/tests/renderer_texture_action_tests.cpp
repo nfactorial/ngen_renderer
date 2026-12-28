@@ -1,8 +1,11 @@
 // Spec: renderer. Behaviour changes go through it.
 #include "renderer_test_fixture.h"
 
+#include <expected>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
@@ -372,6 +375,115 @@ TEST_F(RendererTextureActionTest, RenderNamesBothNumbersAndBeginsNoFrameWhenItsL
     const auto result = renderer->render(list, {&action, 1});
     ASSERT_FALSE(result.has_value());
     EXPECT_TRUE(mentions(result.error(), "2 render lists")) << result.error().message;
+}
+
+TEST_F(RendererTextureActionTest, RenderNamesBothNumbersAndBeginsNoFrameWhenItsListsHoldMoreDrawsThanTheBudgetHas)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.draws = 2;
+    recreate(configuration);
+    const MaterialHandle m = makeViewMaterial();
+    const PipelineHandle p = makePipeline();
+    const BufferHandle b = makeBuffer();
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), viewMeshList(m)};
+    // The instances of a draw item are one draw.
+    DrawItem instanced = item("UI", p, b, 3);
+    instanced.instanceCount = 100;
+    RenderList list;
+    list.add(instanced);
+    list.add(item("UI", p, b, 3));
+    expectRefused(list, {action}, "render: ", "has 3 draw items and mesh items");
+    expectRefused(list, {action}, "render: ", "the budget's draws of 2");
+    // The number of draws is checked before the lists are.
+    expectRefused(list, {{StageListId{9}, {}, {}, viewMeshList(m)}}, "render: ", "has 3 draw items and mesh items");
+    EXPECT_EQ(renderer->usage().last.draws, 3u);
+
+    RenderList fewer;
+    fewer.add(instanced);
+    EXPECT_EQ(renderer->render(fewer, {&action, 1}).value_or(FrameResult::Skipped), FrameResult::Presented);
+    EXPECT_EQ(commandsOf<DrawIndexedCommand>(onlyFrame()).size(), 1u);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 1u);
+    EXPECT_EQ(renderer->usage().last.draws, 2u);
+    EXPECT_EQ(renderer->usage().most.draws, 3u);
+}
+
+TEST_F(RendererTextureActionTest, RenderCountsTheDrawItemsAndTheMeshItemsOfEveryListAgainstTheDrawBudget)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.draws = 3;
+    recreate(configuration);
+    // One of each kind in each list, so the frame is within the budget if any one of the four is left out.
+    const DrawItem draw = item("UI", makePipeline(), makeBuffer(), 3);
+    RenderList list = viewMeshList(makeViewMaterial());
+    list.add(draw);
+    RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), viewMeshList(makeViewMaterial())};
+    action.list.add(draw);
+
+    expectRefused(list, {action}, "render: ", "has 4 draw items and mesh items");
+    EXPECT_EQ(renderer->usage().last.draws, 4u);
+}
+
+TEST_F(RendererTextureActionTest, RenderReportsTheSpritesOfAFrameOverBothThoseAndTheDraws)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.sprites = 0;
+    configuration.budget.draws = 0;
+    recreate(configuration);
+    RenderList list = spriteList(StageId{4}, makeTexture());
+    list.add(item("UI", makePipeline(), makeBuffer(), 3));
+    expectRefused(list, {}, "render: ", "sprites of 0");
+
+    // Too many lists are named before too many draws.
+    configuration.budget.renderLists = 1;
+    recreate(configuration);
+    expectRefused(list, {{kView, makeViewColor(), makeViewDepth(), {}}}, "render: ", "2 render lists");
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsAFrameOfSpritesAloneWithABudgetOfNoDraws)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.draws = 0;
+    recreate(configuration);
+
+    EXPECT_EQ(renderer->render(spriteList(StageId{4}, makeTexture())).value_or(FrameResult::Skipped),
+              FrameResult::Presented);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 1u);
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsTheNextFrameAfterRefusingOneForEachOfItsBudgets)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.renderLists = 1;
+    configuration.budget.sprites = 1;
+    configuration.budget.draws = 1;
+    recreate(configuration);
+    const TextureHandle u = makeTexture();
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), {}};
+    const DrawItem draw = item("UI", makePipeline(), makeBuffer(), 3);
+    RenderList within = spriteList(StageId{4}, u);
+    within.add(draw);
+    RenderList tooManySprites = within;
+    tooManySprites.add(sprite(StageId{4}, u, sampler));
+    RenderList tooManyDraws = within;
+    tooManyDraws.add(draw);
+
+    const std::vector<std::pair<const char *, std::function<std::expected<FrameResult, ngen::Error>()>>> refused{
+        {"renderLists of 1", [&] { return renderer->render(within, {&action, 1}); }},
+        {"sprites of 1", [&] { return renderer->render(tooManySprites); }},
+        {"draws of 1", [&] { return renderer->render(tooManyDraws); }},
+    };
+    size_t drawn = 0;
+    for (const auto &[mention, renderOver] : refused)
+    {
+        SCOPED_TRACE(mention);
+        const auto result = renderOver();
+        ASSERT_FALSE(result.has_value());
+        EXPECT_TRUE(mentions(result.error(), mention)) << result.error().message;
+
+        EXPECT_EQ(renderer->render(within).value_or(FrameResult::Skipped), FrameResult::Presented);
+        ASSERT_EQ(device.frames().size(), ++drawn);
+        EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 2u);
+    }
 }
 
 TEST_F(RendererTextureActionTest, RenderDrawsTheSpritesOfEveryListFromOneInstanceBuffer)

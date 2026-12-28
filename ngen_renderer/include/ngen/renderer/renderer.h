@@ -26,8 +26,8 @@ namespace ngen::renderer
     // each amount any call was given. All 0 before the first.
     struct FrameUsage
     {
-        FrameBudget last{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0};
-        FrameBudget most{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0};
+        FrameBudget last{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0, .draws = 0};
+        FrameBudget most{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0, .draws = 0};
     };
 
     class FrameUniforms;
@@ -60,9 +60,10 @@ namespace ngen::renderer
 
         // Draws the actions, in order, then `list`, the main stage list's request, and presents. A later action or the
         // main list can sample what an earlier action drew. The actions and the main list are at most the budget's
-        // renderLists lists, and hold at most its sprites together. The request is checked before the frame begins: a
-        // breach is InvalidArgument naming what is wrong, starting `render: action <i>: ` for an action's. Whatever it
-        // returns, frameConstants() is given back when it does, so a reference made there lasts for one render.
+        // renderLists lists, and hold at most its sprites, and at most its draws of draw items and mesh items, together.
+        // The request is checked before the frame begins: a breach is InvalidArgument naming what is wrong, starting
+        // `render: action <i>: ` for an action's, and leaves the renderer as usable as before. Whatever it returns,
+        // frameConstants() is given back when it does, so a reference made there lasts for one render.
         [[nodiscard]] std::expected<FrameResult, ngen::Error> render(
             const RenderList &list, std::span<const RenderToTextureAction> actions = {});
 
