@@ -10,7 +10,7 @@ using namespace ngen::rhi;
 
 namespace
 {
-    // The rotation the renderer wrote into the frame's uniform buffer: the 16-byte write.
+    // The rotation the renderer wrote for the frame: the 16-byte write.
     std::vector<float> writtenRotation(const ForwardingDevice &forwarding)
     {
         for (const std::vector<std::byte> &write : forwarding.bufferWrites)

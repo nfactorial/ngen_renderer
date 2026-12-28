@@ -64,7 +64,8 @@ namespace ngen::renderer
     // its stage's `depth`, and its `targets` hold its stage list's; its vertex shader applies the frame's rotation to
     // its clip position. The item gives a
     // `group` exactly when its pipeline declares a Material layout, and `pushConstants` of exactly its pipeline's
-    // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; the renderer does not.
+    // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; of the above, the
+    // renderer checks only that `pushConstants` is of this frame.
     // `pushConstants`, made by the renderer's frameConstants() since the last render, names the bytes pushed, none when
     // its size is 0.
     // The index in `vertexBuffers` is the vertex binding, and a null `buffer` binds nothing there.
