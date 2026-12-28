@@ -8,6 +8,7 @@
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/device.h>
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
