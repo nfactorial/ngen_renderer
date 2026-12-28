@@ -97,6 +97,19 @@ TEST(RendererConfigurationTest, ValidateAcceptsTextureStageListsThatShareStageNa
     EXPECT_EQ(configuration.textureLists[0].clearColor, (std::array<float, 4>{0, 0, 0, 1}));
 }
 
+TEST(RendererConfigurationTest, ValidateNamesTheBudgetsRenderListsWhenThereAreNone)
+{
+    RendererConfiguration configuration;
+    configuration.budget.renderLists = 0;
+    const auto result = validate(configuration);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "budget.renderLists")) << result.error().message;
+
+    configuration.budget.renderLists = 1;
+    EXPECT_TRUE(validate(configuration).has_value());
+}
+
 TEST_F(RendererTest, CreateReturnsInvalidArgumentWhenConfigurationIsInvalid)
 {
     RendererConfiguration none;

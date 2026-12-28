@@ -163,11 +163,13 @@ TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFin
     {
         auto created = Renderer::create(device, opaqueDepth());
         ASSERT_TRUE(created.has_value());
+        const size_t groupsBeforeMaterials = device.liveBindGroups();
         makeMaterial(**created);
         makeMaterial(**created, false);
         EXPECT_EQ((*created)->materials().size(), 2u);
-        EXPECT_EQ(device.liveBuffers(), buffers + 1); // the page both materials' parameters are in
-        EXPECT_GT(device.liveBindGroups(), groups);
+        // The renderer's uniform buffer and the page both materials' parameters are in.
+        EXPECT_EQ(device.liveBuffers(), buffers + 2);
+        EXPECT_GT(device.liveBindGroups(), groupsBeforeMaterials);
     }
     finishFrames();
     EXPECT_EQ(device.liveShaders(), shaders);

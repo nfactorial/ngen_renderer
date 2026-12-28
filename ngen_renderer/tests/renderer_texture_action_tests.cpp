@@ -103,12 +103,18 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionIntoItsTexturesThenTheMainL
     ASSERT_TRUE(result.has_value()) << result.error().message;
     EXPECT_EQ(*result, FrameResult::Presented);
 
-    // The action's frame group, camera group and sprite group, then the main list's frame group and sprite group.
+    // The action's sprite group, then the main list's.
     const std::vector<BindGroupHandle> &groups = forwarding.createdBindGroups;
-    ASSERT_EQ(groups.size(), 5u);
-    EXPECT_EQ(forwarding.bindGroupDescriptions[2].entries[0].resource, BoundResource(u));
-    EXPECT_EQ(forwarding.bindGroupDescriptions[4].entries[0].resource, BoundResource(t));
+    ASSERT_EQ(groups.size(), 2u);
+    EXPECT_EQ(forwarding.bindGroupDescriptions[0].entries[0].resource, BoundResource(u));
+    EXPECT_EQ(forwarding.bindGroupDescriptions[1].entries[0].resource, BoundResource(t));
     const std::vector<RecordedCommand> &frame = onlyFrame();
+    // The action's, after its mesh item's pipeline and its sprite's, then the main list's.
+    const std::vector<BindGroupHandle> frameGroups = groupsAt(frame, BindingSlot::Frame);
+    ASSERT_EQ(frameGroups.size(), 3u);
+    EXPECT_NE(frameGroups[0], frameGroups[2]);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(frame, BindingSlot::Pass);
+    ASSERT_EQ(passGroups.size(), 1u);
     const std::vector<BindVertexBufferCommand> vertexBuffers = commandsOf<BindVertexBufferCommand>(frame);
     ASSERT_EQ(vertexBuffers.size(), 3u);
     const PipelineHandle spritePipeline = forwarding.createdPipelines[0];
@@ -119,8 +125,8 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionIntoItsTexturesThenTheMainL
         BeginRenderingCommand{ColorTarget{LoadOp::Clear, StoreOp::Store, {0, 0, 1, 1}, t},
                               DepthTarget{LoadOp::Clear, StoreOp::DontCare, 0, d}},
         BindPipelineCommand{material.pipeline},
-        BindGroupCommand{BindingSlot::Frame, groups[0]},
-        BindGroupCommand{BindingSlot::Pass, groups[1]},
+        BindGroupCommand{BindingSlot::Frame, frameGroups[0]},
+        BindGroupCommand{BindingSlot::Pass, passGroups[0]},
         BindGroupCommand{BindingSlot::Material, material.group},
         BindVertexBufferCommand{0, v, 0},
         BindIndexBufferCommand{i, IndexType::Uint16, 0},
@@ -130,20 +136,20 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionIntoItsTexturesThenTheMainL
         barrier(t, kColor, kColor),
         BeginRenderingCommand{ColorTarget{LoadOp::Load, StoreOp::Store, {0, 0, 0, 1}, t}},
         BindPipelineCommand{spritePipeline},
-        BindGroupCommand{BindingSlot::Frame, groups[0]},
+        BindGroupCommand{BindingSlot::Frame, frameGroups[0]},
         BindVertexBufferCommand{0, vertexBuffers[1].buffer, 0},
         PushConstantsCommand{floatBytes({64, 32})},
-        BindGroupCommand{BindingSlot::Material, groups[2]},
+        BindGroupCommand{BindingSlot::Material, groups[0]},
         DrawCommand{4, 1, 0, 0},
         EndRenderingCommand{},
         kInitial,
         barrier(t, kColor, kRead),
         BeginRenderingCommand{kClear},
         BindPipelineCommand{spritePipeline},
-        BindGroupCommand{BindingSlot::Frame, groups[3]},
+        BindGroupCommand{BindingSlot::Frame, frameGroups[2]},
         BindVertexBufferCommand{0, vertexBuffers[2].buffer, 0},
         PushConstantsCommand{floatBytes({640, 480})},
-        BindGroupCommand{BindingSlot::Material, groups[4]},
+        BindGroupCommand{BindingSlot::Material, groups[1]},
         DrawCommand{4, 1, 0, 0},
         EndRenderingCommand{},
     };
@@ -163,15 +169,16 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionUnrotatedWithItsOwnLightPoo
     action.list.addLight(PointLight{});
     ASSERT_TRUE(renderer->render(spriteList(StageId{4}, t), {&action, 1}).has_value());
 
-    // Each list's rotation, light pool and sprite instances, the action's first.
-    ASSERT_EQ(forwarding.bufferWrites.size(), 6u);
-    EXPECT_EQ(floatsOf(forwarding.bufferWrites[0]), (std::vector<float>{1, 0, 0, 1}));
-    EXPECT_EQ(floatsOf(forwarding.bufferWrites[3]), (std::vector<float>{0, -1, 1, 0}));
-    EXPECT_EQ(forwarding.bufferWrites[1], packLightPool({0.1f, 0.2f, 0.3f}, action.list.lights()).value());
-    EXPECT_EQ(forwarding.bufferWrites[4], packLightPool({0, 0, 0}, {}).value());
-    // Each list's draws bind its own frame group, made in that order.
-    EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Frame),
-              (std::vector<BindGroupHandle>{forwarding.createdBindGroups[0], forwarding.createdBindGroups[2]}));
+    // Each list's draws bind its own frame group, the action's first.
+    const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Frame);
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_NE(bound[0], bound[1]);
+    EXPECT_EQ(floatsOf(forwarding.boundBytes(bound[0], 0)), (std::vector<float>{1, 0, 0, 1}));
+    EXPECT_EQ(floatsOf(forwarding.boundBytes(bound[1], 0)), (std::vector<float>{0, -1, 1, 0}));
+    EXPECT_EQ(forwarding.boundBytes(bound[0], 1), packLightPool({0.1f, 0.2f, 0.3f}, action.list.lights()).value());
+    EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packLightPool({0, 0, 0}, {}).value());
+    // Each list's rotation, light pool and sprite instances, and no more.
+    EXPECT_EQ(forwarding.bufferWrites.size(), 6u);
 }
 
 TEST_F(RendererTextureActionTest, RenderBindsAFrameGroupOverItsOwnPoolForEachActionOfOneStageList)
@@ -189,14 +196,9 @@ TEST_F(RendererTextureActionTest, RenderBindsAFrameGroupOverItsOwnPoolForEachAct
     const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Frame);
     ASSERT_EQ(bound.size(), 2u);
     EXPECT_NE(bound[0], bound[1]);
-    ASSERT_EQ(forwarding.createdBindGroups.size(), 4u); // each action's frame group and sprite group
-    EXPECT_EQ(bound[0], forwarding.createdBindGroups[0]);
-    EXPECT_EQ(bound[1], forwarding.createdBindGroups[2]);
-    EXPECT_NE(forwarding.bindGroupDescriptions[0].entries[1].resource,
-              forwarding.bindGroupDescriptions[2].entries[1].resource);
-    ASSERT_EQ(forwarding.bufferWrites.size(), 6u);
-    EXPECT_EQ(forwarding.bufferWrites[1], packLightPool({1, 0, 0}, {}).value());
-    EXPECT_EQ(forwarding.bufferWrites[4], packLightPool({0, 1, 0}, {}).value());
+    EXPECT_NE(forwarding.boundRange(bound[0], 1), forwarding.boundRange(bound[1], 1));
+    EXPECT_EQ(forwarding.boundBytes(bound[0], 1), packLightPool({1, 0, 0}, {}).value());
+    EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packLightPool({0, 1, 0}, {}).value());
 }
 
 TEST_F(RendererTextureActionTest, RenderClearsTheDepthOfEachActionThatDrawsToOnePairOfTextures)
@@ -324,6 +326,51 @@ TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsSta
     recreate(flat);
     expectRefused(RenderList{}, {{kView, t, d, {}}}, "render: action 0: ", "depth is given");
     EXPECT_TRUE(renderer->render(RenderList{}, std::vector<RenderToTextureAction>{{kView, t, {}, {}}}).has_value());
+}
+
+TEST_F(RendererTextureActionTest, RenderNamesBothNumbersAndBeginsNoFrameWhenThereAreMoreListsThanTheBudgetHas)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.renderLists = 2;
+    recreate(configuration);
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), {}};
+    expectRefused(RenderList{}, {action, action}, "render: ", "has 3 render lists");
+    expectRefused(RenderList{}, {action, action}, "render: ", "renderLists of 2");
+    // The number of lists is checked before the lists are.
+    expectRefused(RenderList{}, {action, {StageListId{9}, {}, {}, {}}}, "render: ", "has 3 render lists");
+    EXPECT_EQ(renderer->usage().last.renderLists, 3u);
+    EXPECT_EQ(renderer->usage().most.renderLists, 3u);
+
+    EXPECT_EQ(renderer->render(RenderList{}, {&action, 1}).value_or(FrameResult::Skipped), FrameResult::Presented);
+    EXPECT_EQ(renderer->usage().last.renderLists, 2u);
+    EXPECT_EQ(renderer->usage().most.renderLists, 3u);
+}
+
+TEST_F(RendererTextureActionTest, RenderTakesItsPlacesForTheListsInTheOrderTheyAreDrawnTheEmptyOnesToo)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    const RenderToTextureAction drawing{kView, t, d, spriteList(kViewUi, makeTexture())};
+    const RenderToTextureAction empty{kView, t, d, {}};
+    const RenderList list = spriteList(StageId{4}, t);
+
+    // The first, third and fifth frames use one region.
+    ASSERT_TRUE(renderer->render(list).has_value());
+    checked.runFrame();
+    ASSERT_TRUE(renderer->render(list, {&drawing, 1}).has_value());
+    checked.runFrame();
+    ASSERT_TRUE(renderer->render(list, {&empty, 1}).has_value());
+
+    ASSERT_EQ(device.frames().size(), 5u);
+    const std::vector<BindGroupHandle> alone = groupsAt(device.frames()[0], BindingSlot::Frame);
+    const std::vector<BindGroupHandle> afterDrawing = groupsAt(device.frames()[2], BindingSlot::Frame);
+    const std::vector<BindGroupHandle> afterEmpty = groupsAt(device.frames()[4], BindingSlot::Frame);
+    ASSERT_EQ(alone.size(), 1u);
+    ASSERT_EQ(afterDrawing.size(), 2u);
+    ASSERT_EQ(afterEmpty.size(), 1u);
+    EXPECT_EQ(afterDrawing[0], alone[0]);
+    EXPECT_NE(afterDrawing[1], alone[0]);
+    EXPECT_EQ(afterEmpty[0], afterDrawing[1]);
 }
 
 TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsListIsNotForItsStageList)
@@ -456,13 +503,14 @@ TEST_F(RendererTextureActionTest, RenderFreesWhatItMadeForEveryListOnceTheFrameH
     RenderToTextureAction action{kView, t, makeViewDepth(), viewMeshList(m)};
     action.list.add(sprite(kViewUi, makeTexture(), sampler));
     const RenderList list = spriteList(StageId{4}, t);
+    // Frees what the fixture's first renderer left waiting, so the counts below are this frame's.
+    finishFrames();
     const size_t buffers = device.liveBuffers();
     const size_t groups = device.liveBindGroups();
     ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
-    // In flight: a rotation, a light pool and sprite instances for each list, and the action's camera; then a frame
-    // group and a sprite group for each, and the action's camera group.
-    EXPECT_EQ(device.liveBuffers(), buffers + 7);
-    EXPECT_EQ(device.liveBindGroups(), groups + 5);
+    // In flight: an instance buffer and a sprite group for each list.
+    EXPECT_EQ(device.liveBuffers(), buffers + 2);
+    EXPECT_EQ(device.liveBindGroups(), groups + 2);
 
     finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);

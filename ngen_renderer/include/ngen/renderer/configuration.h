@@ -49,6 +49,7 @@ namespace ngen::renderer
     struct FrameBudget
     {
         uint32_t pushConstantBytes = 65536; // of draw items' push constants
+        uint32_t renderLists = 16;          // the main one and one for each action, drawn or empty; at least 1
 
         bool operator==(const FrameBudget &) const = default;
     };
@@ -66,6 +67,7 @@ namespace ngen::renderer
 
     // Each stage list has at least one stage; stage names are non-empty and unique in their list, and texture stage
     // list names are non-empty and unique. A texture stage list's target has a colour format and a sampleCount of 1, 2,
-    // 4 or 8. A breach is InvalidArgument naming the stage or the list, or saying which list has no stage.
+    // 4 or 8. The budget has at least 1 render list. A breach is InvalidArgument naming the stage, the list or the
+    // budget's member, or saying which list has no stage.
     [[nodiscard]] std::expected<void, ngen::Error> validate(const RendererConfiguration &configuration);
 } // namespace ngen::renderer

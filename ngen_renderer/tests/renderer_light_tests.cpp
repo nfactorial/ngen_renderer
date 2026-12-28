@@ -64,9 +64,10 @@ TEST_F(RendererTest, RenderUploadsThePackedLightPoolAndPushesTheMeshItemsPackedL
 
     const auto expectedPool = packLightPool({0.1f, 0.2f, 0.3f}, list.lights());
     ASSERT_TRUE(expectedPool.has_value());
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 3u);
-    EXPECT_EQ(forwarding.bufferDescriptions[1].size, 8224u);
-    EXPECT_EQ(forwarding.bufferWrites[1], *expectedPool);
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    ASSERT_TRUE(forwarding.boundRange(f, 1).has_value());
+    EXPECT_EQ(forwarding.boundRange(f, 1)->size, 8224u);
+    EXPECT_EQ(forwarding.boundBytes(f, 1), *expectedPool);
 
     // Uints (1, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0) follow the world matrix.
     const std::vector<PushConstantsCommand> pushes = commandsOf<PushConstantsCommand>(onlyFrame());
@@ -113,16 +114,16 @@ TEST_F(RendererTest, RenderUploadsAnEmptyPoolOfCountZeroWhenTheListHasNoLights)
     ASSERT_TRUE((*created)->render(list).has_value());
 
     const auto emptyPool = packLightPool({0, 0, 0}, {});
+    // The rotation, then the pool.
     ASSERT_EQ(forwarding.bufferWrites.size(), 2u);
     EXPECT_EQ(forwarding.bufferWrites[1], *emptyPool);
     EXPECT_EQ(forwarding.bufferWrites[1].size(), kLightPoolBytes);
-    // Every frame group has both bindings, the rotation's buffer at 0 and the pool's at 1.
-    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
-    const auto &entries = forwarding.bindGroupDescriptions[0].entries;
-    ASSERT_EQ(entries.size(), 2u);
-    EXPECT_EQ(entries[0].binding, 0u);
-    EXPECT_EQ(entries[1].binding, 1u);
-    EXPECT_NE(entries[0].resource, entries[1].resource);
+    // The frame group has both bindings, the rotation's range at 0 and the pool's at 1.
+    const BindGroupHandle f = frameGroupIn(onlyFrame());
+    ASSERT_TRUE(forwarding.boundRange(f, 0).has_value());
+    ASSERT_TRUE(forwarding.boundRange(f, 1).has_value());
+    EXPECT_NE(forwarding.boundRange(f, 0), forwarding.boundRange(f, 1));
+    EXPECT_EQ(forwarding.boundBytes(f, 1), *emptyPool);
 }
 
 TEST_F(RendererTest, RenderNamesTheMeshItemAndBeginsNoFrameWhenItsLightsNameALightPastThePool)
@@ -188,44 +189,9 @@ TEST_F(RendererTest, RenderWritesTheCamerasWorldPositionFromItsViewsInverseRigid
     list.add(mesh("Opaque", m, makeBuffer(), makeIndexBuffer()));
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    ASSERT_EQ(forwarding.bufferWrites.size(), 3u);
-    const std::vector<float> block = floatsOf(forwarding.bufferWrites[2]);
+    const std::vector<BindGroupHandle> passGroups = groupsAt(onlyFrame(), BindingSlot::Pass);
+    ASSERT_EQ(passGroups.size(), 1u);
+    const std::vector<float> block = floatsOf(forwarding.boundBytes(passGroups[0], 0));
     ASSERT_EQ(block.size(), 36u);
     EXPECT_EQ(std::vector<float>(block.begin() + 32, block.end()), (std::vector<float>{-2, 1, -3, 1}));
-}
-
-TEST_F(RendererTest, RenderFreesTheFrameGroupsFirstBufferWhenItsLightPoolBufferFailsAndFreesBothWhenItIsNotWritten)
-{
-    for (const bool failWrite : {false, true})
-    {
-        SCOPED_TRACE(failWrite);
-        finishFrames();
-        ForwardingDevice forwarding(device);
-        auto created = Renderer::create(forwarding, RendererConfiguration{});
-        ASSERT_TRUE(created.has_value());
-        RenderList list;
-        list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
-        const size_t buffers = device.liveBuffers();
-        const size_t groups = device.liveBindGroups();
-
-        // The rotation's buffer is made and written; then the pool's buffer, or its write, fails.
-        if (failWrite)
-        {
-            forwarding.writesAllowed = 1;
-        }
-        else
-        {
-            forwarding.buffersAllowed = 1;
-        }
-        const auto result = (*created)->render(list);
-        ASSERT_FALSE(result.has_value());
-        EXPECT_EQ(forwarding.bufferDescriptions.size(), failWrite ? 2u : 1u);
-
-        forwarding.buffersAllowed = SIZE_MAX;
-        forwarding.writesAllowed = SIZE_MAX;
-        EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-        finishFrames();
-        EXPECT_EQ(device.liveBuffers(), buffers);
-        EXPECT_EQ(device.liveBindGroups(), groups);
-    }
 }

@@ -21,6 +21,7 @@ add_library(ngen_renderer STATIC
     source/device_resources.cpp
     source/frame_constants.cpp
     source/frame_steps.cpp
+    source/frame_uniforms.cpp
     source/lighting.cpp
     source/material.cpp
     source/parameter_storage.cpp

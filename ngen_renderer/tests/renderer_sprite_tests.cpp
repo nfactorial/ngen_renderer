@@ -235,9 +235,8 @@ TEST_F(RendererTest, RenderKeepsTheFramesBufferAndBindGroupsAliveWhileTheFrameIs
     RenderList list;
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
-    // The instance buffer and the frame group's rotation and light pool buffers.
-    EXPECT_EQ(device.liveBuffers(), buffers + 3);
-    EXPECT_EQ(device.liveBindGroups(), groups + 2); // the (texture, sampler) group and the frame group
+    EXPECT_EQ(device.liveBuffers(), buffers + 1);   // the instance buffer
+    EXPECT_EQ(device.liveBindGroups(), groups + 1); // the (texture, sampler) group
 }
 
 TEST_F(RendererTest, RenderCreatesNoSpriteResourcesWhenTheListHasNoSprites)
@@ -385,6 +384,7 @@ TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
     high.position = {11, 12};
     Sprite low = sprite("Opaque", t, s, -5);
     low.position = {21, 22};
+    forwarding.forgetResourceCalls();
 
     RenderList list;
     list.add(ui);
@@ -392,10 +392,10 @@ TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
     list.add(low);
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    // The frame group's rotation and light pool buffers are created and written first, then the instance buffer.
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 3u);
-    EXPECT_EQ(forwarding.bufferDescriptions[2].size, 3u * 48u);
-    EXPECT_EQ(forwarding.bufferDescriptions[2].usage, BufferUsage::Vertex);
+    // The frame's rotation and light pool are written first, then the instance buffer, the only one created.
+    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 3u * 48u);
+    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Vertex);
     ASSERT_EQ(forwarding.bufferWrites.size(), 3u);
     const std::vector<float> data = floatsOf(forwarding.bufferWrites[2]);
     ASSERT_EQ(data.size(), 36u);
@@ -417,14 +417,14 @@ TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheInstanceBufferCa
     const size_t groups = device.liveBindGroups();
     const size_t buffers = device.liveBuffers();
 
-    forwarding.buffersAllowed = 2; // the frame group's rotation and light pool buffers are made first
+    forwarding.failCreateBuffer = true;
     RenderList list;
     list.add(sprite("UI", t, s));
     const auto result = (*created)->render(list);
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().message, "createBuffer failed for the test");
 
-    forwarding.buffersAllowed = SIZE_MAX;
+    forwarding.failCreateBuffer = false;
     EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
     finishFrames();
     EXPECT_EQ(device.liveBindGroups(), groups);
@@ -461,7 +461,7 @@ TEST_F(RendererTest, RenderCreatesOneBindGroupForAPairUsedInTwoStages)
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
 
-    EXPECT_EQ(device.liveBindGroups(), groups + 2); // the pair's group, and the frame group
+    EXPECT_EQ(device.liveBindGroups(), groups + 1); // the pair's group
     const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Material);
     ASSERT_EQ(bound.size(), 2u);
     EXPECT_EQ(bound[0], bound[1]);

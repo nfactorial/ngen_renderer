@@ -1,9 +1,9 @@
 // Spec: renderer. Behaviour changes go through it.
 #include <ngen/renderer/renderer.h>
 
-#include "device_resources.h"
 #include "frame_group.h"
 #include "frame_steps.h"
+#include "frame_uniforms.h"
 #include "sprite_path.h"
 
 #include <ngen/renderer/render_graph.h>
@@ -11,9 +11,11 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -114,7 +116,8 @@ namespace ngen::renderer
         class RenderScope
         {
         public:
-            RenderScope(FrameConstants &constants, FrameUsage &usage) : constants_(constants), usage_(usage)
+            RenderScope(FrameConstants &constants, const uint32_t renderLists, FrameUsage &usage)
+                : constants_(constants), renderLists_(renderLists), usage_(usage)
             {
             }
 
@@ -123,13 +126,15 @@ namespace ngen::renderer
 
             ~RenderScope()
             {
-                usage_.last.pushConstantBytes = constants_.used();
-                usage_.most.pushConstantBytes = std::max(usage_.most.pushConstantBytes, constants_.used());
+                usage_.last = {.pushConstantBytes = constants_.used(), .renderLists = renderLists_};
+                usage_.most.pushConstantBytes = std::max(usage_.most.pushConstantBytes, usage_.last.pushConstantBytes);
+                usage_.most.renderLists = std::max(usage_.most.renderLists, usage_.last.renderLists);
                 constants_.nextFrame();
             }
 
         private:
             FrameConstants &constants_;
+            uint32_t renderLists_;
             FrameUsage &usage_;
         };
 
@@ -144,22 +149,16 @@ namespace ngen::renderer
             rhi::TextureHandle depth;
         };
 
-        // What is made on the device to draw one render list of the frame.
-        struct ListResources
-        {
-            DeviceResources uniforms; // the frame group, the camera groups and their buffers
-            SpriteFrame sprites;
-        };
-
-        // Makes what the request's list needs, into `resources`, and gives what it draws. `resources` is empty, and
-        // keeps what was made when a step fails. Called after beginFrame. The list has passed checkList, or its action
-        // checkActions.
-        [[nodiscard]] std::expected<ListDraws, ngen::Error> prepareList(rhi::Device &device, const SpritePath &sprites,
-                                                                        const ListRequest &request,
+        // Writes the uniforms of the request's list, the frame's list of that index, makes what its sprites need, into
+        // `spriteFrame`, and gives what the list draws. `spriteFrame` is empty, and keeps what was made when a step
+        // fails. Called after beginFrame. The list has passed checkList, or its action checkActions.
+        [[nodiscard]] std::expected<ListDraws, ngen::Error> prepareList(const rhi::Device &device,
+                                                                        FrameUniforms &uniforms,
+                                                                        const SpritePath &sprites,
+                                                                        const ListRequest &request, const size_t index,
                                                                         const size_t stageCount,
-                                                                        ListResources &resources)
+                                                                        SpriteFrame &spriteFrame)
         {
-            resources.uniforms = DeviceResources(device);
             const RenderList &list = *request.list;
             rhi::SurfaceTransform transform = device.swapChainTransform();
             platform::PixelSize size = device.swapChainWindowSize();
@@ -174,15 +173,12 @@ namespace ngen::renderer
             rhi::BindGroupHandle frameGroup;
             if (!list.items().empty() || !list.meshes().empty() || !list.sprites().empty())
             {
-                const std::array<float, 4> rotation = frameRotation(transform);
-                const std::array<std::span<const std::byte>, 2> blocks{std::as_bytes(std::span(rotation)),
-                                                                       std::span<const std::byte>(request.lightPool)};
-                auto created = createUniformGroup(device, frameGroupLayout(), blocks, resources.uniforms);
-                if (!created)
+                auto written = uniforms.writeFrame(index, frameRotation(transform), request.lightPool);
+                if (!written)
                 {
-                    return std::unexpected(std::move(created.error()));
+                    return std::unexpected(std::move(written.error()));
                 }
-                frameGroup = *created;
+                frameGroup = *written;
             }
 
             // Draw items and mesh items of each stage, in list order.
@@ -195,17 +191,15 @@ namespace ngen::renderer
                 }
                 // checkList guarantees a stage with mesh items has a camera.
                 const Camera &camera = *cameraOf(list, StageId{static_cast<uint32_t>(i), request.stageList});
-                const std::array<float, 36> block = cameraBlock(camera);
-                const std::array<std::span<const std::byte>, 1> blocks{std::as_bytes(std::span(block))};
-                auto created = createUniformGroup(device, passGroupLayout(), blocks, resources.uniforms);
-                if (!created)
+                auto written = uniforms.writeCamera(index, i, cameraBlock(camera));
+                if (!written)
                 {
-                    return std::unexpected(std::move(created.error()));
+                    return std::unexpected(std::move(written.error()));
                 }
-                stages[i].cameraGroup = *created;
+                stages[i].cameraGroup = *written;
             }
 
-            if (auto prepared = sprites.prepare(list.sprites(), stageCount, size, resources.sprites); !prepared)
+            if (auto prepared = sprites.prepare(list.sprites(), stageCount, size, spriteFrame); !prepared)
             {
                 return std::unexpected(std::move(prepared.error()));
             }
@@ -214,14 +208,16 @@ namespace ngen::renderer
                              request.color,
                              request.depth,
                              std::move(stages),
-                             &resources.sprites,
+                             &spriteFrame,
                              frameGroup,
                              list.lights().size()};
         }
     } // namespace
 
-    Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
+    Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites,
+                       std::unique_ptr<FrameUniforms> uniforms)
         : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites)),
+          uniforms_(std::move(uniforms)),
           materials_(device, frameGroupLayout(), passGroupLayout(), targetsOf(configuration_)),
           constants_(configuration_.budget.pushConstantBytes)
     {
@@ -248,10 +244,13 @@ namespace ngen::renderer
             }
         };
         const std::vector<rhi::PipelineTarget> listTargets = targetsOf(configuration);
+        size_t mostStages = 0;
         for (uint32_t i = 0; i < listTargets.size(); ++i)
         {
+            const std::vector<StageDescription> &stages = stagesOf(configuration, StageListId{i});
+            mostStages = std::max(mostStages, stages.size());
             addOnce(spriteTargets, listTargets[i]);
-            if (std::ranges::any_of(stagesOf(configuration, StageListId{i}), &StageDescription::depth))
+            if (std::ranges::any_of(stages, &StageDescription::depth))
             {
                 addOnce(depthSpriteTargets, listTargets[i]);
             }
@@ -261,8 +260,14 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(sprites.error()));
         }
+        auto uniforms = FrameUniforms::create(device, configuration.budget.renderLists, mostStages);
+        if (!uniforms)
+        {
+            return std::unexpected(std::move(uniforms.error()));
+        }
         return std::unique_ptr<Renderer>(new Renderer(
-            device, std::move(configuration), std::make_unique<SpritePath>(std::move(*sprites))));
+            device, std::move(configuration), std::make_unique<SpritePath>(std::move(*sprites)),
+            std::make_unique<FrameUniforms>(std::move(*uniforms))));
     }
 
     std::optional<StageListId> Renderer::stageList(const std::string_view name) const
@@ -333,9 +338,18 @@ namespace ngen::renderer
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list,
                                                              const std::span<const RenderToTextureAction> actions)
     {
+        const size_t listCount = actions.size() + 1;
         // Declared first, so the constants are given back after the graph, which reads them, has run.
-        const RenderScope scope(constants_, usage_);
+        const RenderScope scope(constants_, static_cast<uint32_t>(listCount), usage_);
 
+        if (listCount > configuration_.budget.renderLists)
+        {
+            return std::unexpected(makeError(
+                ErrorCode::InvalidArgument,
+                "render: the frame has " + std::to_string(listCount) +
+                    " render lists, the main one and each action's, above the budget's renderLists of " +
+                    std::to_string(configuration_.budget.renderLists)));
+        }
         if (auto valid = checkActions(actions, configuration_, materials_, constants_, *device_); !valid)
         {
             return std::unexpected(std::move(valid.error()));
@@ -347,7 +361,7 @@ namespace ngen::renderer
 
         // The render lists in the order they are drawn.
         std::vector<ListRequest> requests;
-        requests.reserve(actions.size() + 1);
+        requests.reserve(listCount);
         for (size_t i = 0; i < actions.size(); ++i)
         {
             const RenderToTextureAction &action = actions[i];
@@ -384,14 +398,15 @@ namespace ngen::renderer
             return std::unexpected(std::move(error));
         };
 
-        // What is made for the frame lives until render returns, so after endFrame has been called. The graph runs its
-        // passes before then too. One entry per request, none of which moves: the draws point to their sprites.
-        std::vector<ListResources> resources(requests.size());
+        // What is made for the frame's sprites lives until render returns, so after endFrame has been called. The graph
+        // runs its passes before then too. One entry per request, none of which moves: the draws point to them.
+        std::vector<SpriteFrame> spriteFrames(requests.size());
         std::vector<ListDraws> lists;
         for (size_t i = 0; i < requests.size(); ++i)
         {
             const size_t stageCount = stagesOf(configuration_, requests[i].stageList).size();
-            auto prepared = prepareList(*device_, *sprites_, requests[i], stageCount, resources[i]);
+            auto prepared =
+                prepareList(*device_, *uniforms_, *sprites_, requests[i], i, stageCount, spriteFrames[i]);
             if (!prepared)
             {
                 return endFrameAndFail(std::move(prepared.error()));

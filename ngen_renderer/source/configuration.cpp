@@ -79,6 +79,11 @@ namespace ngen::renderer
                 return valid;
             }
         }
+
+        if (configuration.budget.renderLists == 0)
+        {
+            return invalid("budget.renderLists is 0, but every frame has the main render list");
+        }
         return {};
     }
 } // namespace ngen::renderer
