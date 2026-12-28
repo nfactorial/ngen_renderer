@@ -26,7 +26,7 @@ cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
 The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`, `example_instances`,
-`example_post_effects`) are written to `build/windows/example/Debug/`; all but `example_sprites` have their compiled
+`example_post_effects`, `example_photometric`) are written to `build/windows/example/Debug/`; all but `example_sprites` have their compiled
 shaders in a `shaders` folder beside them. Run those
 from that folder, as they load their shader by relative path.
 
@@ -36,7 +36,8 @@ ctest --test-dir build/windows -C Debug --output-on-failure     # macOS: ctest -
 ```
 This includes `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
 reports the missing file and exits with status 1, and the same for the materials of `example_mesh`,
-`example_materials` and `example_instances`, and for the material and the shader of `example_post_effects`.
+`example_materials`, `example_instances` and `example_photometric`, and for the material and the shader of
+`example_post_effects`.
 
 Options (pass with `-D<option>=ON|OFF`):
 - `NGEN_BUILD_EXAMPLE` (default ON): the example applications.

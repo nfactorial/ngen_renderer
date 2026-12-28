@@ -56,29 +56,6 @@ namespace
             ASSERT_TRUE(rendered.has_value()) << rendered.error().message;
             EXPECT_EQ(*rendered, FrameResult::Presented);
         }
-
-        // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps.
-        void expectNothingLive(const size_t pages)
-        {
-            EXPECT_EQ(renderer->materials().size(), 0u);
-            EXPECT_EQ(device.liveBindGroups(), groupsBefore);
-            EXPECT_EQ(device.liveTextures(), texturesBefore);
-            EXPECT_EQ(device.liveSamplers(), samplersBefore);
-            EXPECT_EQ(device.livePipelines(), pipelinesBefore);
-            EXPECT_EQ(device.liveShaders(), shadersBefore);
-            EXPECT_EQ(device.liveBuffers(), buffersBefore + pages);
-        }
-
-        // Creates the scene expecting it to fail, then destroys it.
-        void failToCreateAndDestroy(const ngen::ErrorCode code, const size_t pages)
-        {
-            const auto created = scene->create(forwarding, *renderer);
-            ASSERT_FALSE(created.has_value());
-            EXPECT_EQ(created.error().code, code);
-            scene->destroy();
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
-            expectNothingLive(pages);
-        }
     };
 } // namespace
 

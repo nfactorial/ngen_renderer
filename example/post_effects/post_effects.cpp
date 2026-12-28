@@ -24,6 +24,7 @@
 #include "../support/matrix.h"
 #include "../support/parameters.h"
 #include "../support/projection.h"
+#include "../support/texture.h"
 
 #include <glow_material_layout.h>
 
@@ -31,7 +32,6 @@
 
 #include <SDL3/SDL.h>
 
-#include <algorithm>
 #include <utility>
 
 namespace
@@ -85,13 +85,6 @@ namespace
     // Each cube's values, from the left: grey ones, and between them an orange and a blue glowing one.
     constexpr std::array<GlowParameters, example::kGlowCubeCount> kCubes = {
         kGrey, glowing({1.0f, 0.35f, 0.05f}), kGrey, glowing({0.1f, 0.4f, 1.0f}), kGrey};
-
-    // The size the window's is taken as: each side at least 1 and at most what a texture can be.
-    PixelSize textureSize(const PixelSize window)
-    {
-        return {std::clamp(window.width, 1u, ngen::rhi::kMaxTextureSize),
-                std::clamp(window.height, 1u, ngen::rhi::kMaxTextureSize)};
-    }
 
     // Each side halved, rounded up.
     PixelSize halfSize(const PixelSize size)

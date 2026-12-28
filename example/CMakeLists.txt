@@ -161,8 +161,8 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites, mesh, materials, instances and post effects examples are not built for Android: the APK packages the
-# triangle only.
+# The sprites, mesh, materials, instances, post effects and photometric examples are not built for Android: the APK
+# packages the triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
@@ -185,12 +185,16 @@ if (NOT ANDROID)
     example_configure(example_post_effects)
     example_add_material(example_post_effects glow post_effects/glow_material.slang)
     example_add_shader(example_post_effects post_effects FRAGMENT_ENTRIES brightMain blurMain toneMapMain)
+
+    add_executable(example_photometric photometric/main.cpp photometric/photometric.cpp)
+    example_configure(example_photometric)
+    example_add_material(example_photometric ivory photometric/ivory_material.slang)
 endif()
 
-# With a compiled shader (the triangle's or the post effects') or material (the mesh's, the materials', the instances' or
-# the post effects') missing, the example reports it and exits with status 1, printing nothing to stdout.
-# Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is checked by
-# running them (the human check), not here.
+# With a compiled shader (the triangle's or the post effects') or material (the mesh's, the materials', the instances',
+# the post effects' or the photometric's) missing, the example reports it and exits with status 1, printing nothing to
+# stdout. Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is
+# checked by running them (the human check), not here.
 if (NGEN_BUILD_TESTS)
     add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp
         tests/parameters_tests.cpp support/projection.cpp)
@@ -271,6 +275,17 @@ if (NGEN_BUILD_TESTS)
                 NGEN_TEST_GLOW_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/glow.spv"
                 NGEN_TEST_POST_EFFECTS_SHADER_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/post_effects.spv"
             GPU_TESTS "PostEffectsShader*"
+        )
+
+        example_add_missing_file_test(example_photometric_missing_material EXAMPLE example_photometric MISSING ivory)
+
+        # The photometric example's scene on the fake device and, on a real device and labelled gpu, what its material
+        # outputs.
+        example_add_scene_tests(example_photometric_tests
+            EXAMPLE example_photometric
+            SOURCES tests/photometric_tests.cpp tests/ivory_material_tests.cpp photometric/photometric.cpp
+            DEFINITIONS NGEN_TEST_IVORY_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_photometric_shaders/ivory.spv"
+            GPU_TESTS "IvoryMaterial*"
         )
 
         # The heap allocations of a warmed-up frame of three scenes, on a real device. Windows alone, because on macOS
