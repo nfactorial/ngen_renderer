@@ -552,7 +552,7 @@ no `Warning` or `Error`.
 
 ## Pending changes
 
-### Reused frame storage  [ready]
+### Reused frame storage  [draft]
 
 **Blocked by:** [Renderer](renderer.md), [Render graph](render_graph/render_graph.md), [Forward lighting](lighting/lighting.md)
 **Milestone:** [Zero-allocation frames](../../README.md)
@@ -611,3 +611,10 @@ forward declaration.
 - *Human check:* run `example_mesh` and `example_post_effects`, resizing the window: each looks as it did.
 
 **Delegation:** deep implementer, full review. State carried between frames is where stale draws come from.
+
+**Unanswered questions:**
+- What does a `render` that allocates nothing need to be given? "As much, or less" is more than the render graph gives: a
+  smaller frame can put a longer pass name or barrier list in a place that only held shorter ones, which allocates once.
+  Either the claim is narrowed to "given the same again, or no more at each place in the graph" (recommended: the graph
+  stays as built), or the graph sizes its storage so that "or less" holds. Either way the claim is false on Windows
+  until the index's *Separate barrier target spelling* line is built, so this change is blocked by it once it is planned.
