@@ -3,7 +3,7 @@
 // drawn over an image with the scene's own pipeline description, and read back. Labelled gpu.
 #include "post_effects.h"
 
-#include "half_float.h"
+#include "float_texture.h"
 #include "material_quad.h"
 #include "spirv_file.h"
 
@@ -25,7 +25,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using example::tests::drawQuad;
 using example::tests::expectPixel;
-using ngen::renderer::tests::halfFloat;
+using ngen::renderer::tests::makeFloatTexture;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::loadSpirv;
@@ -50,22 +50,7 @@ namespace
         // A float texture of the image's size, its texel (x, y) being colourAt(x, y).
         template <typename ColourAt> [[nodiscard]] TextureHandle makeSource(const ColourAt &colourAt)
         {
-            std::vector<uint16_t> texels;
-            for (uint32_t y = 0; y < kExtent.height; ++y)
-            {
-                for (uint32_t x = 0; x < kExtent.width; ++x)
-                {
-                    const Rgb colour = colourAt(x, y);
-                    texels.insert(texels.end(), {halfFloat(colour[0]), halfFloat(colour[1]), halfFloat(colour[2]),
-                                                 halfFloat(1)});
-                }
-            }
-            const auto texture = device().createTexture(
-                {kExtent.width, kExtent.height, TextureFormat::R16G16B16A16Float});
-            EXPECT_TRUE(texture.has_value());
-            const TextureHandle handle = texture.value_or(TextureHandle{});
-            EXPECT_TRUE(device().writeTexture(handle, std::as_bytes(std::span(texels))).has_value());
-            return handle;
+            return makeFloatTexture(device(), kExtent.width, kExtent.height, colourAt);
         }
 
         [[nodiscard]] TextureHandle makeFlatSource(const Rgb &colour)

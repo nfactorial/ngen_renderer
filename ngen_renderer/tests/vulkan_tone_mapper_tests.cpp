@@ -1,7 +1,7 @@
 // Spec: tone-mapper. Behaviour changes go through it.
 // What the tone mapper draws, on a real Vulkan device with validation on: its items are recorded into an image and read
 // back. Labelled gpu.
-#include "half_float.h"
+#include "float_texture.h"
 #include "material_draw.h"
 
 #include <ngen/renderer/tone_mapper.h>
@@ -17,7 +17,7 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
-using ngen::renderer::tests::halfFloat;
+using ngen::renderer::tests::makeFloatTexture;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::Pixel;
@@ -49,27 +49,6 @@ namespace
         {
             mapper.reset();
             VulkanDeviceOffscreenTest::TearDown();
-        }
-
-        // A float texture of the size, its texel (x, y) being colourAt(x, y).
-        template <typename ColourAt>
-        [[nodiscard]] TextureHandle makeSource(const uint32_t width, const uint32_t height, const ColourAt &colourAt)
-        {
-            std::vector<uint16_t> texels;
-            for (uint32_t y = 0; y < height; ++y)
-            {
-                for (uint32_t x = 0; x < width; ++x)
-                {
-                    const Rgb colour = colourAt(x, y);
-                    texels.insert(texels.end(), {halfFloat(colour[0]), halfFloat(colour[1]), halfFloat(colour[2]),
-                                                 halfFloat(1)});
-                }
-            }
-            const auto texture = device().createTexture({width, height, TextureFormat::R16G16B16A16Float});
-            EXPECT_TRUE(texture.has_value());
-            const TextureHandle handle = texture.value_or(TextureHandle{});
-            EXPECT_TRUE(device().writeTexture(handle, std::as_bytes(std::span(texels))).has_value());
-            return handle;
         }
 
         // Clears the image, draws the tone mapper's item of the texture over the area, and gives the pixels.
@@ -144,8 +123,8 @@ TEST_F(VulkanRendererToneMapper, OneColourComesOutThroughTheFittedCurveSrgbEncod
     {
         SCOPED_TRACE(testing::Message() << current.texture[0] << ", " << current.texture[1] << ", "
                                         << current.texture[2]);
-        const TextureHandle source =
-            makeSource(kExtent.width, kExtent.height, [&](uint32_t, uint32_t) { return current.texture; });
+        const TextureHandle source = makeFloatTexture(device(), kExtent.width, kExtent.height,
+                                                      [&](uint32_t, uint32_t) { return current.texture; });
         expectColor(drawItem(source), {current.output[0], current.output[1], current.output[2], 1}, 2);
     }
 }
@@ -153,7 +132,7 @@ TEST_F(VulkanRendererToneMapper, OneColourComesOutThroughTheFittedCurveSrgbEncod
 TEST_F(VulkanRendererToneMapper, AnAreaOfTheRightHalfLeavesTheLeftHalfAsItWas)
 {
     const TextureHandle white =
-        makeSource(kExtent.width, kExtent.height, [](uint32_t, uint32_t) { return Rgb{1, 1, 1}; });
+        makeFloatTexture(device(), kExtent.width, kExtent.height, [](uint32_t, uint32_t) { return Rgb{1, 1, 1}; });
     expectDrawn(drawItem(white, {0.5f, 0, 0.5f, 1}),
                 [](const uint32_t x, uint32_t) { return x >= kExtent.width / 2; }, kWhite);
 }
@@ -161,11 +140,11 @@ TEST_F(VulkanRendererToneMapper, AnAreaOfTheRightHalfLeavesTheLeftHalfAsItWas)
 // The texture has a texel for each pixel of the area, so each pixel reads one texel.
 TEST_F(VulkanRendererToneMapper, TheTexturesTopLeftTexelIsAtTheAreasTopLeft)
 {
-    const TextureHandle source = makeSource(kExtent.width / 2, kExtent.height / 2, [](const uint32_t x,
-                                                                                      const uint32_t y) {
-        const float value = x == 0 && y == 0 ? 1.0f : 0.0f;
-        return Rgb{value, value, value};
-    });
+    const TextureHandle source = makeFloatTexture(
+        device(), kExtent.width / 2, kExtent.height / 2, [](const uint32_t x, const uint32_t y) {
+            const float value = x == 0 && y == 0 ? 1.0f : 0.0f;
+            return Rgb{value, value, value};
+        });
     const std::vector<Pixel> pixels = drawItem(source, {0.5f, 0.5f, 0.5f, 0.5f});
     ASSERT_EQ(pixels.size(), size_t{kExtent.width} * kExtent.height);
     for (uint32_t i = 0; i < pixels.size(); ++i)
@@ -189,7 +168,7 @@ TEST_F(VulkanRendererToneMapper, TheTexturesTopLeftTexelIsAtTheAreasTopLeft)
 TEST_F(VulkanRendererToneMapper, TheAreaIsInTheWindowsOrientationUnderTheFramesRotation)
 {
     const TextureHandle white =
-        makeSource(kExtent.width, kExtent.height, [](uint32_t, uint32_t) { return Rgb{1, 1, 1}; });
+        makeFloatTexture(device(), kExtent.width, kExtent.height, [](uint32_t, uint32_t) { return Rgb{1, 1, 1}; });
     expectDrawn(drawItem(white, {0.5f, 0, 0.5f, 1}, {0, -1, 1, 0}),
                 [](uint32_t, const uint32_t y) { return y >= kExtent.height / 2; }, kWhite);
 }
