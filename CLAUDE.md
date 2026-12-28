@@ -18,7 +18,12 @@ Run the commands for the machine you are on.
 cmake --preset windows
 cmake --build --preset windows
 ctest --test-dir build/windows -C Debug --output-on-failure
+cmake --build --preset windows-allocation
+ctest --test-dir build/windows -C RelWithDebInfo -L allocation --output-on-failure
 ```
+
+The last two check that a warmed-up frame of the instances, mesh and post effects scenes makes no more heap allocations
+than its limit. They need an optimised build, because MSVC's Debug containers allocate for themselves.
 
 **macOS:**
 

@@ -27,6 +27,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   `example_post_effects_missing_shader` (`tests/missing_shader.cmake`), which run an example without its shader or
   material; `example_support_tests` (the frame step, the projection and the parameter bytes);
   `example_draw_frame_tests` (one frame of the frame loop on the fake device);
+  `example_allocation_tests` (the heap allocations of a warmed-up frame of the instances, mesh and post effects scenes
+  on a real device; Windows only, run in `RelWithDebInfo` only, labelled `gpu` and `allocation`);
   `example_triangle_tests` (the triangle scene on the fake device);
   `example_mesh_tests` (the mesh scene on the fake device and, labelled `gpu`, its material's output);
   `example_materials_tests` (the materials scene on the fake device, its cache file and messages, and, labelled `gpu`,
