@@ -345,7 +345,7 @@ its own descriptor set, written once. Drawing with another instance changes one 
 ## Per-frame constants: a fixed budget the game states
 
 **Selected:** the game states what a frame may use when it creates the renderer, in its own terms: bytes of push
-constants, render lists, and sprites. The renderer allocates that once, so nothing can leak or fragment. A frame
+constants, render lists, sprites and draws. The renderer allocates that once, so nothing can leak or fragment. A frame
 that needs more is an error: the developer then looks at what the frame is doing, or raises the budget. The game can
 read what the last frame used, and the most any has, to see how it is doing during development.
 

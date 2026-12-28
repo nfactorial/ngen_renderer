@@ -552,57 +552,134 @@ no `Warning` or `Error`.
 
 ## Pending changes
 
-### Reused frame storage  [draft]
+### Fixed graph storage  (in [Render graph](render_graph/render_graph.md))
 
-**Blocked by:** [Renderer](renderer.md), [Render graph](render_graph/render_graph.md), [Forward lighting](lighting/lighting.md)
+### Draw budget  [ready]
+
+**Blocked by:** [Renderer](renderer.md)
 **Milestone:** [Zero-allocation frames](../../README.md)
 
-**Brief:** The renderer keeps the lists, light pools, render graph and names it works with from frame to frame, so a
-warmed-up `render` allocates nothing.
+**Brief:** The game's budget states how many draws a frame may have, as it does sprites, and a frame with more is an error.
 
 **Changes:**
-- **Add** (Constraints and key decisions): Once frames have grown the renderer's storage, a `render` given as much, or
-  less, allocates nothing on the heap, unless it returns an error, makes a sprite pair's group or the device allocates to
-  remake its swap chain. A name or message is made only for an error, but for the passes' names, which are kept.
-- **Replace** (Renderer, Interface, `stageDraws`): "`std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage," with
-  "`void stageDraws(const RenderList&, size_t stageCount, std::vector<StageDraws> &stages)`: fills `stages`, whose storage
-  is reused, with one entry per stage,"
+- **Replace** (Configuration, Interface): "`struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; }`"
+  with "`struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; uint32_t draws = 4096; }`"
+- **Replace** (Configuration, Interface): "`sprites` the sprites of a frame, over all its render lists, 0 being a
+  game that draws none." with "`sprites` the sprites of a frame, over all its render lists, 0 being a game that draws none;
+  `draws` its draw items and mesh items together, over all its render lists, 0 being a game that draws only sprites."
+- **Replace** (Renderer, Requirements): "It then checks that the frame's lists hold at most `budget.sprites` sprites
+  together, or returns `InvalidArgument` naming both numbers, and begins no frame." with "It then checks that the frame's
+  lists hold at most `budget.sprites` sprites together, and then at most `budget.draws` draw items and mesh items together,
+  or returns `InvalidArgument` naming both numbers, and begins no frame."
+- **Add** (Renderer, Acceptance): With a budget of 2 draws, an action's mesh item and two draw items of the main list make
+  `render` return `InvalidArgument` naming 3 and 2, and begin no frame; with one of the draw items gone, the frame is drawn.
+  `usage()` gives 3 draws as the most and 2 as the last. A frame over both budgets reports its sprites. With a budget of 0,
+  a frame of sprites alone is drawn.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/configuration.h`, `ngen_renderer/source/renderer.cpp` (`RenderScope`,
+`Renderer::render`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/configuration.h` `FrameBudget` | modify | code |
+| `ngen_renderer/include/ngen/renderer/renderer.h` `FrameUsage` | modify | code |
+| `ngen_renderer/source/renderer.cpp` | modify | code |
+| `ngen_renderer/tests/` (the draw item, sprite and texture action tests) | modify | code |
+
+**Fixed:** the message is worded as the sprites' is, saying `draw items and mesh items` and `the budget's draws`.
+**Free:** private helpers, and the tests.
+**Guardrails:**
+- A draw item counts once whatever its `instanceCount`.
+- `FrameUsage` starts with `draws` 0, not the budget's default.
+
+**Done when:**
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · tests, build and the Android APK pass,
+  existing tests each checking what it checked
+- *Human check:* none beyond the test run: no example comes near 4096 draws.
+
+**Delegation:** Sonnet implementer, full review. It follows the sprites' budget, but it is a public interface.
+
+### Reused frame storage  [ready]
+
+**Blocked by:** [Renderer](renderer.md), [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md) › `Fixed graph storage`, [Renderer](renderer.md) › `Draw budget`
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** Everything `render` works in is allocated once, when the renderer is created, at the size its budget and stages
+allow, and used again every frame. It never grows, so a frame allocates nothing in the renderer, whatever its shape.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "The renderer allocates it when it is created and never exceeds or grows it:
+  a request over it is an error naming the amounts." with "The renderer allocates it when it is created and never exceeds
+  or grows it: a request over it is an error naming the amounts, and the game then draws less or states a larger budget. So
+  a `render` allocates nothing on the heap in the renderer, whatever its lists hold and from the first frame on, unless it
+  returns an error or makes a sprite pair's group. What the device allocates is the device's."
+- **Replace** (Renderer, Interface): "`struct StageDraws { std::vector<const DrawItem*> items; std::vector<const MeshItem*> meshes; rhi::BindGroupHandle cameraGroup; }`
+  and `std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage, holding that stage's
+  draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`." with
+  "`struct StageDraws { std::span<const uint32_t> items; std::span<const uint32_t> meshes; rhi::BindGroupHandle cameraGroup; }`
+  and `size_t stageDraws(const RenderList&, std::span<uint32_t> places, std::span<StageDraws> stages)`: fills `stages`, one
+  entry per stage, with the places in the list of that stage's draw items and of its mesh items, each in list order, and a
+  null camera group. The places are written to the front of `places`, which has room for one for each draw item and mesh
+  item of the list, and it returns how many it wrote. The list must have passed `checkList`."
+- **Replace** (Renderer, Interface): "`struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; std::vector<StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`"
+  with "`struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; const RenderList *list; std::span<const StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`", and after "the textures
+  are null for the main one." add "`list` is the render list the places in `stages` are of."
 - **Replace** (Renderer, Interface): "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&)`"
-  with "`void buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&, FrameGraph &frame)`,
-  `struct FrameGraph` holding the `RenderGraph graph` and what filling it needs, kept from frame to frame: it is cleared
-  first and its storage reused, and its graph is executed before it is filled again"
+  with "`class FrameGraph`, made from a `RendererConfiguration`, neither copied nor moved, holding a `RenderGraph` of its
+  `graphLimits` and all that filling it needs, allocated when it is made; and
+  `RenderGraph &buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&, FrameGraph&)`,
+  which clears the frame graph's `RenderGraph`, fills it and returns it"
 - **Replace** (Forward lighting › Lights, Interface): "`std::expected<std::vector<std::byte>, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights)`:
   `kLightPoolBytes` bytes in `LightPoolData`'s layout, lights in the order given." with
   "`std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights, std::span<std::byte, kLightPoolBytes> pool)`:
-  writes `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was."
+  writes all of `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was."
 - **Add** (Forward lighting › Lights, Acceptance): Packing no lights into a pool that held 256 gives the same bytes as
-  packing them into a zeroed one.
+  packing them into a zeroed one. A failed packing leaves the pool's bytes as they were.
 - **Add** (Renderer, Acceptance): A frame of an action with a mesh item and a sprite and a main list with a draw item, then
   a frame of the main list alone with a mesh item in another stage, records for the second what a new renderer records for
   it.
+- **Add** (Renderer, Acceptance): With a budget of 3 lists, 8 sprites and 8 draws, and not counting what is allocated
+  inside a call to the device or its command list, these frames, one after another from a new renderer's first, allocate
+  nothing: the main list with one draw item; then two actions and the main list, holding 8 draws, most of them in one stage
+  of one action; then the main list alone with 8 draws in another stage. A frame of one sprite of each of two textures, then
+  one of 8 sprites alternating between the two, allocates nothing in the second.
 
-**Read first:** `ngen_renderer/source/{renderer,frame_steps,lighting}.cpp`, `ngen_renderer/source/frame_steps.h`,
-`ngen_renderer/include/ngen/renderer/render_graph.h`.
+**Read first:** `ngen_renderer/source/{renderer,frame_steps,sprite_path,lighting}.cpp`, `ngen_renderer/source/frame_steps.h`,
+`ngen_renderer/source/sprite_path.h`, `ngen_renderer/include/ngen/renderer/render_graph.h`,
+`ngen_renderer/tests/forwarding_device.h`.
 
 **Touchpoints:**
 
 | Path / symbol | Create / modify | Kind |
 |---|---|---|
 | `ngen_renderer/source/{renderer,frame_steps}.cpp`, `ngen_renderer/source/frame_steps.h`, `ngen_renderer/include/ngen/renderer/renderer.h` | modify | code |
+| `ngen_renderer/source/sprite_path.h`, `ngen_renderer/source/sprite_path.cpp` | modify | code |
 | `ngen_renderer/include/ngen/renderer/lighting.h`, `ngen_renderer/source/lighting.cpp` | modify | code |
-| `ngen_renderer/tests/` (`material_draw.h`, and the lighting, light, frame step and texture action tests) | modify | code |
+| `ngen_renderer/tests/` (`material_draw.h`, and the lighting, light, frame step, sprite and texture action tests) | modify | code |
 | `example/tests/allocation_tests.cpp` | modify | code |
 
-**Fixed:** every message and pass name. The frame's kept storage is internal: no public header shows its type but by a
-forward declaration.
-**Free:** how the storage is grouped, private helpers, and the tests.
+**Fixed:** every message and pass name. The renderer's storage is internal: no public header shows its type but by a
+forward declaration. Sizes: one block of `budget.draws` places, shared by every stage of every list; a `StageDraws` for
+each stage of the longest stage list, for each of `budget.renderLists` lists; a light pool for each list; and one block
+each of `budget.sprites` sort places, instances and batches, shared by every list.
+**Free:** how the storage is grouped, private helpers, and the tests, which count with `ngen_allocation_counter`
+(`ngen_rhi/tests/allocation_counter.h`).
 **Guardrails:**
-- Clearing an outer vector frees the inner ones: keep the elements and a count of those in use.
-- A pass's `record` captures one pointer, to a kept entry for the pass that holds what it draws, because the standard
+- Nothing is sized by what a frame holds: no container is resized past, or added to beyond, the room made at creation. The
+  budget's checks come first, so all that follows fits.
+- A list's batches start at its first sprite's place in the batches' block: it has at most one for each sprite, so lists
+  never overlap.
+- A pass's `record` captures one pointer, to an entry for the pass that holds what it draws, because the standard
   libraries differ in how much a `std::function` holds without allocating, and one pointer fits all of them. The entries
-  don't move while the graph refers to them.
-- An action's name goes into each error's own `return`; the checks take the action's index, not a string made for it.
-- The storage points into the lists of the frame drawn: nothing reads those pointers after `render` returns.
+  don't move while the graph refers to them, also when the `Renderer` is moved.
+- An error's text, an action's name included, is made in the error's own `return`: the checks take the action's index. A
+  pass's name is written into room made at creation.
+- The counting test holds in MSVC's Debug build too, where making any container or `std::string` allocates, so a frame
+  makes none.
+- The storage refers to the lists of the frame drawn: nothing reads through it after `render` returns.
+- The storage is allocated after the device's resources, so an absurd `renderLists` still fails as a device error first.
 
 **Done when:**
 - *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation test counts nothing made
@@ -611,10 +688,3 @@ forward declaration.
 - *Human check:* run `example_mesh` and `example_post_effects`, resizing the window: each looks as it did.
 
 **Delegation:** deep implementer, full review. State carried between frames is where stale draws come from.
-
-**Unanswered questions:**
-- What does a `render` that allocates nothing need to be given? "As much, or less" is more than the render graph gives: a
-  smaller frame can put a longer pass name or barrier list in a place that only held shorter ones, which allocates once.
-  Either the claim is narrowed to "given the same again, or no more at each place in the graph" (recommended: the graph
-  stays as built), or the graph sizes its storage so that "or less" holds. Either way the claim is false on Windows
-  until the index's *Separate barrier target spelling* line is built, so this change is blocked by it once it is planned.

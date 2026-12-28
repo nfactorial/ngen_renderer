@@ -93,3 +93,7 @@ the command list then records the command, or skips it and sends the error's mes
   storage, with MSVC when the handle's index and generation have more than 4 digits between them.
 - A failed `checkBeginRendering` changes nothing; a command list that then cannot begin
   the pass for a reason of its own does not call `beginRendering`, so no transition is made.
+
+## Pending changes
+
+### Separate barrier target spelling  (in [RHI barriers](rhi/barriers/barriers.md))

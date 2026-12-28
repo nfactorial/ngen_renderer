@@ -24,8 +24,6 @@ backend) and renderer.
 
 Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
 
-- Separate barrier target spelling (change to `rhi-barriers`, with `render-graph`): `BarrierTargetTraits` loses `spelling`, and a public function builds it only when a message needs it, so a barrier allocates nothing however long its texture handle's numbers are, which a test shows; the render graph's `kindTraits` goes; decided by the answerer for Reused graph storage item 8.D1.
-
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
