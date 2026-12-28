@@ -8,8 +8,7 @@
 
 namespace example
 {
-    // The bytes of a parameter struct, as a material's or an instance's `parameters`, or a draw item's push constants,
-    // take them.
+    // The bytes of a parameter struct, as a material's or an instance's `parameters` take them.
     // Only a trivially copyable struct or class is accepted: anything else does not compile.
     template <typename T>
         requires std::is_class_v<T> && std::is_trivially_copyable_v<T>

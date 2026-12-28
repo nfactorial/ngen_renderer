@@ -307,12 +307,16 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWithAGroupAndPushConstantsWith
     item.pipeline = *pipeline;
     item.vertexCount = 3;
     item.group = *group;
-    const auto tintBytes = std::as_bytes(std::span(tint));
-    item.pushConstants.assign(tintBytes.begin(), tintBytes.end());
-    list.add(item);
 
     for (int frame = 0; frame < 3; ++frame)
     {
+        // The constants last one render, so each frame adds them again.
+        const auto pushed = (*renderer)->frameConstants().add(std::as_bytes(std::span(tint)));
+        ASSERT_TRUE(pushed.has_value()) << pushed.error().message;
+        item.pushConstants = *pushed;
+        list.clear();
+        list.add(item);
+
         const auto result = (*renderer)->render(list);
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);

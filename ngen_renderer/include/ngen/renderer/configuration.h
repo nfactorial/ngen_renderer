@@ -44,6 +44,15 @@ namespace ngen::renderer
         std::array<float, 4> clearColor = {0, 0, 0, 1};
     };
 
+    // What one frame may use. The renderer allocates it when it is created and never exceeds or grows it: a request
+    // over it is an error.
+    struct FrameBudget
+    {
+        uint32_t pushConstantBytes = 65536; // of draw items' push constants
+
+        bool operator==(const FrameBudget &) const = default;
+    };
+
     // The fixed description of a renderer: its lighting path, its main stages, in order, and its stage lists that draw
     // to textures. `stages` and `clearColor` are the main stage list's, and `textureLists[i]` is `StageListId{i + 1}`.
     struct RendererConfiguration
@@ -52,6 +61,7 @@ namespace ngen::renderer
         std::vector<StageDescription> stages = defaultStages();
         std::array<float, 4> clearColor = {0, 0, 0, 1};
         std::vector<TextureStageList> textureLists;
+        FrameBudget budget;
     };
 
     // Each stage list has at least one stage; stage names are non-empty and unique in their list, and texture stage

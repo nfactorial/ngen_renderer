@@ -136,6 +136,15 @@ namespace
             takeScene(std::make_unique<example::PostEffects>(std::move(*material), std::move(*effects)));
         }
 
+        // The push constants of an item of a frame that has not been rendered.
+        [[nodiscard]] std::vector<std::byte> pushedBytes(const DrawItem &item) const
+        {
+            const auto bytes = renderer->frameConstants().bytes(item.pushConstants);
+            EXPECT_TRUE(bytes.has_value());
+            const std::span<const std::byte> pushed = bytes.value_or(std::span<const std::byte>{});
+            return {pushed.begin(), pushed.end()};
+        }
+
         // Renders the frame, and gives its passes.
         [[nodiscard]] std::vector<Pass> render(const example::SceneFrame &frame)
         {
@@ -554,8 +563,8 @@ TEST_F(PostEffectsScene, TheSizedTexturesAreRemadeOnlyWhenTheSizeChanges)
         EXPECT_EQ(descriptionOf(small.actions[i].color).width, 321u);
         EXPECT_EQ(descriptionOf(small.actions[i].color).height, 1u);
     }
-    EXPECT_EQ(floatsOf(small.actions[2].list.items()[0].pushConstants), (std::array{1.5f / 321, 0.0f, 0.0f, 0.0f}));
-    EXPECT_EQ(floatsOf(small.actions[3].list.items()[0].pushConstants), (std::array{0.0f, 1.5f, 0.0f, 0.0f}));
+    EXPECT_EQ(floatsOf(pushedBytes(small.actions[2].list.items()[0])), (std::array{1.5f / 321, 0.0f, 0.0f, 0.0f}));
+    EXPECT_EQ(floatsOf(pushedBytes(small.actions[3].list.items()[0])), (std::array{0.0f, 1.5f, 0.0f, 0.0f}));
     EXPECT_EQ(small.actions[0].list.cameras()[0].camera.projection, example::makeProjection({641, 1}));
     (void)render(small);
     ASSERT_NO_FATAL_FAILURE(finishFrames());
@@ -601,6 +610,26 @@ TEST_F(PostEffectsScene, ADrawThatFailsReturnsItsErrorAndTheNextMakesEverything)
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
     expectNothingLive(1);
+}
+
+// Each of the four effects takes 16 bytes of push constants: the third bloom draw does not fit in 32, the tone
+// mapping's in 48.
+TEST_F(PostEffectsScene, ADrawReturnsTheErrorOfPushConstantsThatDoNotFitTheBudget)
+{
+    for (const uint32_t bytes : {32u, 48u})
+    {
+        SCOPED_TRACE(bytes);
+        RendererConfiguration configuration = example::postEffectsConfiguration();
+        configuration.budget.pushConstantBytes = bytes;
+        ASSERT_NO_FATAL_FAILURE(createRenderer(configuration));
+        ASSERT_NO_FATAL_FAILURE(createScene());
+
+        example::SceneFrame frame;
+        const auto drawn = scene->draw(frame, {640, 480});
+
+        ASSERT_FALSE(drawn.has_value());
+        EXPECT_EQ(drawn.error().code, ngen::ErrorCode::InvalidArgument);
+    }
 }
 
 TEST_F(PostEffectsScene, DestroyAfterAFailedDrawLeavesNothing)

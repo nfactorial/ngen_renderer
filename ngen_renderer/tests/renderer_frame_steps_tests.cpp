@@ -39,7 +39,7 @@ namespace
     {
         const ListDraws draws{
             {}, {}, {}, stageDraws(list, config.stages.size()), &sprites, BindGroupHandle{}, list.lights().size()};
-        const RenderGraph graph = buildFrameGraph(config, {&draws, 1}, renderer.materials());
+        const RenderGraph graph = buildFrameGraph(config, {&draws, 1}, renderer.materials(), renderer.frameConstants());
         auto result = graph.compile();
         return std::move(result).value();
     }
@@ -53,7 +53,7 @@ TEST_F(RendererTest, CheckListNamesDrawItemZeroForAnItemOfAStageThatIsNotConfigu
     list.add(draw);
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -67,7 +67,7 @@ TEST_F(RendererTest, CheckListNamesMeshItemZeroForAMeshItemWhoseStageHasNoCamera
     list.add(mesh("Opaque", makeMaterial(*renderer), makeBuffer(), makeIndexBuffer()));
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -84,7 +84,7 @@ TEST_F(RendererTest, CheckListNamesSpriteZeroForASpriteOfWidthZero)
     list.add(flat);
     const DeviceCounts before = snapshot(device);
 
-    const auto result = checkList(list, renderer->configuration(), renderer->materials());
+    const auto result = checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants());
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
@@ -98,7 +98,8 @@ TEST_F(RendererTest, CheckListSucceedsOnAListWithOneValidDrawItem)
     list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
     const DeviceCounts before = snapshot(device);
 
-    EXPECT_TRUE(checkList(list, renderer->configuration(), renderer->materials()).has_value());
+    EXPECT_TRUE(
+        checkList(list, renderer->configuration(), renderer->materials(), renderer->frameConstants()).has_value());
 
     expectDeviceUntouched(device, before);
 }
@@ -111,12 +112,41 @@ TEST_F(RendererTest, CheckActionsNamesTheActionAtFaultAndSucceedsOnAValidOne)
     const std::vector<RenderToTextureAction> wrong{{kView, color, depth, {}}, {StageListId{2}, color, depth, {}}};
     const DeviceCounts before = snapshot(device);
 
-    EXPECT_TRUE(checkActions(valid, withView(), renderer->materials(), device).has_value());
-    const auto result = checkActions(wrong, withView(), renderer->materials(), device);
+    const FrameConstants &constants = renderer->frameConstants();
+    EXPECT_TRUE(checkActions(valid, withView(), renderer->materials(), constants, device).has_value());
+    const auto result = checkActions(wrong, withView(), renderer->materials(), constants, device);
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
     EXPECT_TRUE(result.error().message.starts_with("render: action 1: ")) << result.error().message;
+    expectDeviceUntouched(device, before);
+}
+
+TEST_F(RendererTest, CheckListAndCheckActionsNameADrawItemWhoseConstantsAreFromAnEarlierFrame)
+{
+    FrameConstants constants(16);
+    DrawItem draw = item("Opaque", makePipeline(), makeBuffer(), 3);
+    draw.pushConstants = constants.add(std::vector<std::byte>(16)).value();
+    RenderList list;
+    list.add(draw);
+    draw.stage = kViewOpaque;
+    std::vector<RenderToTextureAction> actions{{kView, makeViewColor(), makeViewDepth(), {}}};
+    actions[0].list.add(draw);
+    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), constants).has_value());
+    EXPECT_TRUE(checkActions(actions, withView(), renderer->materials(), constants, device).has_value());
+
+    constants.nextFrame();
+    const DeviceCounts before = snapshot(device);
+    const auto inList = checkList(list, withView(), renderer->materials(), constants);
+    const auto inAction = checkActions(actions, withView(), renderer->materials(), constants, device);
+
+    ASSERT_FALSE(inList.has_value());
+    EXPECT_EQ(inList.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(inList.error(), "draw item 0")) << inList.error().message;
+    EXPECT_TRUE(mentions(inList.error(), "earlier frame")) << inList.error().message;
+    ASSERT_FALSE(inAction.has_value());
+    EXPECT_EQ(inAction.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(inAction.error().message.starts_with("render: action 0: draw item 0")) << inAction.error().message;
     expectDeviceUntouched(device, before);
 }
 
@@ -125,8 +155,8 @@ TEST_F(RendererTest, CheckListTakesTheStagesOfTheStageListGiven)
     RenderList list;
     list.add(sprite(kViewUi, makeTexture(), makeSampler()));
 
-    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), kView).has_value());
-    const auto inMain = checkList(list, withView(), renderer->materials());
+    EXPECT_TRUE(checkList(list, withView(), renderer->materials(), renderer->frameConstants(), kView).has_value());
+    const auto inMain = checkList(list, withView(), renderer->materials(), renderer->frameConstants());
     ASSERT_FALSE(inMain.has_value());
     EXPECT_TRUE(mentions(inMain.error(), "sprite 0")) << inMain.error().message;
 }
@@ -153,7 +183,8 @@ TEST_F(RendererTest, BuildFrameGraphGivesTheActionsPassesInOrderBeforeTheMainLis
     };
     const DeviceCounts before = snapshot(device);
 
-    const auto graph = buildFrameGraph(withView(), lists, renderer->materials()).compile();
+    const auto graph =
+        buildFrameGraph(withView(), lists, renderer->materials(), renderer->frameConstants()).compile();
 
     ASSERT_TRUE(graph.has_value()) << graph.error().message;
     struct Expected
@@ -203,7 +234,7 @@ TEST_F(RendererTest, BuildFrameGraphClearsOneDepthOnlyInTheFirstDepthPassOfEachA
         {kView, color, depth, stageDraws(list, 2), &sprites, {}, 0},
     };
 
-    const auto graph = buildFrameGraph(config, lists, renderer->materials()).compile();
+    const auto graph = buildFrameGraph(config, lists, renderer->materials(), renderer->frameConstants()).compile();
 
     ASSERT_TRUE(graph.has_value()) << graph.error().message;
     ASSERT_EQ(graph->passes.size(), 4u);

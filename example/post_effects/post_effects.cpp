@@ -99,16 +99,23 @@ namespace
         return {(size.width + 1) / 2, (size.height + 1) / 2};
     }
 
-    // A full-screen draw with an effect's pipeline and group, `values` being its push constants.
-    ngen::renderer::DrawItem effectItem(const ngen::renderer::StageId stage, const ngen::rhi::PipelineHandle pipeline,
-                                        const ngen::rhi::BindGroupHandle group, const std::array<float, 4> &values)
+    // A full-screen draw with an effect's pipeline and group, `values` being its push constants, kept in `constants`.
+    std::expected<ngen::renderer::DrawItem, ngen::Error> effectItem(
+        ngen::renderer::FrameConstants &constants, const ngen::renderer::StageId stage,
+        const ngen::rhi::PipelineHandle pipeline, const ngen::rhi::BindGroupHandle group,
+        const std::array<float, 4> &values)
     {
+        const auto pushed = constants.add(std::as_bytes(std::span(values)));
+        if (!pushed)
+        {
+            return std::unexpected(pushed.error());
+        }
         ngen::renderer::DrawItem item;
         item.stage = stage;
         item.pipeline = pipeline;
         item.vertexCount = 3;
         item.group = group;
-        item.pushConstants = example::parameterBytes(values);
+        item.pushConstants = *pushed;
         return item;
     }
 
@@ -399,23 +406,46 @@ namespace example
         frame.actions.push_back(std::move(action));
     }
 
-    void PostEffects::addEffects(SceneFrame &frame) const
+    std::expected<void, ngen::Error> PostEffects::addEffects(SceneFrame &frame) const
     {
-        const auto addAction = [&](const ngen::rhi::TextureHandle target, const ngen::rhi::PipelineHandle pipeline,
-                                   const ngen::rhi::BindGroupHandle group, const std::array<float, 4> &values) {
-            ngen::renderer::RenderToTextureAction action{effectList_, target, {}, {}};
-            action.list.add(effectItem(effectStage_, pipeline, group, values));
-            frame.actions.push_back(std::move(action));
+        // One effect that draws to a texture, as an action of its own.
+        struct Effect
+        {
+            ngen::rhi::TextureHandle target;
+            ngen::rhi::PipelineHandle pipeline;
+            ngen::rhi::BindGroupHandle group;
+            std::array<float, 4> values;
         };
         // The blur's step between samples, in the bloom textures' (u, v).
         const PixelSize half = halfSize(sized_.size);
         const float across = kBlurRadius / static_cast<float>(half.width);
         const float down = kBlurRadius / static_cast<float>(half.height);
+        const std::array<Effect, 3> effects = {{
+            {sized_.bloomA, brightPipeline_, sized_.bright, {kBrightThreshold, 0, 0, 0}},
+            {sized_.bloomB, blurPipeline_, sized_.blurAcross, {across, 0, 0, 0}},
+            {sized_.bloomA, blurPipeline_, sized_.blurDown, {0, down, 0, 0}},
+        }};
 
-        addAction(sized_.bloomA, brightPipeline_, sized_.bright, {kBrightThreshold, 0, 0, 0});
-        addAction(sized_.bloomB, blurPipeline_, sized_.blurAcross, {across, 0, 0, 0});
-        addAction(sized_.bloomA, blurPipeline_, sized_.blurDown, {0, down, 0, 0});
-        frame.list.add(effectItem(postProcess_, toneMapPipeline_, sized_.toneMap, {kExposure, kBloomStrength, 0, 0}));
+        ngen::renderer::FrameConstants &constants = renderer_->frameConstants();
+        for (const Effect &effect : effects)
+        {
+            auto item = effectItem(constants, effectStage_, effect.pipeline, effect.group, effect.values);
+            if (!item)
+            {
+                return std::unexpected(std::move(item.error()));
+            }
+            ngen::renderer::RenderToTextureAction action{effectList_, effect.target, {}, {}};
+            action.list.add(*item);
+            frame.actions.push_back(std::move(action));
+        }
+        auto toneMap = effectItem(constants, postProcess_, toneMapPipeline_, sized_.toneMap,
+                                  {kExposure, kBloomStrength, 0, 0});
+        if (!toneMap)
+        {
+            return std::unexpected(std::move(toneMap.error()));
+        }
+        frame.list.add(*toneMap);
+        return {};
     }
 
     std::expected<void, ngen::Error> PostEffects::draw(SceneFrame &frame, const PixelSize size)
@@ -429,7 +459,10 @@ namespace example
             }
         }
         addCubes(frame);
-        addEffects(frame);
+        if (auto added = addEffects(frame); !added)
+        {
+            return added;
+        }
         return sprites_.draw(frame, size);
     }
 

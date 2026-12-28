@@ -2,13 +2,13 @@
 #pragma once
 
 #include <ngen/renderer/configuration.h>
+#include <ngen/renderer/frame_constants.h>
 #include <ngen/renderer/lighting.h>
 #include <ngen/renderer/material.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/handle.h>
 
 #include <array>
-#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -65,6 +65,8 @@ namespace ngen::renderer
     // its clip position. The item gives a
     // `group` exactly when its pipeline declares a Material layout, and `pushConstants` of exactly its pipeline's
     // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; the renderer does not.
+    // `pushConstants`, made by the renderer's frameConstants() since the last render, names the bytes pushed, none when
+    // its size is 0.
     // The index in `vertexBuffers` is the vertex binding, and a null `buffer` binds nothing there.
     struct DrawItem
     {
@@ -75,8 +77,8 @@ namespace ngen::renderer
         uint32_t instanceCount = 1;
         uint32_t firstVertex = 0;
         uint32_t firstInstance = 0;
-        rhi::BindGroupHandle group;           // bound at BindingSlot::Material; null for none
-        std::vector<std::byte> pushConstants; // empty for none
+        rhi::BindGroupHandle group; // bound at BindingSlot::Material; null for none
+        ConstantsRef pushConstants;
     };
 
     // An indexed draw from buffers the game created, placed by `world` and drawn through its stage's camera: its clip

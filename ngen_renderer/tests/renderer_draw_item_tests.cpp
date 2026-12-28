@@ -225,7 +225,7 @@ namespace
             draw.pipeline = pipeline;
             draw.vertexCount = 3;
             draw.group = group;
-            draw.pushConstants.assign(16, value);
+            draw.pushConstants = renderer->frameConstants().add(std::vector<std::byte>(16, value)).value();
             return draw;
         }
 
@@ -323,6 +323,100 @@ TEST_F(RendererDrawItemResourceTest, RenderBindsASharedGroupAgainAfterAnotherPip
     ASSERT_TRUE(renderer->render(list).has_value());
 
     EXPECT_EQ(groupsAt(onlyFrame(), BindingSlot::Material), (std::vector<BindGroupHandle>{g, g}));
+}
+
+TEST_F(RendererTest, TheFrameConstantsHaveTheCapacityOfTheConfiguredBudget)
+{
+    EXPECT_EQ(RendererConfiguration{}.budget, FrameBudget{65536});
+    EXPECT_NE(FrameBudget{32}, FrameBudget{});
+    EXPECT_EQ(renderer->frameConstants().capacity(), 65536u);
+
+    RendererConfiguration custom;
+    custom.budget.pushConstantBytes = 32;
+    const auto created = Renderer::create(device, custom);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_EQ((*created)->frameConstants().capacity(), 32u);
+}
+
+TEST_F(RendererDrawItemResourceTest, RenderDrawsEachItemsBytesWithinTheBudgetAndReportsWhatFramesUse)
+{
+    RendererConfiguration custom;
+    custom.budget.pushConstantBytes = 32;
+    auto created = Renderer::create(device, custom);
+    ASSERT_TRUE(created.has_value());
+    renderer = std::move(*created);
+    EXPECT_EQ(renderer->usage().last, FrameBudget{0});
+    EXPECT_EQ(renderer->usage().most, FrameBudget{0});
+    const PipelineHandle p = makeResourcePipeline();
+    const BindGroupHandle g = makeGroup();
+
+    const DrawItem first = resourceItem(p, g, std::byte{1});
+    RenderList list;
+    list.add(first);
+    list.add(resourceItem(p, g, std::byte{2}));
+    const auto over = renderer->frameConstants().add(std::vector<std::byte>(16));
+    ASSERT_FALSE(over.has_value());
+    EXPECT_EQ(over.error().code, ngen::ErrorCode::InvalidArgument);
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    std::vector<std::vector<std::byte>> pushed;
+    for (const PushConstantsCommand &command : commandsOf<PushConstantsCommand>(onlyFrame()))
+    {
+        pushed.push_back(command.data);
+    }
+    EXPECT_EQ(pushed, (std::vector{kFirstPush, kSecondPush}));
+    EXPECT_EQ(renderer->usage().last, FrameBudget{32});
+    EXPECT_EQ(renderer->usage().most, FrameBudget{32});
+
+    RenderList smaller;
+    smaller.add(resourceItem(p, g, std::byte{2}));
+    ASSERT_TRUE(renderer->render(smaller).has_value());
+    EXPECT_EQ(renderer->usage().last, FrameBudget{16});
+    EXPECT_EQ(renderer->usage().most, FrameBudget{32});
+
+    RenderList stale;
+    stale.add(first);
+    const auto result = renderer->render(stale);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "draw item 0")) << result.error().message;
+    EXPECT_EQ(device.frames().size(), 2u);
+}
+
+TEST_F(RendererTest, RenderGivesTheConstantsBackAndRecordsThemWhenItDrawsNothing)
+{
+    const std::vector<std::byte> bytes(16);
+    DrawItem bad = item("Opaque", makePipeline(), makeBuffer(), 3);
+    bad.stage = StageId{9};
+    RenderList refused;
+    refused.add(bad);
+    ASSERT_TRUE(renderer->frameConstants().add(bytes).has_value());
+    ASSERT_FALSE(renderer->render(refused).has_value());
+    EXPECT_EQ(renderer->frameConstants().used(), 0u);
+    EXPECT_EQ(renderer->usage().last, FrameBudget{16});
+
+    device.onSuspended();
+    ASSERT_TRUE(renderer->frameConstants().add(std::vector<std::byte>(8)).has_value());
+    ASSERT_EQ(renderer->render(RenderList{}).value_or(FrameResult::Presented), FrameResult::Skipped);
+    EXPECT_EQ(renderer->frameConstants().used(), 0u);
+    EXPECT_EQ(renderer->usage().last, FrameBudget{8});
+    EXPECT_EQ(renderer->usage().most, FrameBudget{16});
+}
+
+TEST_F(RendererTest, RenderGivesTheConstantsBackWhenItFailsAfterBeginningAFrame)
+{
+    ForwardingDevice failing(device);
+    auto created = Renderer::create(failing, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    failing.failCreateBuffer = true;
+    RenderList list;
+    list.add(item("Opaque", makePipeline(), makeBuffer(), 3));
+    ASSERT_TRUE((*created)->frameConstants().add(std::vector<std::byte>(16)).has_value());
+
+    ASSERT_FALSE((*created)->render(list).has_value());
+
+    EXPECT_EQ((*created)->frameConstants().used(), 0u);
+    EXPECT_EQ((*created)->usage().last, FrameBudget{16});
 }
 
 TEST_F(RendererTest, RenderClearsToConfiguredColorOnTheFirstPassOnly)

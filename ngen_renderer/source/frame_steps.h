@@ -5,6 +5,7 @@
 
 #include <ngen/error.h>
 #include <ngen/renderer/configuration.h>
+#include <ngen/renderer/frame_constants.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/render_graph.h>
 #include <ngen/renderer/render_list.h>
@@ -60,14 +61,16 @@ namespace ngen::renderer
     [[nodiscard]] std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction> actions,
                                                                 const RendererConfiguration &configuration,
                                                                 const MaterialStore &materials,
+                                                                const FrameConstants &constants,
                                                                 const rhi::Device &device);
 
     // Checks every draw item, camera, mesh item and sprite, in that order, against the stages of that stage list, which
-    // is configured, and each mesh item's material and light set against the store and the list's pool. Calls nothing on
-    // a device.
+    // is configured, each draw item's push constants against `constants`, and each mesh item's material and light set
+    // against the store and the list's pool. Calls nothing on a device.
     [[nodiscard]] std::expected<void, ngen::Error> checkList(const RenderList &list,
                                                              const RendererConfiguration &configuration,
                                                              const MaterialStore &materials,
+                                                             const FrameConstants &constants,
                                                              StageListId stageList = {});
 
     // One entry per stage, holding that stage's draw items and mesh items in list order, with a null camera group.
@@ -85,7 +88,9 @@ namespace ngen::renderer
     // The frame's graph, from the lists in the order drawn: the actions', then the main one. Each list has one pass for
     // each stage with draw items, mesh items or sprites (the first clearing, with depth for a stage with `depth`), or
     // one pass that only clears, and every pass reads what the earlier actions drew to. Each pass records its stage's
-    // draws. Calls nothing on a device. What it is given, and what that points to, must outlive the graph's execution.
+    // draws, its draw items' push constants being read from `constants`, which holds them all. Calls nothing on a
+    // device. What it is given, and what that points to, must outlive the graph's execution.
     [[nodiscard]] RenderGraph buildFrameGraph(const RendererConfiguration &configuration,
-                                              std::span<const ListDraws> lists, const MaterialStore &materials);
+                                              std::span<const ListDraws> lists, const MaterialStore &materials,
+                                              const FrameConstants &constants);
 } // namespace ngen::renderer

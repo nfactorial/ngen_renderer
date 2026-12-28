@@ -3,6 +3,7 @@
 
 #include <ngen/error.h>
 #include <ngen/renderer/configuration.h>
+#include <ngen/renderer/frame_constants.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/device.h>
@@ -19,6 +20,14 @@ namespace ngen::renderer
     {
         Presented,
         Skipped,
+    };
+
+    // How much of the budget frames use: what the last render call was given, whether or not it drew, and the most of
+    // each amount any call was given. All 0 before the first.
+    struct FrameUsage
+    {
+        FrameBudget last{.pushConstantBytes = 0};
+        FrameBudget most{.pushConstantBytes = 0};
     };
 
     class SpritePath;
@@ -48,11 +57,19 @@ namespace ngen::renderer
 
         // Draws the actions, in order, then `list`, the main stage list's request, and presents. A later action or the
         // main list can sample what an earlier action drew. The request is checked before the frame begins: a breach is
-        // InvalidArgument naming what is wrong, starting `render: action <i>: ` for an action's.
+        // InvalidArgument naming what is wrong, starting `render: action <i>: ` for an action's. Whatever it returns,
+        // frameConstants() is given back when it does, so a reference made there lasts for one render.
         [[nodiscard]] std::expected<FrameResult, ngen::Error> render(
             const RenderList &list, std::span<const RenderToTextureAction> actions = {});
 
         [[nodiscard]] const RendererConfiguration &configuration() const;
+
+        // The memory for draw items' push constants, of the budget's pushConstantBytes. The game adds to it while it
+        // fills the frame's lists.
+        [[nodiscard]] FrameConstants &frameConstants();
+        [[nodiscard]] const FrameConstants &frameConstants() const;
+
+        [[nodiscard]] FrameUsage usage() const;
 
         // The materials made on the renderer's device, which a mesh item names. Made with frameGroupLayout() and
         // passGroupLayout() as their Frame and Pass layouts, and each stage list's target, and destroyed with the
@@ -83,5 +100,7 @@ namespace ngen::renderer
         RendererConfiguration configuration_;
         std::unique_ptr<SpritePath> sprites_;
         MaterialStore materials_;
+        FrameConstants constants_;
+        FrameUsage usage_;
     };
 } // namespace ngen::renderer

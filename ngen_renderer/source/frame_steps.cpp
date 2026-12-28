@@ -82,6 +82,7 @@ namespace ngen::renderer
         [[nodiscard]] std::expected<void, ngen::Error> checkDraws(const RenderList &list,
                                                                   const RendererConfiguration &configuration,
                                                                   const MaterialStore &materials,
+                                                                  const FrameConstants &constants,
                                                                   const StageListId stageList, const std::string &call)
         {
             const std::vector<StageDescription> &stages = stagesOf(configuration, stageList);
@@ -103,6 +104,11 @@ namespace ngen::renderer
                 if (items[i].vertexCount == 0)
                 {
                     return invalid(call + "draw item " + std::to_string(i) + " has no vertices");
+                }
+                if (!constants.bytes(items[i].pushConstants))
+                {
+                    return invalid(call + "draw item " + std::to_string(i) +
+                                   " has pushConstants from an earlier frame");
                 }
             }
 
@@ -235,7 +241,8 @@ namespace ngen::renderer
 
     std::expected<void, ngen::Error> checkActions(const std::span<const RenderToTextureAction> actions,
                                                   const RendererConfiguration &configuration,
-                                                  const MaterialStore &materials, const rhi::Device &device)
+                                                  const MaterialStore &materials, const FrameConstants &constants,
+                                                  const rhi::Device &device)
     {
         for (size_t i = 0; i < actions.size(); ++i)
         {
@@ -251,7 +258,8 @@ namespace ngen::renderer
             {
                 return valid;
             }
-            if (auto valid = checkDraws(action.list, configuration, materials, action.stageList, call); !valid)
+            if (auto valid = checkDraws(action.list, configuration, materials, constants, action.stageList, call);
+                !valid)
             {
                 return valid;
             }
@@ -260,9 +268,10 @@ namespace ngen::renderer
     }
 
     std::expected<void, ngen::Error> checkList(const RenderList &list, const RendererConfiguration &configuration,
-                                               const MaterialStore &materials, const StageListId stageList)
+                                               const MaterialStore &materials, const FrameConstants &constants,
+                                               const StageListId stageList)
     {
-        return checkDraws(list, configuration, materials, stageList, "render: ");
+        return checkDraws(list, configuration, materials, constants, stageList, "render: ");
     }
 
     std::vector<StageDraws> stageDraws(const RenderList &list, const size_t stageCount)
@@ -298,8 +307,9 @@ namespace ngen::renderer
         // Draws the items in order, binding a pipeline only when it differs from the one bound in this pass. Binding a
         // pipeline clears every group and the push constants, so the frame group is bound after each one, an item's
         // group is bound again, and each item with push constants pushes its own.
+        // `checkList` guarantees `constants` holds every item's push constants.
         void recordItems(rhi::CommandList &commands, const rhi::BindGroupHandle frameGroup,
-                         const std::span<const DrawItem *const> items)
+                         const FrameConstants &constants, const std::span<const DrawItem *const> items)
         {
             std::optional<rhi::PipelineHandle> bound;
             rhi::BindGroupHandle boundGroup; // null while no material group is bound
@@ -321,9 +331,9 @@ namespace ngen::renderer
                         commands.bindVertexBuffer(binding, vertexBuffer.buffer, vertexBuffer.offset);
                     }
                 }
-                if (!item->pushConstants.empty())
+                if (const auto pushed = constants.bytes(item->pushConstants).value(); !pushed.empty())
                 {
-                    commands.pushConstants(item->pushConstants);
+                    commands.pushConstants(pushed);
                 }
                 commands.draw(item->vertexCount, item->instanceCount, item->firstVertex, item->firstInstance);
             }
@@ -419,7 +429,7 @@ namespace ngen::renderer
     } // namespace
 
     RenderGraph buildFrameGraph(const RendererConfiguration &configuration, const std::span<const ListDraws> lists,
-                                const MaterialStore &materials)
+                                const MaterialStore &materials, const FrameConstants &constants)
     {
         // A pass of the main stage list has its stage's index as its order, and the actions' passes come before it: each
         // action takes as many orders as its stage list has stages, ending at -1 for the last.
@@ -475,8 +485,8 @@ namespace ngen::renderer
                     pass.depth = DepthWrite{images.depth(list), 0, toTexture && !addedDepth};
                     addedDepth = true;
                 }
-                pass.record = [&draws, &list, stage, hasDepth, &materials](rhi::CommandList &recorder) {
-                    recordItems(recorder, list.frameGroup, draws.items);
+                pass.record = [&draws, &list, stage, hasDepth, &materials, &constants](rhi::CommandList &recorder) {
+                    recordItems(recorder, list.frameGroup, constants, draws.items);
                     recordMeshes(recorder, list.frameGroup, draws.cameraGroup, materials, list.stageList,
                                  list.lightCount, draws.meshes);
                     list.sprites->record(stage, hasDepth, list.frameGroup, recorder);

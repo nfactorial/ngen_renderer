@@ -110,6 +110,29 @@ namespace ngen::renderer
             return targets;
         }
 
+        // Records what a render call was given and gives its constants back when the call returns, however it does.
+        class RenderScope
+        {
+        public:
+            RenderScope(FrameConstants &constants, FrameUsage &usage) : constants_(constants), usage_(usage)
+            {
+            }
+
+            RenderScope(const RenderScope &) = delete;
+            RenderScope &operator=(const RenderScope &) = delete;
+
+            ~RenderScope()
+            {
+                usage_.last.pushConstantBytes = constants_.used();
+                usage_.most.pushConstantBytes = std::max(usage_.most.pushConstantBytes, constants_.used());
+                constants_.nextFrame();
+            }
+
+        private:
+            FrameConstants &constants_;
+            FrameUsage &usage_;
+        };
+
         // What one render list of the frame, an action's or the main one, draws and where. The textures are null for the
         // main one.
         struct ListRequest
@@ -199,7 +222,8 @@ namespace ngen::renderer
 
     Renderer::Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites)
         : device_(&device), configuration_(std::move(configuration)), sprites_(std::move(sprites)),
-          materials_(device, frameGroupLayout(), passGroupLayout(), targetsOf(configuration_))
+          materials_(device, frameGroupLayout(), passGroupLayout(), targetsOf(configuration_)),
+          constants_(configuration_.budget.pushConstantBytes)
     {
     }
 
@@ -281,6 +305,21 @@ namespace ngen::renderer
         return configuration_;
     }
 
+    FrameConstants &Renderer::frameConstants()
+    {
+        return constants_;
+    }
+
+    const FrameConstants &Renderer::frameConstants() const
+    {
+        return constants_;
+    }
+
+    FrameUsage Renderer::usage() const
+    {
+        return usage_;
+    }
+
     MaterialStore &Renderer::materials()
     {
         return materials_;
@@ -294,11 +333,14 @@ namespace ngen::renderer
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list,
                                                              const std::span<const RenderToTextureAction> actions)
     {
-        if (auto valid = checkActions(actions, configuration_, materials_, *device_); !valid)
+        // Declared first, so the constants are given back after the graph, which reads them, has run.
+        const RenderScope scope(constants_, usage_);
+
+        if (auto valid = checkActions(actions, configuration_, materials_, constants_, *device_); !valid)
         {
             return std::unexpected(std::move(valid.error()));
         }
-        if (auto valid = checkList(list, configuration_, materials_); !valid)
+        if (auto valid = checkList(list, configuration_, materials_, constants_); !valid)
         {
             return std::unexpected(std::move(valid.error()));
         }
@@ -357,7 +399,7 @@ namespace ngen::renderer
             lists.push_back(std::move(*prepared));
         }
 
-        const RenderGraph graph = buildFrameGraph(configuration_, lists, materials_);
+        const RenderGraph graph = buildFrameGraph(configuration_, lists, materials_, constants_);
 
         if (auto executed = graph.execute(*commands); !executed)
         {

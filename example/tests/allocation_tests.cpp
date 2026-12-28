@@ -120,7 +120,7 @@ namespace
 
     constexpr std::size_t kInstancesLimit = 83;
     constexpr std::size_t kMeshLimit = 245;
-    constexpr std::size_t kPostEffectsLimit = 351;
+    constexpr std::size_t kPostEffectsLimit = 343;
 
     constexpr std::size_t kWarmUpFrames = 100;
     constexpr std::size_t kCountedFrames = 20;
