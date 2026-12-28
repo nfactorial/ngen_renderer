@@ -131,8 +131,7 @@ already guarantees instead of re-checking it defensively.
 - Storage a frame needs is kept by its owner and reused (`clear()`, not a new container). GPU buffers and bind groups
   that a frame needs are kept for each frame in flight, not created and destroyed.
 - Text for an error is built only once the error has happened.
-- A test counts the allocations of a warmed-up frame, and its limit only goes down until it is zero. The
-  Zero-allocation frames milestone (`documents/specs/README.md`) adds it, and brings the existing code to this rule.
+- `example_allocation_tests` counts the allocations of a warmed-up frame of three examples, and its limits are 0.
 
 ### Portability
 

@@ -82,7 +82,7 @@ namespace example::tests
         [[nodiscard]] ngen::renderer::RenderList drawn(const ngen::platform::PixelSize size = {640, 480})
         {
             example::SceneFrame frame = drawnFrame(size);
-            EXPECT_TRUE(frame.actions.empty());
+            EXPECT_TRUE(frame.actions().empty());
             return std::move(frame.list);
         }
 

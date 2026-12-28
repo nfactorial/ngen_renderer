@@ -8,13 +8,12 @@ namespace example
     std::expected<FrameStep, ngen::Error> drawFrame(Scene &scene, ngen::renderer::Renderer &renderer, SceneFrame &frame,
                                                     const ngen::platform::PixelSize size)
     {
-        frame.list.clear();
-        frame.actions.clear();
+        frame.clear();
         if (auto drawn = scene.draw(frame, size); !drawn)
         {
             return std::unexpected(std::move(drawn.error()));
         }
-        const auto rendered = renderer.render(frame.list, frame.actions);
+        const auto rendered = renderer.render(frame.list, frame.actions());
         const FrameStep step = frameStep(rendered);
         if (step == FrameStep::Fail)
         {

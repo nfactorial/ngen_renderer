@@ -119,9 +119,8 @@ namespace
     using ngen::platform::SdlWindow;
     using ngen::platform::WindowEvent;
 
-    constexpr std::size_t kInstancesLimit = 0;
-    constexpr std::size_t kMeshLimit = 3;
-    constexpr std::size_t kPostEffectsLimit = 10;
+    // Every scene's.
+    constexpr std::size_t kLimit = 0;
 
     constexpr std::size_t kWarmUpFrames = 100;
     constexpr std::size_t kCountedFrames = 20;
@@ -239,9 +238,9 @@ namespace
             EXPECT_TRUE(problems_.empty()) << problems_.front();
         }
 
-        // Draws the warm-up frames, then fails when one of the counted frames allocates more than `limit` times.
+        // Draws the warm-up frames, then fails when one of the counted frames allocates more than kLimit times.
         void expectFramesWithin(const std::string_view name, std::unique_ptr<example::Scene> scene,
-                                const example::RunOptions &options, const std::size_t limit)
+                                const example::RunOptions &options)
         {
             expectEveryFormCounted();
             scene_ = std::move(scene);
@@ -307,10 +306,10 @@ namespace
             // The known allocation, always a frame's last, is not one of the frame's own.
             worst.pop_back();
 
-            std::cout << name << " scene: at most " << worst.size() << " allocations in a counted frame, limit " << limit
-                      << '\n';
-            EXPECT_LE(worst.size(), limit)
-                << name << " scene: " << worst.size() << " allocations in a frame, above its limit of " << limit
+            std::cout << name << " scene: at most " << worst.size() << " allocations in a counted frame, limit "
+                      << kLimit << '\n';
+            EXPECT_LE(worst.size(), kLimit)
+                << name << " scene: " << worst.size() << " allocations in a frame, above its limit of " << kLimit
                 << places(worst);
 
             std::erase_if(worst, [](const std::stacktrace &trace) { return !madeInRender(trace); });
@@ -378,13 +377,13 @@ namespace
     {
         expectFramesWithin("instances",
                            std::make_unique<example::Instances>(compiled(NGEN_TEST_CUBE_MATERIAL_PATH)),
-                           example::instancesRunOptions(), kInstancesLimit);
+                           example::instancesRunOptions());
     }
 
     TEST_F(ExampleAllocations, MeshFrameStaysWithinItsLimit)
     {
         expectFramesWithin("mesh", std::make_unique<example::Mesh>(compiled(NGEN_TEST_MESH_MATERIAL_PATH)),
-                           {.renderer = example::meshConfiguration()}, kMeshLimit);
+                           {.renderer = example::meshConfiguration()});
     }
 
     TEST_F(ExampleAllocations, PostEffectsFrameStaysWithinItsLimit)
@@ -392,6 +391,6 @@ namespace
         expectFramesWithin("post effects",
                            std::make_unique<example::PostEffects>(compiled(NGEN_TEST_GLOW_MATERIAL_PATH),
                                                                   compiled(NGEN_TEST_POST_EFFECTS_SHADER_PATH)),
-                           {.renderer = example::postEffectsConfiguration()}, kPostEffectsLimit);
+                           {.renderer = example::postEffectsConfiguration()});
     }
 } // namespace

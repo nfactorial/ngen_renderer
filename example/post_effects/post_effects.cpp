@@ -378,7 +378,7 @@ namespace example
 
     void PostEffects::addCubes(SceneFrame &frame) const
     {
-        ngen::renderer::RenderToTextureAction action{sceneList_, sized_.scene, sized_.sceneDepth, {}};
+        ngen::renderer::RenderToTextureAction &action = frame.addAction(sceneList_, sized_.scene, sized_.sceneDepth);
         action.list.setCamera(sceneStage_, {kView, makeProjection(sized_.size)});
         action.list.setAmbient({0.05f, 0.05f, 0.05f});
         const uint32_t light = action.list.addLight(
@@ -403,7 +403,6 @@ namespace example
             item.lights.count = 1;
             action.list.add(item);
         }
-        frame.actions.push_back(std::move(action));
     }
 
     std::expected<void, ngen::Error> PostEffects::addEffects(SceneFrame &frame) const
@@ -434,9 +433,7 @@ namespace example
             {
                 return std::unexpected(std::move(item.error()));
             }
-            ngen::renderer::RenderToTextureAction action{effectList_, effect.target, {}, {}};
-            action.list.add(*item);
-            frame.actions.push_back(std::move(action));
+            frame.addAction(effectList_, effect.target).list.add(*item);
         }
         auto toneMap = effectItem(constants, postProcess_, toneMapPipeline_, sized_.toneMap,
                                   {kExposure, kBloomStrength, 0, 0});

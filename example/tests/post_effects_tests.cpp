@@ -149,7 +149,7 @@ namespace
         [[nodiscard]] std::vector<Pass> render(const example::SceneFrame &frame)
         {
             const size_t before = device.frames().size();
-            const auto rendered = renderer->render(frame.list, frame.actions);
+            const auto rendered = renderer->render(frame.list, frame.actions());
             EXPECT_TRUE(rendered.has_value()) << rendered.error().message;
             EXPECT_EQ(device.frames().size(), before + 1);
             return device.frames().size() > before ? passesOf(device.frames().back()) : std::vector<Pass>{};
@@ -387,8 +387,8 @@ TEST_F(PostEffectsScene, TheSceneActionHasFiveCubesInARowUnderOneWhiteLight)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame();
-    ASSERT_EQ(frame.actions.size(), 4u);
-    const RenderToTextureAction &action = frame.actions[0];
+    ASSERT_EQ(frame.actions().size(), 4u);
+    const RenderToTextureAction &action = frame.actions()[0];
     const StageListId sceneList = renderer->stageList("Scene").value();
     const StageId opaque = renderer->stage("Opaque", sceneList).value();
     EXPECT_EQ(action.stageList, sceneList);
@@ -438,13 +438,13 @@ TEST_F(PostEffectsScene, TheSceneActionHasFiveCubesInARowUnderOneWhiteLight)
         EXPECT_EQ(sprite.stage, renderer->stage("UI").value());
     }
     const StageListId effectList = renderer->stageList("Effect").value();
-    for (size_t i = 1; i < frame.actions.size(); ++i)
+    for (size_t i = 1; i < frame.actions().size(); ++i)
     {
         SCOPED_TRACE(i);
-        EXPECT_EQ(frame.actions[i].stageList, effectList);
-        EXPECT_TRUE(frame.actions[i].depth.isNull());
-        ASSERT_EQ(frame.actions[i].list.items().size(), 1u);
-        EXPECT_EQ(frame.actions[i].list.items()[0].stage, renderer->stage("Effect", effectList).value());
+        EXPECT_EQ(frame.actions()[i].stageList, effectList);
+        EXPECT_TRUE(frame.actions()[i].depth.isNull());
+        ASSERT_EQ(frame.actions()[i].list.items().size(), 1u);
+        EXPECT_EQ(frame.actions()[i].list.items()[0].stage, renderer->stage("Effect", effectList).value());
     }
 }
 
@@ -461,15 +461,15 @@ TEST_F(PostEffectsScene, EachCubeIsPlacedTiltedTurnedByTimeAndItsPlaceAndScaled)
     const uint64_t beforeDraw = SDL_GetTicksNS();
     const example::SceneFrame frame = drawnFrame();
     const uint64_t afterDraw = SDL_GetTicksNS();
-    ASSERT_EQ(frame.actions.size(), 4u);
-    ASSERT_EQ(frame.actions[0].list.meshes().size(), 5u);
+    ASSERT_EQ(frame.actions().size(), 4u);
+    ASSERT_EQ(frame.actions()[0].list.meshes().size(), 5u);
 
     const float shortest = static_cast<float>(beforeDraw - afterCreate) * 1e-9f;
     const float longest = static_cast<float>(afterDraw - beforeCreate) * 1e-9f;
     for (size_t i = 0; i < 5; ++i)
     {
         SCOPED_TRACE(i);
-        const Matrix4 &world = frame.actions[0].list.meshes()[i].world;
+        const Matrix4 &world = frame.actions()[0].list.meshes()[i].world;
         // The first column is 0.6 * (cos a, sin 0.5 sin a, -cos 0.5 sin a) for a turn of a about Y.
         const float angle = std::atan2(world[1] / std::sin(0.5f), world[0]);
         const float turned = angle - 0.4f * static_cast<float>(i);
@@ -490,8 +490,8 @@ TEST_F(PostEffectsScene, TheCubesMaterialsAreOneStandardMaterialAndFourInstances
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame();
-    ASSERT_EQ(frame.actions.size(), 4u);
-    const auto meshes = frame.actions[0].list.meshes();
+    ASSERT_EQ(frame.actions().size(), 4u);
+    const auto meshes = frame.actions()[0].list.meshes();
     ASSERT_EQ(meshes.size(), 5u);
     EXPECT_EQ(renderer->materials().size(), 5u);
 
@@ -549,24 +549,24 @@ TEST_F(PostEffectsScene, TheSizedTexturesAreRemadeOnlyWhenTheSizeChanges)
     const size_t texturesDrawing = device.liveTextures();
 
     const example::SceneFrame small = drawnFrame({641, 0});
-    ASSERT_EQ(small.actions.size(), 4u);
+    ASSERT_EQ(small.actions().size(), 4u);
     EXPECT_EQ(forwarding.createdTextures.size(), 10u);
     // The old textures and groups were destroyed before the new ones were made.
     EXPECT_EQ(lastFourSlots(forwarding.createdTextures), textureSlots);
     EXPECT_EQ(lastFourSlots(forwarding.createdBindGroups), groupSlots);
-    EXPECT_EQ(descriptionOf(small.actions[0].color).width, 641u);
-    EXPECT_EQ(descriptionOf(small.actions[0].color).height, 1u);
-    EXPECT_EQ(descriptionOf(small.actions[0].depth).width, 641u);
-    EXPECT_EQ(descriptionOf(small.actions[0].depth).height, 1u);
+    EXPECT_EQ(descriptionOf(small.actions()[0].color).width, 641u);
+    EXPECT_EQ(descriptionOf(small.actions()[0].color).height, 1u);
+    EXPECT_EQ(descriptionOf(small.actions()[0].depth).width, 641u);
+    EXPECT_EQ(descriptionOf(small.actions()[0].depth).height, 1u);
     for (size_t i = 1; i < 4; ++i)
     {
         SCOPED_TRACE(i);
-        EXPECT_EQ(descriptionOf(small.actions[i].color).width, 321u);
-        EXPECT_EQ(descriptionOf(small.actions[i].color).height, 1u);
+        EXPECT_EQ(descriptionOf(small.actions()[i].color).width, 321u);
+        EXPECT_EQ(descriptionOf(small.actions()[i].color).height, 1u);
     }
-    EXPECT_EQ(floatsOf(pushedBytes(small.actions[2].list.items()[0])), (std::array{1.5f / 321, 0.0f, 0.0f, 0.0f}));
-    EXPECT_EQ(floatsOf(pushedBytes(small.actions[3].list.items()[0])), (std::array{0.0f, 1.5f, 0.0f, 0.0f}));
-    EXPECT_EQ(small.actions[0].list.cameras()[0].camera.projection, example::makeProjection({641, 1}));
+    EXPECT_EQ(floatsOf(pushedBytes(small.actions()[2].list.items()[0])), (std::array{1.5f / 321, 0.0f, 0.0f, 0.0f}));
+    EXPECT_EQ(floatsOf(pushedBytes(small.actions()[3].list.items()[0])), (std::array{0.0f, 1.5f, 0.0f, 0.0f}));
+    EXPECT_EQ(small.actions()[0].list.cameras()[0].camera.projection, example::makeProjection({641, 1}));
     (void)render(small);
     ASSERT_NO_FATAL_FAILURE(finishFrames());
     EXPECT_EQ(device.liveTextures(), texturesDrawing);
@@ -576,8 +576,8 @@ TEST_F(PostEffectsScene, TheSizedTexturesAreRemadeOnlyWhenTheSizeChanges)
     const example::SceneFrame again = drawnFrame({641, 0});
     EXPECT_EQ(forwarding.createdTextures.size(), textures);
     EXPECT_EQ(forwarding.bindGroupsCreated, groups);
-    ASSERT_EQ(again.actions.size(), 4u);
-    EXPECT_EQ(again.actions[0].color, small.actions[0].color);
+    ASSERT_EQ(again.actions().size(), 4u);
+    EXPECT_EQ(again.actions()[0].color, small.actions()[0].color);
 
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
@@ -588,11 +588,11 @@ TEST_F(PostEffectsScene, ASideAboveTheLargestTextureIsTakenAsTheLargest)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame({5000, 4097});
-    ASSERT_EQ(frame.actions.size(), 4u);
-    EXPECT_EQ(descriptionOf(frame.actions[0].color).width, 4096u);
-    EXPECT_EQ(descriptionOf(frame.actions[0].color).height, 4096u);
-    EXPECT_EQ(descriptionOf(frame.actions[1].color).width, 2048u);
-    EXPECT_EQ(descriptionOf(frame.actions[1].color).height, 2048u);
+    ASSERT_EQ(frame.actions().size(), 4u);
+    EXPECT_EQ(descriptionOf(frame.actions()[0].color).width, 4096u);
+    EXPECT_EQ(descriptionOf(frame.actions()[0].color).height, 4096u);
+    EXPECT_EQ(descriptionOf(frame.actions()[1].color).width, 2048u);
+    EXPECT_EQ(descriptionOf(frame.actions()[1].color).height, 2048u);
 }
 
 TEST_F(PostEffectsScene, ADrawThatFailsReturnsItsErrorAndTheNextMakesEverything)
@@ -649,10 +649,10 @@ TEST_F(PostEffectsScene, AResizeDestroysWhatItReplacesBeforeMakingTheNewSetEvenW
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame();
-    ASSERT_EQ(frame.actions.size(), 4u);
+    ASSERT_EQ(frame.actions().size(), 4u);
     // Scene, its depth, Bloom A and Bloom B.
-    const std::array<TextureHandle, 4> replaced = {frame.actions[0].color, frame.actions[0].depth,
-                                                   frame.actions[1].color, frame.actions[2].color};
+    const std::array<TextureHandle, 4> replaced = {frame.actions()[0].color, frame.actions()[0].depth,
+                                                   frame.actions()[1].color, frame.actions()[2].color};
     (void)render(frame);
 
     forwarding.bindGroupsAllowed = forwarding.bindGroupsCreated;

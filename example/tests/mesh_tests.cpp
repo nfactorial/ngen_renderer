@@ -56,7 +56,7 @@ namespace
         void renderFrame()
         {
             const example::SceneFrame frame = drawnFrame();
-            const auto rendered = renderer->render(frame.list, frame.actions);
+            const auto rendered = renderer->render(frame.list, frame.actions());
             ASSERT_TRUE(rendered.has_value()) << rendered.error().message;
             EXPECT_EQ(*rendered, FrameResult::Presented);
         }
@@ -292,8 +292,8 @@ TEST_F(MeshScene, AFrameDrawsTheTurningDieAsBeforeWithTheSpritesOverIt)
     EXPECT_EQ(view.size, (std::array{192.0f, 192.0f}));
     EXPECT_EQ(view.uv, (std::array{0.0f, 0.0f, 1.0f, 1.0f}));
     EXPECT_EQ(view.tint, (std::array{1.0f, 1.0f, 1.0f, 1.0f}));
-    ASSERT_EQ(frame.actions.size(), 1u);
-    EXPECT_EQ(view.texture, frame.actions[0].color);
+    ASSERT_EQ(frame.actions().size(), 1u);
+    EXPECT_EQ(view.texture, frame.actions()[0].color);
     // The spots' sampler, which the die's material holds.
     const auto &entries = forwarding.bindGroupDescriptions.at(0).entries;
     EXPECT_EQ(view.sampler, std::get<SamplerHandle>(entries.at(2).resource));
@@ -306,8 +306,8 @@ TEST_F(MeshScene, AFramesActionDrawsTheSameDieFromTheSideIntoTheViewsTextures)
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame();
 
-    ASSERT_EQ(frame.actions.size(), 1u);
-    const RenderToTextureAction &action = frame.actions[0];
+    ASSERT_EQ(frame.actions().size(), 1u);
+    const RenderToTextureAction &action = frame.actions()[0];
     const StageListId viewList = renderer->stageList("Die view").value();
     const StageId viewOpaque = renderer->stage("Opaque", viewList).value();
     EXPECT_EQ(action.stageList, viewList);
@@ -366,10 +366,10 @@ TEST_F(MeshScene, AFrameHasThePassOfTheViewWithDepthThenTheMainPasses)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());
     const example::SceneFrame frame = drawnFrame();
-    ASSERT_EQ(frame.actions.size(), 1u);
+    ASSERT_EQ(frame.actions().size(), 1u);
     // The fixture ran frames of its own before the scene's.
     const size_t before = device.frames().size();
-    ASSERT_EQ(renderer->render(frame.list, frame.actions).value(), FrameResult::Presented);
+    ASSERT_EQ(renderer->render(frame.list, frame.actions()).value(), FrameResult::Presented);
     ASSERT_EQ(device.frames().size(), before + 1);
 
     // Each pass: what it draws to, and what it draws.
@@ -399,12 +399,12 @@ TEST_F(MeshScene, AFrameHasThePassOfTheViewWithDepthThenTheMainPasses)
     }
     ASSERT_EQ(passes.size(), 3u);
 
-    EXPECT_EQ(passes[0].begin.target.texture, frame.actions[0].color);
+    EXPECT_EQ(passes[0].begin.target.texture, frame.actions()[0].color);
     EXPECT_EQ(passes[0].begin.target.load, LoadOp::Clear);
     EXPECT_EQ(passes[0].begin.target.store, StoreOp::Store);
     EXPECT_EQ(passes[0].begin.target.clearColor, (std::array{0.15f, 0.15f, 0.2f, 1.0f}));
     ASSERT_TRUE(passes[0].begin.depth.has_value());
-    EXPECT_EQ(passes[0].begin.depth->texture, frame.actions[0].depth);
+    EXPECT_EQ(passes[0].begin.depth->texture, frame.actions()[0].depth);
     EXPECT_EQ(passes[0].indexCounts, std::vector<uint32_t>{36});
     EXPECT_EQ(passes[0].sprites, 0u);
 
