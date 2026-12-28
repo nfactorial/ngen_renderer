@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace ngen::rhi
@@ -33,12 +34,13 @@ namespace ngen::rhi
 
         // What ending a frame did: the error for a pass left open (the command list sends its message), the swap chain
         // image's move to Present, absent when it was already there, and each live texture's move back to ShaderRead, in
-        // the order the textures first left it.
+        // the order the textures first left it. textures views the command state's own storage, reused every frame and
+        // valid until its next endFrame.
         struct FrameEnd
         {
             std::optional<ngen::Error> openPass;
             std::optional<Barrier> present;
-            std::vector<Barrier> textures;
+            std::span<const Barrier> textures;
         };
 
         // A new frame: recording, no pass open, the swap chain image and depth image Undefined, every texture in
@@ -115,6 +117,8 @@ namespace ngen::rhi
         // The targets moved in this frame, in the order each was first moved. Every other is in the state it begins a
         // frame in.
         std::vector<MovedTarget> moved_;
+        // What FrameEnd::textures views, kept so its storage is reused from frame to frame.
+        std::vector<Barrier> endTextures_;
         BindingState bindings_;
     };
 } // namespace ngen::rhi

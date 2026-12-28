@@ -609,10 +609,34 @@ TEST(CommandState, EndFrameMovesEachLiveTextureDrawnToBackToShaderReadInTheOrder
     resources.deadTextures = {destroyed};
 
     const CommandState::FrameEnd end = state.endFrame(resources);
-    EXPECT_EQ(end.textures,
+    EXPECT_EQ(std::vector<Barrier>(end.textures.begin(), end.textures.end()),
               (std::vector<Barrier>{{first, ResourceState::ColorAttachment, ResourceState::ShaderRead},
                                     {depth, ResourceState::DepthAttachment, ResourceState::ShaderRead},
                                     {last, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
     EXPECT_EQ(stateOf(state, first, resources), ResourceState::ShaderRead);
     EXPECT_EQ(end.present, (Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::Present}));
+}
+
+TEST(CommandState, ASecondFramesEndFrameGivesItsOwnTransitionsAloneInTheSameStorage)
+{
+    TestLiveness resources;
+    const TextureHandle first = resources.makeTexture(renderTarget(TextureFormat::R16G16B16A16Float));
+    const TextureHandle second = resources.makeTexture(renderTarget(TextureFormat::R16G16B16A16Float));
+    CommandState state;
+    state.beginFrame();
+    drawTo(state, resources, colorTo(first));
+    drawTo(state, resources, colorTo(second));
+    const CommandState::FrameEnd earlier = state.endFrame(resources);
+    ASSERT_EQ(earlier.textures.size(), 2u);
+    const Barrier *const storage = earlier.textures.data();
+
+    state.beginFrame();
+    drawTo(state, resources, colorTo(second));
+    const CommandState::FrameEnd later = state.endFrame(resources);
+    EXPECT_EQ(std::vector<Barrier>(later.textures.begin(), later.textures.end()),
+              (std::vector<Barrier>{{second, ResourceState::ColorAttachment, ResourceState::ShaderRead}}));
+    EXPECT_EQ(later.textures.data(), storage);
+
+    state.beginFrame();
+    EXPECT_TRUE(state.endFrame(resources).textures.empty());
 }

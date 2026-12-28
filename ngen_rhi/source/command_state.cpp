@@ -317,15 +317,17 @@ namespace ngen::rhi
             apply(*end.present);
         }
         // The next frame may sample any texture with no barrier.
+        endTextures_.clear();
         for (MovedTarget &moved : moved_)
         {
             const TextureHandle *const texture = std::get_if<TextureHandle>(&moved.target);
             if (texture != nullptr && moved.state != ResourceState::ShaderRead && resources.isLive(*texture))
             {
-                end.textures.push_back(Barrier{*texture, moved.state, ResourceState::ShaderRead});
+                endTextures_.push_back(Barrier{*texture, moved.state, ResourceState::ShaderRead});
                 moved.state = ResourceState::ShaderRead;
             }
         }
+        end.textures = endTextures_;
         recording_ = false;
         return end;
     }
