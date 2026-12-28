@@ -37,7 +37,7 @@ Nothing that uses the graph writes a barrier or chooses a load op.
   `ngen::rhi`'s `FakeDevice` and the target's shared check of what an error's message mentions.
 - Functions that can fail return `[[nodiscard]] std::expected<T, ngen::Error>`. No exceptions.
 - A graph describes one frame. It is filled, compiled or executed, then cleared for the next
-  frame.
+  frame. Its storage is a fixed size, given when it is made: it is never exceeded and never grows.
 
 ## Modules and interfaces
 
@@ -61,19 +61,25 @@ with every barrier and load op decided.
   the barriers recorded before the pass, its colour target, and its depth target, set exactly
   when the pass has depth.
 - `struct CompiledGraph { std::vector<CompiledPass> passes; }`
+- `struct GraphLimits { size_t passes = 128; size_t imports = 128; size_t reads = 256; size_t nameBytes = 4096; }`,
+  comparable with `==`: the most one frame's graph holds: its passes, its imported resources and, over all its passes
+  together, their reads and the characters of their names.
 - `class RenderGraph`:
-  - `ResourceId importTarget(rhi::BarrierTarget, rhi::ResourceState current)`
-  - `void addPass(const PassDescription&)`: copies it into storage the graph keeps, so a caller can fill one
-    `PassDescription` again for the next pass.
+  - `explicit RenderGraph(const GraphLimits& = {})`: allocates the storage for that much. A graph is movable and not
+    copyable.
+  - `ResourceId importTarget(rhi::BarrierTarget, rhi::ResourceState current)`: an import past the limit is left out,
+    and gets an id no graph issues (`UINT32_MAX`).
+  - `void addPass(const PassDescription&)`: copies it into the graph's storage, so a caller can fill one
+    `PassDescription` again for the next pass. A pass that takes any of the limits past its amount is left out whole,
+    and so is every pass added after it until `clear`, even one that would fit alone.
   - `std::expected<CompiledGraph, ngen::Error> compile() const`
-  - `std::expected<void, ngen::Error> execute(rhi::CommandList&)`: compiles into storage the graph keeps, then, for
+  - `std::expected<void, ngen::Error> execute(rhi::CommandList&)`: compiles in the graph's own storage, then, for
     each pass in order, records its barriers, `beginRendering(colorTarget, depth)`, `depth` pointing at the pass's
     depth target when it has one and `nullptr` otherwise, its `record`
     callback and `endRendering`. A pass with no `record` callback still records its barriers,
     `beginRendering` and `endRendering`. When compiling fails it records nothing, and its
     error is returned ahead of any other.
-  - `void clear()`: removes every pass and resource, keeping their storage for the next frame, and releases the
-    `record` callbacks.
+  - `void clear()`: removes every pass and resource, and releases the `record` callbacks.
 
 **Requirements:**
 - **Order:** passes run in ascending `order`, and passes with equal `order` run in the order
@@ -97,6 +103,10 @@ with every barrier and load op decided.
   `Store` when the next pass in run order to use the same target loads it as depth, reads it, or has it
   as colour target with load `Load`; otherwise `DontCare`, because no depth contents outlive the
   frame. A pass without depth leaves the depth target's tracking as it was.
+- `compile` returns `InvalidArgument` when the graph was given more than a limit since it was made or last cleared,
+  what was left out included: `compile: the graph was given <n> <what>, above its limit of <m>`, `<what>` being
+  `passes`, `imports`, `reads` or `bytes of pass names`, checked in that order and before anything else. `execute` then
+  records nothing, as for any compile error.
 - `compile` returns `InvalidArgument`, naming the pass, when: a pass name is empty or used
   twice; a pass names a `ResourceId` the graph did not issue; a pass reads its own colour
   target; a pass reads a resource with no defined contents at that point; or a pass reads the
@@ -117,7 +127,7 @@ with every barrier and load op decided.
   image. The message is `compile: a null texture is imported`.
 - `compile` returns `InvalidArgument` when two imports name the same `BarrierTarget`, because
   one image has one state track: the message is `compile: <target> is imported twice`, with
-  `<target>` its traits' `spelling`. Imports are checked in
+  `<target>` its `barrierTargetSpelling`. Imports are checked in
   the order they were made, each for being a null texture and then for repeating an earlier one,
   and the first that fails is the one reported. They are checked before any pass, so a failing
   import is reported ahead of a pass's error, and `execute` then records nothing, as for
@@ -133,15 +143,13 @@ with every barrier and load op decided.
 - The graph adds no barrier after the last pass: the resource's final state is left to the
   caller.
 - What the graph needs to know of a target (what it is called, whether it can be read, rendered to or
-  executed on) comes from the [RHI barriers](../../rhi/barriers/barriers.md) spec's `barrierTargetTraits`.
+  executed on) comes from the [RHI barriers](../../rhi/barriers/barriers.md) spec's `barrierTargetTraits`, and how
+  its value is spelled from that spec's `barrierTargetSpelling`.
 - A `record` callback must not clear, fill or execute the graph that is running it.
-- A moved-from graph is empty and can be filled again.
-- Once frames have grown its storage, clearing the graph, filling it with as many imports and passes, their names, reads
-  and barriers at most as long, and executing it allocates nothing in the graph, provided each `record` callback is one
-  its `std::function` holds without allocating. Lengths are compared place by place: a pass's name and reads with those of
-  the passes added at the same place before, its name and barriers with those of the passes that ran at the same place, so
-  a longer one where none as long has been allocates once. What the `CommandList` allocates to record the commands, as its
-  check of a barrier on a texture can, is not the graph's.
+- A moved-from graph is empty and has limits of 0.
+- Filling, clearing and executing a graph allocate nothing, whatever each frame holds, unless a call returns an error,
+  provided each `record` callback is one its `std::function` holds without allocating. What the `CommandList` allocates
+  to record the commands is not the graph's.
 
 **Acceptance:**
 - With the swap chain image imported as `Undefined`, a pass "a" with `order` 2 writing it and
@@ -227,94 +235,9 @@ With t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its s
 - t imported twice makes `compile` return `InvalidArgument` naming its spelling.
 - A graph executed, cleared, then filled with fewer passes that have other names, no depth, no reads and no `record`,
   compiles to those passes alone, with nothing left of the first frame's.
-
-## Pending changes
-
-### Separate barrier target spelling  (in [RHI barriers](../../rhi/barriers/barriers.md))
-
-### Fixed graph storage  [ready]
-
-**Blocked by:** [Render graph](render_graph.md), [Renderer](../renderer.md), [RHI barriers](../../rhi/barriers/barriers.md) › `Separate barrier target spelling`
-**Milestone:** [Zero-allocation frames](../../../README.md)
-
-**Brief:** A graph is made with limits on what one frame's graph may hold, allocates storage for that once, and never grows
-it. A frame that needs more fails to compile, with an error naming the amount and the limit.
-
-**Changes:** (the texts replaced are as `Separate barrier target spelling` leaves them)
-- **Replace** (Constraints and key decisions): "A graph describes one frame. It is filled, compiled or executed, then
-  cleared for the next frame." with "A graph describes one frame. It is filled, compiled or executed, then cleared for the
-  next frame. Its storage is a fixed size, given when it is made: it is never exceeded and never grows."
-- **Add** (RenderGraph, Interface): `struct GraphLimits { size_t passes = 128; size_t imports = 128; size_t reads = 256; size_t nameBytes = 4096; }`,
-  comparable with `==`: the most one frame's graph holds: its passes, its imported resources and, over all its passes
-  together, their reads and the characters of their names.
-- **Add** (RenderGraph, Interface, first of `class RenderGraph`): `explicit RenderGraph(const GraphLimits& = {})`: allocates
-  the storage for that much. A graph is movable and not copyable.
-- **Replace** (RenderGraph, Interface): "`ResourceId importTarget(rhi::BarrierTarget, rhi::ResourceState current)`" with
-  "`ResourceId importTarget(rhi::BarrierTarget, rhi::ResourceState current)`: an import past the limit is left out, and
-  gets an id no graph issues (`UINT32_MAX`)."
-- **Replace** (RenderGraph, Interface): "copies it into storage the graph keeps, so a caller can fill one
-  `PassDescription` again for the next pass." with "copies it into the graph's storage, so a caller can fill one
-  `PassDescription` again for the next pass. A pass that takes any of the limits past its amount is left out whole."
-- **Replace** (RenderGraph, Interface): "compiles into storage the graph keeps, then," with "compiles in the graph's own
-  storage, then,"
-- **Replace** (RenderGraph, Interface): "removes every pass and resource, keeping their storage for the next frame, and
-  releases the `record` callbacks." with "removes every pass and resource, and releases the `record` callbacks."
-- **Add** (RenderGraph, Requirements): `compile` returns `InvalidArgument` when the graph was given more than a limit since
-  it was made or last cleared, what was left out included:
-  `compile: the graph was given <n> <what>, above its limit of <m>`, `<what>` being `passes`, `imports`, `reads` or
-  `bytes of pass names`, checked in that order and before anything else. `execute` then records nothing, as for any
-  compile error.
-- **Replace** (RenderGraph, Requirements): "A moved-from graph is empty and can be filled again." with "A moved-from graph
-  is empty and has limits of 0."
-- **Replace** (RenderGraph, Requirements): the item from "Once frames have grown its storage, clearing the graph," to "is
-  not the graph's." with "Only making a graph, `compile` and a call that returns an error allocate, whatever each frame
-  holds, provided each `record` callback is one its `std::function` holds without allocating. What the `CommandList`
-  allocates to record the commands is not the graph's."
-- **Add** (RenderGraph, Acceptance): With limits of 2 passes, 2 imports, 1 read and 8 name bytes, each of these makes
-  `compile` return `InvalidArgument` naming both numbers: a third pass (3 and 2); a third import (3 and 2); a second read
-  (2 and 1); passes named "abcde" and "fghi" (9 and 8). `execute` onto a `FakeDevice` frame of each records no command.
-  After `clear`, two passes and two imports that use every limit exactly compile.
-- **Add** (RenderGraph, Acceptance): Onto a `CommandList` that allocates nothing, filling and executing a graph's first
-  frame, clearing it, then filling and executing a frame of fewer passes, one with a longer name and more reads than any
-  before, allocates nothing.
-- **Add** (Renderer › Renderer, Interface, the steps `render` runs): `GraphLimits graphLimits(const RendererConfiguration&)`:
-  what the graph of any frame within the configuration's budget needs. With L `budget.renderLists` and S the number of
-  stages of the longest stage list: L × S passes, 2 × L imports, S × L × (L − 1) / 2 reads, and L × S times the longest
-  name a pass can have, which is `action <L − 1>: ` then the longer of `Clear` and the longest stage name.
-- **Add** (Renderer › Renderer, Acceptance, the steps alone): With a budget of 3 lists and the default stages in the main
-  list and one texture list, `graphLimits` is 15 passes, 6 imports, 15 reads and 315 name bytes (15 of
-  `action 2: Transparent`'s 21). With a budget of 30 lists and depth in every stage, 29 actions, each on textures of its
-  own, and a main list, all drawing in every stage, give through `buildFrameGraph` a graph that compiles to 150 passes: it
-  has 60 imports and 2175 reads, all that its limits allow.
-
-**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`,
-`ngen_renderer/source/frame_steps.cpp` (`buildFrameGraph`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp` | modify | code |
-| `ngen_renderer/source/frame_steps.h`, `ngen_renderer/source/frame_steps.cpp` `graphLimits`, `buildFrameGraph` | modify | code |
-| `ngen_renderer/tests/render_graph_tests.cpp`, `ngen_renderer/tests/renderer_frame_steps_tests.cpp`, `ngen_renderer/tests/CMakeLists.txt` | modify | code |
-
-**Fixed:** `PassDescription`, `CompiledPass` and `CompiledGraph`, and every existing message. `buildFrameGraph` makes its
-graph with `graphLimits` of its configuration.
-**Free:** how the storage is laid out, and the tests, which count with `ngen_allocation_counter`
-(`ngen_rhi/tests/allocation_counter.h`).
-**Guardrails:**
-- Reads and names are limited over the whole frame, so each is one block that passes take consecutive parts of. Storage
-  of its own for each pass would have to grow, or be as large for every pass as for the largest.
-- A frame's barriers need no limit of their own: they are at most 4 × passes + imports, because a read adds one only to a
-  resource that was imported or written since it was last read.
-- The amounts given are counted in full even once something is left out, so the error names what the frame needs.
-- The counting test holds in MSVC's Debug build too, where making any container or `std::string` allocates: filling and
-  executing make none.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the allocation test
-  passes at its present limits · tests, build and the Android APK pass, existing tests each checking what it checked, but
-  for the one of a moved-from graph, which checks the new text
-- *Human check:* run `example_post_effects`: it looks as it did.
-
-**Delegation:** deep implementer, full review. The graph's storage is rewritten under every frame's barriers.
+- With limits of 2 passes, 2 imports, 1 read and 8 name bytes, each of these makes `compile` return `InvalidArgument`
+  naming both numbers: a third pass (3 and 2); a third import (3 and 2); a second read (2 and 1); passes named "abcde"
+  and "fghi" (9 and 8). `execute` onto a `FakeDevice` frame of each records no command. After `clear`, two passes and
+  two imports that use every limit exactly compile.
+- Onto a `CommandList` that allocates nothing, filling and executing a graph's first frame, clearing it, then filling
+  and executing a frame of fewer passes, one with a longer name and more reads than any before, allocates nothing.

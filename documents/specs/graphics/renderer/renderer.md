@@ -44,7 +44,9 @@ presents. It keeps no game state between frames.
   `RenderGraph`.
 - The configuration is fixed once the renderer is created.
 - What a frame may need is a budget the game states in the configuration. The renderer allocates it when it is created
-  and never exceeds or grows it: a request over it is an error naming the amounts.
+  and never exceeds or grows it: a request over it is an error naming the amounts, and the game then draws less or states
+  a larger budget. So a `render` allocates nothing on the heap in the renderer, whatever its lists hold and from the
+  first frame on, unless it returns an error or makes a sprite pair's group. What the device allocates is the device's.
 - The renderer uses the device it was created with and does not own it. It must be destroyed
   before that device.
 - A stage with no draw items, mesh items or sprites in a frame adds no pass.
@@ -141,9 +143,10 @@ lists that draw to textures.
   and UI, in that order, none with depth.
 - `struct TextureStageList { std::string name; rhi::TextureTarget target; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; }`:
   a stage list that draws to textures of `target`'s format and sample count.
-- `struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; }`,
+- `struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; uint32_t draws = 4096; }`,
   comparable with `==`: what one frame may use. `renderLists` counts the render lists of a frame, the main one and one for
-  each action, drawn or empty; `sprites` the sprites of a frame, over all its render lists, 0 being a game that draws none.
+  each action, drawn or empty; `sprites` the sprites of a frame, over all its render lists, 0 being a game that draws none;
+  `draws` its draw items and mesh items together, over all its render lists, 0 being a game that draws only sprites.
 - `struct RendererConfiguration { LightingPath lighting = LightingPath::Forward; std::vector<StageDescription> stages = defaultStages(); std::array<float, 4> clearColor = {0, 0, 0, 1}; std::vector<TextureStageList> textureLists; FrameBudget budget; }`:
   `stages` and `clearColor` are the main stage list's, and `textureLists[i]` is `StageListId{i + 1}`.
 - `std::expected<void, ngen::Error> validate(const RendererConfiguration&)`
@@ -155,6 +158,8 @@ lists that draw to textures.
   or the list, or saying which list has no stage.
 - `budget.renderLists` is at least 1, or `InvalidArgument` naming it. It has no upper limit: an absurd one fails as a
   device error or a failed allocation.
+- A budget is a healthy size with room to spare, not the most a game was seen to use, because players reach frames that
+  testing did not. The defaults are such a size for a smaller game; `usage()` shows how much of it is left over.
 
 ### RenderList  (ngen_renderer/include/ngen/renderer/render_list.h)
 
@@ -248,23 +253,33 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   - `std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&, const FrameConstants&, StageListId = {})`:
     the checks `render` makes of the list for that stage list, before beginning a frame, in the order and with the
     errors the requirements give (items, cameras, mesh items, sprites). It calls nothing on a device.
-  - `struct StageDraws { std::vector<const DrawItem*> items; std::vector<const MeshItem*> meshes; rhi::BindGroupHandle cameraGroup; }`
-    and `std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage, holding that
-    stage's draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`.
+  - `struct StageDraws { std::span<const uint32_t> items; std::span<const uint32_t> meshes; rhi::BindGroupHandle cameraGroup; }`
+    and `size_t stageDraws(const RenderList&, std::span<uint32_t> places, std::span<StageDraws> stages)`: fills `stages`,
+    one entry per stage, with the places in the list of that stage's draw items and of its mesh items, each in list
+    order, and a null camera group. The places are written to the front of `places`, which has room for one for each draw
+    item and mesh item of the list, and it returns how many it wrote. The list must have passed `checkList`.
   - `const Camera *cameraOf(const RenderList&, StageId)`: the camera the stage has in the list, or null when it has
     none.
   - `std::array<float, 36> cameraBlock(const Camera&)`: the camera group's uniform block: `view`, then `projection`,
     each as its 16 floats in `Matrix4` order, then the camera's world position as 4 floats. It calls nothing on a
     device.
-  - `struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; std::vector<StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`:
-    what one stage list draws in the frame; the textures are null for the main one. `sprites` is never null: a list
-    with no sprites has an empty one.
-  - `RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&)`:
-    the lists in the order drawn; the frame's graph as the requirements' pass rules give it (the imports, for each
-    list one pass per stage with draw items, mesh items or sprites, the first clearing, depth for stages with
-    `depth`, or the list's lone "Clear" pass). Each pass records its stage's draws as the requirements give them, its
-    draw items' push constants being read from the `FrameConstants`, which holds them all. It
-    calls nothing on a device; what it is given, and what that points to, must outlive the graph's execution.
+  - `struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; const RenderList *list; std::span<const StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`:
+    what one stage list draws in the frame; the textures are null for the main one. `list` is the render list the places
+    in `stages` are of. `sprites` is never null: a list with no sprites has an empty one.
+  - `GraphLimits graphLimits(const RendererConfiguration&)`: what the graph of any frame within the configuration's
+    budget needs. With L `budget.renderLists` and S the number of stages of the longest stage list: L × S passes, 2 × L
+    imports, S × L × (L − 1) / 2 reads, and L × S times the longest name a pass can have, which is `action <L − 1>: `
+    then the longer of `Clear` and the longest stage name.
+  - `class FrameGraph`, made from a `RendererConfiguration`, neither copied nor moved, holding a `RenderGraph` of its
+    `graphLimits` and all that filling it needs, allocated when it is made; and
+    `RenderGraph &buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&, FrameGraph&)`,
+    which clears the frame graph's `RenderGraph`, fills it and returns it. It takes the lists in the order drawn and
+    gives the frame's graph as the requirements' pass rules give it (the imports, for each list one pass per stage with
+    draw items, mesh items or sprites, the first clearing, depth for stages with `depth`, or the list's lone "Clear"
+    pass). Each pass records its stage's draws as the requirements give them, its draw items' push constants being read
+    from the `FrameConstants`, which holds them all. It calls nothing on a device; the configuration is the one the
+    `FrameGraph` was made from and the lists are within its budget; what it is given, and what that points to, must
+    outlive the graph's execution.
 
 **Requirements:**
 - `create` creates the sprite shader and pipeline on the device, its `targets` being each
@@ -311,7 +326,10 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   stage list.
 - `render` first checks that the actions and the main list are at most `budget.renderLists` lists, or returns
   `InvalidArgument` naming both numbers, and begins no frame. It then checks that the frame's lists hold at most
-  `budget.sprites` sprites together, or returns `InvalidArgument` naming both numbers, and begins no frame.
+  `budget.sprites` sprites together, and then at most `budget.draws` draw items and mesh items together, or returns
+  `InvalidArgument` naming both numbers, and begins no frame.
+- A `render` refused for its budget leaves the renderer as usable as before, so a game can report the error, go without
+  that frame and draw the next.
 - `render` checks the actions, in order, before the main list. For each: its `stageList` is a configured texture
   stage list; `color` is a live render target texture of its target's format and sample count; `depth` is null when
   no stage of the list has depth, and otherwise a live `Depth` render target of `color`'s width, height and sample
@@ -377,10 +395,14 @@ draw items, mesh items or sprites, in stage order, each action's before the main
 - For each render list drawn with sprites, after `beginFrame` returns a command list, `render` writes the instance data
   of every sprite of the list, in draw order across the stages, to the frame's instance buffer, after the lists before
   it, and draws with one bind group for each distinct (texture, sampler) pair. A pair's group is made the first time it
-  is drawn and kept for every later frame and list, until its texture is destroyed: the next frame with sprites destroys
-  the group, even when that frame then fails, and a group made in a frame that then fails is kept. The rest are destroyed
-  with the renderer. A game should keep its samplers rather than remake them, because a kept group goes only with its
-  texture. The push constant is `swapChainWindowSize()` at that frame, or the size of an action's `color`. In each pass
+  is drawn and kept for later frames and lists, until its texture is destroyed or another pair takes its place. The
+  renderer keeps at most `budget.sprites` groups: when that many are kept, a new pair's group takes the place of the one
+  drawn least recently, as the device's `framesBegun()` counts it, and that one is destroyed once the new one is made.
+  One drawn in the frame being recorded is never replaced, because a frame has no more pairs than sprites. When a texture
+  is destroyed, the next frame with sprites destroys its group, even when that frame then fails, and a group made in a
+  frame that then fails is kept. The rest are destroyed with the renderer. A game should keep its samplers rather than
+  remake them, because a destroyed sampler's group keeps its place until its texture is destroyed or another pair takes
+  it. The push constant is `swapChainWindowSize()` at that frame, or the size of an action's `color`. In each pass
   with sprites, the renderer binds the sprite pipeline, the instance buffer at binding 0, at the offset of the list's
   first sprite, and the push constants once, then a batch's group before its draw when it differs from the group bound.
 - When writing a list's place, or making a sprite pair's group, or writing the instance buffer, fails, `render` still
@@ -429,7 +451,7 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   `InvalidArgument` naming mesh item 0 and `vertexLayout`, and begin no frame. A pair of `TwoUvSets` is drawn, with one
   `bindVertexBuffer`.
 - A list with ambient (0.1, 0.2, 0.3), one point light, and an Opaque mesh item whose `lights`
-  holds index 0 has a frame group whose light pool range equals `packLightPool` of them, and its mesh
+  holds index 0 has a frame group whose light pool range equals what `packLightPool` writes for them, and its mesh
   push constants end with uints (1, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0). A frame with no lights
   still uploads a pool of count 0.
 - A mesh item whose `lights` names index 1 of a one-light pool makes `render` return
@@ -476,6 +498,22 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   list's first draw has `first` 0.
 - With a budget of 2 sprites, an action's sprite and two of the main list make `render` return `InvalidArgument` naming 3
   and 2, and begin no frame. With a budget of 0, a renderer makes no `Vertex` buffer and draws a frame without sprites.
+- After a `render` refused for each of the budget's lists, sprites and draws, one within the budget returns `Presented`.
+- With a budget of 2 draws, an action's mesh item and two draw items of the main list make `render` return
+  `InvalidArgument` naming 3 and 2, and begin no frame; with one of the draw items gone, the frame is drawn. `usage()`
+  gives 3 draws as the most and 2 as the last. A frame over both budgets reports its sprites. With a budget of 0, a frame
+  of sprites alone is drawn.
+- With a budget of 2 sprites and pairs A, B and C of three textures, frames of A and B, then A, then C, then A create
+  groups in the first (two) and third (one) alone, and leave `liveBindGroups()` as it was after the first once frames
+  complete; a frame of B then creates one. A frame with C in an action's list and A in the main one, when A and B are
+  kept, draws both with no `Warning` or `Error`. A device that fails to make C's group leaves A's and B's kept.
+- A frame of an action with a mesh item and a sprite and a main list with a draw item, then a frame of the main list
+  alone with a mesh item in another stage, records for the second what a new renderer records for it.
+- With a budget of 3 lists, 8 sprites and 8 draws, and not counting what is allocated inside a call to the device or its
+  command list, these frames, one after another from a new renderer's first, allocate nothing: the main list with one
+  draw item; then two actions and the main list, holding 8 draws, most of them in one stage of one action; then the main
+  list alone with 8 draws in another stage. A frame of one sprite of each of two textures, then one of 8 sprites
+  alternating between the two, allocates nothing in the second.
 - 100 sprites of one stage with layers alternating 1 and 0 are drawn layer 0 first, each layer in list order.
 - Two UI draw items with pipeline p, groups g and h, 16 bytes of push constants each, no vertex buffer and 3
   vertices record: `bindPipeline(p)`, `bindGroup(Frame, f)`, `bindGroup(Material, g)`, `pushConstants` of the
@@ -498,10 +536,15 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   - With Opaque given `depth` and an Opaque mesh item, `buildFrameGraph` compiles to one `Opaque`
     pass whose depth target clears to 0, and its barriers take `SwapChainDepth` from `Undefined`
     to `DepthAttachment`.
-  - `stageDraws` of a list with Opaque items A, B and a UI item C, on the default configuration,
-    gives five entries: Opaque's holds A then B, UI's holds C, the others are empty.
+  - `stageDraws` of a list with Opaque items A, B and a UI item C, into the default configuration's five
+    entries, gives Opaque's the places of A then B, UI's that of C, and the others none.
   - `cameraBlock` of a camera with view elements 1 to 16 and projection elements 17 to 32 gives 1 to 32 in order,
     then (−86, −254, −422, 1).
+  - With a budget of 3 lists and the default stages in the main list and one texture list, `graphLimits` is 15 passes,
+    6 imports, 15 reads and 315 name bytes (15 of `action 2: Transparent`'s 21).
+  - With a budget of 30 lists and depth in every stage, 29 actions, each on textures of its own, and a main list, all
+    drawing in every stage, give through `buildFrameGraph` a graph that compiles to 150 passes: it has 60 imports and
+    2175 reads, all that its limits allow.
 - With a configuration of default stages and a texture list "View" (`{R16G16B16A16Float, 1}`, stages Opaque with
   depth and UI, clear (0, 0, 1, 1)), t a 64 × 32 colour texture of that target and d its `Depth` texture:
   - `stageList("View")` is `StageListId{1}`, `stage("UI", StageListId{1})` is `StageId{1, {1}}`, and
@@ -549,168 +592,3 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
-
-## Pending changes
-
-### Fixed graph storage  (in [Render graph](render_graph/render_graph.md))
-
-### Draw budget  [ready]
-
-**Blocked by:** [Renderer](renderer.md)
-**Milestone:** [Zero-allocation frames](../../README.md)
-
-**Brief:** The game's budget states how many draws a frame may have, as it does sprites, and a frame with more is an error.
-
-**Changes:**
-- **Replace** (Configuration, Interface): "`struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; }`"
-  with "`struct FrameBudget { uint32_t pushConstantBytes = 65536; uint32_t renderLists = 16; uint32_t sprites = 1024; uint32_t draws = 4096; }`"
-- **Replace** (Configuration, Interface): "`sprites` the sprites of a frame, over all its render lists, 0 being a
-  game that draws none." with "`sprites` the sprites of a frame, over all its render lists, 0 being a game that draws none;
-  `draws` its draw items and mesh items together, over all its render lists, 0 being a game that draws only sprites."
-- **Replace** (Renderer, Requirements): "It then checks that the frame's lists hold at most `budget.sprites` sprites
-  together, or returns `InvalidArgument` naming both numbers, and begins no frame." with "It then checks that the frame's
-  lists hold at most `budget.sprites` sprites together, and then at most `budget.draws` draw items and mesh items together,
-  or returns `InvalidArgument` naming both numbers, and begins no frame."
-- **Add** (Configuration, Requirements): A budget is a healthy size with room to spare, not the most a game was seen to use,
-  because players reach frames that testing did not. The defaults are such a size for a smaller game; `usage()` shows how
-  much of it is left over.
-- **Add** (Renderer, Requirements): A `render` refused for its budget leaves the renderer as usable as before, so a game can
-  report the error, go without that frame and draw the next.
-- **Add** (Renderer, Acceptance): After a `render` refused for each of the budget's lists, sprites and draws, one within the
-  budget returns `Presented`.
-- **Add** (Renderer, Acceptance): With a budget of 2 draws, an action's mesh item and two draw items of the main list make
-  `render` return `InvalidArgument` naming 3 and 2, and begin no frame; with one of the draw items gone, the frame is drawn.
-  `usage()` gives 3 draws as the most and 2 as the last. A frame over both budgets reports its sprites. With a budget of 0,
-  a frame of sprites alone is drawn.
-
-**Read first:** `ngen_renderer/include/ngen/renderer/configuration.h`, `ngen_renderer/source/renderer.cpp` (`RenderScope`,
-`Renderer::render`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/configuration.h` `FrameBudget` | modify | code |
-| `ngen_renderer/include/ngen/renderer/renderer.h` `FrameUsage` | modify | code |
-| `ngen_renderer/source/renderer.cpp` | modify | code |
-| `ngen_renderer/tests/` (the draw item, sprite and texture action tests) | modify | code |
-
-**Fixed:** the message is worded as the sprites' is, saying `draw items and mesh items` and `the budget's draws`.
-**Free:** private helpers, and the tests.
-**Guardrails:**
-- A draw item counts once whatever its `instanceCount`.
-- `FrameBudget`'s comment gives a game's author the advice on its size, where they set it.
-- `FrameUsage` starts with `draws` 0, not the budget's default.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · tests, build and the Android APK pass,
-  existing tests each checking what it checked
-- *Human check:* none beyond the test run: no example comes near 4096 draws.
-
-**Delegation:** Sonnet implementer, full review. It follows the sprites' budget, but it is a public interface.
-
-### Reused frame storage  [ready]
-
-**Blocked by:** [Renderer](renderer.md), [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md) › `Fixed graph storage`, [Renderer](renderer.md) › `Draw budget`, [RHI barriers](../rhi/barriers/barriers.md) › `Separate barrier target spelling`, [Example application](../../examples/example.md)
-**Milestone:** [Zero-allocation frames](../../README.md)
-
-**Brief:** Everything `render` works in is allocated once, when the renderer is created, at the size its budget and stages
-allow, and used again every frame. It never grows, so a frame allocates nothing in the renderer, whatever its shape.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "The renderer allocates it when it is created and never exceeds or grows it:
-  a request over it is an error naming the amounts." with "The renderer allocates it when it is created and never exceeds
-  or grows it: a request over it is an error naming the amounts, and the game then draws less or states a larger budget. So
-  a `render` allocates nothing on the heap in the renderer, whatever its lists hold and from the first frame on, unless it
-  returns an error or makes a sprite pair's group. What the device allocates is the device's."
-- **Replace** (Renderer, Interface): "`struct StageDraws { std::vector<const DrawItem*> items; std::vector<const MeshItem*> meshes; rhi::BindGroupHandle cameraGroup; }`
-  and `std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage, holding that stage's
-  draw items and mesh items in list order, with a null camera group. The list must have passed `checkList`." with
-  "`struct StageDraws { std::span<const uint32_t> items; std::span<const uint32_t> meshes; rhi::BindGroupHandle cameraGroup; }`
-  and `size_t stageDraws(const RenderList&, std::span<uint32_t> places, std::span<StageDraws> stages)`: fills `stages`, one
-  entry per stage, with the places in the list of that stage's draw items and of its mesh items, each in list order, and a
-  null camera group. The places are written to the front of `places`, which has room for one for each draw item and mesh
-  item of the list, and it returns how many it wrote. The list must have passed `checkList`."
-- **Replace** (Renderer, Interface): "`struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; std::vector<StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`"
-  with "`struct ListDraws { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; const RenderList *list; std::span<const StageDraws> stages; const SpriteFrame *sprites; rhi::BindGroupHandle frameGroup; size_t lightCount; }`", and after "the textures
-  are null for the main one." add "`list` is the render list the places in `stages` are of."
-- **Replace** (Renderer, Interface): "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&)`"
-  with "`class FrameGraph`, made from a `RendererConfiguration`, neither copied nor moved, holding a `RenderGraph` of its
-  `graphLimits` and all that filling it needs, allocated when it is made; and
-  `RenderGraph &buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&, FrameGraph&)`,
-  which clears the frame graph's `RenderGraph`, fills it and returns it"
-- **Replace** (Forward lighting › Lights, Interface): "`std::expected<std::vector<std::byte>, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights)`:
-  `kLightPoolBytes` bytes in `LightPoolData`'s layout, lights in the order given." with
-  "`std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights, std::span<std::byte, kLightPoolBytes> pool)`:
-  writes all of `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was."
-- **Replace** (Renderer, Requirements): "A pair's group is made the first time it is drawn and kept for every later frame and
-  list, until its texture is destroyed:" with "A pair's group is made the first time it is drawn and kept for later frames
-  and lists, until its texture is destroyed or another pair takes its place. The renderer keeps at most `budget.sprites`
-  groups: when that many are kept, a new pair's group takes the place of the one drawn least recently, which is destroyed
-  once the new one is made. One drawn in the frame being recorded is never replaced, because a frame has no more pairs than
-  sprites. When a texture is destroyed,"
-- **Replace** (Renderer, Requirements): "A game should keep its samplers rather than remake them, because a kept group goes
-  only with its texture." with "A game should keep its samplers rather than remake them, because a destroyed sampler's group
-  keeps its place until its texture is destroyed or another pair takes it."
-- **Add** (Renderer, Acceptance): With a budget of 2 sprites and pairs A, B and C of three textures, frames of A and B, then
-  A, then C, then A create groups in the first (two) and third (one) alone, and leave `liveBindGroups()` as it was after the
-  first once frames complete; a frame of B then creates one. A frame with C in an action's list and A in the main one, when
-  A and B are kept, draws both with no `Warning` or `Error`. A device that fails to make C's group leaves A's and B's kept.
-- **Replace** (Example application › Constraints and key decisions): "The limits are 31 for the instances scene, 48 for the
-  mesh scene and 105 for the post effects scene." with the same sentence giving the counts this change measures.
-- **Add** (Forward lighting › Lights, Acceptance): Packing no lights into a pool that held 256 gives the same bytes as
-  packing them into a zeroed one. A failed packing leaves the pool's bytes as they were.
-- **Add** (Renderer, Acceptance): A frame of an action with a mesh item and a sprite and a main list with a draw item, then
-  a frame of the main list alone with a mesh item in another stage, records for the second what a new renderer records for
-  it.
-- **Add** (Renderer, Acceptance): With a budget of 3 lists, 8 sprites and 8 draws, and not counting what is allocated
-  inside a call to the device or its command list, these frames, one after another from a new renderer's first, allocate
-  nothing: the main list with one draw item; then two actions and the main list, holding 8 draws, most of them in one stage
-  of one action; then the main list alone with 8 draws in another stage. A frame of one sprite of each of two textures, then
-  one of 8 sprites alternating between the two, allocates nothing in the second.
-
-**Read first:** `ngen_renderer/source/{renderer,frame_steps,sprite_path,lighting}.cpp`, `ngen_renderer/source/frame_steps.h`,
-`ngen_renderer/source/sprite_path.h`, `ngen_renderer/include/ngen/renderer/render_graph.h`,
-`ngen_renderer/tests/forwarding_device.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/source/{renderer,frame_steps}.cpp`, `ngen_renderer/source/frame_steps.h`, `ngen_renderer/include/ngen/renderer/renderer.h` | modify | code |
-| `ngen_renderer/source/sprite_path.h`, `ngen_renderer/source/sprite_path.cpp` | modify | code |
-| `ngen_renderer/include/ngen/renderer/lighting.h`, `ngen_renderer/source/lighting.cpp` | modify | code |
-| `ngen_renderer/tests/` (`material_draw.h`, and the lighting, light, frame step, sprite and texture action tests) | modify | code |
-| `example/tests/allocation_tests.cpp` | modify | code |
-
-**Fixed:** every message and pass name. The renderer's storage is internal: no public header shows its type but by a
-forward declaration. Sizes: one block of `budget.draws` places, shared by every stage of every list; a `StageDraws` for
-each stage of the longest stage list, for each of `budget.renderLists` lists; a light pool for each list; and one block
-each of `budget.sprites` sort places, instances and batches, shared by every list; and room for `budget.sprites` kept pair
-groups.
-**Free:** how the storage is grouped, private helpers, and the tests, which count with `ngen_allocation_counter`
-(`ngen_rhi/tests/allocation_counter.h`).
-**Guardrails:**
-- Nothing is sized by what a frame holds: no container is resized past, or added to beyond, the room made at creation. The
-  budget's checks come first, so all that follows fits.
-- A list's batches start at its first sprite's place in the batches' block: it has at most one for each sprite, so lists
-  never overlap.
-- A pair counts as drawn in a frame from when a list of that frame is prepared with it, also when its group was just made,
-  and also in a frame that then fails.
-- A pass's `record` captures one pointer, to an entry for the pass that holds what it draws, because the standard
-  libraries differ in how much a `std::function` holds without allocating, and one pointer fits all of them. The entries
-  don't move while the graph refers to them, also when the `Renderer` is moved.
-- An error's text, an action's name included, is made in the error's own `return`: the checks take the action's index. A
-  pass's name is written into room made at creation.
-- The counting test holds in MSVC's Debug build too, where making any container or `std::string` allocates, so a frame
-  makes none.
-- The storage refers to the lists of the frame drawn: nothing reads through it after `render` returns.
-- The storage is allocated after the device's resources, so an absurd `renderLists` still fails as a device error first.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation test counts nothing made
-  inside `Renderer::render` for any of the three scenes, and its limits are lowered to the counts it measures · tests,
-  build and the Android APK pass, existing tests each checking what it checked
-- *Human check:* run `example_mesh` and `example_post_effects`, resizing the window: each looks as it did.
-
-**Delegation:** deep implementer, full review. State carried between frames is where stale draws come from.

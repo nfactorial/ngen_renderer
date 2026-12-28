@@ -67,8 +67,8 @@ A view's light descriptions, their checks, and the bytes they are uploaded as.
 - `struct LightSet { std::array<uint32_t, kMaxLightsPerSet> indices{}; uint32_t count = 0; }`:
   the first `count` indices name lights of the pool.
 - `inline constexpr size_t kLightPoolBytes = 8224` and `inline constexpr size_t kLightSetBytes = 48`.
-- `std::expected<std::vector<std::byte>, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights)`:
-  `kLightPoolBytes` bytes in `LightPoolData`'s layout, lights in the order given.
+- `std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights, std::span<std::byte, kLightPoolBytes> pool)`:
+  writes all of `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was.
 - `std::expected<std::array<std::byte, kLightSetBytes>, ngen::Error> packLightSet(const LightSet &set, size_t poolSize)`:
   the bytes of `LightSetData`.
 
@@ -87,7 +87,7 @@ A view's light descriptions, their checks, and the bytes they are uploaded as.
 **Acceptance:**
 - `packLightPool` of ambient (0.1, 0.2, 0.3), a directional light with direction (0, −2, 0),
   colour (1, 0.5, 0.25) and intensity 2, and a point light at (1, 2, 3) with colour (1, 1, 1),
-  intensity 4 and range 10, gives 8224 bytes: floats (0.1, 0.2, 0.3, 0) at 0; uints (2, 0, 0, 0)
+  intensity 4 and range 10, writes 8224 bytes: floats (0.1, 0.2, 0.3, 0) at 0; uints (2, 0, 0, 0)
   at 16; floats (0, −1, 0, 0) and (2, 1, 0.5, 0) at 32; floats (1, 2, 3, 1) and (4, 4, 4, 10) at
   64; zero from 96 to the end.
 - No lights gives a count of 0 and zero from 32 to the end. 256 lights pack; 257 return
@@ -97,6 +97,8 @@ A view's light descriptions, their checks, and the bytes they are uploaded as.
 - `packLightSet` of indices (5, 3) with count 2 and pool size 6 gives uints (2, 0, 0, 0),
   (5, 3, 0, 0), (0, 0, 0, 0). A count of 9 fails naming the count; index 6 at position 1 with pool
   size 6 fails naming position 1.
+- Packing no lights into a pool that held 256 gives the same bytes as packing them into a zeroed one. A failed packing
+  leaves the pool's bytes as they were.
 
 ### Lighting shader module  (ngen_renderer/shaders/lighting/lighting.slang)
 
@@ -129,7 +131,3 @@ sample and adds up the responses.
 - A test module that implements `ILitSurface`, compiled with `lighting.slang` to modules and
   linked into a fragment shader calling `sumLights` and `ambientLight`, is valid SPIR-V 1.3 for
   Vulkan 1.1 and declares binding 1 of set 0.
-
-## Pending changes
-
-### Reused frame storage  (in [Renderer](../renderer.md))

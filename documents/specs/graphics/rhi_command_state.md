@@ -88,12 +88,6 @@ the command list then records the command, or skips it and sends the error's mes
 - `state` visits the target with one case per alternative, as the barrier model requires of
   every visit.
 - Once frames have grown its storage, a frame of the same commands allocates nothing in `CommandState` or its
-  `BindingState`, unless a command is refused or `endFrame` gives an `openPass`, and with one exception: `barrier` on a
-  texture builds the texture's spelling (in `validate(Barrier)`), which allocates once it outgrows the string's own
-  storage, with MSVC when the handle's index and generation have more than 4 digits between them.
+  `BindingState`, unless a command is refused or `endFrame` gives an `openPass`.
 - A failed `checkBeginRendering` changes nothing; a command list that then cannot begin
   the pass for a reason of its own does not call `beginRendering`, so no transition is made.
-
-## Pending changes
-
-### Separate barrier target spelling  (in [RHI barriers](rhi/barriers/barriers.md))

@@ -37,8 +37,12 @@ keeps. It mounts six scenes, each with its own spec and executable: the
   - `std::expected<void, ngen::Error> draw(SceneFrame&, platform::PixelSize size)` adds its draw items
     and sprites to a cleared frame, `size` being the window's `pixelSize()` when the frame is drawn, and
     first remakes any resource of the scene that depends on `size` when it has changed;
-    `struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }`
-    holds the main stage list's request and the frame's actions;
+    `class SceneFrame` holds the main stage list's request and the frame's actions: `renderer::RenderList list`;
+    `renderer::RenderToTextureAction &addAction(renderer::StageListId, rhi::TextureHandle color, rhi::TextureHandle depth = {})`,
+    which appends an action with an empty list for the scene to fill, the reference being valid until the next
+    `addAction`; `std::span<const renderer::RenderToTextureAction> actions() const`, in the order added; and
+    `void clear()`, which empties the list and removes the actions, keeping every list's storage for the actions added
+    next;
   - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
     made before it failed, and does nothing after a missing `create` or when called again. `run`
     calls it before destroying the renderer and device, because the scene is owned by the caller
@@ -142,8 +146,7 @@ keeps. It mounts six scenes, each with its own spec and executable: the
     tests run only in the `RelWithDebInfo` configuration, because MSVC's Debug containers allocate for themselves and the
     places need debug information. They are labelled `gpu` and `allocation`.
   - The build preset `windows-allocation` builds it, in that configuration, and what it needs.
-- The limits are 31 for the instances scene, 48 for the mesh scene and 105 for the post effects scene. A limit is only ever
-  lowered.
+- Every scene's limit is 0: a counted frame of the instances, mesh or post effects scene allocates nothing.
 
 ## Modules and interfaces
 
@@ -217,56 +220,5 @@ share.
   `cubeVertices()` and an `Index` buffer of 144 bytes holding `cubeIndices()`, and nothing else. When creating or writing
   either buffer fails, it returns that error and, once the pending frames are finished, `liveBuffers()` is what it was
   before the call.
-
-## Pending changes
-
-### Reused frame storage  (in [Renderer](../graphics/renderer/renderer.md))
-
-### Reused actions  [ready]
-
-**Blocked by:** [Example application](example.md), [Renderer](../graphics/renderer/renderer.md), [Renderer](../graphics/renderer/renderer.md) › `Reused frame storage`, [RHI command state](../graphics/rhi_command_state.md)
-**Milestone:** [Zero-allocation frames](../README.md)
-
-**Brief:** `SceneFrame` keeps its actions' render lists, with their storage, from frame to frame, so the scenes' own code
-allocates nothing once warmed up. It is the last change of the milestone, so the allocation test's limits become 0.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "`struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }`
-    holds the main stage list's request and the frame's actions;" with "`class SceneFrame` holds the main stage list's
-    request and the frame's actions: `renderer::RenderList list`;
-    `renderer::RenderToTextureAction &addAction(renderer::StageListId, rhi::TextureHandle color, rhi::TextureHandle depth = {})`,
-    which appends an action with an empty list for the scene to fill, the reference being valid until the next `addAction`;
-    `std::span<const renderer::RenderToTextureAction> actions() const`, in the order added; and `void clear()`, which
-    empties the list and removes the actions, keeping every list's storage for the actions added next;"
-- **Replace** (Constraints and key decisions): "The limits are 31 for the instances scene, 48 for the mesh scene and 105
-  for the post effects scene. A limit is only ever lowered." (or the lower limits it then gives) with "Every scene's
-  limit is 0."
-- **Add** (Example support, Acceptance): A frame given two actions with a mesh item each, cleared, then given one action
-  has one action, whose list is empty until filled, with the textures and stage list it was added with.
-
-**Read first:** `example/support/scene.h`, `example/support/draw_frame.cpp`, `example/mesh/mesh.cpp` (`draw`),
-`example/post_effects/post_effects.cpp` (`addCubes`, `addEffects`).
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/scene.h` `SceneFrame` | modify | code |
-| `example/support/draw_frame.cpp` | modify | code |
-| `example/mesh/mesh.cpp`, `example/post_effects/post_effects.cpp` | modify | code |
-| `example/tests/` (`scene_fixture.h`, `draw_frame_tests.cpp` and the scenes' tests that read `actions`) | modify | code |
-| `example/tests/allocation_tests.cpp` | modify | code |
-| `CLAUDE.md` (*Allocation*, last bullet) | modify | config |
-
-**Fixed:** `CLAUDE.md`'s last *Allocation* bullet becomes "`example_allocation_tests` counts the allocations of a warmed-up
-frame of three examples, and its limits are 0."
-**Free:** how `SceneFrame` keeps lists it is not using, and the tests.
-**Guardrails:** a mesh scene's main and view items differ only in stage and light, so its item is still filled in once and
-added to both lists.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation tests pass with limits of
-  0 · tests and build pass, existing ones each checking what it checked
-- *Human check:* run `example_instances`, `example_mesh` and `example_post_effects`: each looks as it did.
-
-**Delegation:** Sonnet implementer, full review. When a limit is not reached, the cause may lie in any layer.
+- A frame given two actions with a mesh item each, cleared, then given one action has one action, whose list is empty
+  until filled, with the textures and stage list it was added with.
