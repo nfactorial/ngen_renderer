@@ -118,6 +118,17 @@ already guarantees instead of re-checking it defensively.
   Contiguous read-only input is a `std::span<const T>`.
 - Locals that don't change are `const`, unless they are moved from (a `const` object can't be). Member functions that don't change state are `const`.
 
+### Allocation
+
+- A normal frame allocates nothing on the heap: once the first frames have grown the storage, drawing the same amount
+  again makes no allocation in the renderer, the RHI or its backend. Creating resources, resizing and failing may
+  allocate.
+- Storage a frame needs is kept by its owner and reused (`clear()`, not a new container). GPU buffers and bind groups
+  that a frame needs are kept for each frame in flight, not created and destroyed.
+- Text for an error is built only once the error has happened.
+- A test counts the allocations of a warmed-up frame, and its limit only goes down until it is zero. The
+  Zero-allocation frames milestone (`documents/specs/README.md`) adds it, and brings the existing code to this rule.
+
 ### Portability
 
 ngen targets Windows, macOS, Android and iOS. A standard library feature is used only when every

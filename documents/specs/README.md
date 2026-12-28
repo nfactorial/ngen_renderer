@@ -20,6 +20,17 @@ backend) and renderer.
 
 ## Not yet planned
 
+### Milestone: Zero-allocation frames
+
+Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
+
+- Frame allocation test (change to `example`; first, so the count is held while it comes down): a test counts the `operator new` calls of a warmed-up frame of the instances, mesh and post effects scenes on the Vulkan device, in an optimised build because MSVC's debug containers allocate for themselves, and fails above a limit that starts at the count of the day; `Renderer::render` made 83, 243 and 334 in 2026-12, once error names were no longer built for valid items.
+- Persistent frame groups (change to `renderer` and `rhi-vulkan`): the uniform buffers and bind groups that hold each render list's rotation, light pool and cameras are kept for each frame in flight and rewritten, in place of being created and destroyed every frame.
+- Reused frame storage (change to `renderer`, `render-graph` and `lighting`): the renderer keeps the storage of its list requests, per-stage draws, packed light pools and render graph, compiled passes and names included, from frame to frame, and builds an action's name only for an error.
+- Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
+- Vertex buffers held in the item (change to `renderer`): `DrawItem` and `MeshItem` hold their vertex buffer bindings, and a draw item its push constants, in the item itself up to a fixed number, in place of a vector each.
+- Reused action lists (change to `renderer` and `example`): a game keeps its render-to-texture actions' render lists from frame to frame, and the examples' `SceneFrame` does, in place of making them again.
+
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
@@ -55,7 +66,6 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - `ngen_assets` (new spec): asset management.
 - `HandlePool` clear or iteration (change to `rhi-handles`): let a pool be cleared or iterated, so a backend can free its live resources without resetting the pool.
 - Barrier code in its own files (change to `rhi-barriers`): move the barrier model out of `descriptions.h` and `descriptions.cpp` into `barrier.h` and `barrier.cpp`, so each file belongs to one spec.
-- Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
 - Clustered forward (change to `lighting`): lights binned into screen clusters on the CPU and uploaded in uniform buffers, reading the same light pool, for scenes past 8 lights per mesh.
 - Vertex attribute offset bound (change to `rhi-descriptions`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.
 - Block-less materials (change to `material-build`): the reflection check accepts a material with no `ParameterBlock` (`cmake/material_reflection_check.cmake`), though `material` says a material declares its parameters in one; reject it, or say it is allowed; from the Material layout check second opinion.
