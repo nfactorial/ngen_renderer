@@ -96,14 +96,13 @@ namespace ngen::renderer
             const std::span<const DrawItem> items = list.items();
             for (size_t i = 0; i < items.size(); ++i)
             {
-                const std::string name = call + "draw item " + std::to_string(i);
                 if (!isConfigured(items[i].stage))
                 {
-                    return invalid(name + " names " + notConfigured(items[i].stage));
+                    return invalid(call + "draw item " + std::to_string(i) + " names " + notConfigured(items[i].stage));
                 }
                 if (items[i].vertexCount == 0)
                 {
-                    return invalid(name + " has no vertices");
+                    return invalid(call + "draw item " + std::to_string(i) + " has no vertices");
                 }
             }
 
@@ -118,50 +117,51 @@ namespace ngen::renderer
             const std::span<const MeshItem> meshes = list.meshes();
             for (size_t i = 0; i < meshes.size(); ++i)
             {
-                const std::string name = call + "mesh item " + std::to_string(i);
                 if (!isConfigured(meshes[i].stage))
                 {
-                    return invalid(name + " names " + notConfigured(meshes[i].stage));
+                    return invalid(call + "mesh item " + std::to_string(i) + " names " +
+                                   notConfigured(meshes[i].stage));
                 }
                 if (meshes[i].indexCount == 0)
                 {
-                    return invalid(name + " has no indices");
+                    return invalid(call + "mesh item " + std::to_string(i) + " has no indices");
                 }
                 if (cameraOf(list, meshes[i].stage) == nullptr)
                 {
-                    return invalid(name + " is in stage \"" + stages[meshes[i].stage.index].name +
-                                   "\", which has no camera in the list");
+                    return invalid(call + "mesh item " + std::to_string(i) + " is in stage \"" +
+                                   stages[meshes[i].stage.index].name + "\", which has no camera in the list");
                 }
                 const MaterialBinding *const material = materials.find(meshes[i].material, stageList);
                 if (material == nullptr)
                 {
-                    return invalid(name + (isLive(meshes[i].material, configuration, materials)
-                                               ? " has a material that does not name the stage list " +
-                                                     std::to_string(stageList.index)
-                                               : " names a material that is not live in the renderer"));
+                    return invalid(call + "mesh item " + std::to_string(i) +
+                                   (isLive(meshes[i].material, configuration, materials)
+                                        ? " has a material that does not name the stage list " + std::to_string(stageList.index)
+                                        : " names a material that is not live in the renderer"));
                 }
                 if (material->vertexLayout != meshes[i].vertexLayout)
                 {
-                    return invalid(name + " has a vertexLayout that is not its material's");
+                    return invalid(call + "mesh item " + std::to_string(i) +
+                                   " has a vertexLayout that is not its material's");
                 }
                 if (const auto packed = packLightSet(meshes[i].lights, list.lights().size()); !packed)
                 {
-                    return invalid(name + " has lights that are not valid: " + packed.error().message);
+                    return invalid(call + "mesh item " + std::to_string(i) + " has lights that are not valid: " +
+                                   packed.error().message);
                 }
             }
 
             const std::span<const Sprite> sprites = list.sprites();
             for (size_t i = 0; i < sprites.size(); ++i)
             {
-                const std::string name = call + "sprite " + std::to_string(i);
                 if (!isConfigured(sprites[i].stage))
                 {
-                    return invalid(name + " names " + notConfigured(sprites[i].stage));
+                    return invalid(call + "sprite " + std::to_string(i) + " names " + notConfigured(sprites[i].stage));
                 }
                 // Written so a NaN component is rejected too.
                 if (!(sprites[i].size[0] > 0) || !(sprites[i].size[1] > 0))
                 {
-                    return invalid(name + " has a width or height that is not above 0");
+                    return invalid(call + "sprite " + std::to_string(i) + " has a width or height that is not above 0");
                 }
             }
             return {};
