@@ -24,6 +24,9 @@ backend) and renderer.
 
 Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
 
+- Usage record of its own (change to `renderer`): `FrameUsage` holds its amounts in a type of its own whose members default to 0, not in `FrameBudget`, whose defaults are budget sizes, so a budget amount added later need not be zeroed by name there, nor be left out of the most of each unnoticed; decided by the user for Draw budget item 12.F1.
+- Light pool span of fixed size (change to `renderer`): `FrameUniforms::writeFrame` takes its light pool as a `std::span<const std::byte, kLightPoolBytes>`, as `packLightPool` does, so the compiler checks its length; no behaviour changes; to be planned with the usage record as one change if they fit; decided by the user for Reused frame storage item 14.F1.
+
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
