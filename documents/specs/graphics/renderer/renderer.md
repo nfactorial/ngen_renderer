@@ -487,3 +487,367 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
+
+## Pending changes
+
+### Vertex buffers in the item  [ready]
+
+**Blocked by:** [Example application](../../examples/example.md) › `Frame allocation test`
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** Draw items and mesh items hold their vertex buffers in themselves, not in a vector each, so adding one to a list
+allocates nothing once the list has grown.
+
+**Changes:**
+- **Replace** (RenderList, Interface): "`struct VertexBufferBinding { uint32_t binding; rhi::BufferHandle buffer; uint64_t offset = 0; }`"
+  with "`struct VertexBufferBinding { rhi::BufferHandle buffer; uint64_t offset = 0; }`, and
+  `constexpr uint32_t kMaxItemVertexBuffers = 4`"
+- **Replace** (RenderList, Interface, `DrawItem`): "`std::vector<VertexBufferBinding> vertexBuffers;`" with
+  "`std::array<VertexBufferBinding, kMaxItemVertexBuffers> vertexBuffers;`", and **Add** after its description: the index
+  in `vertexBuffers` is the vertex binding, and a null `buffer` binds nothing there, so a draw item's pipeline uses vertex
+  bindings 0 to 3 only.
+- **Replace** (RenderList, Interface, `MeshItem`): "`std::vector<VertexBufferBinding> vertexBuffers;`" with
+  "`VertexBufferBinding vertexBuffer;`", and **Add** after its description: `vertexBuffer` is bound at binding 0, the only
+  one a material's vertex layout reads.
+- **Replace** (RenderList, Interface): "`void add(DrawItem)`, `void add(MeshItem)`, `void add(Sprite)`" with
+  "`void add(const DrawItem&)`, `void add(const MeshItem&)`, `void add(const Sprite&)`"
+- **Add** (RenderList, Interface, `clear`): it keeps the list's storage, so filling it again with as much allocates nothing.
+- **Replace** (Renderer, Requirements, draw items): "binds each of its vertex buffers, pushes its" with "binds each of its
+  vertex buffers that is not null, in binding order, pushes its"
+- **Replace** (Renderer, Requirements, mesh items): "binds each of its vertex buffers, binds its index" with "binds its
+  vertex buffer at binding 0, binds its index"
+- **Add** (Renderer, Acceptance): A draw item with buffers b at binding 0, offset 16, and c at binding 2, offset 8, records
+  `bindVertexBuffer(0, b, 16)` then `bindVertexBuffer(2, c, 8)` and no other.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_list.h`, `ngen_renderer/source/frame_steps.cpp` (`recordItems`,
+`recordMeshes`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/render_list.h`, `ngen_renderer/source/renderer.cpp` (`RenderList`) | modify | code |
+| `ngen_renderer/source/frame_steps.cpp` | modify | code |
+| `example/{instances,materials,mesh,post_effects,triangle}/*.cpp` | modify | code |
+| `ngen_renderer/tests/`, `example/tests/` (those that fill or read an item's vertex buffers) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** `DrawItem::pushConstants` stays a vector here.
+**Free:** the tests.
+**Guardrails:** the test whose mesh item has two vertex buffers checks that each is bound with its offset: the draw item
+criterion above takes that over, and the mesh item's test keeps its one buffer and offset.
+
+**Done when:**
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation test's limits are lowered
+  to the counts it measures, at least 96 lower for the instances scene · tests, build and the Android APK pass, existing
+  tests each checking what it checked
+- *Human check:* run `example_triangle`, `example_materials` and `example_instances`: each looks as it did.
+
+**Delegation:** Sonnet implementer, full review. It changes the public interface games fill in.
+
+### Push constants from frame constants  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Vertex buffers in the item`, [Frame constants](frame_constants/frame_constants.md)
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** The renderer owns a [Frame constants](frame_constants/frame_constants.md) memory whose capacity the game states,
+and a draw item names its push constants there in place of holding a vector. The game can read how much of its budget the
+frames use.
+
+**Changes:**
+- **Add** (Constraints and key decisions): What a frame may need is a budget the game states in the configuration. The
+  renderer allocates it when it is created and never exceeds or grows it: a request over it is an error naming the amounts.
+- **Add** (Configuration, Interface): `struct FrameBudget { uint32_t pushConstantBytes = 65536; }`, comparable with `==`:
+  what one frame may use; and `FrameBudget budget;` as the last member of `RendererConfiguration`.
+- **Replace** (RenderList, Interface, `DrawItem`): "`std::vector<std::byte> pushConstants;`" with
+  "`ConstantsRef pushConstants;`", and "`pushConstants` are pushed, empty for none" with "`pushConstants`, made by the
+  renderer's `frameConstants()` since the last `render`, names the bytes pushed, none when its size is 0"
+- **Add** (Renderer, Interface): `FrameConstants &frameConstants()` and `const FrameConstants &frameConstants() const`: the
+  memory for draw items' push constants, of `budget.pushConstantBytes`. The game adds to it while it fills the frame's
+  lists. `render` gives it all back when it returns, whatever it returns, so a reference lasts for one `render`.
+- **Add** (Renderer, Interface): `struct FrameUsage { FrameBudget last; FrameBudget most; }` and `FrameUsage usage() const`:
+  what the last `render` call was given, whether or not it drew, and the most of each amount any call was given; all 0
+  before the first.
+- **Replace** (Renderer, Interface): "`std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction>, const RendererConfiguration&, const MaterialStore&, const rhi::Device&)`"
+  with "`std::expected<void, ngen::Error> checkActions(std::span<const RenderToTextureAction>, const RendererConfiguration&, const MaterialStore&, const FrameConstants&, const rhi::Device&)`"
+- **Replace** (Renderer, Interface): "`std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&, StageListId = {})`"
+  with "`std::expected<void, ngen::Error> checkList(const RenderList&, const RendererConfiguration&, const MaterialStore&, const FrameConstants&, StageListId = {})`"
+- **Replace** (Renderer, Interface, `buildFrameGraph`): "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&)`"
+  with "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&)`"
+- **Add** (Renderer, Requirements, `checkList`'s item checks, after the vertex count): its `pushConstants` are of this frame, or
+  `InvalidArgument` naming the item's index and saying they are from an earlier frame.
+- **Add** (Renderer, Acceptance): With a budget of 32 push constant bytes, two draw items of 16 bytes each are drawn with
+  their own bytes, a third `frameConstants().add` of 16 before `render` is an error, and after `render` `usage()` gives 32
+  as the last and the most. After a further frame that uses 16, it gives 16 and 32. A list still holding the first frame's
+  item makes `render` return `InvalidArgument` naming draw item 0, and begins no frame.
+- **Add** (Renderer, Acceptance): After a `render` that fails its checks, and after one that returns `Skipped`,
+  `frameConstants().used()` is 0.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/{renderer,configuration,render_list}.h`,
+`ngen_renderer/source/{renderer,frame_steps}.cpp`, `example/post_effects/post_effects.cpp` (`effectItem`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/{renderer,configuration,render_list}.h` | modify | code |
+| `ngen_renderer/source/{renderer,frame_steps}.cpp`, `ngen_renderer/source/frame_steps.h` | modify | code |
+| `example/post_effects/post_effects.cpp`, `example/support/parameters.h` (its comment) | modify | code |
+| `ngen_renderer/tests/`, `example/tests/` (those that use a draw item's push constants or the frame steps) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** the names above. The post effects scene returns an `add`'s error from `draw`. `parameterBytes` stays, for
+materials' parameters.
+**Free:** private helpers, and the tests.
+**Guardrails:**
+- `render` has many returns, and each one gives the constants back and records the usage: do it in one place, such as a
+  scope guard.
+- The bytes are read while the graph executes, so they are given back after that.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the allocation test's
+  post effects limit is lowered to the count it measures · tests, build and the Android APK pass, existing tests each
+  checking what it checked
+- *Human check:* run `example_post_effects`: the glow and tone mapping look as they did.
+
+**Delegation:** Sonnet implementer, full review. A public interface, and a lifetime games rely on.
+
+### Kept frame uniforms  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Push constants from frame constants`, [Device resources](device_resources/device_resources.md)
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** The uniform buffers and bind groups that hold each render list's rotation, light pool and cameras are made once,
+when the renderer is created, for as many render lists as the budget states, and rewritten each frame.
+
+**Changes:**
+- **Add** (Configuration, Interface): `uint32_t renderLists = 16;` in `FrameBudget`: the render lists of a frame, the main
+  one and one for each action, drawn or empty.
+- **Add** (Configuration, Requirements): `budget.renderLists` is at least 1, or `InvalidArgument` naming it.
+- **Add** (Renderer, Requirements): `create` makes one host-visible `Uniform` buffer with a region for each of
+  `kMaxFramesInFlight` frames, each region holding a place for each of `budget.renderLists` lists. A place has a 16-byte
+  rotation, a `kLightPoolBytes` light pool, and a 144-byte camera block for each stage of the configuration's longest stage
+  list, each starting at a multiple of `bufferOffsetAlignment()`. Over each place it makes one group of
+  `frameGroupLayout()` and, for each of those camera blocks, one of `passGroupLayout()`, their entries `BufferRange`s. A
+  failure is returned and leaves nothing live, and the renderer destroys them all when it is destroyed.
+- **Add** (Renderer, Requirements): A frame uses the region `framesBegun() mod kMaxFramesInFlight`, read after `beginFrame`
+  returned a command list, because the device has then finished the last frame that used it. The frame's lists take its
+  places in the order they are drawn.
+- **Add** (Renderer, Requirements): `render` first checks that the actions and the main list are at most
+  `budget.renderLists` lists, or returns `InvalidArgument` naming both numbers, and begins no frame.
+- **Replace** (Constraints and key decisions): "A render list's frame group and
+  camera groups own their handles through one made after `beginFrame`, and its sprites' frame through another, so
+  each is released once the renderer drops it after `endFrame`;" with "The frame uniforms own their buffer and groups
+  through one made at creation. A render list's sprites own theirs through one made after `beginFrame`, released once the
+  renderer drops it after `endFrame`;"
+- **Replace** (Renderer, Requirements): "`render` creates one 16-byte host-visible uniform buffer holding the frame's rotation, one
+  `kLightPoolBytes` host-visible uniform buffer holding the packed pool, and one bind group of `frameGroupLayout()` over them, before the sprites' resources, and destroys them
+  after `endFrame`." with "`render` writes the frame's rotation and the packed pool to the list's place, before the
+  sprites' resources are made."
+- **Replace** (Renderer, Requirements): "after `beginFrame` returns a command list and
+  after the frame group is created, `render` creates one 144-byte host-visible uniform buffer holding the stage's camera and its world position and one bind group of `passGroupLayout()` over it, before the
+  sprites' resources, and destroys both after `endFrame`." with "after `beginFrame` returns a command list, `render` writes
+  the stage's camera and its world position to that stage's camera block of the list's place, before the sprites' resources
+  are made."
+- **Replace** (Renderer, Requirements): "When creating or writing either of the frame's buffers (its rotation and its light pool) or its
+  group, or a camera's buffer or
+  group, or creating the sprites'
+  buffer or a bind group, or writing that buffer, fails," with "When writing a list's place, or creating the sprites'
+  buffer or a bind group, or writing that buffer, fails,"
+- **Replace** (Renderer, Acceptance): "the frame's buffers are created with `BufferUsage::Uniform`, one of 16 bytes holding (0, −1, 1, 0)
+  and one of 8224 bytes." with "`f`'s ranges, of a `Uniform` buffer, are 16 bytes holding (0, −1, 1, 0) and 8224 bytes."
+- **Replace** (Renderer, Acceptance): "The camera's buffer is
+  created with `BufferUsage::Uniform` and 144 bytes and holds 1 to 32 as floats, then (−86, −254,
+  −422, 1)." with "`c`'s range is 144 bytes and holds 1 to 32 as floats, then (−86, −254, −422, 1)."
+- **Replace** (Renderer, Acceptance): "creates an 8224-byte frame buffer equal to `packLightPool` of them," with "has a frame
+  group whose light pool range equals `packLightPool` of them,"
+- **Replace** (Renderer, Acceptance): "that action's frame buffer holds" with "that action's rotation range holds"
+- **Remove** (Renderer, Acceptance): "With an action and a main list that each draw a mesh item and a sprite, a device that fails to create the main
+    list's camera group makes `render` return that error, records no pass and ends the frame, and those counts return
+    to their values once frames complete."
+- **Add** (Renderer, Acceptance): Four frames of one mesh item each, alike but for their cameras, create no uniform buffer
+  and no bind group. The first and third bind the same frame and camera groups, the second and fourth another two, and each
+  frame's camera range holds that frame's camera when it is recorded.
+- **Add** (Renderer, Acceptance): With a budget of 2 lists, two actions and the main list make `render` return
+  `InvalidArgument` naming 3 and 2, and begin no frame; one action is drawn. `usage()` gives 3 lists as the most.
+- **Add** (Renderer, Acceptance): For each creation of the frame uniforms, a device that fails it makes `create` return that
+  error, with nothing left live once frames complete. A device that fails to write a list's place makes `render` return
+  that error, record no pass and end the frame, and the next frame is drawn.
+
+**Read first:** `ngen_renderer/source/{renderer,frame_group}.cpp`, `ngen_renderer/source/{frame_group,parameter_storage}.h`,
+`ngen_rhi/include/ngen/rhi/device.h` (`framesBegun`, `framesFinished`, `bufferOffsetAlignment`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/frame_uniforms.h`, `frame_uniforms.cpp` | create | code |
+| `ngen_renderer/source/frame_group.{h,cpp}` (`createUniformGroup` goes) | modify | code |
+| `ngen_renderer/source/renderer.cpp`, `ngen_renderer/include/ngen/renderer/{renderer,configuration}.h`, `ngen_renderer/source/configuration.cpp` | modify | code |
+| `ngen_renderer/CMakeLists.txt` | modify | config |
+| `ngen_renderer/tests/`, `example/tests/` (those that count a frame's buffers and groups, or read them) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** both new files open with `// Spec: renderer. Behaviour changes go through it.`
+**Free:** the class's shape and private helpers, and the tests.
+**Guardrails:**
+- The region is chosen from the device's `framesBegun()`, not a count the renderer keeps, because the game may
+  begin frames on the device itself.
+- Room in `DeviceResources` is reserved for every handle before the first is created.
+- `FrameBudget` numbers multiply as `uint64_t`.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the allocation test's
+  limits are lowered to the counts it measures · the `gpu` tests send no `Warning` or `Error` · tests, build and the
+  Android APK pass, existing tests each checking what it checked, but for those of a creation this change removes
+- *Human check:* run `example_mesh` and `example_instances`, resizing the window: nothing flickers, and the lighting and
+  turning look as they did.
+
+**Delegation:** deep implementer, full review. Data the GPU may still be reading is overwritten if the region is wrong.
+
+### Kept sprite resources  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Kept frame uniforms`
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** The sprites' instance buffer is made once for as many sprites as the budget states, and the bind group of a
+texture and sampler is kept while the texture lives. What is drawn, and its order, stay as they are.
+
+**Changes:**
+- **Replace** (Scope, Out): "A sprite path tuned for
+  large sprite counts (persistent buffers, cached bind groups, sorting by texture)." with "A sprite path tuned for large
+  sprite counts: ngen's sprites are for a game's modest needs, and the budget and order rules here bind nothing else. A game
+  with thousands (a bullet hell's bullets, say) draws them as draw items with its own pipeline and instance buffers and an
+  `instanceCount`, batched as it likes."
+- **Replace** (Constraints and key decisions): "with a comment saying so and naming its per-frame buffer and bind groups and its
+  neighbours-only batching," with "with a comment saying so and naming its fixed budget and its neighbours-only batching,"
+- **Add** (Configuration, Interface): `uint32_t sprites = 1024;` in `FrameBudget`: the sprites of a frame, over all its
+  render lists. 0 is a game that draws none.
+- **Add** (Renderer, Requirements): `create` makes, when `budget.sprites` is above 0, one host-visible `Vertex` buffer for
+  each of `kMaxFramesInFlight` frames, of 48 bytes for each sprite of the budget, used by the frames as the frame uniforms'
+  regions are.
+- **Add** (Renderer, Requirements): `render` checks, after the number of lists, that the frame's lists hold at most
+  `budget.sprites` sprites together, or returns `InvalidArgument` naming both numbers, and begins no frame.
+- **Replace** (Renderer, Requirements): "`render` creates one
+  host-visible vertex buffer holding the instance data of every sprite of the list, in draw order across the
+  stages, and one bind group per distinct (texture, sampler) pair, shared by every stage; it
+  destroys them after `endFrame`, so the device frees them once the frame has finished." with "`render` writes the instance
+  data of every sprite of the list, in draw order across the stages, to the frame's instance buffer, after the lists before
+  it, and draws with one bind group for each distinct (texture, sampler) pair. A pair's group is made the first time it is
+  drawn and kept for every later frame and list, until its texture is destroyed: the next frame with sprites destroys the
+  group. The rest are destroyed with the renderer."
+- **Replace** (Renderer, Requirements): "the instance buffer at binding 0, and the push constants once," with "the instance
+  buffer at binding 0, at the offset of the list's first sprite, and the push constants once,", and "`first` its first
+  sprite's index in the frame's instance buffer" with "`first` its first sprite's index among the list's"
+- **Replace** (Renderer, Requirements): "Texture and sampler handles are checked by the device." with "Texture and sampler
+  handles are checked by the device: a pair not yet drawn with a dead handle makes `render` return its error, and a kept
+  pair whose sampler was destroyed is refused when it is bound."
+- **Replace** (Constraints and key decisions): "A render list's sprites own theirs through one made after `beginFrame`, released once the
+  renderer drops it after `endFrame`;" with "Each sprite pair's group has one of its own, and the sprites' instance buffers
+  are owned by the sprite path's;"
+- **Replace** (Renderer, Requirements): "or creating the sprites'
+  buffer or a bind group, or writing that buffer, fails, `render` frees what it created for the
+  frame, still calls" with "or making a sprite pair's
+  group, or writing the instance buffer, fails, `render` still calls"
+- **Replace** (Renderer, Acceptance): "After a frame with sprites, `liveBuffers()` and `liveBindGroups()` return to their values
+  before it once `completeFrames()` and the next `beginFrame` have run." with "A second frame with the same sprites creates
+  no buffer and no bind group. After the texture of one of its pairs is destroyed, the next frame with sprites of the other
+  pairs leaves `liveBindGroups()` one lower once frames complete."
+- **Replace** (Renderer, Acceptance): "After such a frame, `liveBuffers()` and `liveBindGroups()` return to their values once frames complete." with
+  "A second such frame creates no buffer and no bind group."
+- **Add** (Renderer, Acceptance): An action's list with 2 sprites and a main list with 3 bind the same instance buffer at
+  offsets 0 and 96, and each list's first draw has `first` 0.
+- **Add** (Renderer, Acceptance): With a budget of 2 sprites, an action's sprite and two of the main list make `render`
+  return `InvalidArgument` naming 3 and 2, and begin no frame. With a budget of 0, a renderer makes no `Vertex` buffer and
+  draws a frame without sprites.
+- **Add** (Renderer, Acceptance): 100 sprites of one stage with layers alternating 1 and 0 are drawn layer 0 first, each
+  layer in list order.
+
+**Read first:** `ngen_renderer/source/sprite_path.{h,cpp}`, and `Kept frame uniforms`' code (`frame_uniforms.{h,cpp}`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/sprite_path.{h,cpp}` | modify | code |
+| `ngen_renderer/source/renderer.cpp`, `ngen_renderer/include/ngen/renderer/{renderer,configuration}.h` | modify | code |
+| `ngen_renderer/tests/`, `example/tests/` (those that count sprites' buffers and groups) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** the order and batches of the draws.
+**Free:** how pairs are looked up, how the sorted sprites, batches and instance data are kept, and the tests.
+**Guardrails:**
+- `std::ranges::stable_sort` allocates a buffer for longer inputs, which the examples' few sprites never show: sort without
+  one, by layer and then by place in the list.
+- Whether a kept pair's texture is still alive is asked with `textureDescription`; a handle's generation makes a new texture
+  in the same slot a different pair.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the allocation test's
+  limits are lowered to the counts it measures · the `gpu` tests send no `Warning` or `Error` · tests, build and the
+  Android APK pass, existing tests each checking what it checked
+- *Human check:* run `example_sprites`, `example_mesh` and `example_post_effects`, resizing the last: the sprites look as
+  they did, the striped one over the checkerboard.
+
+**Delegation:** deep implementer, full review. It keeps groups past the frame that made them, over textures the game owns.
+
+### Reused frame storage  [ready]
+
+**Blocked by:** [Renderer](renderer.md) › `Kept sprite resources`, [Render graph](render_graph/render_graph.md) › `Reused graph storage`, [Forward lighting](lighting/lighting.md)
+**Milestone:** [Zero-allocation frames](../../README.md)
+
+**Brief:** The renderer keeps the lists, light pools, render graph and names it works with from frame to frame, so a
+warmed-up `render` allocates nothing.
+
+**Changes:**
+- **Add** (Constraints and key decisions): Once frames have grown the renderer's storage, a `render` given as much, or
+  less, allocates nothing on the heap, unless it returns an error, makes a sprite pair's group or the device allocates to
+  remake its swap chain. A name or message is made only for an error, but for the passes' names, which are kept.
+- **Replace** (Renderer, Interface, `stageDraws`): "`std::vector<StageDraws> stageDraws(const RenderList&, size_t stageCount)`: one entry per stage," with
+  "`void stageDraws(const RenderList&, size_t stageCount, std::vector<StageDraws> &stages)`: fills `stages`, whose storage
+  is reused, with one entry per stage,"
+- **Replace** (Renderer, Interface): "`RenderGraph buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&)`"
+  with "`void buildFrameGraph(const RendererConfiguration&, std::span<const ListDraws>, const MaterialStore&, const FrameConstants&, FrameGraph &frame)`,
+  `struct FrameGraph` holding the `RenderGraph graph` and what filling it needs, kept from frame to frame: it is cleared
+  first and its storage reused, and its graph is executed before it is filled again"
+- **Replace** (Forward lighting › Lights, Interface): "`std::expected<std::vector<std::byte>, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights)`:
+  `kLightPoolBytes` bytes in `LightPoolData`'s layout, lights in the order given." with
+  "`std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights, std::span<std::byte, kLightPoolBytes> pool)`:
+  writes `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was."
+- **Add** (Forward lighting › Lights, Acceptance): Packing no lights into a pool that held 256 gives the same bytes as
+  packing them into a zeroed one.
+- **Add** (Renderer, Acceptance): A frame of an action with a mesh item and a sprite and a main list with a draw item, then
+  a frame of the main list alone with a mesh item in another stage, records for the second what a new renderer records for
+  it.
+
+**Read first:** `ngen_renderer/source/{renderer,frame_steps,lighting}.cpp`, `ngen_renderer/source/frame_steps.h`,
+`ngen_renderer/include/ngen/renderer/render_graph.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/{renderer,frame_steps}.cpp`, `ngen_renderer/source/frame_steps.h`, `ngen_renderer/include/ngen/renderer/renderer.h` | modify | code |
+| `ngen_renderer/include/ngen/renderer/lighting.h`, `ngen_renderer/source/lighting.cpp` | modify | code |
+| `ngen_renderer/tests/` (`material_draw.h`, and the lighting, light, frame step and texture action tests) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** every message and pass name. The frame's kept storage is internal: no public header shows its type but by a
+forward declaration.
+**Free:** how the storage is grouped, private helpers, and the tests.
+**Guardrails:**
+- Clearing an outer vector frees the inner ones: keep the elements and a count of those in use.
+- A pass's `record` captures one pointer, to a kept entry for the pass that holds what it draws, because the standard
+  libraries differ in how much a `std::function` holds without allocating, and one pointer fits all of them. The entries
+  don't move while the graph refers to them.
+- An action's name goes into each error's own `return`; the checks take the action's index, not a string made for it.
+- The storage points into the lists of the frame drawn: nothing reads those pointers after `render` returns.
+
+**Done when:**
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation test counts nothing made
+  inside `Renderer::render` for any of the three scenes, bar the RHI's end of the frame when the command state's
+  `Reused frame end` is not built, and its limits are lowered to the counts it measures · tests, build and the Android APK
+  pass, existing tests each checking what it checked
+- *Human check:* run `example_mesh` and `example_post_effects`, resizing the window: each looks as it did.
+
+**Delegation:** deep implementer, full review. State carried between frames is where stale draws come from.

@@ -88,3 +88,45 @@ the command list then records the command, or skips it and sends the error's mes
   every visit.
 - A failed `checkBeginRendering` changes nothing; a command list that then cannot begin
   the pass for a reason of its own does not call `beginRendering`, so no transition is made.
+
+## Pending changes
+
+### Reused frame end  [ready]
+
+**Blocked by:** [Example application](../examples/example.md) › `Frame allocation test`, [RHI binding state](rhi/binding_state/binding_state.md)
+**Milestone:** [Zero-allocation frames](../README.md)
+
+**Brief:** Ending a frame that drew to a texture allocates a list of transitions. The command state keeps that storage
+instead, and `BindingState` makes a draw's name only for an error.
+
+**Changes:**
+- **Replace** (Command state, Interface): "`struct FrameEnd { std::optional<ngen::Error> openPass; std::optional<Barrier> present; std::vector<Barrier> textures; }`"
+  with "`struct FrameEnd { std::optional<ngen::Error> openPass; std::optional<Barrier> present; std::span<const Barrier> textures; }`"
+- **Add** (Command state, Interface, `endFrame`): `textures` is the command state's own storage, reused every frame and
+  valid until its next `endFrame`.
+- **Add** (Command state, Requirements): Once frames have grown its storage, a frame of the same commands allocates
+  nothing in `CommandState` or its `BindingState`, unless a command is refused.
+
+**Read first:** `ngen_rhi/source/command_state.cpp` (`endFrame`), `ngen_rhi/source/binding_state.cpp` (`checkDraw`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_rhi/include/ngen/rhi/command_state.h`, `ngen_rhi/source/command_state.cpp` | modify | code |
+| `ngen_rhi/source/binding_state.cpp` `checkDraw` | modify | code |
+| `ngen_rhi/source/fake_device.cpp`, `ngen_rhi_vulkan/source/command_list.cpp` (`finish`) | modify, if they need it | code |
+| `ngen_rhi/tests/command_state_tests.cpp` | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+
+**Fixed:** every message's text.
+**Free:** the names of the members, and the tests.
+**Guardrails:** `checkDraw` folds the command's name into each error's own `return`.
+
+**Done when:**
+- *Agent-checkable:* a second frame's `endFrame` gives that frame's transitions alone, by a test · the allocation test's
+  mesh and post effects limits are lowered to the counts it measures · tests and build pass, existing ones each checking
+  what it checked
+- *Human check:* none: no picture or message changes, and the allocation test proves the rest.
+
+**Delegation:** Sonnet implementer, light review. One return type inside the RHI, used by the two command lists.

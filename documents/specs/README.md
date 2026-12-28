@@ -24,14 +24,6 @@ backend) and renderer.
 
 Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
 
-- Frame allocation test (change to `example`; first, so the count is held while it comes down): a test counts the `operator new` calls of a warmed-up frame of the instances, mesh and post effects scenes on the Vulkan device, in an optimised build because MSVC's debug containers allocate for themselves, and fails above a limit that starts at the count of the day; `Renderer::render` made 83, 243 and 334 in 2026-12, once error names were no longer built for valid items.
-- Frame constants (new spec, under the renderer): a provider of per-frame constant memory with a capacity the game states in the renderer's configuration. A request takes the next aligned place; one that does not fit is an error naming the size asked for, what is in use and the capacity, and it never wraps or grows. The game can read the capacity, what the last frame used and the most any frame has used, at any time, to see how it is doing during development and to choose the capacity. The game asks it for push constant bytes while it builds a list, held in CPU memory until `render` returns, and gets an offset and size in place of a pointer. Reasons: `documents/technical/renderer.md`, *Per-frame constants*.
-- Uniform data from frame constants (change to `renderer`): each render list's rotation, light pool and cameras are written to a uniform buffer with a region for each frame in flight, reused once that frame has finished, in place of buffers created every frame. Each list has a fixed place in the region, so its bind groups are kept too, with no dynamic offsets in the RHI. A frame that needs more than the capacity fails before it begins.
-- Reused frame storage (change to `renderer`, `render-graph` and `lighting`): the renderer keeps the storage of its list requests, per-stage draws, packed light pools and render graph, compiled passes and names included, from frame to frame, and builds an action's name only for an error.
-- Performant sprite path (change to `renderer`): persistent per-frame-slot instance buffers, cached bind groups and batching across non-neighbouring sprites, in place of the simple sprite path's per-frame allocations.
-- Draw items without vectors (change to `renderer`; can be built before the rest but for the push constants, which need Frame constants): `DrawItem` holds a `std::array` of 4 vertex buffers, whose index is the binding and where a null buffer is unused, and a reference to its push constants in the frame constants; `MeshItem` holds one vertex buffer, because its materials read only binding 0. `RenderList::add` takes both by `const&`.
-- Reused action lists (change to `renderer` and `example`): a game keeps its render-to-texture actions' render lists from frame to frame, and the examples' `SceneFrame` does, in place of making them again.
-
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
@@ -53,6 +45,8 @@ Check: the example draws its scene at half the window's resolution, with and wit
 
 ### Later
 
+- Sprite batching by texture (change to `renderer`): ngen's sprites that aren't neighbours batched by texture and sampler where their order can't be seen to change, for fewer draws.
+- Allocation test on macOS (change to `example`): `example_allocation_tests` runs on macOS too, counting only ngen's own allocations, because the driver's go through the same `operator new` there.
 - Shared example CMake (change to `example`): `example_add_shader` and `example_configure` move from `example/CMakeLists.txt` into a shared CMake module once a third example uses them.
 - Example support tests in their own file (change to `example` and `example-materials`): the message sink and pipeline cache file tests move out of `example/tests/materials_tests.cpp`, so each file belongs to one spec.
 - Deferred lighting (change to `ngen_renderer`): the deferred path behind the same material model.

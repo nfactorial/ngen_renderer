@@ -344,12 +344,15 @@ its own descriptor set, written once. Drawing with another instance changes one 
 
 ## Per-frame constants: a fixed budget the game states
 
-**Selected:** constants that last one frame (a draw item's push constants, a list's cameras and light pool)
-come from memory of a fixed capacity, which the game states when it creates the renderer. Each request takes
-the next aligned place, and all of them are given back together, so nothing can leak or fragment. A request
-that does not fit is an error: the developer then looks at what the frame is doing, or raises the capacity.
-Push constants are read while the frame is recorded, so they are in CPU memory until `render` returns. Uniform
-data is read by the GPU later, so each frame in flight has a region of its own.
+**Selected:** the game states what a frame may use when it creates the renderer, in its own terms: bytes of push
+constants, render lists, and sprites. The renderer allocates that once, so nothing can leak or fragment. A frame
+that needs more is an error: the developer then looks at what the frame is doing, or raises the budget. The game can
+read what the last frame used, and the most any has, to see how it is doing during development.
+
+- Push constants are read while the frame is recorded, so they are in CPU memory until `render` returns. Each
+  request takes the next free place, and all are given back together.
+- Uniform data (a list's cameras and light pool) and sprite instances are read by the GPU later, so each frame in
+  flight has a region of its own. Each render list has a fixed place in it.
 
 - **A vector in each draw item:** deemed unacceptable because every item allocates and frees a small block
   every frame, which fragments the heap.
@@ -357,6 +360,8 @@ data is read by the GPU later, so each frame in flight has a region of its own.
   allocates in the middle of a frame.
 - **One ring that wraps to its start:** deemed unacceptable because a wrap can overwrite data of the same
   frame, or of a frame the GPU is still reading, unless every request is checked against both.
+- **A budget in bytes for the uniform data:** deemed unacceptable because only the renderer knows what a render
+  list costs, and that changes with its layouts.
 - **A pointer to the bytes in the draw item:** deemed unacceptable because it still reads as valid once its
   frame is over. An offset and size are held instead.
 - **Dynamic offsets in the RHI:** not rejected but deferred: a fixed place for each list lets its bind groups

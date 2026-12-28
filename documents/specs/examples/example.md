@@ -200,3 +200,108 @@ share.
   `cubeVertices()` and an `Index` buffer of 144 bytes holding `cubeIndices()`, and nothing else. When creating or writing
   either buffer fails, it returns that error and, once the pending frames are finished, `liveBuffers()` is what it was
   before the call.
+
+## Pending changes
+
+### Frame allocation test  [ready]
+
+**Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Instances example](instances/instances.md), [Mesh example](mesh/mesh.md), [Post effects example](post_effects/post_effects.md)
+**Milestone:** [Zero-allocation frames](../README.md)
+
+**Brief:** A test program that counts the heap allocations of a warmed-up frame of three examples' scenes on the real
+Vulkan device, and fails above a limit, so the count can only come down.
+
+**Changes:**
+- **Add** (Constraints and key decisions): `example_allocation_tests` draws the instances, mesh and post effects scenes,
+  each with its example's options, in an SDL window on a `VulkanDevice` without validation. For each scene it draws 100
+  frames, then counts the allocations of each of 20 more, made by the scene's `draw` and `Renderer::render` together, and
+  fails when one of them is above the scene's limit, the message giving the scene, the count, the limit and where each of
+  that frame's allocations was made (function, file and line).
+  - It replaces the global `operator new`, in every form (sized, array, aligned and `nothrow`), and counts only on the
+    test's thread and only while a counted frame is drawn.
+  - It is built on Windows alone, because on macOS the driver's own allocations go through the same operator, and its
+    tests run only in the `RelWithDebInfo` configuration, because MSVC's Debug containers allocate for themselves and the
+    places need debug information. They are labelled `gpu` and `allocation`.
+  - The build preset `windows-allocation` builds it, in that configuration, and what it needs.
+- **Add** (Constraints and key decisions): The limits are 179 for the instances scene, 248 for the mesh scene and 353 for
+  the post effects scene. A limit is only ever lowered.
+
+**Read first:** `example/CMakeLists.txt`, `example/support/draw_frame.cpp`, `example/support/run.cpp`,
+`ngen_renderer/tests/vulkan_renderer_tests.cpp` (a window and a device in a test), `CMakePresets.json`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/tests/allocation_tests.cpp` | create | code |
+| `example/CMakeLists.txt` | modify | config |
+| `CMakePresets.json` (`windows-allocation`) | modify | config |
+| `CLAUDE.md` (*Checks before a commit*, Windows) | modify | config |
+
+**Fixed:** `CLAUDE.md`'s Windows commands gain, after the ones there, `cmake --build --preset windows-allocation` and
+`ctest --test-dir build/windows -C RelWithDebInfo -L allocation --output-on-failure`, with a line saying what they check and
+why they need an optimised build. The new file opens with `// Spec: example. Behaviour changes go through it.`
+**Free:** how a place is found (`std::stacktrace`, say), and how the counted code is arranged.
+**Guardrails:**
+- Finding or storing a place allocates too: that happens outside the count, and never calls itself.
+- A frame counts only when `render` returned `Presented`; the window's events are polled between frames, uncounted.
+- `ctest -C Debug` runs the tests it ran before, no more and no fewer.
+- A limit above is the count measured when this was planned. When the count is lower on the day, the limit is that count;
+  when it is higher, that is reported and not hidden by a higher limit.
+
+**Done when:**
+- *Agent-checkable:* the three tests pass at their limits and each fails, naming the places, with its limit one lower than
+  its count · the Debug build and tests pass, existing ones each checking what it checked · the commands in `CLAUDE.md` run
+  as written from a configured tree
+- *Human check:* run the two new commands: three tests pass, each showing its window briefly.
+
+**Delegation:** Sonnet implementer, full review. It becomes a commit check.
+
+### Reused actions  [ready]
+
+**Blocked by:** [Example application](example.md) › `Frame allocation test`, [Renderer](../graphics/renderer/renderer.md) › `Push constants from frame constants`, [Renderer](../graphics/renderer/renderer.md) › `Reused frame storage`, [RHI command state](../graphics/rhi_command_state.md) › `Reused frame end`
+**Milestone:** [Zero-allocation frames](../README.md)
+
+**Brief:** `SceneFrame` keeps its actions' render lists, with their storage, from frame to frame, so the scenes' own code
+allocates nothing once warmed up. It is the last change of the milestone, so the allocation test's limits become 0.
+
+**Changes:**
+- **Replace** (Constraints and key decisions): "`struct SceneFrame { renderer::RenderList list; std::vector<renderer::RenderToTextureAction> actions; }`
+    holds the main stage list's request and the frame's actions;" with "`class SceneFrame` holds the main stage list's
+    request and the frame's actions: `renderer::RenderList list`;
+    `renderer::RenderToTextureAction &addAction(renderer::StageListId, rhi::TextureHandle color, rhi::TextureHandle depth = {})`,
+    which appends an action with an empty list for the scene to fill, the reference being valid until the next `addAction`;
+    `std::span<const renderer::RenderToTextureAction> actions() const`, in the order added; and `void clear()`, which
+    empties the list and removes the actions, keeping every list's storage for the actions added next;"
+- **Replace** (Constraints and key decisions): "The limits are 179 for the instances scene, 248 for the mesh scene and
+  353 for the post effects scene. A limit is only ever lowered." (or the lower limits it then gives) with "Every scene's
+  limit is 0."
+- **Add** (Example support, Acceptance): A frame given two actions with a mesh item each, cleared, then given one action
+  has one action, whose list is empty until filled, with the textures and stage list it was added with.
+
+**Read first:** `example/support/scene.h`, `example/support/draw_frame.cpp`, `example/mesh/mesh.cpp` (`draw`),
+`example/post_effects/post_effects.cpp` (`addCubes`, `addEffects`).
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `example/support/scene.h` `SceneFrame` | modify | code |
+| `example/support/draw_frame.cpp` | modify | code |
+| `example/mesh/mesh.cpp`, `example/post_effects/post_effects.cpp` | modify | code |
+| `example/tests/` (`scene_fixture.h`, `draw_frame_tests.cpp` and the scenes' tests that read `actions`) | modify | code |
+| `example/tests/allocation_tests.cpp` | modify | code |
+| `CLAUDE.md` (*Allocation*, last bullet) | modify | config |
+
+**Fixed:** `CLAUDE.md`'s last *Allocation* bullet becomes "`example_allocation_tests` counts the allocations of a warmed-up
+frame of three examples, and its limits are 0."
+**Free:** how `SceneFrame` keeps lists it is not using, and the tests.
+**Guardrails:** a mesh scene's main and view items differ only in stage and light, so its item is still filled in once and
+added to both lists.
+
+**Done when:**
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the allocation tests pass with limits of
+  0 · tests and build pass, existing ones each checking what it checked
+- *Human check:* run `example_instances`, `example_mesh` and `example_post_effects`: each looks as it did.
+
+**Delegation:** Sonnet implementer, full review. When a limit is not reached, the cause may lie in any layer.

@@ -215,3 +215,52 @@ With t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its s
   second `{Clear, DontCare, 0}` after the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear`
   they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
 - t imported twice makes `compile` return `InvalidArgument` naming its spelling.
+
+## Pending changes
+
+### Reused graph storage  [ready]
+
+**Blocked by:** [Example application](../../../examples/example.md) › `Frame allocation test`
+**Milestone:** [Zero-allocation frames](../../../README.md)
+
+**Brief:** A graph that is cleared and filled again uses the storage of the frames before: its passes with their names and
+reads, its resources, and what compiling makes.
+
+**Changes:**
+- **Replace** (RenderGraph, Interface): "`void addPass(PassDescription)`" with "`void addPass(const PassDescription&)`:
+  copies it into storage the graph keeps, so a caller can fill one `PassDescription` again for the next pass"
+- **Replace** (RenderGraph, Interface): "`std::expected<void, ngen::Error> execute(rhi::CommandList&) const`: compiles,"
+  with "`std::expected<void, ngen::Error> execute(rhi::CommandList&)`: compiles into storage the graph keeps,"
+- **Replace** (RenderGraph, Interface): "`void clear()`: removes every pass and resource." with "`void clear()`: removes
+  every pass and resource, keeping their storage for the next frame."
+- **Add** (RenderGraph, Requirements): Once frames have grown its storage, clearing the graph, filling it with as many
+  imports and passes, of names, reads and barriers no longer, and executing it allocates nothing, provided each `record`
+  callback is one its `std::function` holds without allocating.
+- **Add** (RenderGraph, Acceptance): A graph executed, cleared, then filled with fewer passes that have other names, no
+  depth, no reads and no `record`, compiles to those passes alone, with nothing left of the first frame's.
+
+**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp` | modify | code |
+| `ngen_renderer/tests/render_graph_tests.cpp` | modify | code |
+
+**Fixed:** `compile() const` still returns a `CompiledGraph` of its own, and every message, order, barrier and load op is
+as before. `compile` and `execute` share one implementation of the compiling.
+**Free:** how storage is kept for passes beyond the current count, and the tests.
+**Guardrails:**
+- Clearing a vector of passes destroys their strings and vectors: keep the elements and a count of those in use, and
+  reset each one's fields when it is used again.
+- `std::ranges::stable_sort` allocates a buffer for longer inputs: sort without one, by `order` and then by the order added.
+- The check for repeated names compares the kept names; a set allocates a node for each.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test, the allocation requirement
+  aside, which the renderer's `Reused frame storage` shows · tests and build pass, existing ones each checking what it
+  checked
+- *Human check:* none: nothing reuses a graph until `Reused frame storage`.
+
+**Delegation:** Sonnet implementer, full review. Every barrier of a frame comes from this code.
