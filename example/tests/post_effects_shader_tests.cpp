@@ -3,6 +3,7 @@
 // drawn over an image with the scene's own pipeline description, and read back. Labelled gpu.
 #include "post_effects.h"
 
+#include "half_float.h"
 #include "material_quad.h"
 #include "spirv_file.h"
 
@@ -24,6 +25,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using example::tests::drawQuad;
 using example::tests::expectPixel;
+using ngen::renderer::tests::halfFloat;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::loadSpirv;
@@ -33,21 +35,6 @@ using ngen::rhi::vulkan::test_support::VulkanDeviceOffscreenTest;
 namespace
 {
     using Rgb = std::array<float, 3>;
-
-    // The 16-bit float of a value from 0 up, rounded to the nearest, for values no smaller than a 16-bit float's
-    // smallest normal one, and 0.
-    [[nodiscard]] uint16_t halfFloat(const float value)
-    {
-        if (value == 0)
-        {
-            return 0;
-        }
-        int exponent = 0;
-        const float fraction = std::frexp(value, &exponent); // from 0.5 up to 1
-        const auto mantissa = static_cast<int>(std::lround((fraction * 2 - 1) * 1024));
-        // A mantissa rounded up to 1024 carries into the exponent, as it should.
-        return static_cast<uint16_t>(((exponent - 1 + 15) << 10) + mantissa);
-    }
 
     class PostEffectsShader : public VulkanDeviceOffscreenTest
     {

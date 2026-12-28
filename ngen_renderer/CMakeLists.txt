@@ -1,19 +1,24 @@
-# The sprite shader is compiled to SPIR-V, then embedded in the library as a byte array so the renderer reads no
-# file.
-set(SPRITE_SHADER_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sprite.slang)
-set(SPRITE_SHADER_SPIRV ${CMAKE_CURRENT_BINARY_DIR}/shaders/sprite.spv)
-set(SPRITE_SHADER_CPP ${CMAKE_CURRENT_BINARY_DIR}/shaders/sprite_shader_spirv.cpp)
+# Compiles shaders/<name>.slang to SPIR-V, then writes a C++ source that embeds it as a byte array called <symbol>, so
+# the renderer reads no file. The source's path is stored in <output_variable>, for the library to compile.
+function(ngen_embed_shader name symbol output_variable)
+    set(source ${CMAKE_CURRENT_SOURCE_DIR}/shaders/${name}.slang)
+    set(spirv ${CMAKE_CURRENT_BINARY_DIR}/shaders/${name}.spv)
+    set(cpp ${CMAKE_CURRENT_BINARY_DIR}/shaders/${name}_shader_spirv.cpp)
 
-ngen_compile_slang(${SPRITE_SHADER_SOURCE} ${SPRITE_SHADER_SPIRV})
+    ngen_compile_slang(${source} ${spirv})
+    add_custom_command(
+        OUTPUT  ${cpp}
+        COMMAND ${CMAKE_COMMAND} -DINPUT=${spirv} -DOUTPUT=${cpp} -DSYMBOL=${symbol}
+                -P ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
+        DEPENDS ${spirv} ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
+        COMMENT "Embedding ${name}.spv"
+        VERBATIM
+    )
+    set(${output_variable} ${cpp} PARENT_SCOPE)
+endfunction()
 
-add_custom_command(
-    OUTPUT  ${SPRITE_SHADER_CPP}
-    COMMAND ${CMAKE_COMMAND} -DINPUT=${SPRITE_SHADER_SPIRV} -DOUTPUT=${SPRITE_SHADER_CPP}
-            -DSYMBOL=kSpriteShaderSpirv -P ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
-    DEPENDS ${SPRITE_SHADER_SPIRV} ${PROJECT_SOURCE_DIR}/cmake/embed_binary.cmake
-    COMMENT "Embedding sprite.spv"
-    VERBATIM
-)
+ngen_embed_shader(sprite kSpriteShaderSpirv SPRITE_SHADER_CPP)
+ngen_embed_shader(tone_mapper kToneMapperShaderSpirv TONE_MAPPER_SHADER_CPP)
 
 add_library(ngen_renderer STATIC
     source/configuration.cpp
@@ -28,8 +33,10 @@ add_library(ngen_renderer STATIC
     source/render_graph.cpp
     source/renderer.cpp
     source/sprite_path.cpp
+    source/tone_mapper.cpp
     source/vertex_input.cpp
     ${SPRITE_SHADER_CPP}
+    ${TONE_MAPPER_SHADER_CPP}
 )
 add_library(ngen::renderer ALIAS ngen_renderer)
 
