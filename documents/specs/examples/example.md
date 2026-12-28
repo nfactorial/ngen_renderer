@@ -220,6 +220,8 @@ share.
 
 ## Pending changes
 
+### Reused frame storage  (in [Renderer](../graphics/renderer/renderer.md))
+
 ### Reused actions  [ready]
 
 **Blocked by:** [Example application](example.md), [Renderer](../graphics/renderer/renderer.md), [Renderer](../graphics/renderer/renderer.md) › `Reused frame storage`, [RHI command state](../graphics/rhi_command_state.md)

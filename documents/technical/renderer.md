@@ -349,6 +349,10 @@ constants, render lists, sprites and draws. The renderer allocates that once, so
 that needs more is an error: the developer then looks at what the frame is doing, or raises the budget. The game can
 read what the last frame used, and the most any has, to see how it is doing during development.
 
+The budget is a healthy size with room to spare, not a match for the use seen in development: a released game meets
+frames that testing did not, and one over its budget is not drawn. `render` returns the error and the renderer stays
+usable, so a game can report it, go without that frame and carry on.
+
 - Push constants are read while the frame is recorded, so they are in CPU memory until `render` returns. Each
   request takes the next free place, and all are given back together.
 - Uniform data (a list's cameras and light pool) and sprite instances are read by the GPU later, so each frame in

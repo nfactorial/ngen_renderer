@@ -571,6 +571,13 @@ no `Warning` or `Error`.
   together, or returns `InvalidArgument` naming both numbers, and begins no frame." with "It then checks that the frame's
   lists hold at most `budget.sprites` sprites together, and then at most `budget.draws` draw items and mesh items together,
   or returns `InvalidArgument` naming both numbers, and begins no frame."
+- **Add** (Configuration, Requirements): A budget is a healthy size with room to spare, not the most a game was seen to use,
+  because players reach frames that testing did not. The defaults are such a size for a smaller game; `usage()` shows how
+  much of it is left over.
+- **Add** (Renderer, Requirements): A `render` refused for its budget leaves the renderer as usable as before, so a game can
+  report the error, go without that frame and draw the next.
+- **Add** (Renderer, Acceptance): After a `render` refused for each of the budget's lists, sprites and draws, one within the
+  budget returns `Presented`.
 - **Add** (Renderer, Acceptance): With a budget of 2 draws, an action's mesh item and two draw items of the main list make
   `render` return `InvalidArgument` naming 3 and 2, and begin no frame; with one of the draw items gone, the frame is drawn.
   `usage()` gives 3 draws as the most and 2 as the last. A frame over both budgets reports its sprites. With a budget of 0,
@@ -592,6 +599,7 @@ no `Warning` or `Error`.
 **Free:** private helpers, and the tests.
 **Guardrails:**
 - A draw item counts once whatever its `instanceCount`.
+- `FrameBudget`'s comment gives a game's author the advice on its size, where they set it.
 - `FrameUsage` starts with `draws` 0, not the budget's default.
 
 **Done when:**
@@ -603,7 +611,7 @@ no `Warning` or `Error`.
 
 ### Reused frame storage  [ready]
 
-**Blocked by:** [Renderer](renderer.md), [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md) › `Fixed graph storage`, [Renderer](renderer.md) › `Draw budget`
+**Blocked by:** [Renderer](renderer.md), [Forward lighting](lighting/lighting.md), [Render graph](render_graph/render_graph.md) › `Fixed graph storage`, [Renderer](renderer.md) › `Draw budget`, [RHI barriers](../rhi/barriers/barriers.md) › `Separate barrier target spelling`, [Example application](../../examples/example.md)
 **Milestone:** [Zero-allocation frames](../../README.md)
 
 **Brief:** Everything `render` works in is allocated once, when the renderer is created, at the size its budget and stages
@@ -635,6 +643,21 @@ allow, and used again every frame. It never grows, so a frame allocates nothing 
   `kLightPoolBytes` bytes in `LightPoolData`'s layout, lights in the order given." with
   "`std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient, std::span<const Light> lights, std::span<std::byte, kLightPoolBytes> pool)`:
   writes all of `pool` in `LightPoolData`'s layout, lights in the order given; on an error `pool` is left as it was."
+- **Replace** (Renderer, Requirements): "A pair's group is made the first time it is drawn and kept for every later frame and
+  list, until its texture is destroyed:" with "A pair's group is made the first time it is drawn and kept for later frames
+  and lists, until its texture is destroyed or another pair takes its place. The renderer keeps at most `budget.sprites`
+  groups: when that many are kept, a new pair's group takes the place of the one drawn least recently, which is destroyed
+  once the new one is made. One drawn in the frame being recorded is never replaced, because a frame has no more pairs than
+  sprites. When a texture is destroyed,"
+- **Replace** (Renderer, Requirements): "A game should keep its samplers rather than remake them, because a kept group goes
+  only with its texture." with "A game should keep its samplers rather than remake them, because a destroyed sampler's group
+  keeps its place until its texture is destroyed or another pair takes it."
+- **Add** (Renderer, Acceptance): With a budget of 2 sprites and pairs A, B and C of three textures, frames of A and B, then
+  A, then C, then A create groups in the first (two) and third (one) alone, and leave `liveBindGroups()` as it was after the
+  first once frames complete; a frame of B then creates one. A frame with C in an action's list and A in the main one, when
+  A and B are kept, draws both with no `Warning` or `Error`. A device that fails to make C's group leaves A's and B's kept.
+- **Replace** (Example application › Constraints and key decisions): "The limits are 31 for the instances scene, 48 for the
+  mesh scene and 105 for the post effects scene." with the same sentence giving the counts this change measures.
 - **Add** (Forward lighting › Lights, Acceptance): Packing no lights into a pool that held 256 gives the same bytes as
   packing them into a zeroed one. A failed packing leaves the pool's bytes as they were.
 - **Add** (Renderer, Acceptance): A frame of an action with a mesh item and a sprite and a main list with a draw item, then
@@ -663,7 +686,8 @@ allow, and used again every frame. It never grows, so a frame allocates nothing 
 **Fixed:** every message and pass name. The renderer's storage is internal: no public header shows its type but by a
 forward declaration. Sizes: one block of `budget.draws` places, shared by every stage of every list; a `StageDraws` for
 each stage of the longest stage list, for each of `budget.renderLists` lists; a light pool for each list; and one block
-each of `budget.sprites` sort places, instances and batches, shared by every list.
+each of `budget.sprites` sort places, instances and batches, shared by every list; and room for `budget.sprites` kept pair
+groups.
 **Free:** how the storage is grouped, private helpers, and the tests, which count with `ngen_allocation_counter`
 (`ngen_rhi/tests/allocation_counter.h`).
 **Guardrails:**
@@ -671,6 +695,8 @@ each of `budget.sprites` sort places, instances and batches, shared by every lis
   budget's checks come first, so all that follows fits.
 - A list's batches start at its first sprite's place in the batches' block: it has at most one for each sprite, so lists
   never overlap.
+- A pair counts as drawn in a frame from when a list of that frame is prepared with it, also when its group was just made,
+  and also in a frame that then fails.
 - A pass's `record` captures one pointer, to an entry for the pass that holds what it draws, because the standard
   libraries differ in how much a `std::function` holds without allocating, and one pointer fits all of them. The entries
   don't move while the graph refers to them, also when the `Renderer` is moved.
