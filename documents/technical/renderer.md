@@ -342,6 +342,28 @@ its own descriptor set, written once. Drawing with another instance changes one 
   would stall the frame. The device counts the frames it has begun and finished instead, as its own
   deferred destruction does.
 
+## Per-frame constants: a fixed budget the game states
+
+**Selected:** constants that last one frame (a draw item's push constants, a list's cameras and light pool)
+come from memory of a fixed capacity, which the game states when it creates the renderer. Each request takes
+the next aligned place, and all of them are given back together, so nothing can leak or fragment. A request
+that does not fit is an error: the developer then looks at what the frame is doing, or raises the capacity.
+Push constants are read while the frame is recorded, so they are in CPU memory until `render` returns. Uniform
+data is read by the GPU later, so each frame in flight has a region of its own.
+
+- **A vector in each draw item:** deemed unacceptable because every item allocates and frees a small block
+  every frame, which fragments the heap.
+- **Growing when full:** deemed unacceptable because it hides a frame that needs more than was planned, and
+  allocates in the middle of a frame.
+- **One ring that wraps to its start:** deemed unacceptable because a wrap can overwrite data of the same
+  frame, or of a frame the GPU is still reading, unless every request is checked against both.
+- **A pointer to the bytes in the draw item:** deemed unacceptable because it still reads as valid once its
+  frame is over. An offset and size are held instead.
+- **Dynamic offsets in the RHI:** not rejected but deferred: a fixed place for each list lets its bind groups
+  be kept without them.
+
+Material parameters outlive a frame, so they stay in the parameter storage above.
+
 ## Material resources: one list, read only
 
 **Selected:** C++ gives a material's resources as one list, an entry for each field of its block in
