@@ -386,7 +386,7 @@ namespace example
             ngen::renderer::MeshItem item;
             item.stage = sceneStage_;
             item.material = cubes_[i];
-            item.vertexBuffers = {{0, cube_.vertices}};
+            item.vertexBuffer = {cube_.vertices};
             item.indexBuffer = {cube_.indices, ngen::rhi::IndexType::Uint32};
             item.indexCount = kCubeIndexCount;
             item.world = multiply(place, multiply(rotationX(kTilt),
@@ -394,7 +394,7 @@ namespace example
                                                            scaling({kCubeScale, kCubeScale, kCubeScale}))));
             item.lights.indices[0] = light;
             item.lights.count = 1;
-            action.list.add(std::move(item));
+            action.list.add(item);
         }
         frame.actions.push_back(std::move(action));
     }

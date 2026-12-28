@@ -95,9 +95,9 @@ namespace example
         ngen::renderer::DrawItem item;
         item.stage = opaque_;
         item.pipeline = pipeline_;
-        item.vertexBuffers = {{0, vertexBuffer_}};
+        item.vertexBuffers[0] = {vertexBuffer_};
         item.vertexCount = static_cast<uint32_t>(kVertices.size());
-        frame.list.add(std::move(item));
+        frame.list.add(item);
         return {};
     }
 

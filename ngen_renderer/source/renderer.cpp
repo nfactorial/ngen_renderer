@@ -19,19 +19,19 @@
 
 namespace ngen::renderer
 {
-    void RenderList::add(DrawItem item)
+    void RenderList::add(const DrawItem &item)
     {
-        items_.push_back(std::move(item));
+        items_.push_back(item);
     }
 
-    void RenderList::add(MeshItem mesh)
+    void RenderList::add(const MeshItem &mesh)
     {
-        meshes_.push_back(std::move(mesh));
+        meshes_.push_back(mesh);
     }
 
-    void RenderList::add(Sprite sprite)
+    void RenderList::add(const Sprite &sprite)
     {
-        sprites_.push_back(std::move(sprite));
+        sprites_.push_back(sprite);
     }
 
     void RenderList::setCamera(const StageId stage, const Camera &camera)

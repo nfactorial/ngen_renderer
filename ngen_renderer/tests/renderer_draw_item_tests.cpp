@@ -118,7 +118,8 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
     const BufferHandle c = makeBuffer();
 
     DrawItem draw = item("Opaque", p, b, 9);
-    draw.vertexBuffers = {{0, b, 16}, {1, c, 8}};
+    draw.vertexBuffers[0] = {b, 16};
+    draw.vertexBuffers[2] = {c, 8};
     draw.instanceCount = 4;
     draw.firstVertex = 2;
     draw.firstInstance = 3;
@@ -134,11 +135,57 @@ TEST_F(RendererTest, RenderPassesDrawArgumentsAndBufferOffsetsThrough)
         BindPipelineCommand{p},
         BindGroupCommand{BindingSlot::Frame, f},
         BindVertexBufferCommand{0, b, 16},
-        BindVertexBufferCommand{1, c, 8},
+        BindVertexBufferCommand{2, c, 8},
         DrawCommand{9, 4, 2, 3},
         EndRenderingCommand{},
     };
     EXPECT_EQ(onlyFrame(), expected);
+}
+
+TEST_F(RendererTest, RenderBindsADrawItemsVertexBufferInItsLastBinding)
+{
+    const PipelineHandle p = makePipeline();
+    const BufferHandle b = makeBuffer();
+
+    DrawItem draw = item("Opaque", p, b, 3);
+    draw.vertexBuffers[kMaxItemVertexBuffers - 1] = {b, 4};
+    RenderList list;
+    list.add(draw);
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    const std::vector<BindVertexBufferCommand> expected{{0, b, 0}, {3, b, 4}};
+    EXPECT_EQ(commandsOf<BindVertexBufferCommand>(onlyFrame()), expected);
+}
+
+TEST_F(RendererTest, ClearKeepsTheListsStorageForAsMuchAgain)
+{
+    RenderList list;
+    const auto fill = [&list]
+    {
+        for (uint32_t i = 0; i < 32; ++i)
+        {
+            list.add(DrawItem{});
+            list.add(MeshItem{});
+            list.add(Sprite{});
+            list.setCamera(StageId{i}, Camera{});
+            list.addLight(Light{});
+        }
+    };
+    fill();
+    const DrawItem *const items = list.items().data();
+    const MeshItem *const meshes = list.meshes().data();
+    const Sprite *const sprites = list.sprites().data();
+    const StageCamera *const cameras = list.cameras().data();
+    const Light *const lights = list.lights().data();
+
+    list.clear();
+    fill();
+
+    EXPECT_EQ(list.items().data(), items);
+    EXPECT_EQ(list.meshes().data(), meshes);
+    EXPECT_EQ(list.sprites().data(), sprites);
+    EXPECT_EQ(list.cameras().data(), cameras);
+    EXPECT_EQ(list.lights().data(), lights);
 }
 
 namespace
@@ -229,7 +276,7 @@ TEST_F(RendererDrawItemResourceTest, RenderBindsTheGroupThenTheVertexBuffersThen
     const BufferHandle b = makeBuffer();
 
     DrawItem draw = resourceItem(p, g, std::byte{1});
-    draw.vertexBuffers = {{0, b}};
+    draw.vertexBuffers[0] = {b};
     RenderList list;
     list.add(draw);
     ASSERT_TRUE(renderer->render(list).has_value());

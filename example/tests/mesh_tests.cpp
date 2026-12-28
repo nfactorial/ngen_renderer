@@ -352,8 +352,8 @@ TEST_F(MeshScene, AFramesActionDrawsTheSameDieFromTheSideIntoTheViewsTextures)
     EXPECT_EQ(item.stage, viewOpaque);
     EXPECT_EQ(item.world, inWindow.world);
     EXPECT_EQ(item.material, inWindow.material);
-    ASSERT_EQ(item.vertexBuffers.size(), 1u);
-    EXPECT_EQ(item.vertexBuffers[0].buffer, inWindow.vertexBuffers.at(0).buffer);
+    EXPECT_FALSE(item.vertexBuffer.buffer.isNull());
+    EXPECT_EQ(item.vertexBuffer.buffer, inWindow.vertexBuffer.buffer);
     EXPECT_EQ(item.indexBuffer.buffer, inWindow.indexBuffer.buffer);
     EXPECT_EQ(item.indexCount, 36u);
     EXPECT_EQ(item.vertexLayout, VertexLayout::TwoUvSets);

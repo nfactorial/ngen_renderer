@@ -225,13 +225,13 @@ namespace example
             ngen::renderer::MeshItem item;
             item.stage = opaque_;
             item.material = cubes_[i];
-            item.vertexBuffers = {{0, cube_.vertices}};
+            item.vertexBuffer = {cube_.vertices};
             item.indexBuffer = {cube_.indices, ngen::rhi::IndexType::Uint32};
             item.indexCount = kCubeIndexCount;
             item.world = instanceWorld(i, seconds);
             item.lights.indices[0] = light;
             item.lights.count = 1;
-            list.add(std::move(item));
+            list.add(item);
         }
         return {};
     }

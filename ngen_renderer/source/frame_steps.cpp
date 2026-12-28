@@ -313,9 +313,13 @@ namespace ngen::renderer
                     boundGroup = {};
                 }
                 bindMaterialGroup(commands, item->group, boundGroup);
-                for (const VertexBufferBinding &vertexBuffer : item->vertexBuffers)
+                for (uint32_t binding = 0; binding < kMaxItemVertexBuffers; ++binding)
                 {
-                    commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
+                    const VertexBufferBinding &vertexBuffer = item->vertexBuffers[binding];
+                    if (!vertexBuffer.buffer.isNull())
+                    {
+                        commands.bindVertexBuffer(binding, vertexBuffer.buffer, vertexBuffer.offset);
+                    }
                 }
                 if (!item->pushConstants.empty())
                 {
@@ -351,10 +355,7 @@ namespace ngen::renderer
                     boundGroup = {};
                 }
                 bindMaterialGroup(commands, binding.group, boundGroup);
-                for (const VertexBufferBinding &vertexBuffer : mesh->vertexBuffers)
-                {
-                    commands.bindVertexBuffer(vertexBuffer.binding, vertexBuffer.buffer, vertexBuffer.offset);
-                }
+                commands.bindVertexBuffer(0, mesh->vertexBuffer.buffer, mesh->vertexBuffer.offset);
                 commands.bindIndexBuffer(mesh->indexBuffer.buffer, mesh->indexBuffer.type, mesh->indexBuffer.offset);
                 std::array<std::byte, kMeshPushBytes> push;
                 const std::span<const std::byte> world = std::as_bytes(std::span(mesh->world));

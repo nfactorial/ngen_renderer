@@ -129,7 +129,7 @@ namespace
             MeshItem cube;
             cube.stage = stage;
             cube.material = material;
-            cube.vertexBuffers = {{0, makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex)}};
+            cube.vertexBuffer = {makeBuffer(std::as_bytes(std::span(vertices)), BufferUsage::Vertex)};
             cube.indexBuffer = {makeBuffer(std::as_bytes(std::span(indices)), BufferUsage::Index), IndexType::Uint16};
             cube.indexCount = static_cast<uint32_t>(indices.size());
             cube.world = kIdentityMatrix;
@@ -252,7 +252,7 @@ TEST_F(VulkanRendererTest, RenderPresentsADrawItemWhoseShaderReadsTheFrameGroupW
     DrawItem item;
     item.stage = (*renderer)->stage("Opaque").value();
     item.pipeline = *pipeline;
-    item.vertexBuffers = {{0, *buffer}};
+    item.vertexBuffers[0] = {*buffer};
     item.vertexCount = 3;
     list.add(item);
 
@@ -519,7 +519,7 @@ TEST_F(VulkanRendererMultisampledTest, RenderDrawsAnActionIntoATextureTheMainLis
         DrawItem item;
         item.stage = opaque;
         item.pipeline = *pipeline;
-        item.vertexBuffers = {{0, triangleVertices}};
+        item.vertexBuffers[0] = {triangleVertices};
         item.vertexCount = 3;
         action.list.add(item);
         Sprite sprite;

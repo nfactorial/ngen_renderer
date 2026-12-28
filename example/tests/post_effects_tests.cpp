@@ -405,8 +405,8 @@ TEST_F(PostEffectsScene, TheSceneActionHasFiveCubesInARowUnderOneWhiteLight)
         EXPECT_EQ(item.indexBuffer.type, IndexType::Uint32);
         EXPECT_EQ(item.lights.count, 1u);
         EXPECT_EQ(item.lights.indices[0], 0u);
-        ASSERT_EQ(item.vertexBuffers.size(), 1u);
-        EXPECT_EQ(item.vertexBuffers[0].buffer, action.list.meshes()[0].vertexBuffers.at(0).buffer);
+        EXPECT_FALSE(item.vertexBuffer.buffer.isNull());
+        EXPECT_EQ(item.vertexBuffer.buffer, action.list.meshes()[0].vertexBuffer.buffer);
         EXPECT_EQ(item.indexBuffer.buffer, action.list.meshes()[0].indexBuffer.buffer);
     }
     // The shared cube.

@@ -234,13 +234,13 @@ namespace example
             ngen::renderer::MeshItem item;
             item.stage = stage;
             item.material = material;
-            item.vertexBuffers = {{0, vertexBuffer_}};
+            item.vertexBuffer = {vertexBuffer_};
             item.indexBuffer = {indexBuffer_, ngen::rhi::IndexType::Uint16};
             item.indexCount = kIndexCount;
             item.world = world;
             item.lights.indices[0] = light;
             item.lights.count = 1;
-            list.add(std::move(item));
+            list.add(item);
         };
 
         add(opaque_, wall_, multiply(translation({0, 0, -0.5f}), scaling({7.2f, 5.4f, 1})));

@@ -138,7 +138,7 @@ namespace ngen::renderer::tests
             MeshItem result;
             result.stage = stage;
             result.material = material;
-            result.vertexBuffers = {{0, vertices}};
+            result.vertexBuffer = {vertices};
             result.indexBuffer = {indices, IndexType::Uint16, 0};
             result.indexCount = indexCount;
             result.world = countingMatrix(33);
@@ -167,7 +167,7 @@ namespace ngen::renderer::tests
             DrawItem draw;
             draw.stage = renderer->stage(stageName).value();
             draw.pipeline = pipeline;
-            draw.vertexBuffers = {{0, buffer}};
+            draw.vertexBuffers[0] = {buffer};
             draw.vertexCount = vertexCount;
             return draw;
         }

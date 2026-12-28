@@ -26,10 +26,12 @@ namespace ngen::renderer
 
     struct VertexBufferBinding
     {
-        uint32_t binding;
         rhi::BufferHandle buffer;
         uint64_t offset = 0;
     };
+
+    // How many vertex buffers a draw item can hold: its pipeline uses vertex bindings below this only.
+    constexpr uint32_t kMaxItemVertexBuffers = 4;
 
     // A 4 x 4 matrix of 16 floats, column-major: the element in row r, column c is at index c * 4 + r, and a point is
     // a column vector transformed as M * p. The renderer copies matrices into GPU memory as they are.
@@ -63,11 +65,12 @@ namespace ngen::renderer
     // its clip position. The item gives a
     // `group` exactly when its pipeline declares a Material layout, and `pushConstants` of exactly its pipeline's
     // pushConstantSize; the pipeline declares no Pass layout. The device checks what it is given; the renderer does not.
+    // The index in `vertexBuffers` is the vertex binding, and a null `buffer` binds nothing there.
     struct DrawItem
     {
         StageId stage;
         rhi::PipelineHandle pipeline;
-        std::vector<VertexBufferBinding> vertexBuffers;
+        std::array<VertexBufferBinding, kMaxItemVertexBuffers> vertexBuffers;
         uint32_t vertexCount = 0;
         uint32_t instanceCount = 1;
         uint32_t firstVertex = 0;
@@ -81,12 +84,13 @@ namespace ngen::renderer
     // be live in the renderer's MaterialStore; the material names its stage's list, and is made with `depth` set exactly
     // when its stage has depth. Its stage must have a camera in the list. `lights` names the pool lights that light it,
     // none by default.
+    // `vertexBuffer` is bound at binding 0, the only one a material's vertex layout reads.
     // `vertexLayout` is the layout of the vertices in its buffer, and must be its material's.
     struct MeshItem
     {
         StageId stage;
         MaterialHandle material;
-        std::vector<VertexBufferBinding> vertexBuffers;
+        VertexBufferBinding vertexBuffer;
         IndexBufferBinding indexBuffer;
         uint32_t indexCount = 0;
         uint32_t firstIndex = 0;
@@ -116,16 +120,17 @@ namespace ngen::renderer
     class RenderList
     {
     public:
-        void add(DrawItem item);
-        void add(MeshItem mesh);
-        void add(Sprite sprite);
+        void add(const DrawItem &item);
+        void add(const MeshItem &mesh);
+        void add(const Sprite &sprite);
         // Setting a stage's camera again replaces it.
         void setCamera(StageId stage, const Camera &camera);
         // Black until set.
         void setAmbient(const std::array<float, 3> &ambient);
         // Appends a light to the pool and returns its index, which a mesh item's `lights` names.
         uint32_t addLight(const Light &light);
-        // Removes the mesh items, cameras and sprites too, and resets the ambient colour and the lights.
+        // Removes the mesh items, cameras and sprites too, and resets the ambient colour and the lights. It keeps the
+        // list's storage, so filling it again with as much allocates nothing.
         void clear();
         [[nodiscard]] std::span<const DrawItem> items() const;
         [[nodiscard]] std::span<const MeshItem> meshes() const;

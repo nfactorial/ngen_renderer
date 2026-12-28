@@ -309,7 +309,7 @@ namespace example
         ngen::renderer::MeshItem item;
         item.stage = opaque_;
         item.material = material_;
-        item.vertexBuffers = {{0, vertexBuffer_}};
+        item.vertexBuffer = {vertexBuffer_};
         item.vertexLayout = ngen::renderer::VertexLayout::TwoUvSets;
         item.indexBuffer = {indexBuffer_, ngen::rhi::IndexType::Uint32};
         item.indexCount = kCubeIndexCount;
@@ -324,7 +324,7 @@ namespace example
         action.list.setAmbient(ambient);
         item.stage = viewOpaque_;
         item.lights.indices[0] = action.list.addLight(sun);
-        action.list.add(std::move(item));
+        action.list.add(item);
         frame.actions.push_back(std::move(action));
 
         if (auto sprites = sprites_.draw(frame, size); !sprites)

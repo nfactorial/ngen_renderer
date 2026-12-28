@@ -91,10 +91,9 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
 
     const MaterialHandle m = makeMaterial(*renderer);
     const BufferHandle v = makeBuffer();
-    const BufferHandle w = makeBuffer();
     const BufferHandle i = makeIndexBuffer();
     MeshItem item = mesh("Opaque", m, v, i, 12);
-    item.vertexBuffers = {{0, v, 16}, {1, w, 8}};
+    item.vertexBuffer = {v, 16};
     item.indexBuffer = {i, IndexType::Uint32, 8};
     item.firstIndex = 3;
     item.vertexOffset = -2;
@@ -104,11 +103,10 @@ TEST_F(RendererTest, RenderPassesMeshBufferOffsetsAndIndexRangesThrough)
     ASSERT_TRUE(renderer->render(list).has_value());
 
     const std::vector<RecordedCommand> &frame = onlyFrame();
-    ASSERT_EQ(frame.size(), 13u);
+    ASSERT_EQ(frame.size(), 12u);
     EXPECT_EQ(frame[7], RecordedCommand(BindVertexBufferCommand{0, v, 16}));
-    EXPECT_EQ(frame[8], RecordedCommand(BindVertexBufferCommand{1, w, 8}));
-    EXPECT_EQ(frame[9], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
-    EXPECT_EQ(frame[11], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
+    EXPECT_EQ(frame[8], RecordedCommand(BindIndexBufferCommand{i, IndexType::Uint32, 8}));
+    EXPECT_EQ(frame[10], RecordedCommand(DrawIndexedCommand{12, 1, 3, -2, 0}));
 }
 
 TEST_F(RendererTest, RenderCreatesAndBindsTheFrameAndCameraGroupsForAListHoldingOnlyAMeshItem)

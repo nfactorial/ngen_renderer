@@ -118,9 +118,9 @@ namespace
     using ngen::platform::SdlWindow;
     using ngen::platform::WindowEvent;
 
-    constexpr std::size_t kInstancesLimit = 179;
-    constexpr std::size_t kMeshLimit = 247;
-    constexpr std::size_t kPostEffectsLimit = 352;
+    constexpr std::size_t kInstancesLimit = 83;
+    constexpr std::size_t kMeshLimit = 245;
+    constexpr std::size_t kPostEffectsLimit = 351;
 
     constexpr std::size_t kWarmUpFrames = 100;
     constexpr std::size_t kCountedFrames = 20;
