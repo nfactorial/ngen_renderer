@@ -24,6 +24,8 @@ backend) and renderer.
 
 Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
 
+- Separate barrier target spelling (change to `rhi-barriers`, with `render-graph`): `BarrierTargetTraits` loses `spelling`, and a public function builds it only when a message needs it, so a barrier allocates nothing however long its texture handle's numbers are, which a test shows; the render graph's `kindTraits` goes; decided by the answerer for Reused graph storage item 8.D1.
+
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
@@ -86,3 +88,5 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - Failing texture and sampler calls in tests (change to `renderer`): `ForwardingDevice` (`ngen_renderer/tests/forwarding_device.h`) can make `createTexture`, `writeTexture` and `createSampler` fail, and the example scenes' tests cover a `create`, and the post effects scene's `draw`, that fails at each; decided keep by the answerer for Standard to glTF item 5.F1.
 - Sampled sRGB texture test (change to `rhi-vulkan`): a `gpu` test samples an `R8G8B8A8Srgb` texture and checks the linearised colour, so a wrong format choice for it fails; decided keep by the answerer for Render to texture item 3.F1.
 - One `invalid` helper (change to `platform`): the eight identical `invalid(std::string)` helpers in `ngen_rhi`, `ngen_renderer` and `ngen_rhi_vulkan` become one function beside `makeError`; decided keep by the answerer for Render to texture item 4.F1.
+- Error text of a drawn texture (change to `rhi-command-state`): `drawnTexture` (`ngen_rhi/source/command_state.cpp`) builds its error's text, the target's name included, only once the error has happened, as CLAUDE.md's *Allocation* rules say; from Reused frame end item 3.F1.
+- Sampler liveness check (change to `rhi`, `rhi-vulkan`, `rhi-fake` and `renderer`): `Device` gains `samplerDescription(SamplerHandle)`, as it has `textureDescription`, and the renderer releases a kept sprite group once its sampler is destroyed too, for a game that remakes samplers over a long-lived texture; decided by the answerer for Kept sprite resources item 7.D1.

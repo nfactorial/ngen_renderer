@@ -63,15 +63,17 @@ with every barrier and load op decided.
 - `struct CompiledGraph { std::vector<CompiledPass> passes; }`
 - `class RenderGraph`:
   - `ResourceId importTarget(rhi::BarrierTarget, rhi::ResourceState current)`
-  - `void addPass(PassDescription)`
+  - `void addPass(const PassDescription&)`: copies it into storage the graph keeps, so a caller can fill one
+    `PassDescription` again for the next pass.
   - `std::expected<CompiledGraph, ngen::Error> compile() const`
-  - `std::expected<void, ngen::Error> execute(rhi::CommandList&) const`: compiles, then, for
+  - `std::expected<void, ngen::Error> execute(rhi::CommandList&)`: compiles into storage the graph keeps, then, for
     each pass in order, records its barriers, `beginRendering(colorTarget, depth)`, `depth` pointing at the pass's
     depth target when it has one and `nullptr` otherwise, its `record`
     callback and `endRendering`. A pass with no `record` callback still records its barriers,
     `beginRendering` and `endRendering`. When compiling fails it records nothing, and its
     error is returned ahead of any other.
-  - `void clear()`: removes every pass and resource.
+  - `void clear()`: removes every pass and resource, keeping their storage for the next frame, and releases the
+    `record` callbacks.
 
 **Requirements:**
 - **Order:** passes run in ascending `order`, and passes with equal `order` run in the order
@@ -132,6 +134,14 @@ with every barrier and load op decided.
   caller.
 - What the graph needs to know of a target (what it is called, whether it can be read, rendered to or
   executed on) comes from the [RHI barriers](../../rhi/barriers/barriers.md) spec's `barrierTargetTraits`.
+- A `record` callback must not clear, fill or execute the graph that is running it.
+- A moved-from graph is empty and can be filled again.
+- Once frames have grown its storage, clearing the graph, filling it with as many imports and passes, their names, reads
+  and barriers at most as long, and executing it allocates nothing in the graph, provided each `record` callback is one
+  its `std::function` holds without allocating. Lengths are compared place by place: a pass's name and reads with those of
+  the passes added at the same place before, its name and barriers with those of the passes that ran at the same place, so
+  a longer one where none as long has been allocates once. What the `CommandList` allocates to record the commands, as its
+  check of a barrier on a texture can, is not the graph's.
 
 **Acceptance:**
 - With the swap chain image imported as `Undefined`, a pass "a" with `order` 2 writing it and
@@ -215,52 +225,5 @@ With t a 64 × 32 `R16G16B16A16Float` render target and d a `Depth` one of its s
   second `{Clear, DontCare, 0}` after the barrier `{d, DepthAttachment, DepthAttachment}`. Without `clear`
   they give `{Clear, Store, 0}` and `{Load, DontCare, 0}`.
 - t imported twice makes `compile` return `InvalidArgument` naming its spelling.
-
-## Pending changes
-
-### Reused graph storage  [ready]
-
-**Blocked by:** [Example application](../../../examples/example.md) › `Frame allocation test`
-**Milestone:** [Zero-allocation frames](../../../README.md)
-
-**Brief:** A graph that is cleared and filled again uses the storage of the frames before: its passes with their names and
-reads, its resources, and what compiling makes.
-
-**Changes:**
-- **Replace** (RenderGraph, Interface): "`void addPass(PassDescription)`" with "`void addPass(const PassDescription&)`:
-  copies it into storage the graph keeps, so a caller can fill one `PassDescription` again for the next pass"
-- **Replace** (RenderGraph, Interface): "`std::expected<void, ngen::Error> execute(rhi::CommandList&) const`: compiles,"
-  with "`std::expected<void, ngen::Error> execute(rhi::CommandList&)`: compiles into storage the graph keeps,"
-- **Replace** (RenderGraph, Interface): "`void clear()`: removes every pass and resource." with "`void clear()`: removes
-  every pass and resource, keeping their storage for the next frame."
-- **Add** (RenderGraph, Requirements): Once frames have grown its storage, clearing the graph, filling it with as many
-  imports and passes, of names, reads and barriers no longer, and executing it allocates nothing, provided each `record`
-  callback is one its `std::function` holds without allocating.
-- **Add** (RenderGraph, Acceptance): A graph executed, cleared, then filled with fewer passes that have other names, no
-  depth, no reads and no `record`, compiles to those passes alone, with nothing left of the first frame's.
-
-**Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp` | modify | code |
-| `ngen_renderer/tests/render_graph_tests.cpp` | modify | code |
-
-**Fixed:** `compile() const` still returns a `CompiledGraph` of its own, and every message, order, barrier and load op is
-as before. `compile` and `execute` share one implementation of the compiling.
-**Free:** how storage is kept for passes beyond the current count, and the tests.
-**Guardrails:**
-- Clearing a vector of passes destroys their strings and vectors: keep the elements and a count of those in use, and
-  reset each one's fields when it is used again.
-- `std::ranges::stable_sort` allocates a buffer for longer inputs: sort without one, by `order` and then by the order added.
-- The check for repeated names compares the kept names; a set allocates a node for each.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test, the allocation requirement
-  aside, which the renderer's `Reused frame storage` shows · tests and build pass, existing ones each checking what it
-  checked
-- *Human check:* none: nothing reuses a graph until `Reused frame storage`.
-
-**Delegation:** Sonnet implementer, full review. Every barrier of a frame comes from this code.
+- A graph executed, cleared, then filled with fewer passes that have other names, no depth, no reads and no `record`,
+  compiles to those passes alone, with nothing left of the first frame's.

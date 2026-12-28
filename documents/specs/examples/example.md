@@ -22,6 +22,7 @@ keeps. It mounts six scenes, each with its own spec and executable: the
 - The shared start-up, frame loop, saved pipeline cache and shutdown, and the `Scene` interface.
 - Forwarding the window's events to the device.
 - The geometry, material parameter, texture, matrix and projection helpers scenes share.
+- The test of a warmed-up frame's heap allocations.
 
 **Out (non-goals):**
 - Input beyond closing the window.
@@ -127,6 +128,22 @@ keeps. It mounts six scenes, each with its own spec and executable: the
     runs `<example>` in a folder of the test's own without `shaders/<MISSING>.spv`, holding `shaders/<PRESENT>.spv` when
     given, and passes when the example prints an error naming the missing file, prints nothing to `stdout` and exits with
     status 1.
+- `example_allocation_tests` draws the instances, mesh and post effects scenes, each with its example's options, in an SDL
+  window on a `VulkanDevice` without validation. For each scene it draws 100 frames, then counts the allocations of each of
+  20 more, made by the scene's `draw` and `Renderer::render` together, and fails when one of them is above the scene's
+  limit, the message giving the scene, the highest count, the limit and where each allocation of the frame with that count
+  was made (function, file and line).
+  - The 100 and the 20 are presented frames. More than 100 frames not presented, the window closed before the count ends,
+    or a warning or error from the device fails the test. A run that ends its count prints the scene's highest count and
+    its limit.
+  - It replaces the global `operator new`, in every form (sized, array, aligned and `nothrow`), and counts only on the
+    test's thread and only while a counted frame is drawn.
+  - It is built on Windows alone, because on macOS the driver's own allocations go through the same operator, and its
+    tests run only in the `RelWithDebInfo` configuration, because MSVC's Debug containers allocate for themselves and the
+    places need debug information. They are labelled `gpu` and `allocation`.
+  - The build preset `windows-allocation` builds it, in that configuration, and what it needs.
+- The limits are 31 for the instances scene, 48 for the mesh scene and 105 for the post effects scene. A limit is only ever
+  lowered.
 
 ## Modules and interfaces
 
@@ -203,63 +220,9 @@ share.
 
 ## Pending changes
 
-### Frame allocation test  [ready]
-
-**Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Instances example](instances/instances.md), [Mesh example](mesh/mesh.md), [Post effects example](post_effects/post_effects.md)
-**Milestone:** [Zero-allocation frames](../README.md)
-
-**Brief:** A test program that counts the heap allocations of a warmed-up frame of three examples' scenes on the real
-Vulkan device, and fails above a limit, so the count can only come down.
-
-**Changes:**
-- **Add** (Constraints and key decisions): `example_allocation_tests` draws the instances, mesh and post effects scenes,
-  each with its example's options, in an SDL window on a `VulkanDevice` without validation. For each scene it draws 100
-  frames, then counts the allocations of each of 20 more, made by the scene's `draw` and `Renderer::render` together, and
-  fails when one of them is above the scene's limit, the message giving the scene, the count, the limit and where each of
-  that frame's allocations was made (function, file and line).
-  - It replaces the global `operator new`, in every form (sized, array, aligned and `nothrow`), and counts only on the
-    test's thread and only while a counted frame is drawn.
-  - It is built on Windows alone, because on macOS the driver's own allocations go through the same operator, and its
-    tests run only in the `RelWithDebInfo` configuration, because MSVC's Debug containers allocate for themselves and the
-    places need debug information. They are labelled `gpu` and `allocation`.
-  - The build preset `windows-allocation` builds it, in that configuration, and what it needs.
-- **Add** (Constraints and key decisions): The limits are 179 for the instances scene, 248 for the mesh scene and 353 for
-  the post effects scene. A limit is only ever lowered.
-
-**Read first:** `example/CMakeLists.txt`, `example/support/draw_frame.cpp`, `example/support/run.cpp`,
-`ngen_renderer/tests/vulkan_renderer_tests.cpp` (a window and a device in a test), `CMakePresets.json`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/tests/allocation_tests.cpp` | create | code |
-| `example/CMakeLists.txt` | modify | config |
-| `CMakePresets.json` (`windows-allocation`) | modify | config |
-| `CLAUDE.md` (*Checks before a commit*, Windows) | modify | config |
-
-**Fixed:** `CLAUDE.md`'s Windows commands gain, after the ones there, `cmake --build --preset windows-allocation` and
-`ctest --test-dir build/windows -C RelWithDebInfo -L allocation --output-on-failure`, with a line saying what they check and
-why they need an optimised build. The new file opens with `// Spec: example. Behaviour changes go through it.`
-**Free:** how a place is found (`std::stacktrace`, say), and how the counted code is arranged.
-**Guardrails:**
-- Finding or storing a place allocates too: that happens outside the count, and never calls itself.
-- A frame counts only when `render` returned `Presented`; the window's events are polled between frames, uncounted.
-- `ctest -C Debug` runs the tests it ran before, no more and no fewer.
-- A limit above is the count measured when this was planned. When the count is lower on the day, the limit is that count;
-  when it is higher, that is reported and not hidden by a higher limit.
-
-**Done when:**
-- *Agent-checkable:* the three tests pass at their limits and each fails, naming the places, with its limit one lower than
-  its count · the Debug build and tests pass, existing ones each checking what it checked · the commands in `CLAUDE.md` run
-  as written from a configured tree
-- *Human check:* run the two new commands: three tests pass, each showing its window briefly.
-
-**Delegation:** Sonnet implementer, full review. It becomes a commit check.
-
 ### Reused actions  [ready]
 
-**Blocked by:** [Example application](example.md) › `Frame allocation test`, [Renderer](../graphics/renderer/renderer.md) › `Push constants from frame constants`, [Renderer](../graphics/renderer/renderer.md) › `Reused frame storage`, [RHI command state](../graphics/rhi_command_state.md) › `Reused frame end`
+**Blocked by:** [Example application](example.md), [Renderer](../graphics/renderer/renderer.md), [Renderer](../graphics/renderer/renderer.md) › `Reused frame storage`, [RHI command state](../graphics/rhi_command_state.md)
 **Milestone:** [Zero-allocation frames](../README.md)
 
 **Brief:** `SceneFrame` keeps its actions' render lists, with their storage, from frame to frame, so the scenes' own code
@@ -273,8 +236,8 @@ allocates nothing once warmed up. It is the last change of the milestone, so the
     which appends an action with an empty list for the scene to fill, the reference being valid until the next `addAction`;
     `std::span<const renderer::RenderToTextureAction> actions() const`, in the order added; and `void clear()`, which
     empties the list and removes the actions, keeping every list's storage for the actions added next;"
-- **Replace** (Constraints and key decisions): "The limits are 179 for the instances scene, 248 for the mesh scene and
-  353 for the post effects scene. A limit is only ever lowered." (or the lower limits it then gives) with "Every scene's
+- **Replace** (Constraints and key decisions): "The limits are 31 for the instances scene, 48 for the mesh scene and 105
+  for the post effects scene. A limit is only ever lowered." (or the lower limits it then gives) with "Every scene's
   limit is 0."
 - **Add** (Example support, Acceptance): A frame given two actions with a mesh item each, cleared, then given one action
   has one action, whose list is empty until filled, with the textures and stage list it was added with.
