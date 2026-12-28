@@ -614,7 +614,7 @@ materials' parameters.
 
 ### Kept frame uniforms  [ready]
 
-**Blocked by:** [Renderer](renderer.md) › `Push constants from frame constants`, [Device resources](device_resources/device_resources.md)
+**Blocked by:** [Renderer](renderer.md) › `Push constants from frame constants`, [Device resources](device_resources/device_resources.md), [RHI](../rhi/rhi.md)
 **Milestone:** [Zero-allocation frames](../../README.md)
 
 **Brief:** The uniform buffers and bind groups that hold each render list's rotation, light pool and cameras are made once,
@@ -629,7 +629,7 @@ when the renderer is created, for as many render lists as the budget states, and
   rotation, a `kLightPoolBytes` light pool, and a 144-byte camera block for each stage of the configuration's longest stage
   list, each starting at a multiple of `bufferOffsetAlignment()`. Over each place it makes one group of
   `frameGroupLayout()` and, for each of those camera blocks, one of `passGroupLayout()`, their entries `BufferRange`s. A
-  failure is returned and leaves nothing live, and the renderer destroys them all when it is destroyed.
+  failure is returned, with every handle already made destroyed, and the renderer destroys them all when it is destroyed.
 - **Add** (Renderer, Requirements): A frame uses the region `framesBegun() mod kMaxFramesInFlight`, read after `beginFrame`
   returned a command list, because the device has then finished the last frame that used it. The frame's lists take its
   places in the order they are drawn.
@@ -671,8 +671,11 @@ when the renderer is created, for as many render lists as the budget states, and
 - **Add** (Renderer, Acceptance): With a budget of 2 lists, two actions and the main list make `render` return
   `InvalidArgument` naming 3 and 2, and begin no frame; one action is drawn. `usage()` gives 3 lists as the most.
 - **Add** (Renderer, Acceptance): For each creation of the frame uniforms, a device that fails it makes `create` return that
-  error, with nothing left live once frames complete. A device that fails to write a list's place makes `render` return
-  that error, record no pass and end the frame, and the next frame is drawn.
+  error, and the device's live counts return to their values before `create` once `completeFrames()` and the next
+  `beginFrame` have run. A device that fails to write a list's place makes `render` return that error, record no pass and
+  end the frame, and the next frame is drawn.
+- **Add** (Renderer, Acceptance): A frame of one mesh item, then a frame the test begins and ends on the device itself, then
+  another frame of that item: the renderer's two frames bind the same frame and camera groups.
 
 **Read first:** `ngen_renderer/source/{renderer,frame_group}.cpp`, `ngen_renderer/source/{frame_group,parameter_storage}.h`,
 `ngen_rhi/include/ngen/rhi/device.h` (`framesBegun`, `framesFinished`, `bufferOffsetAlignment`).
