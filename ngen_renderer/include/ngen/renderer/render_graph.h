@@ -83,8 +83,9 @@ namespace ngen::renderer
     // barrier and load op decided. Filled, compiled or executed, then cleared for the next frame.
     //
     // Its storage is a fixed size, given when it is made: it is never exceeded and never grows. A frame that needs more
-    // fails to compile. Only making a graph, compile and a call that returns an error allocate, provided each record
-    // callback is one its std::function holds without allocating.
+    // fails to compile. Filling, clearing and executing a graph allocate nothing, whatever each frame holds, unless a
+    // call returns an error, provided each record callback is one its std::function holds without allocating. What the
+    // CommandList allocates to record the commands is not the graph's.
     class RenderGraph
     {
     public:
