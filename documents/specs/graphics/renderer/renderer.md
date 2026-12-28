@@ -243,7 +243,9 @@ draw items, mesh items or sprites, in stage order, each action's before the main
     push constants, of `budget.pushConstantBytes`, a [Frame constants](frame_constants/frame_constants.md). The game adds
     to it while it fills the frame's lists. `render` gives it all back when it returns, whatever it returns, so a
     reference lasts for one `render`.
-  - `struct FrameUsage { FrameBudget last; FrameBudget most; }` and `FrameUsage usage() const`: what the last `render`
+  - `struct FrameAmounts { uint32_t pushConstantBytes = 0; uint32_t renderLists = 0; uint32_t sprites = 0; uint32_t draws = 0; }`,
+    comparable with `==`: an amount of each thing `FrameBudget` limits, counted as it counts them.
+  - `struct FrameUsage { FrameAmounts last; FrameAmounts most; }` and `FrameUsage usage() const`: what the last `render`
     call was given, whether or not it drew, a refused call included, and the most of each amount any call was given; all
     0 before the first. `pushConstantBytes` is the bytes held when the call returned, so a refused `add` counts for
     nothing.
@@ -592,66 +594,3 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
-
-## Pending changes
-
-### Usage amounts of their own  [ready]
-
-**Blocked by:** [Renderer](renderer.md)
-**Milestone:** [Zero-allocation frames](../../README.md)
-
-**Brief:** `usage()` reports its amounts in a record of its own, `FrameAmounts`, whose members are 0 by default, because
-`FrameBudget`'s defaults are budget sizes. An amount added to the budget later then starts at 0 in what is reported, and
-the compiler notices when it is left out of the report or of the most of each. In the same build, the internal
-`FrameUniforms::writeFrame` takes its light pool as a span of fixed size, so the compiler checks its length. What a frame
-draws and the numbers `usage()` gives stay the same.
-
-**Changes:**
-- **Replace** (Renderer, Interface): "`struct FrameUsage { FrameBudget last; FrameBudget most; }` and `FrameUsage usage() const`: what the last `render`
-  call was given, whether or not it drew, a refused call included, and the most of each amount any call was given; all
-  0 before the first." with "`struct FrameAmounts { uint32_t pushConstantBytes = 0; uint32_t renderLists = 0; uint32_t sprites = 0; uint32_t draws = 0; }`,
-  comparable with `==`: an amount of each thing `FrameBudget` limits, counted as it counts them.
-  `struct FrameUsage { FrameAmounts last; FrameAmounts most; }` and `FrameUsage usage() const`: what the last `render`
-  call was given, whether or not it drew, a refused call included, and the most of each amount any call was given; all
-  0 before the first."
-- **Add** (Renderer, Acceptance): A new renderer's `usage()` has `last` and `most` equal to `FrameAmounts{}`, whose every
-  amount is 0, whatever the budget.
-
-**Read first:** `ngen_renderer/include/ngen/renderer/renderer.h` (`FrameUsage`),
-`ngen_renderer/include/ngen/renderer/configuration.h` (`FrameBudget`), `ngen_renderer/source/renderer.cpp` (`RenderScope`,
-`FrameStorage`, `prepareLists`, `Renderer::render`), `ngen_renderer/source/frame_uniforms.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/include/ngen/renderer/renderer.h` `FrameAmounts` | create | code |
-| `ngen_renderer/include/ngen/renderer/renderer.h` `FrameUsage` | modify | code |
-| `ngen_renderer/source/renderer.cpp` `RenderScope`, `Renderer::render` | modify | code |
-| `ngen_renderer/source/frame_uniforms.h`, `frame_uniforms.cpp` `FrameUniforms::writeFrame` | modify | code |
-| `ngen_renderer/tests/renderer_draw_item_tests.cpp` (the `usage()` expectations) | modify | code |
-
-**Fixed:**
-- `FrameAmounts` is declared in `renderer.h`, beside `FrameUsage`. Its members have `FrameBudget`'s names, in its order.
-- The build fails when an amount is added to `FrameBudget` and not to `FrameAmounts`, or to `FrameAmounts` and not to the
-  code that takes the most of each. A comment at each check says what to update.
-- `writeFrame`'s light pool is a `std::span<const std::byte, kLightPoolBytes>`, and its comment leaves the length to the
-  type.
-
-**Free:** how the build is made to fail (a `static_assert` that the two records have the same size, and a structured
-binding of every member where the most is taken, would do), private helpers, and the tests.
-
-**Guardrails:**
-- `FrameBudget` keeps its members, defaults and `==`.
-- `pushConstantBytes` is still read from the frame constants when the call returns, before they are given back.
-- A frame still allocates nothing: the allocation tests' limits stay 0.
-
-**Done when:**
-- *Agent-checkable:* the acceptance criterion in Changes is covered by a test · tests, the allocation tests and the
-  Android APK pass, existing tests each checking what it checked, with `usage()`'s expected values written as
-  `FrameAmounts` · each build failure in *Fixed* was seen once, by adding a member and taking it out again, and is
-  reported · `FrameUsage` has no `FrameBudget` member.
-- *Human check:* none: nothing visible changes, and the milestone's check covers the examples' look and the allocation
-  tests.
-
-**Delegation:** Sonnet implementer, full review. A small change with stated requirements, but to a public interface.
