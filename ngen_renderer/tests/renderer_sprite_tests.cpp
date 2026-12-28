@@ -1,7 +1,10 @@
 // Spec: renderer. Behaviour changes go through it.
 #include "renderer_test_fixture.h"
+#include "uncounted_device.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
@@ -309,6 +312,182 @@ TEST_F(RendererTest, RenderDrawsANewTextureInADestroyedOnesSlotWithAGroupOfItsOw
     // The old texture's group is destroyed, and nothing else.
     EXPECT_EQ(forwarding.destroyed, std::vector<Destroyed>{Destroyed::BindGroup});
     // TearDown checks that nothing was refused.
+}
+
+namespace
+{
+    // A renderer with a budget of 2 sprites, and so room for 2 kept groups, on a forwarding device.
+    class RendererKeptGroupTest : public RendererTest
+    {
+    protected:
+        RendererKeptGroupTest()
+        {
+            RendererConfiguration configuration;
+            configuration.budget.sprites = 2;
+            renderer = Renderer::create(forwarding, configuration).value();
+            finishFrames();
+        }
+
+        // The renderer uses the forwarding device, which goes before the base's members do.
+        ~RendererKeptGroupTest() override
+        {
+            renderer.reset();
+        }
+
+        // Draws a frame of one sprite of each texture, in that order, and gives how many groups it made.
+        size_t groupsMadeBy(const std::vector<TextureHandle> &textures)
+        {
+            const size_t before = forwarding.bindGroupsCreated;
+            EXPECT_EQ(renderer->render(listOf(textures)).value_or(FrameResult::Skipped), FrameResult::Presented);
+            EXPECT_EQ(texturesDrawn(), textures);
+            return forwarding.bindGroupsCreated - before;
+        }
+
+        // The same frame, which fails once its groups are made: its instances are not written.
+        void failFrameOf(const std::vector<TextureHandle> &textures)
+        {
+            forwarding.writesAllowed = forwarding.bufferWrites.size() + 2; // the rotation and the light pool
+            const auto result = renderer->render(listOf(textures));
+            ASSERT_FALSE(result.has_value());
+            EXPECT_EQ(result.error().message, "writeBuffer failed for the test");
+            forwarding.writesAllowed = SIZE_MAX;
+        }
+
+        RenderList listOf(const std::vector<TextureHandle> &textures)
+        {
+            RenderList list;
+            for (const TextureHandle texture : textures)
+            {
+                list.add(sprite(StageId{4}, texture, sampler));
+            }
+            return list;
+        }
+
+        // The texture of the group each draw of the last frame was made with.
+        std::vector<TextureHandle> texturesDrawn() const
+        {
+            std::vector<TextureHandle> textures;
+            for (const BindGroupHandle group : groupsAt(device.frames().back(), BindingSlot::Material))
+            {
+                const auto made = std::ranges::find(forwarding.createdBindGroups, group);
+                const auto place = static_cast<size_t>(made - forwarding.createdBindGroups.begin());
+                textures.push_back(
+                    std::get<TextureHandle>(forwarding.bindGroupDescriptions.at(place).entries[0].resource));
+            }
+            return textures;
+        }
+
+        ForwardingDevice forwarding{device};
+        const SamplerHandle sampler = makeSampler();
+        const TextureHandle a = makeTexture();
+        const TextureHandle b = makeTexture();
+        const TextureHandle c = makeTexture();
+    };
+} // namespace
+
+TEST_F(RendererKeptGroupTest, ANewPairsGroupTakesThePlaceOfTheOneDrawnLeastRecentlyOnceTheBudgetsSpritesAreKept)
+{
+    EXPECT_EQ(groupsMadeBy({a, b}), 2u);
+    finishFrames();
+    const size_t groups = device.liveBindGroups();
+    EXPECT_EQ(groupsMadeBy({a}), 0u);
+    EXPECT_EQ(groupsMadeBy({c}), 1u);
+    EXPECT_EQ(groupsMadeBy({a}), 0u);
+    finishFrames();
+    EXPECT_EQ(device.liveBindGroups(), groups);
+    EXPECT_EQ(groupsMadeBy({b}), 1u);
+}
+
+TEST_F(RendererKeptGroupTest, ANewPairTakesThePlaceOfNoneDrawnInTheSameFrame)
+{
+    // The first place holds a's group, which this frame draws before it needs a place for c's.
+    ASSERT_EQ(groupsMadeBy({a, b}), 2u);
+    EXPECT_EQ(groupsMadeBy({a, c}), 1u);
+    EXPECT_EQ(groupsMadeBy({a, c}), 0u);
+    // Neither is drawn again, so both places are taken.
+    const TextureHandle d = makeTexture();
+    EXPECT_EQ(groupsMadeBy({b, d}), 2u);
+    // TearDown checks that no destroyed group was bound.
+}
+
+TEST_F(RendererKeptGroupTest, TheGroupReplacedIsDestroyedOnlyOnceTheNewOneIsMade)
+{
+    ASSERT_EQ(groupsMadeBy({a, b}), 2u);
+    forwarding.destroyed.clear();
+    forwarding.bindGroupsAllowed = forwarding.bindGroupsCreated;
+    const auto result = renderer->render(listOf({c}));
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().message, "createBindGroup failed for the test");
+    EXPECT_TRUE(forwarding.destroyed.empty());
+    forwarding.bindGroupsAllowed = SIZE_MAX;
+    EXPECT_EQ(groupsMadeBy({a, b}), 0u);
+
+    EXPECT_EQ(groupsMadeBy({c}), 1u);
+    EXPECT_EQ(forwarding.destroyed, std::vector<Destroyed>{Destroyed::BindGroup});
+}
+
+TEST_F(RendererKeptGroupTest, APairOfAFrameThatFailsCountsAsDrawnInIt)
+{
+    ASSERT_EQ(groupsMadeBy({a}), 1u);
+    ASSERT_EQ(groupsMadeBy({b}), 1u);
+    ASSERT_NO_FATAL_FAILURE(failFrameOf({a}));
+    EXPECT_EQ(groupsMadeBy({c}), 1u); // in b's place
+    EXPECT_EQ(groupsMadeBy({a}), 0u);
+}
+
+TEST_F(RendererKeptGroupTest, APairWhoseGroupIsMadeInAFrameThatFailsCountsAsDrawnInIt)
+{
+    ASSERT_EQ(groupsMadeBy({a}), 1u);
+    ASSERT_EQ(groupsMadeBy({b}), 1u);
+    ASSERT_NO_FATAL_FAILURE(failFrameOf({c})); // in a's place
+    EXPECT_EQ(groupsMadeBy({a}), 1u);          // in b's
+    EXPECT_EQ(groupsMadeBy({c}), 0u);
+}
+
+TEST_F(RendererKeptGroupTest, ANewPairTakesThePlaceADestroyedTexturesGroupLeftBeforeAnother)
+{
+    ASSERT_EQ(groupsMadeBy({a}), 1u);
+    ASSERT_EQ(groupsMadeBy({b}), 1u);
+    device.destroy(b);
+    forwarding.destroyed.clear();
+    EXPECT_EQ(groupsMadeBy({c}), 1u);
+    EXPECT_EQ(forwarding.destroyed, std::vector<Destroyed>{Destroyed::BindGroup}); // b's
+    EXPECT_EQ(groupsMadeBy({a}), 0u);
+}
+
+TEST_F(RendererTest, SpritesOfKeptPairsAllocateNothingHoweverManyBatchesTheyMake)
+{
+    UncountedDevice counted(device);
+    RendererConfiguration configuration;
+    configuration.budget = {.renderLists = 3, .sprites = 8, .draws = 8};
+    auto created = Renderer::create(counted, configuration);
+    ASSERT_TRUE(created.has_value());
+    const TextureHandle t = makeTexture();
+    const TextureHandle u = makeTexture();
+    const SamplerHandle s = makeSampler();
+    RenderList two;
+    two.add(sprite("UI", t, s));
+    two.add(sprite("UI", u, s));
+    // Keeping the groups it makes allocates, which shows that what the renderer allocates is counted.
+    EXPECT_GT(allocationsOf(counted, **created, two), 0u);
+
+    RenderList alternating;
+    for (size_t i = 0; i < 8; ++i)
+    {
+        alternating.add(sprite("UI", i % 2 == 0 ? t : u, s));
+    }
+    EXPECT_EQ(allocationsOf(counted, **created, alternating), 0u);
+    EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 8u);
+
+    // Destroying the group of a destroyed texture allocates nothing either.
+    finishFrames();
+    const size_t groups = device.liveBindGroups();
+    device.destroy(u);
+    RenderList one;
+    one.add(sprite("UI", t, s));
+    EXPECT_EQ(allocationsOf(counted, **created, one), 0u);
+    finishFrames();
+    EXPECT_EQ(device.liveBindGroups(), groups - 1);
 }
 
 TEST_F(RendererTest, RenderReturnsTheErrorAndBindsNoKeptGroupWhenASpritesTextureHasBeenDestroyed)

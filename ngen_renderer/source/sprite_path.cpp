@@ -97,20 +97,18 @@ namespace ngen::renderer
         }
     }
 
-    std::expected<SpritePath, ngen::Error> SpritePath::create(rhi::Device &device,
-                                                              std::vector<rhi::PipelineTarget> targets,
-                                                              std::vector<rhi::PipelineTarget> depthTargets,
-                                                              const FrameBudget &budget)
+    std::expected<SpriteResources, ngen::Error> createSpriteResources(rhi::Device &device,
+                                                                      std::vector<rhi::PipelineTarget> targets,
+                                                                      std::vector<rhi::PipelineTarget> depthTargets,
+                                                                      const FrameBudget &budget)
     {
-        static_assert(sizeof(Instance) == kInstanceStride);
         const bool withDepth = !depthTargets.empty();
-        // The path owns what it creates, so an early return destroys it; room is reserved before each handle is
-        // created so recording it cannot fail and leak it.
-        SpritePath path(device);
-        path.resources_.reserve({.buffers = path.instanceBuffers_.size(),
-                                 .pipelines = withDepth ? size_t{2} : size_t{1},
-                                 .shaders = 1});
-        path.lists_.resize(budget.renderLists);
+        // Owns what is created, so an early return destroys it; room is reserved before each handle is created so
+        // recording it cannot fail and leak it.
+        SpriteResources made{DeviceResources(device), {}, {}, {}};
+        made.owned.reserve({.buffers = made.instanceBuffers.size(),
+                            .pipelines = withDepth ? size_t{2} : size_t{1},
+                            .shaders = 1});
 
         const std::span<const unsigned char> spirv(kSpriteShaderSpirv, kSpriteShaderSpirvSize);
         auto shader = device.createShader(rhi::ShaderDescription{std::as_bytes(spirv)});
@@ -118,15 +116,15 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(shader.error()));
         }
-        path.resources_.add(*shader);
+        made.owned.add(*shader);
 
         auto pipeline = device.createPipeline(spritePipelineDescription(*shader, std::move(targets)));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
-        path.resources_.add(*pipeline);
-        path.pipeline_ = *pipeline;
+        made.owned.add(*pipeline);
+        made.pipeline = *pipeline;
 
         if (withDepth)
         {
@@ -136,13 +134,13 @@ namespace ngen::renderer
             {
                 return std::unexpected(std::move(depthPipeline.error()));
             }
-            path.resources_.add(*depthPipeline);
-            path.depthPipeline_ = *depthPipeline;
+            made.owned.add(*depthPipeline);
+            made.depthPipeline = *depthPipeline;
         }
 
         if (budget.sprites > 0)
         {
-            for (rhi::BufferHandle &instances : path.instanceBuffers_)
+            for (rhi::BufferHandle &instances : made.instanceBuffers)
             {
                 auto buffer = device.createBuffer(
                     rhi::BufferDescription{uint64_t{budget.sprites} * kInstanceStride, rhi::BufferUsage::Vertex});
@@ -150,46 +148,59 @@ namespace ngen::renderer
                 {
                     return std::unexpected(std::move(buffer.error()));
                 }
-                path.resources_.add(*buffer);
+                made.owned.add(*buffer);
                 instances = *buffer;
             }
         }
-        return path;
+        return made;
     }
 
-    SpritePath::SpritePath(rhi::Device &device) : device_(&device), resources_(device)
+    SpritePath::SpritePath(rhi::Device &device, SpriteResources resources, const FrameBudget &budget)
+        : device_(&device), resources_(std::move(resources)), pairGroups_(budget.sprites), lists_(budget.renderLists),
+          batches_(budget.sprites)
     {
+        order_.reserve(budget.sprites);
+        instances_.reserve(budget.sprites);
     }
 
     void SpritePath::releaseDeadGroups()
     {
-        std::erase_if(pairGroups_, [this](const PairGroup &pair) {
-            return !device_->textureDescription(pair.texture).has_value();
-        });
+        for (std::optional<PairGroup> &kept : pairGroups_)
+        {
+            if (kept && !device_->textureDescription(kept->texture))
+            {
+                kept.reset();
+            }
+        }
     }
 
     std::expected<rhi::BindGroupHandle, ngen::Error> SpritePath::groupOf(const rhi::TextureHandle texture,
                                                                          const rhi::SamplerHandle sampler)
     {
-        const auto existing = std::ranges::find_if(pairGroups_, [texture, sampler](const PairGroup &pair) {
-            return pair.texture == texture && pair.sampler == sampler;
-        });
+        const uint64_t frame = device_->framesBegun();
+        const auto isPair = [texture, sampler](const std::optional<PairGroup> &kept) {
+            return kept && kept->texture == texture && kept->sampler == sampler;
+        };
+        const auto existing = std::ranges::find_if(pairGroups_, isPair);
         if (existing != pairGroups_.end())
         {
-            return existing->group;
+            (*existing)->lastDrawn = frame;
+            return (*existing)->group;
         }
 
         // Owns the group once it is made, with room reserved first, so a failure to keep the pair cannot leak it.
-        PairGroup pair{texture, sampler, {}, DeviceResources(*device_)};
-        pair.resources.reserve({.groups = 1});
+        DeviceResources resources(*device_);
+        resources.reserve({.groups = 1});
         auto created = device_->createBindGroup({materialLayout(), {{0, texture}, {1, sampler}}});
         if (!created)
         {
             return std::unexpected(std::move(created.error()));
         }
-        pair.resources.add(*created);
-        pair.group = *created;
-        pairGroups_.push_back(std::move(pair));
+        resources.add(*created);
+        const auto place = std::ranges::min_element(pairGroups_, {}, [](const std::optional<PairGroup> &kept) {
+            return kept ? kept->lastDrawn : uint64_t{0}; // an empty place before any other
+        });
+        place->emplace(PairGroup{texture, sampler, *created, frame, std::move(resources)});
         return *created;
     }
 
@@ -198,8 +209,9 @@ namespace ngen::renderer
                                                                         const size_t firstSprite,
                                                                         const platform::PixelSize targetSize)
     {
+        static_assert(sizeof(Instance) == kInstanceStride);
         SpriteFrame &frame = lists_[list];
-        frame.batches_.clear();
+        frame.batches_ = {};
         if (sprites.empty())
         {
             return &frame;
@@ -214,6 +226,8 @@ namespace ngen::renderer
         });
 
         instances_.clear();
+        const std::span<SpriteFrame::Batch> room = std::span(batches_).subspan(firstSprite, sprites.size());
+        size_t batchCount = 0;
         const Sprite *previous = nullptr;
         for (const uint32_t place : order_)
         {
@@ -221,7 +235,7 @@ namespace ngen::renderer
             if (previous != nullptr && previous->stage == sprite.stage && previous->texture == sprite.texture &&
                 previous->sampler == sprite.sampler)
             {
-                ++frame.batches_.back().instanceCount;
+                ++room[batchCount - 1].instanceCount;
             }
             else
             {
@@ -230,14 +244,16 @@ namespace ngen::renderer
                 {
                     return std::unexpected(std::move(group.error()));
                 }
-                frame.batches_.push_back({sprite.stage.index, *group, 1, static_cast<uint32_t>(instances_.size())});
+                room[batchCount] = {sprite.stage.index, *group, 1, static_cast<uint32_t>(instances_.size())};
+                ++batchCount;
             }
             previous = &sprite;
             instances_.push_back({sprite.position, sprite.size, sprite.uv, sprite.tint});
         }
+        frame.batches_ = room.first(batchCount);
 
         // The device's own count, because the game may begin frames on it that the renderer does not see.
-        frame.instances_ = instanceBuffers_[device_->framesBegun() % rhi::kMaxFramesInFlight];
+        frame.instances_ = resources_.instanceBuffers[device_->framesBegun() % rhi::kMaxFramesInFlight];
         frame.instancesOffset_ = uint64_t{firstSprite} * kInstanceStride;
         if (auto written =
                 device_->writeBuffer(frame.instances_, frame.instancesOffset_, std::as_bytes(std::span(instances_)));
@@ -246,8 +262,8 @@ namespace ngen::renderer
             return std::unexpected(std::move(written.error()));
         }
 
-        frame.pipeline_ = pipeline_;
-        frame.depthPipeline_ = depthPipeline_;
+        frame.pipeline_ = resources_.pipeline;
+        frame.depthPipeline_ = resources_.depthPipeline;
         // Sprites are placed in the target's pixels, the window's for the swap chain: the frame group's rotation turns
         // them to its orientation.
         frame.targetSize_ = {static_cast<float>(targetSize.width), static_cast<float>(targetSize.height)};

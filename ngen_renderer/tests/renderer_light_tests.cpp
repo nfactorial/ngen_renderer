@@ -1,4 +1,5 @@
 // Spec: renderer. Behaviour changes go through it.
+#include "packed_light_pool.h"
 #include "renderer_test_fixture.h"
 
 using namespace ngen::renderer;
@@ -62,7 +63,7 @@ TEST_F(RendererTest, RenderUploadsThePackedLightPoolAndPushesTheMeshItemsPackedL
     list.add(lit);
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    const auto expectedPool = packLightPool({0.1f, 0.2f, 0.3f}, list.lights());
+    const auto expectedPool = packedLightPool({0.1f, 0.2f, 0.3f}, list.lights());
     ASSERT_TRUE(expectedPool.has_value());
     const BindGroupHandle f = frameGroupIn(onlyFrame());
     ASSERT_TRUE(forwarding.boundRange(f, 1).has_value());
@@ -113,7 +114,7 @@ TEST_F(RendererTest, RenderUploadsAnEmptyPoolOfCountZeroWhenTheListHasNoLights)
     forwarding.forgetResourceCalls();
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    const auto emptyPool = packLightPool({0, 0, 0}, {});
+    const auto emptyPool = packedLightPool({0, 0, 0}, {});
     // The rotation, then the pool.
     ASSERT_EQ(forwarding.bufferWrites.size(), 2u);
     EXPECT_EQ(forwarding.bufferWrites[1], *emptyPool);
@@ -167,7 +168,7 @@ TEST_F(RendererTest, RenderReturnsPackLightPoolsErrorAndBeginsNoFrameWhenTheList
         list.addLight(somePointLight());
     }
 
-    const auto expected = packLightPool(list.ambient(), list.lights());
+    const auto expected = packedLightPool(list.ambient(), list.lights());
     ASSERT_FALSE(expected.has_value());
     const auto result = renderer->render(list);
     ASSERT_FALSE(result.has_value());

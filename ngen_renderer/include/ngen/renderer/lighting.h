@@ -9,7 +9,6 @@
 #include <expected>
 #include <span>
 #include <variant>
-#include <vector>
 
 namespace ngen::renderer
 {
@@ -48,13 +47,14 @@ namespace ngen::renderer
     // LightSetData's bytes: the count and the 8 indices.
     inline constexpr size_t kLightSetBytes = 48;
 
-    // The pool's uniform block: always kLightPoolBytes, lights in the order given, entries past the count zero.
-    // Checked whole first: at most kMaxLights lights; every value finite; ambient and each light's color and
-    // intensity at or above 0; a directional light's direction of length above 0 (written normalised); a point
-    // light's range above 0. A breach is InvalidArgument beginning "packLightPool:" and naming the light's index,
-    // `ambient` or the count.
-    [[nodiscard]] std::expected<std::vector<std::byte>, ngen::Error> packLightPool(
-        const std::array<float, 3> &ambient, std::span<const Light> lights);
+    // Writes all of `pool` with the pool's uniform block: lights in the order given, entries past the count zero.
+    // Checked whole first, so an error leaves `pool` as it was: at most kMaxLights lights; every value finite; ambient
+    // and each light's color and intensity at or above 0; a directional light's direction of length above 0 (written
+    // normalised); a point light's range above 0. A breach is InvalidArgument beginning "packLightPool:" and naming the
+    // light's index, `ambient` or the count.
+    [[nodiscard]] std::expected<void, ngen::Error> packLightPool(const std::array<float, 3> &ambient,
+                                                                 std::span<const Light> lights,
+                                                                 std::span<std::byte, kLightPoolBytes> pool);
 
     // A set's push constant data. The count is at most kMaxLightsPerSet and each of the first `count` indices is
     // below `poolSize`; a breach is InvalidArgument beginning "packLightSet:" and naming the count or the position.

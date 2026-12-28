@@ -121,6 +121,20 @@ TEST_F(RendererTest, CreateReturnsTheErrorAndLeavesNothingLiveWhicheverBufferOrG
     EXPECT_EQ(live(), before);
 }
 
+// Frames of so many lists would need hundreds of gigabytes, so the device's refusal has to come before what they are
+// worked out in is allocated.
+TEST_F(RendererTest, CreateReturnsTheDevicesErrorForABudgetOfMoreListsThanFitInMemory)
+{
+    RendererConfiguration configuration;
+    configuration.budget.renderLists = 200'000;
+    ForwardingDevice forwarding(device);
+    forwarding.buffersAllowed = 2; // the sprites' instance buffers: the uniforms' buffer is refused
+    const auto created = Renderer::create(forwarding, configuration);
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().code, ngen::ErrorCode::DeviceLost);
+    EXPECT_EQ(created.error().message, "createBuffer failed for the test");
+}
+
 TEST_F(RendererActionFailureTest, RenderReturnsTheErrorEndsTheFrameAndDrawsTheNextWhenAListsPlaceOrSpritesCannotBeWritten)
 {
     struct Case

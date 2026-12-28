@@ -30,6 +30,7 @@ namespace ngen::renderer
         FrameBudget most{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0, .draws = 0};
     };
 
+    struct FrameStorage;
     class FrameUniforms;
     class SpritePath;
 
@@ -37,8 +38,13 @@ namespace ngen::renderer
     // or sprites, in stage order, each action's before the main stage list's. Uses the device it was created with, does
     // not own it, and must be destroyed before it. It owns the sprite shader and pipelines, the uniform buffer and bind
     // groups of the budget's render lists, the instance buffers of its sprites and its materials, created on the
-    // device, and destroys them with itself. It also keeps a bind group for each texture and sampler that sprites were
-    // drawn with, until the first frame with sprites after the game has destroyed the texture.
+    // device, and destroys them with itself. It also keeps the bind groups of the textures and samplers that sprites
+    // were drawn with, at most the budget's sprites of them, each until the first frame with sprites after the game has
+    // destroyed the texture, or until a new pair takes the place of the one drawn least recently.
+    //
+    // Everything a frame is worked out in is allocated when the renderer is created, at the size the budget and the
+    // stages allow, so render allocates nothing on the heap in the renderer unless it returns an error or makes one of
+    // those bind groups.
     class Renderer
     {
     public:
@@ -109,5 +115,6 @@ namespace ngen::renderer
         MaterialStore materials_;
         FrameConstants constants_;
         FrameUsage usage_;
+        std::unique_ptr<FrameStorage> storage_;
     };
 } // namespace ngen::renderer
