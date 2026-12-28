@@ -147,14 +147,13 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionIntoItsTexturesThenTheMainL
         BeginRenderingCommand{kClear},
         BindPipelineCommand{spritePipeline},
         BindGroupCommand{BindingSlot::Frame, frameGroups[2]},
-        BindVertexBufferCommand{0, vertexBuffers[2].buffer, 0},
+        BindVertexBufferCommand{0, vertexBuffers[1].buffer, 48}, // after the action's sprite
         PushConstantsCommand{floatBytes({640, 480})},
         BindGroupCommand{BindingSlot::Material, groups[1]},
         DrawCommand{4, 1, 0, 0},
         EndRenderingCommand{},
     };
     EXPECT_EQ(frame, expected);
-    EXPECT_NE(vertexBuffers[1].buffer, vertexBuffers[2].buffer);
     // TearDown checks that no warning or error reached the sink.
 }
 
@@ -346,6 +345,74 @@ TEST_F(RendererTextureActionTest, RenderNamesBothNumbersAndBeginsNoFrameWhenTher
     EXPECT_EQ(renderer->usage().most.renderLists, 3u);
 }
 
+TEST_F(RendererTextureActionTest, RenderNamesBothNumbersAndBeginsNoFrameWhenItsListsHoldMoreSpritesThanTheBudgetHas)
+{
+    RendererConfiguration configuration = withView();
+    configuration.budget.sprites = 2;
+    recreate(configuration);
+    const TextureHandle u = makeTexture();
+    const RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), spriteList(kViewUi, u)};
+    RenderList list = spriteList(StageId{4}, u);
+    list.add(sprite(StageId{4}, u, sampler));
+    expectRefused(list, {action}, "render: ", "has 3 sprites");
+    expectRefused(list, {action}, "render: ", "sprites of 2");
+    // The number of sprites is checked before the lists are.
+    expectRefused(list, {{StageListId{9}, {}, {}, spriteList(kViewUi, u)}}, "render: ", "has 3 sprites");
+    EXPECT_EQ(renderer->usage().last.sprites, 3u);
+
+    EXPECT_EQ(renderer->render(spriteList(StageId{4}, u), {&action, 1}).value_or(FrameResult::Skipped),
+              FrameResult::Presented);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 2u);
+    EXPECT_EQ(renderer->usage().last.sprites, 2u);
+    EXPECT_EQ(renderer->usage().most.sprites, 3u);
+
+    // Too many lists are named before too many sprites.
+    configuration.budget.renderLists = 1;
+    recreate(configuration);
+    const auto result = renderer->render(list, {&action, 1});
+    ASSERT_FALSE(result.has_value());
+    EXPECT_TRUE(mentions(result.error(), "2 render lists")) << result.error().message;
+}
+
+TEST_F(RendererTextureActionTest, RenderDrawsTheSpritesOfEveryListFromOneInstanceBuffer)
+{
+    const TextureHandle u = makeTexture();
+    const TextureHandle v = makeTexture();
+    const auto numbered = [this](const StageId stage, const TextureHandle texture, const float number) {
+        Sprite result = sprite(stage, texture, sampler);
+        result.position[0] = number;
+        return result;
+    };
+    RenderToTextureAction action{kView, makeViewColor(), makeViewDepth(), {}};
+    action.list.add(numbered(kViewUi, u, 1));
+    action.list.add(numbered(kViewUi, u, 2));
+    RenderList list;
+    list.add(numbered(StageId{4}, u, 3));
+    list.add(numbered(StageId{4}, v, 4));
+    list.add(numbered(StageId{4}, v, 5));
+    forwarding.forgetResourceCalls();
+    ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
+
+    const std::vector<BindVertexBufferCommand> bound = commandsOf<BindVertexBufferCommand>(onlyFrame());
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_EQ(bound[0].buffer, bound[1].buffer);
+    EXPECT_EQ(bound[0].offset, 0u);
+    EXPECT_EQ(bound[1].offset, 96u);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()),
+              (std::vector<DrawCommand>{{4, 2, 0, 0}, {4, 1, 0, 0}, {4, 2, 0, 1}}));
+    const std::vector<float> instances = floatsOf(forwarding.bytesIn({bound[0].buffer, 0, 5 * 48}));
+    ASSERT_EQ(instances.size(), 60u);
+    for (size_t i = 0; i < 5; ++i)
+    {
+        EXPECT_EQ(instances[i * 12], static_cast<float>(i + 1));
+    }
+    // The pair both lists draw has one group.
+    EXPECT_EQ(forwarding.bindGroupsCreated, 2u);
+    const std::vector<BindGroupHandle> groups = groupsAt(onlyFrame(), BindingSlot::Material);
+    ASSERT_EQ(groups.size(), 3u);
+    EXPECT_EQ(groups[0], groups[1]);
+}
+
 TEST_F(RendererTextureActionTest, RenderTakesItsPlacesForTheListsInTheOrderTheyAreDrawnTheEmptyOnesToo)
 {
     const TextureHandle t = makeViewColor();
@@ -496,23 +563,25 @@ TEST_F(RendererTextureActionTest, RenderDrawsASpriteInAnActionsStageWithDepthWit
     // TearDown checks that no warning or error reached the sink.
 }
 
-TEST_F(RendererTextureActionTest, RenderFreesWhatItMadeForEveryListOnceTheFrameHasFinished)
+TEST_F(RendererTextureActionTest, RenderCreatesNoBufferAndNoGroupForASecondFrameOfAnActionAndAMainList)
 {
     const MaterialHandle m = makeViewMaterial();
     const TextureHandle t = makeViewColor();
     RenderToTextureAction action{kView, t, makeViewDepth(), viewMeshList(m)};
     action.list.add(sprite(kViewUi, makeTexture(), sampler));
     const RenderList list = spriteList(StageId{4}, t);
-    // Frees what the fixture's first renderer left waiting, so the counts below are this frame's.
-    finishFrames();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
+    forwarding.forgetResourceCalls();
     ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
-    // In flight: an instance buffer and a sprite group for each list.
-    EXPECT_EQ(device.liveBuffers(), buffers + 2);
-    EXPECT_EQ(device.liveBindGroups(), groups + 2);
+    // A sprite group for each list.
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 2u);
 
-    finishFrames();
-    EXPECT_EQ(device.liveBuffers(), buffers);
-    EXPECT_EQ(device.liveBindGroups(), groups);
+    forwarding.forgetResourceCalls();
+    forwarding.destroyed.clear();
+    ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+    EXPECT_EQ(forwarding.bindGroupsCreated, 0u);
+    EXPECT_TRUE(forwarding.destroyed.empty());
+    ASSERT_EQ(device.frames().size(), 2u);
+    EXPECT_EQ(groupsAt(device.frames()[1], BindingSlot::Material), groupsAt(device.frames()[0], BindingSlot::Material));
 }

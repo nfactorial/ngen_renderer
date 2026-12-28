@@ -8,8 +8,8 @@ using namespace ngen::rhi;
 namespace
 {
     // An action and a main list that each draw a mesh item and a sprite, on a forwarding device. Drawing them writes, for
-    // the action and then the main list: a rotation, a light pool, a camera and sprite instances. It makes, for each, a
-    // sprite group and then an instance buffer.
+    // the action and then the main list: a rotation, a light pool, a camera and sprite instances. The first time, it
+    // makes a sprite group for each before writing its instances.
     class RendererActionFailureTest : public RendererTest
     {
     protected:
@@ -60,10 +60,12 @@ TEST_F(RendererTest, CreateReturnsTheDepthSpritePipelineErrorAndLeavesNothingItC
     EXPECT_EQ(device.liveShaders(), shaders);
 }
 
-TEST_F(RendererTest, CreateReturnsTheErrorAndLeavesNothingLiveWhicheverCreationOfTheFrameUniformsFails)
+TEST_F(RendererTest, CreateReturnsTheErrorAndLeavesNothingLiveWhicheverBufferOrGroupItCannotCreate)
 {
     RendererConfiguration configuration = withView();
     configuration.budget.renderLists = 2;
+    // An instance buffer for each of 2 frames, then the uniforms' one.
+    constexpr size_t kBuffers = 2 + 1;
     // For 2 frames of 2 lists: a frame group, and a camera group for each of the main stage list's 5 stages.
     constexpr size_t kGroups = 2 * 2 * (1 + 5);
     struct Counts
@@ -90,9 +92,11 @@ TEST_F(RendererTest, CreateReturnsTheErrorAndLeavesNothingLiveWhicheverCreationO
         finishFrames();
         EXPECT_EQ(live(), before);
     };
+    for (size_t allowed = 0; allowed < kBuffers; ++allowed)
     {
+        SCOPED_TRACE(allowed);
         ForwardingDevice forwarding(device);
-        forwarding.buffersAllowed = 0;
+        forwarding.buffersAllowed = allowed;
         expectFailure(forwarding, "createBuffer failed for the test", 0);
     }
     for (size_t allowed = 0; allowed < kGroups; ++allowed)
@@ -105,19 +109,19 @@ TEST_F(RendererTest, CreateReturnsTheErrorAndLeavesNothingLiveWhicheverCreationO
 
     // That was every creation: with as many allowed it succeeds, and its end frees them all.
     ForwardingDevice forwarding(device);
-    forwarding.buffersAllowed = 1;
+    forwarding.buffersAllowed = kBuffers;
     forwarding.bindGroupsAllowed = kGroups;
     {
         const auto created = Renderer::create(forwarding, configuration);
         ASSERT_TRUE(created.has_value());
-        EXPECT_EQ(device.liveBuffers(), before.buffers + 1);
+        EXPECT_EQ(device.liveBuffers(), before.buffers + kBuffers);
         EXPECT_EQ(device.liveBindGroups(), before.groups + kGroups);
     }
     finishFrames();
     EXPECT_EQ(live(), before);
 }
 
-TEST_F(RendererActionFailureTest, RenderReturnsTheErrorEndsTheFrameAndDrawsTheNextWhenAListsPlaceCannotBeWritten)
+TEST_F(RendererActionFailureTest, RenderReturnsTheErrorEndsTheFrameAndDrawsTheNextWhenAListsPlaceOrSpritesCannotBeWritten)
 {
     struct Case
     {
@@ -126,7 +130,8 @@ TEST_F(RendererActionFailureTest, RenderReturnsTheErrorEndsTheFrameAndDrawsTheNe
     };
     const std::vector<Case> cases{
         {"the action's rotation", 0},    {"the action's light pool", 1},    {"the action's camera", 2},
-        {"the main list's rotation", 4}, {"the main list's light pool", 5}, {"the main list's camera", 6},
+        {"the action's sprites", 3},     {"the main list's rotation", 4},   {"the main list's light pool", 5},
+        {"the main list's camera", 6},   {"the main list's sprites", 7},
     };
     for (const Case &current : cases)
     {
@@ -146,103 +151,77 @@ TEST_F(RendererActionFailureTest, RenderReturnsTheErrorEndsTheFrameAndDrawsTheNe
         EXPECT_EQ(renderer->render(list, {&action, 1}).value_or(FrameResult::Skipped), FrameResult::Presented);
         ASSERT_EQ(device.frames().size(), framesBefore + 2);
         EXPECT_EQ(commandsOf<DrawIndexedCommand>(device.frames().back()).size(), 2u);
+        EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 2u);
     }
 }
 
-TEST_F(RendererTest, RenderEndsTheFrameFreesWhatItMadeAndReturnsTheErrorWhenTheCameraIsNotWrittenOrASpriteResourceFails)
-{
-    enum class Failure
-    {
-        CameraWrite,
-        SpriteInstanceBuffer,
-    };
-    for (const Failure failure : {Failure::CameraWrite, Failure::SpriteInstanceBuffer})
-    {
-        SCOPED_TRACE(static_cast<int>(failure));
-        // Frees what the previous round's renderer and materials left waiting, so the counts below are this round's.
-        finishFrames();
-        ForwardingDevice forwarding(device);
-        auto created = Renderer::create(forwarding, opaqueDepth());
-        ASSERT_TRUE(created.has_value());
-        const MaterialHandle m = makeMaterial(**created);
-        forwarding.forgetResourceCalls();
-        const BufferHandle v = makeBuffer();
-        const BufferHandle i = makeIndexBuffer();
-        const TextureHandle t = makeTexture();
-        const SamplerHandle s = makeSampler();
-        const size_t buffers = device.liveBuffers();
-        const size_t groups = device.liveBindGroups();
-
-        // The rotation and the light pool are written first; then the camera is not, or, once it is, the sprites'
-        // instance buffer is not made.
-        if (failure == Failure::CameraWrite)
-        {
-            forwarding.writesAllowed = 2;
-        }
-        else
-        {
-            forwarding.buffersAllowed = 0;
-        }
-        RenderList list;
-        list.setCamera((*created)->stage("Opaque").value(), camera());
-        list.add(mesh("Opaque", m, v, i));
-        list.add(sprite("UI", t, s));
-        const auto result = (*created)->render(list);
-        ASSERT_FALSE(result.has_value());
-        EXPECT_EQ(result.error().code, ngen::ErrorCode::DeviceLost);
-        // The sprites' resources come after the camera: when it is not written, none was attempted.
-        EXPECT_EQ(forwarding.bindGroupsCreated, failure == Failure::CameraWrite ? 0u : 1u);
-        EXPECT_EQ(forwarding.bufferWrites.size(), failure == Failure::CameraWrite ? 2u : 3u);
-        EXPECT_EQ(result.error().message, failure == Failure::CameraWrite ? "writeBuffer failed for the test"
-                                                                          : "createBuffer failed for the test");
-
-        // The frame was ended, so the device can begin another, and what was made for it is freed once it finishes.
-        forwarding.buffersAllowed = SIZE_MAX;
-        forwarding.writesAllowed = SIZE_MAX;
-        EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-        finishFrames();
-        EXPECT_EQ(device.liveBuffers(), buffers);
-        EXPECT_EQ(device.liveBindGroups(), groups);
-    }
-}
-
-TEST_F(RendererActionFailureTest, RenderReleasesWhatItMadeAfterEndFrameWhetherOrNotAStepFails)
+TEST_F(RendererActionFailureTest, RenderKeepsTheSpriteGroupsItMadeAndDrawsTheNextFrameWhicheverStepFails)
 {
     struct Case
     {
         const char *name;
-        size_t buffers;
+        const char *message;
         size_t writes;
         size_t groups;
-        size_t made; // the instance buffers and sprite groups made by the time it fails
-        bool presented = false;
+        size_t written; // the writes made by the time it fails
+        size_t made;    // the sprite groups made by then
     };
+    const char *const noWrite = "writeBuffer failed for the test";
+    const char *const noGroup = "createBindGroup failed for the test";
     const std::vector<Case> cases{
-        {"nothing fails", SIZE_MAX, SIZE_MAX, SIZE_MAX, 4, true},
-        {"the action's light pool is not written", SIZE_MAX, 1, SIZE_MAX, 0},
-        {"the action's sprite group", SIZE_MAX, SIZE_MAX, 0, 0},
-        {"the action's instance buffer", 0, SIZE_MAX, SIZE_MAX, 1},
-        {"the main list's camera is not written", SIZE_MAX, 6, SIZE_MAX, 2},
-        {"the main list's sprite group", SIZE_MAX, SIZE_MAX, 1, 2},
-        {"the main list's instance buffer", 1, SIZE_MAX, SIZE_MAX, 3},
-        {"the main list's instances are not written", SIZE_MAX, 7, SIZE_MAX, 4},
+        // The sprites come after the camera: when it is not written, none was attempted.
+        {"the action's camera is not written", noWrite, 2, SIZE_MAX, 2, 0},
+        {"the action's sprite group is not made", noGroup, SIZE_MAX, 0, 3, 0},
+        {"the action's sprites are not written", noWrite, 3, SIZE_MAX, 3, 1},
+        {"the main list's camera is not written", noWrite, 6, SIZE_MAX, 6, 1},
+        {"the main list's sprite group is not made", noGroup, SIZE_MAX, 1, 7, 1},
+        {"the main list's sprites are not written", noWrite, 7, SIZE_MAX, 7, 2},
     };
     for (const Case &current : cases)
     {
         SCOPED_TRACE(current.name);
+        // New textures, so that no group of theirs is kept yet. The old ones' go with the next frame of sprites.
+        const TextureHandle color = makeViewColor();
+        const TextureHandle actionTexture = makeTexture();
+        const SamplerHandle s = makeSampler();
+        RenderToTextureAction drawing{kView, color, action.depth, {}};
+        drawing.list.setCamera(kViewOpaque, camera());
+        drawing.list.add(action.list.meshes()[0]);
+        drawing.list.add(sprite(kViewUi, actionTexture, s));
+        RenderList shown;
+        shown.setCamera(StageId{1}, camera());
+        shown.add(list.meshes()[0]);
+        shown.add(sprite(StageId{4}, color, s));
         forwarding.forgetResourceCalls();
         forwarding.destroyed.clear();
-        forwarding.destroyedBeforeEndFrame.reset();
-        forwarding.buffersAllowed = current.buffers;
         forwarding.writesAllowed = current.writes;
         forwarding.bindGroupsAllowed = current.groups;
+        const size_t framesBefore = device.frames().size();
 
-        EXPECT_EQ(renderer->render(list, {&action, 1}).has_value(), current.presented);
+        const auto result = renderer->render(shown, {&drawing, 1});
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::DeviceLost);
+        EXPECT_EQ(result.error().message, current.message);
+        EXPECT_EQ(forwarding.bufferWrites.size(), current.written);
+        EXPECT_EQ(forwarding.bindGroupsCreated, current.made);
+        EXPECT_TRUE(forwarding.destroyed.empty());
+        // The frame was ended, holding nothing.
+        ASSERT_EQ(device.frames().size(), framesBefore + 1);
+        EXPECT_TRUE(device.frames().back().empty());
 
-        // Everything made was released by the time render returned, and nothing before endFrame.
-        EXPECT_EQ(forwarding.destroyedBeforeEndFrame, std::optional<size_t>(0));
-        EXPECT_EQ(forwarding.destroyed.size(), current.made);
-        EXPECT_EQ(forwarding.bufferDescriptions.size() + forwarding.bindGroupsCreated, current.made);
+        // The next frame makes the groups that are missing and no other.
+        forwarding.writesAllowed = SIZE_MAX;
+        forwarding.bindGroupsAllowed = SIZE_MAX;
+        EXPECT_EQ(renderer->render(shown, {&drawing, 1}).value_or(FrameResult::Skipped), FrameResult::Presented);
+        EXPECT_EQ(forwarding.bindGroupsCreated, 2u);
+        EXPECT_TRUE(forwarding.bufferDescriptions.empty());
+        EXPECT_TRUE(forwarding.destroyed.empty());
+        EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 2u);
+
+        device.destroy(color);
+        device.destroy(actionTexture);
+        ASSERT_TRUE(renderer->render(list, {&action, 1}).has_value());
+        EXPECT_EQ(forwarding.destroyed, (std::vector<Destroyed>(2, Destroyed::BindGroup)));
     }
 }
 

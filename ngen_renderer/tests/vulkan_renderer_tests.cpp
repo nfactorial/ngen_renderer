@@ -1,6 +1,7 @@
 // Spec: renderer, material-store. Behaviour changes go through them.
 // The renderer on a real Vulkan device with validation on, presenting to a real SDL window: proves the embedded
-// sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that a draw item's pipeline
+// sprite SPIR-V, its entry points and the sprite pipelines are accepted by Vulkan, that the groups kept for sprites
+// outlive the textures the game destroys safely, that a draw item's pipeline
 // declaring the frame group, with a shader that reads it, is accepted too, with or without a group and push
 // constants of its own, and that a mesh item drawn through a
 // Standard test material draws with depth, into the window and into a texture, and that a material's pipeline from each
@@ -217,6 +218,37 @@ TEST_F(VulkanRendererTest, RenderPresentsASpriteWithoutAWarningOrErrorFromVulkan
         const auto result = (*renderer)->render(list);
         ASSERT_TRUE(result.has_value()) << result.error().message;
         EXPECT_EQ(*result, FrameResult::Presented);
+    }
+}
+
+// The renderer keeps the groups of the textures drawn. Each frame here destroys the texture the last one drew, while
+// that frame may still be executing, and draws a new one that may take its slot, beside one that stays.
+TEST_F(VulkanRendererTest, RenderPresentsSpritesWhoseTexturesAreReplacedEveryFrameWithoutAWarningOrError)
+{
+    auto renderer = Renderer::create(*device, RendererConfiguration{});
+    ASSERT_TRUE(renderer.has_value()) << renderer.error().message;
+    Sprite kept;
+    kept.stage = (*renderer)->stage("UI").value();
+    kept.texture = makeWhiteTexture();
+    kept.sampler = makeSampler();
+    kept.position = {20, 20};
+    kept.size = {100, 60};
+    Sprite replaced = kept;
+    replaced.position = {200, 20};
+
+    for (int frame = 0; frame < 8; ++frame)
+    {
+        // Not written, because writing a texture waits for the GPU.
+        const auto texture = device->createTexture(TextureDescription{4, 4});
+        ASSERT_TRUE(texture.has_value()) << texture.error().message;
+        replaced.texture = own(*texture);
+        RenderList list;
+        list.add(replaced);
+        list.add(kept);
+        const auto result = (*renderer)->render(list);
+        ASSERT_TRUE(result.has_value()) << result.error().message;
+        EXPECT_EQ(*result, FrameResult::Presented);
+        device->destroy(*texture);
     }
 }
 

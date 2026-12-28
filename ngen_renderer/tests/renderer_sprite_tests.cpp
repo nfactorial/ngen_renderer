@@ -1,9 +1,39 @@
 // Spec: renderer. Behaviour changes go through it.
 #include "renderer_test_fixture.h"
 
+#include <algorithm>
+
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
 using namespace ngen::rhi;
+
+namespace
+{
+    // The bytes of a sprite in an instance buffer.
+    constexpr uint64_t kInstanceBytes = 48;
+
+    // The only vertex buffer the frame binds, with its offset; a null one when there is not exactly one.
+    BindVertexBufferCommand instancesIn(const std::vector<RecordedCommand> &frame)
+    {
+        const std::vector<BindVertexBufferCommand> bound = commandsOf<BindVertexBufferCommand>(frame);
+        EXPECT_EQ(bound.size(), 1u);
+        return bound.size() == 1 ? bound.front() : BindVertexBufferCommand{};
+    }
+
+    // The x of each of `count` sprites' positions, from the first the frame draws, as the buffer holds them now.
+    std::vector<float> drawnPositions(const ForwardingDevice &forwarding, const BindVertexBufferCommand &instances,
+                                      const uint64_t count)
+    {
+        const std::vector<float> data =
+            floatsOf(forwarding.bytesIn({instances.buffer, instances.offset, count * kInstanceBytes}));
+        std::vector<float> positions;
+        for (size_t first = 0; first < data.size(); first += kInstanceBytes / sizeof(float))
+        {
+            positions.push_back(data[first]);
+        }
+        return positions;
+    }
+} // namespace
 
 TEST_F(RendererTest, RenderSortsSpritesByLayerAndBatchesNeighboursSharingATextureAndSampler)
 {
@@ -72,6 +102,13 @@ TEST_F(RendererTest, RenderDoesNotBatchSpritesThatDifferInTheSamplerOrAreNotNeig
         }
     }
     EXPECT_EQ(draws, 4u);
+    // Each texture and sampler pair has a group of its own.
+    const std::vector<BindGroupHandle> groups = groupsAt(onlyFrame(), BindingSlot::Material);
+    ASSERT_EQ(groups.size(), 4u);
+    EXPECT_NE(groups[0], groups[1]);
+    EXPECT_NE(groups[1], groups[2]);
+    EXPECT_NE(groups[2], groups[0]);
+    EXPECT_EQ(groups[3], groups[0]);
 }
 
 TEST_F(RendererTest, RenderDrawsNeighboursSharingATextureAndSamplerAsOneBatch)
@@ -207,11 +244,12 @@ TEST_F(RendererTest, RenderNamesTheSpriteAndBeginsNoFrameWhenItsHeightIsZeroOrIt
     EXPECT_TRUE(device.frames().empty());
 }
 
-TEST_F(RendererTest, RenderFreesTheFramesBufferAndBindGroupsOnceTheFrameHasFinished)
+TEST_F(RendererTest, RenderKeepsTheGroupOfEachTextureAndSamplerUntilAFrameWithSpritesAfterTheTextureIsDestroyed)
 {
     const TextureHandle t = makeTexture();
     const TextureHandle u = makeTexture();
     const SamplerHandle s = makeSampler();
+    finishFrames();
     const size_t buffers = device.liveBuffers();
     const size_t groups = device.liveBindGroups();
 
@@ -219,24 +257,259 @@ TEST_F(RendererTest, RenderFreesTheFramesBufferAndBindGroupsOnceTheFrameHasFinis
     list.add(sprite("UI", t, s));
     list.add(sprite("UI", u, s));
     ASSERT_TRUE(renderer->render(list).has_value());
+    const std::vector<BindGroupHandle> first = groupsAt(device.frames().back(), BindingSlot::Material);
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups + 2);
 
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_EQ(groupsAt(device.frames().back(), BindingSlot::Material), first);
+    finishFrames();
+    EXPECT_EQ(device.liveBuffers(), buffers);
+    EXPECT_EQ(device.liveBindGroups(), groups + 2);
+
+    // The frame before the texture is destroyed is still in flight when the next one releases its group.
+    ASSERT_TRUE(renderer->render(list).has_value());
+    device.destroy(t);
+    RenderList other;
+    other.add(sprite("UI", u, s));
+    ASSERT_TRUE(renderer->render(other).has_value());
+    EXPECT_EQ(groupsAt(device.frames().back(), BindingSlot::Material), std::vector<BindGroupHandle>{first[1]});
+    EXPECT_EQ(device.liveBindGroups(), groups + 2);
+    finishFrames();
+    EXPECT_EQ(device.liveBindGroups(), groups + 1);
+    EXPECT_EQ(device.liveBuffers(), buffers);
+}
+
+// The new texture takes the destroyed one's slot, so only the generation of its handle tells the two apart.
+TEST_F(RendererTest, RenderDrawsANewTextureInADestroyedOnesSlotWithAGroupOfItsOwn)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const SamplerHandle s = makeSampler();
+    const TextureHandle old = makeTexture();
+    RenderList list;
+    list.add(sprite("UI", old, s));
+    ASSERT_TRUE((*created)->render(list).has_value());
+    device.destroy(old);
+    const TextureHandle replacement = makeTexture();
+    ASSERT_EQ(replacement.index, old.index);
+    ASSERT_NE(replacement, old);
+    forwarding.forgetResourceCalls();
+    forwarding.destroyed.clear();
+
+    list.clear();
+    list.add(sprite("UI", replacement, s));
+    ASSERT_TRUE((*created)->render(list).has_value());
+
+    ASSERT_EQ(forwarding.bindGroupDescriptions.size(), 1u);
+    EXPECT_EQ(forwarding.bindGroupDescriptions[0].entries[0].resource, BoundResource(replacement));
+    EXPECT_EQ(groupsAt(device.frames().back(), BindingSlot::Material), forwarding.createdBindGroups);
+    EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 1u);
+    // The old texture's group is destroyed, and nothing else.
+    EXPECT_EQ(forwarding.destroyed, std::vector<Destroyed>{Destroyed::BindGroup});
+    // TearDown checks that nothing was refused.
+}
+
+TEST_F(RendererTest, RenderReturnsTheErrorAndBindsNoKeptGroupWhenASpritesTextureHasBeenDestroyed)
+{
+    const TextureHandle t = makeTexture();
+    RenderList list;
+    list.add(sprite("UI", t, makeSampler()));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    device.destroy(t);
+
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "TextureHandle")) << result.error().message;
+    ASSERT_EQ(device.frames().size(), 2u);
+    EXPECT_TRUE(device.frames().back().empty());
+}
+
+TEST_F(RendererTest, RenderReturnsTheErrorOfADestroyedSamplerNotYetDrawnAndAKeptPairsIsRefusedWhenItIsBound)
+{
+    const TextureHandle t = makeTexture();
+    const SamplerHandle undrawn = makeSampler();
+    device.destroy(undrawn);
+    RenderList list;
+    list.add(sprite("UI", t, undrawn));
+    const auto result = renderer->render(list);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_TRUE(mentions(result.error(), "SamplerHandle")) << result.error().message;
+
+    const SamplerHandle kept = makeSampler();
+    list.clear();
+    list.add(sprite("UI", t, kept));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    device.destroy(kept);
+    ASSERT_TRUE(checked.problems.empty());
+    EXPECT_EQ(renderer->render(list).value_or(FrameResult::Skipped), FrameResult::Presented);
+    EXPECT_TRUE(groupsAt(device.frames().back(), BindingSlot::Material).empty());
+    EXPECT_TRUE(commandsOf<DrawCommand>(device.frames().back()).empty());
+    ASSERT_FALSE(checked.problems.empty());
+    EXPECT_NE(checked.problems.front().find("bindGroup: the resource at binding 1 has been destroyed"),
+              std::string::npos)
+        << checked.problems.front();
+    expectedProblems = 2; // the group, then the draw without it
+}
+
+TEST_F(RendererTest, DestroyingTheRendererFreesItsInstanceBuffersAndKeptSpriteGroups)
+{
+    finishFrames();
+    const size_t buffers = device.liveBuffers();
+    const size_t groups = device.liveBindGroups();
+    {
+        auto created = Renderer::create(device, RendererConfiguration{});
+        ASSERT_TRUE(created.has_value());
+        const SamplerHandle s = makeSampler();
+        RenderList list;
+        list.add(sprite("UI", makeTexture(), s));
+        list.add(sprite("UI", makeTexture(), s));
+        ASSERT_TRUE((*created)->render(list).has_value());
+        EXPECT_GT(device.liveBuffers(), buffers);
+        EXPECT_GT(device.liveBindGroups(), groups);
+    }
     finishFrames();
     EXPECT_EQ(device.liveBuffers(), buffers);
     EXPECT_EQ(device.liveBindGroups(), groups);
 }
 
-TEST_F(RendererTest, RenderKeepsTheFramesBufferAndBindGroupsAliveWhileTheFrameIsInFlight)
+TEST_F(RendererTest, CreateMakesAnInstanceBufferOfTheBudgetsSpritesForEachFrameInFlightAndNoneForABudgetOfNone)
+{
+    const auto vertexBuffers = [](const ForwardingDevice &forwarding) {
+        std::vector<uint64_t> sizes;
+        for (const BufferDescription &buffer : forwarding.bufferDescriptions)
+        {
+            if (buffer.usage == BufferUsage::Vertex)
+            {
+                sizes.push_back(buffer.size);
+            }
+        }
+        return sizes;
+    };
+    EXPECT_EQ(RendererConfiguration{}.budget.sprites, 1024u);
+    RendererConfiguration configuration;
+    configuration.budget.sprites = 7;
+    {
+        ForwardingDevice forwarding(device);
+        ASSERT_TRUE(Renderer::create(forwarding, configuration).has_value());
+        EXPECT_EQ(vertexBuffers(forwarding), (std::vector<uint64_t>{7 * kInstanceBytes, 7 * kInstanceBytes}));
+    }
+
+    configuration.budget.sprites = 0;
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, configuration);
+    ASSERT_TRUE(created.has_value());
+    EXPECT_TRUE(vertexBuffers(forwarding).empty());
+    RenderList list;
+    list.add(item("UI", makePipeline(), makeBuffer(), 3));
+    EXPECT_EQ((*created)->render(list).value_or(FrameResult::Skipped), FrameResult::Presented);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()).size(), 1u);
+}
+
+TEST_F(RendererTest, RenderRewritesAnInstanceBufferOnlyOnceTheLastFrameThatDrewFromItHasFinished)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    std::vector<BindVertexBufferCommand> drawn;
+    for (size_t frame = 0; frame < 4; ++frame)
+    {
+        SCOPED_TRACE(frame);
+        Sprite moved = sprite("UI", t, s);
+        moved.position[0] = static_cast<float>(frame);
+        RenderList list;
+        list.add(moved);
+        const size_t written = forwarding.bufferWrites.size();
+        ASSERT_TRUE((*created)->render(list).has_value());
+        drawn.push_back(instancesIn(device.frames().back()));
+
+        EXPECT_EQ(drawnPositions(forwarding, drawn[frame], 1), std::vector<float>{static_cast<float>(frame)});
+        if (frame > 0)
+        {
+            // The frame before is still in flight: what it reads is as it was.
+            ASSERT_LT(device.framesFinished(), device.framesBegun() - 1);
+            EXPECT_EQ(drawnPositions(forwarding, drawn[frame - 1], 1),
+                      std::vector<float>{static_cast<float>(frame - 1)});
+        }
+        // The rotation, the light pool and the instances, written once the frame before last had finished.
+        ASSERT_EQ(forwarding.bufferWrites.size(), written + 3);
+        if (frame >= 2)
+        {
+            EXPECT_GE(forwarding.bufferWriteFramesFinished.back(), device.framesBegun() - 2);
+        }
+    }
+    EXPECT_NE(drawn[0].buffer, drawn[1].buffer);
+    EXPECT_EQ(drawn[2], drawn[0]);
+    EXPECT_EQ(drawn[3], drawn[1]);
+}
+
+// The test's own frame takes the other buffer's turn, so the renderer goes by the device's count of frames.
+TEST_F(RendererTest, RenderDrawsFromTheSameInstanceBufferAgainAfterAFrameBegunOnTheDeviceItself)
+{
+    RenderList list;
+    list.add(sprite("UI", makeTexture(), makeSampler()));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    checked.runFrame();
+    ASSERT_TRUE(renderer->render(list).has_value());
+
+    ASSERT_EQ(device.frames().size(), 3u);
+    EXPECT_FALSE(instancesIn(device.frames()[0]).buffer.isNull());
+    EXPECT_EQ(instancesIn(device.frames()[2]), instancesIn(device.frames()[0]));
+}
+
+TEST_F(RendererTest, RenderDrawsNoSpriteOfAnEarlierFrame)
 {
     const TextureHandle t = makeTexture();
     const SamplerHandle s = makeSampler();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
-
     RenderList list;
+    list.add(sprite("Opaque", t, s));
     list.add(sprite("UI", t, s));
     ASSERT_TRUE(renderer->render(list).has_value());
-    EXPECT_EQ(device.liveBuffers(), buffers + 1);   // the instance buffer
-    EXPECT_EQ(device.liveBindGroups(), groups + 1); // the (texture, sampler) group
+    ASSERT_EQ(commandsOf<DrawCommand>(device.frames().back()).size(), 2u);
+
+    list.clear();
+    list.add(sprite("Transparent", t, s));
+    ASSERT_TRUE(renderer->render(list).has_value());
+    EXPECT_EQ(commandsOf<DrawCommand>(device.frames().back()), std::vector<DrawCommand>{(DrawCommand{4, 1, 0, 0})});
+    EXPECT_EQ(commandsOf<BeginRenderingCommand>(device.frames().back()).size(), 1u);
+
+    ASSERT_TRUE(renderer->render(RenderList{}).has_value());
+    const std::vector<RecordedCommand> cleared{kInitial, BeginRenderingCommand{kClear}, EndRenderingCommand{}};
+    EXPECT_EQ(device.frames().back(), cleared);
+}
+
+// More sprites than a sort that is only stable for short inputs keeps in order.
+TEST_F(RendererTest, RenderDrawsAHundredSpritesOfTwoLayersLowestFirstAndEachLayerInListOrder)
+{
+    ForwardingDevice forwarding(device);
+    auto created = Renderer::create(forwarding, RendererConfiguration{});
+    ASSERT_TRUE(created.has_value());
+    const TextureHandle t = makeTexture();
+    const SamplerHandle s = makeSampler();
+
+    RenderList list;
+    std::vector<float> lower;
+    std::vector<float> upper;
+    for (int i = 0; i < 100; ++i)
+    {
+        const int32_t layer = i % 2 == 0 ? 1 : 0;
+        Sprite placed = sprite("UI", t, s, layer);
+        placed.position[0] = static_cast<float>(i);
+        list.add(placed);
+        (layer == 0 ? lower : upper).push_back(static_cast<float>(i));
+    }
+    ASSERT_TRUE((*created)->render(list).has_value());
+
+    std::vector<float> expected = lower;
+    expected.insert(expected.end(), upper.begin(), upper.end());
+    EXPECT_EQ(drawnPositions(forwarding, instancesIn(onlyFrame()), 100), expected);
+    EXPECT_EQ(commandsOf<DrawCommand>(onlyFrame()), std::vector<DrawCommand>{(DrawCommand{4, 100, 0, 0})});
 }
 
 TEST_F(RendererTest, RenderCreatesNoSpriteResourcesWhenTheListHasNoSprites)
@@ -392,10 +665,8 @@ TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
     list.add(low);
     ASSERT_TRUE((*created)->render(list).has_value());
 
-    // The frame's rotation and light pool are written first, then the instance buffer, the only one created.
-    ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].size, 3u * 48u);
-    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Vertex);
+    // The frame's rotation and light pool are written first, then the instances, to buffers made before.
+    EXPECT_TRUE(forwarding.bufferDescriptions.empty());
     ASSERT_EQ(forwarding.bufferWrites.size(), 3u);
     const std::vector<float> data = floatsOf(forwarding.bufferWrites[2]);
     ASSERT_EQ(data.size(), 36u);
@@ -405,30 +676,6 @@ TEST_F(RendererTest, RenderWritesEachSpritesInstanceDataInDrawOrderAcrossStages)
     EXPECT_EQ(std::vector<float>(data.begin(), data.begin() + 12), lowFloats);
     EXPECT_EQ(std::vector<float>(data.begin() + 12, data.begin() + 24), highFloats);
     EXPECT_EQ(std::vector<float>(data.begin() + 24, data.end()), uiFloats);
-}
-
-TEST_F(RendererTest, RenderEndsTheFrameAndReturnsTheErrorWhenTheInstanceBufferCannotBeCreated)
-{
-    ForwardingDevice forwarding(device);
-    auto created = Renderer::create(forwarding, RendererConfiguration{});
-    ASSERT_TRUE(created.has_value());
-    const TextureHandle t = makeTexture();
-    const SamplerHandle s = makeSampler();
-    const size_t groups = device.liveBindGroups();
-    const size_t buffers = device.liveBuffers();
-
-    forwarding.failCreateBuffer = true;
-    RenderList list;
-    list.add(sprite("UI", t, s));
-    const auto result = (*created)->render(list);
-    ASSERT_FALSE(result.has_value());
-    EXPECT_EQ(result.error().message, "createBuffer failed for the test");
-
-    forwarding.failCreateBuffer = false;
-    EXPECT_EQ((*created)->render(RenderList{}).value_or(FrameResult::Skipped), FrameResult::Presented);
-    finishFrames();
-    EXPECT_EQ(device.liveBindGroups(), groups);
-    EXPECT_EQ(device.liveBuffers(), buffers);
 }
 
 TEST_F(RendererTest, RenderPushesTheSwapChainWindowSizeAtThatFrame)

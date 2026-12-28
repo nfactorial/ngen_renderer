@@ -233,11 +233,12 @@ namespace
             return parameters;
         }
 
-        // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps.
-        void expectNothingLive(const size_t pages)
+        // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps, and
+        // `spriteGroups` the groups the renderer keeps for the textures it has drawn the scene's sprites with.
+        void expectNothingLive(const size_t pages, const size_t spriteGroups = 0)
         {
             EXPECT_EQ(renderer->materials().size(), 0u);
-            EXPECT_EQ(device.liveBindGroups(), groupsBefore);
+            EXPECT_EQ(device.liveBindGroups(), groupsBefore + spriteGroups);
             EXPECT_EQ(device.liveTextures(), texturesBefore);
             EXPECT_EQ(device.liveSamplers(), samplersBefore);
             EXPECT_EQ(device.livePipelines(), pipelinesBefore);
@@ -580,7 +581,7 @@ TEST_F(PostEffectsScene, TheSizedTexturesAreRemadeOnlyWhenTheSizeChanges)
 
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
-    expectNothingLive(1);
+    expectNothingLive(1, 2);
 }
 
 TEST_F(PostEffectsScene, ASideAboveTheLargestTextureIsTakenAsTheLargest)
@@ -609,7 +610,7 @@ TEST_F(PostEffectsScene, ADrawThatFailsReturnsItsErrorAndTheNextMakesEverything)
     EXPECT_EQ(passes.size(), 6u);
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
-    expectNothingLive(1);
+    expectNothingLive(1, 2);
 }
 
 // Each of the four effects takes 16 bytes of push constants: the third bloom draw does not fit in 32, the tone
@@ -668,7 +669,7 @@ TEST_F(PostEffectsScene, AResizeDestroysWhatItReplacesBeforeMakingTheNewSetEvenW
 
     scene->destroy();
     ASSERT_NO_FATAL_FAILURE(finishFrames());
-    expectNothingLive(1);
+    expectNothingLive(1, 2);
 }
 
 TEST_F(PostEffectsScene, DestroyTakesTheSpritesFirstAndCanBeRepeated)
@@ -684,7 +685,7 @@ TEST_F(PostEffectsScene, DestroyTakesTheSpritesFirstAndCanBeRepeated)
     scene->destroy();
     EXPECT_EQ(forwarding.destroyed.size(), calls);
     ASSERT_NO_FATAL_FAILURE(finishFrames());
-    expectNothingLive(1);
+    expectNothingLive(1, 2);
 }
 
 TEST_F(PostEffectsScene, CreateFailsWithoutTheTextureStageLists)

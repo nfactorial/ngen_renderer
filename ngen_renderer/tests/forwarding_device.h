@@ -61,8 +61,6 @@ namespace ngen::renderer::tests
         std::vector<rhi::TextureHandle> createdTextures;
         std::vector<rhi::SamplerDescription> samplerDescriptions;
         std::vector<Destroyed> destroyed; // each destroy call, in order
-        // How many of the destroy calls came before the last endFrame call; none until there is one.
-        std::optional<size_t> destroyedBeforeEndFrame;
 
         // Forgets the buffers, textures, samplers, writes and bind groups seen so far (not the pipelines), so a test
         // that made its materials first counts only what a frame does. What boundRange and boundBytes give is kept.
@@ -267,7 +265,6 @@ namespace ngen::renderer::tests
         std::expected<rhi::CommandList *, ngen::Error> beginFrame() override { return inner_.beginFrame(); }
         std::expected<void, ngen::Error> endFrame() override
         {
-            destroyedBeforeEndFrame = destroyed.size();
             if (failEndFrame)
             {
                 return std::unexpected(lost("endFrame failed for the test"));

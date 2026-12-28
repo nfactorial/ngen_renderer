@@ -2,6 +2,7 @@
 #include "renderer_test_fixture.h"
 
 #include <algorithm>
+#include <iterator>
 
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
@@ -20,6 +21,14 @@ namespace
             }
         }
         return {};
+    }
+
+    std::vector<BufferDescription> uniformBuffersMade(const ForwardingDevice &forwarding)
+    {
+        std::vector<BufferDescription> made;
+        std::ranges::copy_if(forwarding.bufferDescriptions, std::back_inserter(made),
+                             [](const BufferDescription &buffer) { return buffer.usage == BufferUsage::Uniform; });
+        return made;
     }
 
     // Where a clip position (x, y) lands under the rotation (a, b, c, d), as the shaders compute it.
@@ -62,8 +71,7 @@ TEST_F(RendererTest, RenderBindsTheSameFrameGroupAfterEachPipelineAndPushesWindo
     EXPECT_EQ(frame[7], RecordedCommand(BindGroupCommand{BindingSlot::Frame, f}));
     EXPECT_EQ(frame[9], RecordedCommand(PushConstantsCommand{floatBytes({640, 480})}));
 
-    ASSERT_FALSE(forwarding.bufferDescriptions.empty());
-    EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Uniform);
+    EXPECT_EQ(uniformBuffersMade(forwarding).size(), 1u);
     const auto rotation = forwarding.boundRange(f, 0);
     const auto lightPool = forwarding.boundRange(f, 1);
     ASSERT_TRUE(rotation.has_value());
@@ -176,8 +184,8 @@ TEST_F(RendererTest, CreateMakesOneUniformBufferAndGroupsOverPartsOfItThatDoNotO
         const auto created = Renderer::create(forwarding, configuration);
         ASSERT_TRUE(created.has_value());
 
-        ASSERT_EQ(forwarding.bufferDescriptions.size(), 1u);
-        EXPECT_EQ(forwarding.bufferDescriptions[0].usage, BufferUsage::Uniform);
+        const std::vector<BufferDescription> buffers = uniformBuffersMade(forwarding);
+        ASSERT_EQ(buffers.size(), 1u);
         std::vector<BufferRange> ranges;
         size_t frameGroups = 0;
         size_t cameraGroups = 0;
@@ -216,7 +224,7 @@ TEST_F(RendererTest, CreateMakesOneUniformBufferAndGroupsOverPartsOfItThatDoNotO
             EXPECT_GE(range.offset, end);
             end = range.offset + range.size;
         }
-        EXPECT_LE(end, forwarding.bufferDescriptions[0].size);
+        EXPECT_LE(end, buffers[0].size);
     }
 }
 

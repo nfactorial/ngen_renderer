@@ -167,8 +167,8 @@ TEST_F(RendererTest, DestroyingTheRendererFreesItsLiveMaterialsOnceFramesHaveFin
         makeMaterial(**created);
         makeMaterial(**created, false);
         EXPECT_EQ((*created)->materials().size(), 2u);
-        // The renderer's uniform buffer and the page both materials' parameters are in.
-        EXPECT_EQ(device.liveBuffers(), buffers + 2);
+        // The renderer's uniform buffer and two instance buffers, and the page both materials' parameters are in.
+        EXPECT_EQ(device.liveBuffers(), buffers + 4);
         EXPECT_GT(device.liveBindGroups(), groupsBeforeMaterials);
     }
     finishFrames();

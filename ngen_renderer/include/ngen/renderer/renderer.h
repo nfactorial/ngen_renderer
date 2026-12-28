@@ -26,8 +26,8 @@ namespace ngen::renderer
     // each amount any call was given. All 0 before the first.
     struct FrameUsage
     {
-        FrameBudget last{.pushConstantBytes = 0, .renderLists = 0};
-        FrameBudget most{.pushConstantBytes = 0, .renderLists = 0};
+        FrameBudget last{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0};
+        FrameBudget most{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0};
     };
 
     class FrameUniforms;
@@ -36,7 +36,9 @@ namespace ngen::renderer
     // Turns render lists into a frame on the device: one render graph pass per stage that has draw items, mesh items
     // or sprites, in stage order, each action's before the main stage list's. Uses the device it was created with, does
     // not own it, and must be destroyed before it. It owns the sprite shader and pipelines, the uniform buffer and bind
-    // groups of the budget's render lists and its materials, created on the device, and destroys them with itself.
+    // groups of the budget's render lists, the instance buffers of its sprites and its materials, created on the
+    // device, and destroys them with itself. It also keeps a bind group for each texture and sampler that sprites were
+    // drawn with, until the first frame with sprites after the game has destroyed the texture.
     class Renderer
     {
     public:
@@ -58,9 +60,9 @@ namespace ngen::renderer
 
         // Draws the actions, in order, then `list`, the main stage list's request, and presents. A later action or the
         // main list can sample what an earlier action drew. The actions and the main list are at most the budget's
-        // renderLists lists. The request is checked before the frame begins: a breach is InvalidArgument naming what is
-        // wrong, starting `render: action <i>: ` for an action's. Whatever it returns, frameConstants() is given back
-        // when it does, so a reference made there lasts for one render.
+        // renderLists lists, and hold at most its sprites together. The request is checked before the frame begins: a
+        // breach is InvalidArgument naming what is wrong, starting `render: action <i>: ` for an action's. Whatever it
+        // returns, frameConstants() is given back when it does, so a reference made there lasts for one render.
         [[nodiscard]] std::expected<FrameResult, ngen::Error> render(
             const RenderList &list, std::span<const RenderToTextureAction> actions = {});
 

@@ -50,6 +50,7 @@ namespace ngen::renderer
     {
         uint32_t pushConstantBytes = 65536; // of draw items' push constants
         uint32_t renderLists = 16;          // the main one and one for each action, drawn or empty; at least 1
+        uint32_t sprites = 1024;            // over all of the frame's render lists; 0 for a game that draws none
 
         bool operator==(const FrameBudget &) const = default;
     };
