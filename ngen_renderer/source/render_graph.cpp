@@ -41,15 +41,6 @@ namespace ngen::renderer
             return std::visit([](const auto &alternative) { return alternativeTexture(alternative); }, target);
         }
 
-        // The traits of a target's kind, for all but its spelling. A texture's spelling can outgrow the string's own
-        // storage and so allocate on every frame; its other traits hold for every render target texture, so they are
-        // asked of the null one, whose spelling is short.
-        rhi::BarrierTargetTraits kindTraits(const rhi::BarrierTarget &target)
-        {
-            return rhi::barrierTargetTraits(std::holds_alternative<rhi::TextureHandle>(target) ? rhi::TextureHandle{}
-                                                                                               : target);
-        }
-
         std::unexpected<ngen::Error> invalid(const std::string &pass, const std::string &reason)
         {
             return std::unexpected(
@@ -89,7 +80,7 @@ namespace ngen::renderer
             {
                 return invalid(pass.name, "color.target is not a resource of this graph");
             }
-            const rhi::BarrierTargetTraits color = kindTraits(tracks[pass.color.target.index].target);
+            const rhi::BarrierTargetTraits color = rhi::barrierTargetTraits(tracks[pass.color.target.index].target);
             if (!color.colorRenderable)
             {
                 return invalid(pass.name, std::string("color.target is ") + color.name +
@@ -102,7 +93,7 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "depth.target is not a resource of this graph");
                 }
-                const rhi::BarrierTargetTraits traits = kindTraits(tracks[depth.target.index].target);
+                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[depth.target.index].target);
                 if (!traits.depthRenderable)
                 {
                     return invalid(pass.name, std::string("depth.target is ") + traits.name +
@@ -135,7 +126,7 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "reads a resource with no defined contents");
                 }
-                const rhi::BarrierTargetTraits traits = kindTraits(tracks[read.index].target);
+                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[read.index].target);
                 if (!traits.shaderReadable)
                 {
                     return invalid(pass.name,
@@ -214,7 +205,7 @@ namespace ngen::renderer
             {
                 return std::unexpected(ngen::makeError(
                     ngen::ErrorCode::InvalidArgument,
-                    "compile: " + rhi::barrierTargetTraits(resource.target).spelling + " is imported twice"));
+                    "compile: " + rhi::barrierTargetSpelling(resource.target) + " is imported twice"));
             }
             tracks.push_back({resource.target, resource.state});
         }
@@ -315,7 +306,7 @@ namespace ngen::renderer
         // Nothing is recorded unless every pass can be: no device has an image behind a TestImage.
         const std::vector<size_t> &order = executed_.order;
         const auto onDeviceImage = [this](const ResourceId id) {
-            return kindTraits(resources_[id.index].target).deviceImage;
+            return rhi::barrierTargetTraits(resources_[id.index].target).deviceImage;
         };
         for (const size_t index : order)
         {

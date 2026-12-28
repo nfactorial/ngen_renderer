@@ -1,4 +1,5 @@
 // Spec: rhi-command-state. Behaviour changes go through it.
+#include "allocation_counter.h"
 #include "test_liveness.h"
 
 #include <ngen/rhi/command_state.h>
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -558,6 +560,27 @@ TEST(CommandState, BindGroupRefusesATextureDrawnToUntilABarrierMovesItBackToShad
     ASSERT_TRUE(state.bindings().bindPipeline(pipeline).has_value());
     EXPECT_TRUE(state.bindGroup(BindingSlot::Material, &group, resources).has_value());
     EXPECT_TRUE(state.bindings().draw(0, 0, 0, 0).has_value());
+}
+
+TEST(CommandState, ABarrierOnATextureOfAnyHandleAllocatesNothingOnceWarmedUp)
+{
+    ASSERT_EQ(allocationsDuring([] { ::operator delete(::operator new(1)); }), 1u);
+
+    // The longest handle there is, so that nothing built from it would fit in a string's own storage.
+    constexpr uint32_t largest = std::numeric_limits<uint32_t>::max();
+    const TextureHandle texture{largest, largest};
+    TestLiveness resources;
+    resources.addTexture(texture, renderTarget(TextureFormat::R16G16B16A16Float));
+    const Barrier toColor{texture, ResourceState::ShaderRead, ResourceState::ColorAttachment};
+    CommandState state;
+    state.beginFrame();
+    ASSERT_TRUE(state.barrier(toColor, resources).has_value());
+    static_cast<void>(state.endFrame(resources));
+
+    state.beginFrame();
+    bool accepted = false;
+    EXPECT_EQ(allocationsDuring([&] { accepted = state.barrier(toColor, resources).has_value(); }), 0u);
+    EXPECT_TRUE(accepted);
 }
 
 TEST(CommandState, BindGroupPassesOnBindingStatesRefusals)

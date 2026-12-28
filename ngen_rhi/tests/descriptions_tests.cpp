@@ -1,12 +1,19 @@
 // Spec: rhi-descriptions, rhi-barriers. Behaviour changes go through them.
 #include <ngen/rhi/descriptions.h>
 
+#include "allocation_counter.h"
+
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <new>
 #include <string>
+#include <thread>
+#include <variant>
 #include <vector>
 
 using namespace ngen::rhi;
@@ -416,7 +423,7 @@ TEST(BarrierTargetTraits, TheSwapChainImageIsRenderedToAsColorAndPresented)
 {
     const BarrierTargetTraits traits = barrierTargetTraits(SwapChainImage{});
     EXPECT_STREQ(traits.name, "the swap chain image");
-    EXPECT_EQ(traits.spelling, "SwapChainImage");
+    EXPECT_EQ(barrierTargetSpelling(SwapChainImage{}), "SwapChainImage");
     EXPECT_FALSE(traits.shaderReadable);
     EXPECT_TRUE(traits.deviceImage);
     EXPECT_TRUE(traits.colorRenderable);
@@ -428,7 +435,7 @@ TEST(BarrierTargetTraits, TheDepthImageIsOnlyRenderedToAsDepth)
 {
     const BarrierTargetTraits traits = barrierTargetTraits(SwapChainDepth{});
     EXPECT_STREQ(traits.name, "the swap chain's depth image");
-    EXPECT_EQ(traits.spelling, "SwapChainDepth");
+    EXPECT_EQ(barrierTargetSpelling(SwapChainDepth{}), "SwapChainDepth");
     EXPECT_FALSE(traits.shaderReadable);
     EXPECT_TRUE(traits.deviceImage);
     EXPECT_FALSE(traits.colorRenderable);
@@ -440,7 +447,7 @@ TEST(BarrierTargetTraits, ATextureIsRenderedToEitherWayAndSampledButNeverPresent
 {
     const BarrierTargetTraits traits = barrierTargetTraits(TextureHandle{7, 3});
     EXPECT_STREQ(traits.name, "a render target texture");
-    EXPECT_EQ(traits.spelling, "Texture{7, 3}");
+    EXPECT_EQ(barrierTargetSpelling(TextureHandle{7, 3}), "Texture{7, 3}");
     EXPECT_TRUE(traits.shaderReadable);
     EXPECT_TRUE(traits.deviceImage);
     EXPECT_TRUE(traits.colorRenderable);
@@ -452,12 +459,91 @@ TEST(BarrierTargetTraits, ATestImageHasNoDeviceImageAndIsSpelledWithItsId)
 {
     const BarrierTargetTraits traits = barrierTargetTraits(TestImage{7});
     EXPECT_STREQ(traits.name, "a TestImage");
-    EXPECT_EQ(traits.spelling, "TestImage{7}");
+    EXPECT_EQ(barrierTargetSpelling(TestImage{7}), "TestImage{7}");
     EXPECT_TRUE(traits.shaderReadable);
     EXPECT_FALSE(traits.deviceImage);
     EXPECT_TRUE(traits.colorRenderable);
     EXPECT_TRUE(traits.depthRenderable);
     EXPECT_TRUE(traits.presentable);
+}
+
+TEST(AllocationCounter, CountsEveryFormOfOperatorNew)
+{
+    constexpr std::size_t size = 64;
+    constexpr std::align_val_t alignment{64};
+    void *memory[8] = {};
+    const std::size_t made = allocationsDuring([&] {
+        memory[0] = ::operator new(size);
+        memory[1] = ::operator new[](size);
+        memory[2] = ::operator new(size, alignment);
+        memory[3] = ::operator new[](size, alignment);
+        memory[4] = ::operator new(size, std::nothrow);
+        memory[5] = ::operator new[](size, std::nothrow);
+        memory[6] = ::operator new(size, alignment, std::nothrow);
+        memory[7] = ::operator new[](size, alignment, std::nothrow);
+    });
+    EXPECT_EQ(made, 8u);
+    for (const int aligned : {2, 3, 6, 7})
+    {
+        EXPECT_EQ(reinterpret_cast<std::uintptr_t>(memory[aligned]) % static_cast<std::size_t>(alignment), 0u);
+    }
+    ::operator delete(memory[0]);
+    ::operator delete[](memory[1]);
+    ::operator delete(memory[2], alignment);
+    ::operator delete[](memory[3], alignment);
+    ::operator delete(memory[4]);
+    ::operator delete[](memory[5]);
+    ::operator delete(memory[6], alignment);
+    ::operator delete[](memory[7], alignment);
+}
+
+TEST(AllocationCounter, CountsOnlyItsOwnThreadAndOnlyWhileCounting)
+{
+    const auto allocate = [] { ::operator delete(::operator new(1)); };
+    std::atomic<bool> go = false;
+    std::thread other([&] {
+        go.wait(false);
+        allocate();
+    });
+
+    allocate();
+    EXPECT_EQ(allocationsDuring([&] {
+                  go = true;
+                  go.notify_one();
+                  other.join();
+              }),
+              0u);
+    EXPECT_EQ(allocationsDuring(allocate), 1u);
+}
+
+TEST(BarrierAllocations, TraitsAndAnAcceptedBarrierAllocateNothingWhateverTheTarget)
+{
+    ASSERT_EQ(allocationsDuring([] { ::operator delete(::operator new(1)); }), 1u);
+
+    // The longest handle and id there are, so that nothing built from them would fit in a string's own storage.
+    constexpr uint32_t largest = std::numeric_limits<uint32_t>::max();
+    const std::array<Barrier, 4> accepted = {
+        Barrier{SwapChainImage{}, ResourceState::Undefined, ResourceState::ColorAttachment},
+        Barrier{SwapChainDepth{}, ResourceState::Undefined, ResourceState::DepthAttachment},
+        Barrier{TextureHandle{largest, largest}, ResourceState::ShaderRead, ResourceState::ColorAttachment},
+        Barrier{TestImage{largest}, ResourceState::Undefined, ResourceState::ShaderRead},
+    };
+    for (const Barrier &barrier : accepted)
+    {
+        SCOPED_TRACE(barrierTargetSpelling(barrier.target));
+        bool deviceImage = false;
+        bool valid = false;
+        EXPECT_EQ(allocationsDuring([&] { deviceImage = barrierTargetTraits(barrier.target).deviceImage; }), 0u);
+        EXPECT_EQ(allocationsDuring([&] { valid = validate(barrier, barrier.before).has_value(); }), 0u);
+        EXPECT_EQ(deviceImage, !std::holds_alternative<TestImage>(barrier.target));
+        EXPECT_TRUE(valid);
+    }
+}
+
+TEST(BarrierTargetSpelling, TheLargestTextureHandleIsSpelledInFull)
+{
+    const TextureHandle largest{std::numeric_limits<uint32_t>::max(), std::numeric_limits<uint32_t>::max()};
+    EXPECT_EQ(barrierTargetSpelling(largest), "Texture{4294967295, 4294967295}");
 }
 
 TEST(TestImageTarget, ComparesByIdAndIsDistinctFromTheSwapChainImage)
