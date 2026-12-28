@@ -282,8 +282,10 @@ it. A frame that needs more fails to compile, with an error naming the amount an
   stages of the longest stage list: L × S passes, 2 × L imports, S × L × (L − 1) / 2 reads, and L × S times the longest
   name a pass can have, which is `action <L − 1>: ` then the longer of `Clear` and the longest stage name.
 - **Add** (Renderer › Renderer, Acceptance, the steps alone): With a budget of 3 lists and the default stages in the main
-  list and one texture list, two actions and a main list that each draw in every stage give a graph that compiles to 15
-  passes.
+  list and one texture list, `graphLimits` is 15 passes, 6 imports, 15 reads and 315 name bytes (15 of
+  `action 2: Transparent`'s 21). With a budget of 30 lists and depth in every stage, 29 actions, each on textures of its
+  own, and a main list, all drawing in every stage, give through `buildFrameGraph` a graph that compiles to 150 passes: it
+  has 60 imports and 2175 reads, all that its limits allow.
 
 **Read first:** `ngen_renderer/include/ngen/renderer/render_graph.h`, `ngen_renderer/source/render_graph.cpp`,
 `ngen_renderer/source/frame_steps.cpp` (`buildFrameGraph`).
