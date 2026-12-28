@@ -20,10 +20,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Zero-allocation frames
-
-Check: a test draws the instances, mesh and post effects examples and reports that a frame, once warmed up, makes no heap allocation in the scene, the renderer, the RHI or the Vulkan backend, and the three examples look as before.
-
 ### Milestone: Photometric lighting
 
 Check: the example's lit die, lit in physical units through a camera exposure and tone mapping, looks correctly exposed.
