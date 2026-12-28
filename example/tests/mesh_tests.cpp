@@ -88,6 +88,7 @@ TEST_F(MeshScene, ItDrawsTheSharedDiesBuffersAndSpots)
     ngen::renderer::tests::ForwardingDevice die{other.device};
     ASSERT_TRUE(example::createDieBuffers(die).has_value());
     ASSERT_TRUE(example::createDieSpots(die).has_value());
+    EXPECT_TRUE(other.problems.empty()) << other.problems.front();
 
     EXPECT_EQ(forwarding.bytesIn({item.vertexBuffer.buffer, 0, die.bufferWrites.at(0).size()}), die.bufferWrites.at(0));
     EXPECT_EQ(forwarding.bytesIn({item.indexBuffer.buffer, 0, die.bufferWrites.at(1).size()}), die.bufferWrites.at(1));

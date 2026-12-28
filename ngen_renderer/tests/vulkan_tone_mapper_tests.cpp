@@ -154,7 +154,7 @@ TEST_F(VulkanRendererToneMapper, TheTexturesTopLeftTexelIsAtTheAreasTopLeft)
         const uint32_t y = i / kExtent.width;
         if (x < kExtent.width / 2 || y < kExtent.height / 2)
         {
-            expectColor({pixels[i]}, {0, 0, 1, 1}, 2);
+            expectColor({pixels[i]}, {kClearColor[0], kClearColor[1], kClearColor[2], 1}, 2);
         }
         else
         {

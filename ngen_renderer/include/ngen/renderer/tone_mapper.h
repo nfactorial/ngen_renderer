@@ -39,8 +39,9 @@ namespace ngen::renderer
 
         // The draw of the texture of a group from createGroup over `area` of the target, in a stage without depth:
         // `area` is the x and y of its top-left corner, then its width and height, as fractions of the target's from
-        // its top left, in the window's own orientation for the window. `constants` is the renderer's frameConstants(),
-        // so the item lasts for one render. The only error is FrameConstants::add's.
+        // its top left. When drawing to the window, `area` is in the window's own orientation, whatever the swap
+        // chain's rotation. `constants` is the renderer's frameConstants(), so the item lasts for one render. The only
+        // error is FrameConstants::add's.
         [[nodiscard]] std::expected<DrawItem, ngen::Error> item(
             StageId stage, rhi::BindGroupHandle source, FrameConstants &constants,
             const std::array<float, 4> &area = {0, 0, 1, 1}) const;
