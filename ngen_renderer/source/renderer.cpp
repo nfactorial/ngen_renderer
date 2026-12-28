@@ -112,12 +112,29 @@ namespace ngen::renderer
             return targets;
         }
 
+        // An amount added to FrameBudget fails the build here: add it to FrameAmounts, under the same name, then count it
+        // in Renderer::render and take its most in mostOf.
+        static_assert(sizeof(FrameAmounts) == sizeof(FrameBudget));
+
+        // The most of each amount of the two.
+        FrameAmounts mostOf(const FrameAmounts &first, const FrameAmounts &second)
+        {
+            // These name every member, so an amount added to FrameAmounts fails the build here: take its most below, and
+            // count it in Renderer::render.
+            const auto &[firstBytes, firstLists, firstSprites, firstDraws] = first;
+            const auto &[secondBytes, secondLists, secondSprites, secondDraws] = second;
+            return {.pushConstantBytes = std::max(firstBytes, secondBytes),
+                    .renderLists = std::max(firstLists, secondLists),
+                    .sprites = std::max(firstSprites, secondSprites),
+                    .draws = std::max(firstDraws, secondDraws)};
+        }
+
         // Records what a render call was given and gives its constants back when the call returns, however it does.
         class RenderScope
         {
         public:
             // `given`'s pushConstantBytes is read from the constants when the call returns, not from `given`.
-            RenderScope(FrameConstants &constants, const FrameBudget &given, FrameUsage &usage)
+            RenderScope(FrameConstants &constants, const FrameAmounts &given, FrameUsage &usage)
                 : constants_(constants), given_(given), usage_(usage)
             {
             }
@@ -129,16 +146,13 @@ namespace ngen::renderer
             {
                 usage_.last = given_;
                 usage_.last.pushConstantBytes = constants_.used();
-                usage_.most.pushConstantBytes = std::max(usage_.most.pushConstantBytes, usage_.last.pushConstantBytes);
-                usage_.most.renderLists = std::max(usage_.most.renderLists, usage_.last.renderLists);
-                usage_.most.sprites = std::max(usage_.most.sprites, usage_.last.sprites);
-                usage_.most.draws = std::max(usage_.most.draws, usage_.last.draws);
+                usage_.most = mostOf(usage_.most, usage_.last);
                 constants_.nextFrame();
             }
 
         private:
             FrameConstants &constants_;
-            FrameBudget given_;
+            FrameAmounts given_;
             FrameUsage &usage_;
         };
     } // namespace

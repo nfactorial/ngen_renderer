@@ -22,12 +22,23 @@ namespace ngen::renderer
         Skipped,
     };
 
+    // An amount of each thing FrameBudget limits, under its name and counted as it counts it.
+    struct FrameAmounts
+    {
+        uint32_t pushConstantBytes = 0;
+        uint32_t renderLists = 0;
+        uint32_t sprites = 0;
+        uint32_t draws = 0;
+
+        bool operator==(const FrameAmounts &) const = default;
+    };
+
     // How much of the budget frames use: what the last render call was given, whether or not it drew, and the most of
     // each amount any call was given. All 0 before the first.
     struct FrameUsage
     {
-        FrameBudget last{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0, .draws = 0};
-        FrameBudget most{.pushConstantBytes = 0, .renderLists = 0, .sprites = 0, .draws = 0};
+        FrameAmounts last;
+        FrameAmounts most;
     };
 
     struct FrameStorage;

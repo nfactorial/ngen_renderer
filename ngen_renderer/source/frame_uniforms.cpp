@@ -82,7 +82,8 @@ namespace ngen::renderer
     }
 
     std::expected<rhi::BindGroupHandle, ngen::Error> FrameUniforms::writeFrame(
-        const size_t list, const std::array<float, 4> &rotation, const std::span<const std::byte> lightPool)
+        const size_t list, const std::array<float, 4> &rotation,
+        const std::span<const std::byte, kLightPoolBytes> lightPool)
     {
         const Place &place = placeOf(list);
         if (auto written = device_->writeBuffer(buffer_, place.offset, std::as_bytes(std::span(rotation))); !written)

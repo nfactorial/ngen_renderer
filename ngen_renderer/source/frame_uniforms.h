@@ -4,6 +4,7 @@
 #include "device_resources.h"
 
 #include <ngen/error.h>
+#include <ngen/renderer/lighting.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
 
@@ -32,9 +33,9 @@ namespace ngen::renderer
                                                                               size_t stageCount);
 
         // Writes the blocks of the frame's list of that index, in the order drawn, and returns the group of
-        // frameGroupLayout() over them. `lightPool` is kLightPoolBytes long.
+        // frameGroupLayout() over them.
         [[nodiscard]] std::expected<rhi::BindGroupHandle, ngen::Error> writeFrame(
-            size_t list, const std::array<float, 4> &rotation, std::span<const std::byte> lightPool);
+            size_t list, const std::array<float, 4> &rotation, std::span<const std::byte, kLightPoolBytes> lightPool);
 
         // Writes the camera block of that list's stage and returns the group of passGroupLayout() over it.
         [[nodiscard]] std::expected<rhi::BindGroupHandle, ngen::Error> writeCamera(
