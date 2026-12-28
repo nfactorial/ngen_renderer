@@ -3,6 +3,9 @@
 
 #include <ngen/platform/window.h>
 
+#include <expected>
+#include <vector>
+
 namespace ngen::platform
 {
     // A Window whose state and events a test sets directly.

@@ -1,7 +1,6 @@
 // Spec: renderer. Behaviour changes go through it.
 #include "renderer_test_fixture.h"
 
-#include <algorithm>
 #include <functional>
 #include <string>
 

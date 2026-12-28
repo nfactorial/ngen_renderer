@@ -6,6 +6,7 @@
 #include <ngen/rhi/handle.h>
 
 #include <cstddef>
+#include <expected>
 #include <vector>
 
 namespace example

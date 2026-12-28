@@ -3,6 +3,9 @@
 
 #include <ngen/platform/sdl_window.h>
 
+#include <expected>
+#include <memory>
+
 namespace ngen::platform
 {
     // The type of SDL_AddEventWatch.

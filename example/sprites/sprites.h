@@ -5,6 +5,8 @@
 
 #include <ngen/rhi/handle.h>
 
+#include <expected>
+
 namespace example
 {
     // Three sprites in the UI stage: two generated 8 x 8 textures and the sampler they share.

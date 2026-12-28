@@ -1,7 +1,6 @@
 // Spec: rhi-vulkan. Behaviour changes go through it.
 #include "device_impl.h"
 
-#include "device_selection.h"
 #include "surface.h"
 #include "vulkan_result.h"
 

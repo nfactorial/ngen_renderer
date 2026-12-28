@@ -9,7 +9,6 @@
 #include <ngen/rhi/handle.h>
 
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
