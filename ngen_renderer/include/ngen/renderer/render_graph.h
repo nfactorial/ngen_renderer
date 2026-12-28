@@ -71,7 +71,8 @@ namespace ngen::renderer
     {
     public:
         ResourceId importTarget(rhi::BarrierTarget target, rhi::ResourceState current);
-        void addPass(PassDescription pass);
+        // Copies the pass into storage the graph keeps, so a caller can fill one description again for the next pass.
+        void addPass(const PassDescription &pass);
 
         // Pure: compiling twice gives equal results. An import that is a null texture, used by a pass or not, or that
         // repeats an earlier one is InvalidArgument.
@@ -80,9 +81,10 @@ namespace ngen::renderer
         // Compiles, then records each pass's barriers, beginRendering, its callback and endRendering. When
         // compiling fails nothing is recorded. A pass that writes, reads or uses as depth a TestImage import is
         // InvalidArgument naming the first such pass in run order, and nothing is recorded.
-        [[nodiscard]] std::expected<void, ngen::Error> execute(rhi::CommandList &commands) const;
+        [[nodiscard]] std::expected<void, ngen::Error> execute(rhi::CommandList &commands);
 
-        // Removes every pass and resource.
+        // Removes every pass and resource, keeping their storage for the next frame. The record callbacks are
+        // released.
         void clear();
 
     private:
@@ -92,10 +94,42 @@ namespace ngen::renderer
             rhi::ResourceState state;
         };
 
-        // Indices into passes_ in run order: ascending `order`, then the order added.
-        [[nodiscard]] std::vector<size_t> runOrder() const;
+        // What compiling tracks about a resource.
+        struct ResourceTrack
+        {
+            rhi::BarrierTarget target;
+            rhi::ResourceState state;
+            bool written = false;
+            bool usedAsDepth = false;
+            // The index (in compiled passes) of a pass that used it as depth, until a later pass uses it and so decides
+            // whether that pass stores its depth.
+            std::optional<size_t> openDepthPass;
+
+            [[nodiscard]] bool hasDefinedContents() const
+            {
+                return written || state != rhi::ResourceState::Undefined;
+            }
+        };
+
+        // What compiling works in and makes. Its storage may be from an earlier frame: graph.passes holds at least
+        // passCount() passes, and any after those are left from earlier frames.
+        struct Compilation
+        {
+            std::vector<ResourceTrack> tracks;
+            std::vector<size_t> order; // indices into passes_ in run order: ascending `order`, then the order added
+            CompiledGraph graph;
+        };
+
+        // How many of passes_ are in use. A moved-from graph has lost its passes but not its count, so the count is
+        // never read without them.
+        [[nodiscard]] size_t passCount() const;
+
+        // The compiling behind compile() and execute().
+        [[nodiscard]] std::expected<void, ngen::Error> compileInto(Compilation &compilation) const;
 
         std::vector<Resource> resources_;
-        std::vector<PassDescription> passes_;
+        std::vector<PassDescription> passes_; // the passes in use, then those kept for their storage
+        size_t passCount_ = 0;
+        Compilation executed_; // execute()'s, kept from frame to frame
     };
 } // namespace ngen::renderer

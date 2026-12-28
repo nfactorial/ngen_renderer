@@ -491,7 +491,7 @@ namespace ngen::renderer
                                  list.lightCount, draws.meshes);
                     list.sprites->record(stage, hasDepth, list.frameGroup, recorder);
                 };
-                graph.addPass(std::move(pass));
+                graph.addPass(pass);
             }
             if (!addedPass)
             {
@@ -500,7 +500,7 @@ namespace ngen::renderer
                 pass.order = firstOrder;
                 pass.color.clear = clearColor;
                 pass.record = [](rhi::CommandList &) {};
-                graph.addPass(std::move(pass));
+                graph.addPass(pass);
             }
 
             if (toTexture)

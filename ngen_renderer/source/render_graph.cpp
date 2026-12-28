@@ -5,8 +5,8 @@
 #include <cmath>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -14,18 +14,6 @@ namespace ngen::renderer
 {
     namespace
     {
-        // What the graph tracks about a resource while compiling.
-        struct ResourceTrack
-        {
-            rhi::BarrierTarget target;
-            rhi::ResourceState state;
-            bool written = false;
-            bool usedAsDepth = false;
-            // The index (in compiled passes) of a pass that used it as depth, until a later pass uses it and so decides
-            // whether that pass stores its depth.
-            std::optional<size_t> openDepthPass;
-        };
-
         // The texture each kind of target names, null for one that is no texture. One overload per BarrierTarget
         // alternative, named apart from the visit that calls them so a target added later fails to compile here.
         rhi::TextureHandle alternativeTexture(const rhi::SwapChainImage &)
@@ -53,9 +41,13 @@ namespace ngen::renderer
             return std::visit([](const auto &alternative) { return alternativeTexture(alternative); }, target);
         }
 
-        bool hasDefinedContents(const ResourceTrack &track)
+        // The traits of a target's kind, for all but its spelling. A texture's spelling can outgrow the string's own
+        // storage and so allocate on every frame; its other traits hold for every render target texture, so they are
+        // asked of the null one, whose spelling is short.
+        rhi::BarrierTargetTraits kindTraits(const rhi::BarrierTarget &target)
         {
-            return track.written || track.state != rhi::ResourceState::Undefined;
+            return rhi::barrierTargetTraits(std::holds_alternative<rhi::TextureHandle>(target) ? rhi::TextureHandle{}
+                                                                                               : target);
         }
 
         std::unexpected<ngen::Error> invalid(const std::string &pass, const std::string &reason)
@@ -66,20 +58,21 @@ namespace ngen::renderer
 
         // Called for every use of a resource. The first use after a depth pass decides that pass's depth store: Store
         // when this use needs the contents. Uses after it don't change the decision.
-        void settleDepthStore(CompiledGraph &graph, ResourceTrack &track, const bool needsContents)
+        void settleDepthStore(CompiledGraph &graph, std::optional<size_t> &openDepthPass, const bool needsContents)
         {
-            if (needsContents && track.openDepthPass)
+            if (needsContents && openDepthPass)
             {
-                graph.passes[*track.openDepthPass].depthTarget->store = rhi::StoreOp::Store;
+                graph.passes[*openDepthPass].depthTarget->store = rhi::StoreOp::Store;
             }
-            track.openDepthPass.reset();
+            openDepthPass.reset();
         }
 
-        // Checks that a pass is legal against the graph's state before it runs. A valid pass's name is added to
-        // names; index is its position in addPass order, used to name a pass with no name.
+        // Checks that a pass is legal against the graph's state before it runs. earlier holds the passes that run
+        // before it; index is its position in addPass order, used to name a pass with no name. tracks is deduced
+        // because its element type is private to RenderGraph.
         [[nodiscard]] std::expected<void, ngen::Error> validatePass(const PassDescription &pass, const size_t index,
-                                                      std::unordered_set<std::string> &names,
-                                                      const std::vector<ResourceTrack> &tracks)
+                                                                    const std::span<const CompiledPass> earlier,
+                                                                    const auto &tracks)
         {
             const auto issued = [&tracks](const ResourceId id) { return id.index < tracks.size(); };
 
@@ -87,7 +80,8 @@ namespace ngen::renderer
             {
                 return invalid("#" + std::to_string(index), "name is empty");
             }
-            if (!names.insert(pass.name).second)
+            // Compared one by one: a set would allocate for each name.
+            if (std::ranges::find(earlier, pass.name, &CompiledPass::name) != earlier.end())
             {
                 return invalid(pass.name, "name is used by more than one pass");
             }
@@ -95,7 +89,7 @@ namespace ngen::renderer
             {
                 return invalid(pass.name, "color.target is not a resource of this graph");
             }
-            const rhi::BarrierTargetTraits color = rhi::barrierTargetTraits(tracks[pass.color.target.index].target);
+            const rhi::BarrierTargetTraits color = kindTraits(tracks[pass.color.target.index].target);
             if (!color.colorRenderable)
             {
                 return invalid(pass.name, std::string("color.target is ") + color.name +
@@ -108,7 +102,7 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "depth.target is not a resource of this graph");
                 }
-                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[depth.target.index].target);
+                const rhi::BarrierTargetTraits traits = kindTraits(tracks[depth.target.index].target);
                 if (!traits.depthRenderable)
                 {
                     return invalid(pass.name, std::string("depth.target is ") + traits.name +
@@ -137,11 +131,11 @@ namespace ngen::renderer
                 {
                     return invalid(pass.name, "reads its own depth target");
                 }
-                if (!hasDefinedContents(tracks[read.index]))
+                if (!tracks[read.index].hasDefinedContents())
                 {
                     return invalid(pass.name, "reads a resource with no defined contents");
                 }
-                const rhi::BarrierTargetTraits traits = rhi::barrierTargetTraits(tracks[read.index].target);
+                const rhi::BarrierTargetTraits traits = kindTraits(tracks[read.index].target);
                 if (!traits.shaderReadable)
                 {
                     return invalid(pass.name,
@@ -158,32 +152,54 @@ namespace ngen::renderer
         return ResourceId{static_cast<uint32_t>(resources_.size() - 1)};
     }
 
-    void RenderGraph::addPass(PassDescription pass)
+    void RenderGraph::addPass(const PassDescription &pass)
     {
-        passes_.push_back(std::move(pass));
+        const size_t count = passCount();
+        if (count == passes_.size())
+        {
+            passes_.push_back(pass);
+        }
+        else
+        {
+            passes_[count] = pass; // every field, into the storage a pass of an earlier frame left
+        }
+        passCount_ = count + 1;
     }
 
     void RenderGraph::clear()
     {
+        // What a callback captured is let go now, as removing its pass would.
+        for (size_t i = 0; i < passCount(); ++i)
+        {
+            passes_[i].record = nullptr;
+        }
+        passCount_ = 0;
         resources_.clear();
-        passes_.clear();
     }
 
-    std::vector<size_t> RenderGraph::runOrder() const
+    size_t RenderGraph::passCount() const
     {
-        std::vector<size_t> indices(passes_.size());
-        std::iota(indices.begin(), indices.end(), size_t{0});
-        std::ranges::stable_sort(
-            indices, [this](const size_t a, const size_t b) { return passes_[a].order < passes_[b].order; });
-        return indices;
+        return std::min(passCount_, passes_.size());
     }
 
     std::expected<CompiledGraph, ngen::Error> RenderGraph::compile() const
     {
+        // Storage that starts empty, so the graph it makes holds these passes and no more.
+        Compilation compilation;
+        if (auto compiled = compileInto(compilation); !compiled)
+        {
+            return std::unexpected(std::move(compiled.error()));
+        }
+        return std::move(compilation.graph);
+    }
+
+    std::expected<void, ngen::Error> RenderGraph::compileInto(Compilation &compilation) const
+    {
         // Imports are checked before any pass is looked at. A null texture is refused, because a null texture in a
         // compiled target means the swap chain's image, and so is a second import, because one image has one state
         // track.
-        std::vector<ResourceTrack> tracks;
+        std::vector<ResourceTrack> &tracks = compilation.tracks;
+        tracks.clear();
         tracks.reserve(resources_.size());
         for (const Resource &resource : resources_)
         {
@@ -203,19 +219,33 @@ namespace ngen::renderer
             tracks.push_back({resource.target, resource.state});
         }
 
-        CompiledGraph graph;
-        std::unordered_set<std::string> names;
+        // Passes with equal order keep the order added. The index settles it, rather than a stable sort, which
+        // allocates a buffer for longer inputs.
+        std::vector<size_t> &order = compilation.order;
+        order.resize(passCount());
+        std::iota(order.begin(), order.end(), size_t{0});
+        std::ranges::sort(order, {}, [this](const size_t i) { return std::pair(passes_[i].order, i); });
 
-        for (const size_t index : runOrder())
+        CompiledGraph &graph = compilation.graph;
+        for (size_t position = 0; position < order.size(); ++position)
         {
+            const size_t index = order[position];
             const PassDescription &pass = passes_[index];
-            if (auto valid = validatePass(pass, index, names, tracks); !valid)
+            if (auto valid = validatePass(pass, index, std::span(graph.passes).first(position), tracks); !valid)
             {
                 return std::unexpected(std::move(valid.error()));
             }
 
-            CompiledPass compiled;
+            if (position == graph.passes.size())
+            {
+                graph.passes.emplace_back();
+            }
+            // May hold an earlier frame's pass: every field is set again.
+            CompiledPass &compiled = graph.passes[position];
             compiled.name = pass.name;
+            compiled.barriers.clear();
+            compiled.colorTarget = {};
+            compiled.depthTarget.reset();
 
             ResourceTrack &color = tracks[pass.color.target.index];
             if (color.state != rhi::ResourceState::ColorAttachment || color.written)
@@ -230,11 +260,11 @@ namespace ngen::renderer
             }
             else
             {
-                compiled.colorTarget.load = hasDefinedContents(color) ? rhi::LoadOp::Load : rhi::LoadOp::DontCare;
+                compiled.colorTarget.load = color.hasDefinedContents() ? rhi::LoadOp::Load : rhi::LoadOp::DontCare;
                 compiled.colorTarget.store = rhi::StoreOp::Store;
             }
             compiled.colorTarget.texture = namedTexture(color.target);
-            settleDepthStore(graph, color, compiled.colorTarget.load == rhi::LoadOp::Load);
+            settleDepthStore(graph, color.openDepthPass, compiled.colorTarget.load == rhi::LoadOp::Load);
             color.state = rhi::ResourceState::ColorAttachment;
             color.written = true;
 
@@ -252,9 +282,9 @@ namespace ngen::renderer
                     pass.depth->clear || !depth.usedAsDepth ? rhi::LoadOp::Clear : rhi::LoadOp::Load;
                 compiled.depthTarget = rhi::DepthTarget{load, rhi::StoreOp::DontCare, pass.depth->clearDepth,
                                                         namedTexture(depth.target)};
-                settleDepthStore(graph, depth, load == rhi::LoadOp::Load);
+                settleDepthStore(graph, depth.openDepthPass, load == rhi::LoadOp::Load);
                 depth.usedAsDepth = true;
-                depth.openDepthPass = graph.passes.size();
+                depth.openDepthPass = position;
                 depth.state = rhi::ResourceState::DepthAttachment;
                 depth.written = true;
             }
@@ -262,7 +292,7 @@ namespace ngen::renderer
             for (const ResourceId read : pass.reads)
             {
                 ResourceTrack &track = tracks[read.index];
-                settleDepthStore(graph, track, true);
+                settleDepthStore(graph, track.openDepthPass, true);
                 if (track.state != rhi::ResourceState::ShaderRead)
                 {
                     compiled.barriers.push_back(
@@ -271,24 +301,21 @@ namespace ngen::renderer
                 track.state = rhi::ResourceState::ShaderRead;
                 track.written = false;
             }
-
-            graph.passes.push_back(std::move(compiled));
         }
-        return graph;
+        return {};
     }
 
-    std::expected<void, ngen::Error> RenderGraph::execute(rhi::CommandList &commands) const
+    std::expected<void, ngen::Error> RenderGraph::execute(rhi::CommandList &commands)
     {
-        const auto compiled = compile();
-        if (!compiled)
+        if (auto compiled = compileInto(executed_); !compiled)
         {
-            return std::unexpected(compiled.error());
+            return compiled;
         }
 
         // Nothing is recorded unless every pass can be: no device has an image behind a TestImage.
-        const std::vector<size_t> order = runOrder();
+        const std::vector<size_t> &order = executed_.order;
         const auto onDeviceImage = [this](const ResourceId id) {
-            return rhi::barrierTargetTraits(resources_[id.index].target).deviceImage;
+            return kindTraits(resources_[id.index].target).deviceImage;
         };
         for (const size_t index : order)
         {
@@ -303,7 +330,7 @@ namespace ngen::renderer
 
         for (size_t i = 0; i < order.size(); ++i)
         {
-            const CompiledPass &pass = compiled->passes[i];
+            const CompiledPass &pass = executed_.graph.passes[i];
             for (const rhi::Barrier &barrier : pass.barriers)
             {
                 commands.barrier(barrier);

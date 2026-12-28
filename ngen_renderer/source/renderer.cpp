@@ -435,7 +435,7 @@ namespace ngen::renderer
             lists.push_back(std::move(*prepared));
         }
 
-        const RenderGraph graph = buildFrameGraph(configuration_, lists, materials_, constants_);
+        RenderGraph graph = buildFrameGraph(configuration_, lists, materials_, constants_);
 
         if (auto executed = graph.execute(*commands); !executed)
         {
