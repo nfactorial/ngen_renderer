@@ -248,6 +248,107 @@ TEST_F(RendererTest, BuildFrameGraphClearsOneDepthOnlyInTheFirstDepthPassOfEachA
     }
 }
 
+TEST(GraphLimitsOfConfiguration, AreWhatAFrameOfEveryListDrawingInEveryStageNeeds)
+{
+    RendererConfiguration configuration;
+    configuration.textureLists = {{"View"}};
+    configuration.budget.renderLists = 3;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 15, .imports = 6, .reads = 15, .nameBytes = 15 * 21})); // "action 2: Transparent"
+
+    // An action's index of two digits.
+    configuration.budget.renderLists = 11;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 55, .imports = 22, .reads = 275, .nameBytes = 55 * 22})); // "action 10: Trans..."
+}
+
+TEST(GraphLimitsOfConfiguration, TakeTheMostStagesAndTheLongestNameFromWhicheverListHasThem)
+{
+    // The texture list has the most stages, and the main one the longest name.
+    RendererConfiguration configuration;
+    configuration.stages = {{"The main stage"}};
+    configuration.textureLists = {{"Short", {}, {{"A"}, {"B"}}}, {"Long", {}, {{"A"}, {"B"}, {"C"}}}};
+    configuration.budget.renderLists = 2;
+    EXPECT_EQ(graphLimits(configuration), (GraphLimits{.passes = 6, .imports = 4, .reads = 3, .nameBytes = 6 * 24}));
+
+    // The other way round.
+    configuration.stages = {{"A"}, {"B"}, {"C"}, {"D"}};
+    configuration.textureLists = {{"Named", {}, {{"The view stage"}}}, {"Short", {}, {{"A"}, {"B"}}}};
+    EXPECT_EQ(graphLimits(configuration), (GraphLimits{.passes = 8, .imports = 4, .reads = 4, .nameBytes = 8 * 24}));
+}
+
+TEST(GraphLimitsOfConfiguration, HaveRoomForAClearPassWhoseNameIsLongerThanEveryStages)
+{
+    RendererConfiguration configuration;
+    configuration.stages = {{"UI"}};
+    configuration.budget.renderLists = 1;
+    EXPECT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 1, .imports = 2, .reads = 0, .nameBytes = 15})); // "action 0: Clear"
+}
+
+TEST_F(RendererTest, BuildFrameGraphOfTheLargestFrameOfTheBudgetFillsTheGraphsLimits)
+{
+    constexpr size_t kActions = 29;
+    RendererConfiguration configuration;
+    for (StageDescription &stage : configuration.stages)
+    {
+        stage.depth = true;
+    }
+    configuration.textureLists = {{"View", kViewTarget, configuration.stages}};
+    configuration.budget.renderLists = kActions + 1;
+    // The names are at most 150 of "action 29: Transparent".
+    ASSERT_EQ(graphLimits(configuration),
+              (GraphLimits{.passes = 150, .imports = 60, .reads = 2175, .nameBytes = 150 * 22}));
+
+    const PipelineHandle pipeline = makePipeline();
+    const BufferHandle buffer = makeBuffer();
+    const auto drawingIn = [&](const size_t stageCount) {
+        RenderList list;
+        for (uint32_t stage = 0; stage < stageCount; ++stage)
+        {
+            DrawItem draw = item("Opaque", pipeline, buffer, 3);
+            draw.stage = StageId{stage};
+            list.add(draw);
+        }
+        return list;
+    };
+    const RenderList everyStage = drawingIn(5);
+    const RenderList allButTheLast = drawingIn(4);
+    const SpriteFrame sprites;
+    std::vector<ListDraws> lists;
+    for (size_t i = 0; i < kActions; ++i)
+    {
+        lists.push_back({kView, makeViewColor(), makeViewDepth(), stageDraws(everyStage, 5), &sprites, {}, 0});
+    }
+    lists.push_back({{}, {}, {}, stageDraws(everyStage, 5), &sprites, {}, 0});
+    const auto build = [&] {
+        return buildFrameGraph(configuration, lists, renderer->materials(), renderer->frameConstants());
+    };
+
+    RenderGraph graph = build();
+    const auto compiled = graph.compile();
+    ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+    EXPECT_EQ(compiled->passes.size(), 150u);
+
+    // It has 60 imports: one more is refused.
+    graph.importTarget(TestImage{1}, ResourceState::ShaderRead);
+    const auto oneImportMore = graph.compile();
+    ASSERT_FALSE(oneImportMore.has_value());
+    EXPECT_TRUE(mentions(oneImportMore.error(), "61 imports, above its limit of 60")) << oneImportMore.error().message;
+
+    // It has 2175 reads: with the main list's last pass, which reads the 29 actions' colours, replaced by one of 30
+    // reads, there is one too many.
+    lists.back().stages = stageDraws(allButTheLast, 5);
+    RenderGraph oneReadMore = build();
+    PassDescription last;
+    last.name = "last";
+    last.reads.assign(kActions + 1, ResourceId{0});
+    oneReadMore.addPass(last);
+    const auto refused = oneReadMore.compile();
+    ASSERT_FALSE(refused.has_value());
+    EXPECT_TRUE(mentions(refused.error(), "2176 reads, above its limit of 2175")) << refused.error().message;
+}
+
 TEST_F(RendererTest, BuildFrameGraphGivesOneClearingPassForOpaqueThenALoadingOneForUi)
 {
     RenderList list;

@@ -85,11 +85,16 @@ namespace ngen::renderer
     // camera's world position as 4 floats. Calls nothing on a device.
     [[nodiscard]] std::array<float, 36> cameraBlock(const Camera &camera);
 
-    // The frame's graph, from the lists in the order drawn: the actions', then the main one. Each list has one pass for
-    // each stage with draw items, mesh items or sprites (the first clearing, with depth for a stage with `depth`), or
-    // one pass that only clears, and every pass reads what the earlier actions drew to. Each pass records its stage's
-    // draws, its draw items' push constants being read from `constants`, which holds them all. Calls nothing on a
-    // device. What it is given, and what that points to, must outlive the graph's execution.
+    // What the graph of any frame within the configuration's budget needs: the most is a frame of budget.renderLists
+    // lists, each on images of its own and drawing in every stage of the longest stage list.
+    [[nodiscard]] GraphLimits graphLimits(const RendererConfiguration &configuration);
+
+    // The frame's graph, of the configuration's graphLimits, from the lists in the order drawn: the actions', then the
+    // main one. Each list has one pass for each stage with draw items, mesh items or sprites (the first clearing, with
+    // depth for a stage with `depth`), or one pass that only clears, and every pass reads what the earlier actions drew
+    // to. Each pass records its stage's draws, its draw items' push constants being read from `constants`, which holds
+    // them all. Calls nothing on a device. What it is given, and what that points to, must outlive the graph's
+    // execution.
     [[nodiscard]] RenderGraph buildFrameGraph(const RendererConfiguration &configuration,
                                               std::span<const ListDraws> lists, const MaterialStore &materials,
                                               const FrameConstants &constants);

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace ngen::renderer
@@ -290,6 +291,15 @@ namespace ngen::renderer
 
     namespace
     {
+        // The name of the one pass of a list that draws nothing.
+        constexpr std::string_view kClearPassName = "Clear";
+
+        // What the names of the passes of the frame's action of that index start with.
+        std::string passPrefix(const size_t action)
+        {
+            return actionName(action) + ": ";
+        }
+
         // The forward shader's push constants: a mesh's world matrix then its packed light set.
         constexpr size_t kMeshPushBytes = sizeof(Matrix4) + kLightSetBytes;
 
@@ -428,6 +438,29 @@ namespace ngen::renderer
         };
     } // namespace
 
+    GraphLimits graphLimits(const RendererConfiguration &configuration)
+    {
+        size_t stageCount = 0; // of the longest stage list
+        size_t longestName = kClearPassName.size();
+        for (uint32_t list = 0; list <= configuration.textureLists.size(); ++list)
+        {
+            const std::vector<StageDescription> &stages = stagesOf(configuration, StageListId{list});
+            stageCount = std::max(stageCount, stages.size());
+            for (const StageDescription &stage : stages)
+            {
+                longestName = std::max(longestName, stage.name.size());
+            }
+        }
+
+        const size_t lists = configuration.budget.renderLists;
+        const size_t passes = lists * stageCount;
+        return {.passes = passes,
+                .imports = 2 * lists, // a colour and a depth image for each
+                // Each pass reads the colour of every earlier list: 0 of them for the first list, 1 for the second, ...
+                .reads = stageCount * (lists * (lists - 1) / 2),
+                .nameBytes = passes * (passPrefix(lists - 1).size() + longestName)};
+    }
+
     RenderGraph buildFrameGraph(const RendererConfiguration &configuration, const std::span<const ListDraws> lists,
                                 const MaterialStore &materials, const FrameConstants &constants)
     {
@@ -442,7 +475,7 @@ namespace ngen::renderer
             }
         }
 
-        RenderGraph graph;
+        RenderGraph graph(graphLimits(configuration));
         DrawnImages images(graph);
         std::vector<ResourceId> drawn; // what the earlier actions drew to, each once
         for (size_t i = 0; i < lists.size(); ++i)
@@ -450,7 +483,7 @@ namespace ngen::renderer
             const ListDraws &list = lists[i];
             const bool toTexture = isAction(list.stageList);
             const std::vector<StageDescription> &stages = stagesOf(configuration, list.stageList);
-            const std::string prefix = toTexture ? actionName(i) + ": " : "";
+            const std::string prefix = toTexture ? passPrefix(i) : "";
             const std::array<float, 4> &clearColor =
                 toTexture ? textureStageList(configuration, list.stageList).clearColor : configuration.clearColor;
 
@@ -496,7 +529,7 @@ namespace ngen::renderer
             if (!addedPass)
             {
                 PassDescription pass = common;
-                pass.name = prefix + "Clear";
+                pass.name = prefix + std::string(kClearPassName);
                 pass.order = firstOrder;
                 pass.color.clear = clearColor;
                 pass.record = [](rhi::CommandList &) {};
