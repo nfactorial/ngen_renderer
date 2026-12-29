@@ -1,4 +1,5 @@
 add_executable(ngen_material_reload_tests
+    enable_material_reload_tests.cpp
     material_compiler_tests.cpp
     material_reloader_tests.cpp
     vulkan_material_reloader_tests.cpp
@@ -97,4 +98,20 @@ add_test(NAME MaterialReloadBuild.AProjectThatAddsNgenCopiesSlangsLibrariesBesid
         -DVMA_SOURCE_DIR=${vulkanmemoryallocator_SOURCE_DIR}
         -DSLANGC=${SLANGC_EXECUTABLE}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/reload_parent.cmake
+)
+get_property(multiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+add_test(NAME MaterialReloadBuild.AProgramThatUsesMaterialReloadHasItInEveryConfigurationThatDoesNotShip
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/use_reload
+        -DGENERATOR=${CMAKE_GENERATOR}
+        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
+        -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
+        -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
+        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
+        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        -DMULTI_CONFIG=$<BOOL:${multiConfig}>
+        -DVMA_SOURCE_DIR=${vulkanmemoryallocator_SOURCE_DIR}
+        -DSLANGC=${SLANGC_EXECUTABLE}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/use_reload.cmake
 )

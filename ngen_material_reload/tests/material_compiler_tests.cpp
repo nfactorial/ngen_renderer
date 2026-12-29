@@ -25,7 +25,7 @@ using namespace ngen::renderer::tests;
 namespace ngen::renderer::tests
 {
     // Names a parameterised test's material when it fails.
-    void PrintTo(const BuiltMaterial &material, std::ostream *const stream)
+    void PrintTo(const TestMaterial &material, std::ostream *const stream)
     {
         *stream << material.name;
     }
@@ -58,7 +58,7 @@ namespace
         static inline std::optional<MaterialCompiler> compiler_;
     };
 
-    class UneditedMaterialTest : public MaterialCompilerTest, public ::testing::WithParamInterface<BuiltMaterial>
+    class UneditedMaterialTest : public MaterialCompilerTest, public ::testing::WithParamInterface<TestMaterial>
     {
     };
 
@@ -66,7 +66,7 @@ namespace
     {
     protected:
         // Compiles the folder's copy of the material, the build's layout being expected of it.
-        [[nodiscard]] Compilation compile(const BuiltMaterial &material)
+        [[nodiscard]] Compilation compile(const TestMaterial &material)
         {
             return compiler().compile(folder.source(material).view(), material.layout);
         }
@@ -215,7 +215,7 @@ TEST_F(EditedMaterialTest, AnEditThatChangesTheLayoutIsRefusedNamingTheFieldAndT
 {
     struct Case
     {
-        const BuiltMaterial &material;
+        const TestMaterial &material;
         const char *from;
         const char *to;
         const char *field;

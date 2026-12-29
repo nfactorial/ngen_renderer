@@ -74,7 +74,7 @@ namespace ngen::renderer::tests
         }
 
         // The folder's copy of what the material was built from.
-        [[nodiscard]] CopiedSource source(const BuiltMaterial &material) const
+        [[nodiscard]] CopiedSource source(const TestMaterial &material) const
         {
             CopiedSource copy{pathOf("materials/" + std::string(material.name) + ".slang"), {}};
             if (!material.source.model.empty())

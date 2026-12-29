@@ -32,41 +32,41 @@
 namespace ngen::renderer::tests
 {
     // A test material's name, and what its layout header says of it.
-    struct BuiltMaterial
+    struct TestMaterial
     {
         std::string_view name;
         MaterialSource source;
         MaterialLayout layout;
     };
 
-    inline constexpr BuiltMaterial kUnlitProbe{"unlit_probe", unlit_probe_layout::kSource, unlit_probe_layout::kLayout};
-    inline constexpr BuiltMaterial kUnlitProbeSwapped{"unlit_probe_swapped", unlit_probe_swapped_layout::kSource,
+    inline constexpr TestMaterial kUnlitProbe{"unlit_probe", unlit_probe_layout::kSource, unlit_probe_layout::kLayout};
+    inline constexpr TestMaterial kUnlitProbeSwapped{"unlit_probe_swapped", unlit_probe_swapped_layout::kSource,
                                                       unlit_probe_swapped_layout::kLayout};
-    inline constexpr BuiltMaterial kUnlitTextured{"unlit_textured", unlit_textured_layout::kSource,
+    inline constexpr TestMaterial kUnlitTextured{"unlit_textured", unlit_textured_layout::kSource,
                                                   unlit_textured_layout::kLayout};
-    inline constexpr BuiltMaterial kUnlitTextureOnly{"unlit_texture_only", unlit_texture_only_layout::kSource,
+    inline constexpr TestMaterial kUnlitTextureOnly{"unlit_texture_only", unlit_texture_only_layout::kSource,
                                                      unlit_texture_only_layout::kLayout};
-    inline constexpr BuiltMaterial kUnlitHelpers{"unlit_helpers", unlit_helpers_layout::kSource,
+    inline constexpr TestMaterial kUnlitHelpers{"unlit_helpers", unlit_helpers_layout::kSource,
                                                  unlit_helpers_layout::kLayout};
-    inline constexpr BuiltMaterial kStandardProbe{"standard_probe", standard_probe_layout::kSource,
+    inline constexpr TestMaterial kStandardProbe{"standard_probe", standard_probe_layout::kSource,
                                                   standard_probe_layout::kLayout};
-    inline constexpr BuiltMaterial kStandardPlain{"standard_plain", standard_plain_layout::kSource,
+    inline constexpr TestMaterial kStandardPlain{"standard_plain", standard_plain_layout::kSource,
                                                   standard_plain_layout::kLayout};
-    inline constexpr BuiltMaterial kTestModel{"test_model_material", test_model_material_layout::kSource,
+    inline constexpr TestMaterial kTestModel{"test_model_material", test_model_material_layout::kSource,
                                               test_model_material_layout::kLayout};
-    inline constexpr BuiltMaterial kHelpedModel{"helped_model_material", helped_model_material_layout::kSource,
+    inline constexpr TestMaterial kHelpedModel{"helped_model_material", helped_model_material_layout::kSource,
                                                 helped_model_material_layout::kLayout};
-    inline constexpr BuiltMaterial kEveryKind{"layout_every_kind", layout_every_kind_layout::kSource,
+    inline constexpr TestMaterial kEveryKind{"layout_every_kind", layout_every_kind_layout::kSource,
                                               layout_every_kind_layout::kLayout};
-    inline constexpr BuiltMaterial kValues{"layout_values", layout_values_layout::kSource, layout_values_layout::kLayout};
-    inline constexpr BuiltMaterial kNotAStruct{"layout_not_a_struct", layout_not_a_struct_layout::kSource,
+    inline constexpr TestMaterial kValues{"layout_values", layout_values_layout::kSource, layout_values_layout::kLayout};
+    inline constexpr TestMaterial kNotAStruct{"layout_not_a_struct", layout_not_a_struct_layout::kSource,
                                                layout_not_a_struct_layout::kLayout};
-    inline constexpr BuiltMaterial kPair{"layout_pair", layout_pair_layout::kSource, layout_pair_layout::kLayout};
-    inline constexpr BuiltMaterial kArray{"layout_array", layout_array_layout::kSource, layout_array_layout::kLayout};
-    inline constexpr BuiltMaterial kMatrixRows{"matrix_rows", matrix_rows_layout::kSource, matrix_rows_layout::kLayout};
+    inline constexpr TestMaterial kPair{"layout_pair", layout_pair_layout::kSource, layout_pair_layout::kLayout};
+    inline constexpr TestMaterial kArray{"layout_array", layout_array_layout::kSource, layout_array_layout::kLayout};
+    inline constexpr TestMaterial kMatrixRows{"matrix_rows", matrix_rows_layout::kSource, matrix_rows_layout::kLayout};
 
     // The SPIR-V the build made of it.
-    inline std::vector<std::byte> builtSpirv(const BuiltMaterial &material)
+    inline std::vector<std::byte> builtSpirv(const TestMaterial &material)
     {
         const std::string path = NGEN_TEST_MATERIAL_DIRECTORY "/" + std::string(material.name) + ".spv";
         std::vector<std::byte> spirv = rhi::vulkan::test_support::loadSpirv(path.c_str());

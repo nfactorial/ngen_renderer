@@ -32,6 +32,7 @@ add_executable(ngen_renderer_tests
     renderer_draw_item_tests.cpp
     renderer_failure_tests.cpp
     renderer_frame_group_tests.cpp
+    renderer_frame_hook_tests.cpp
     renderer_device_resources_tests.cpp
     renderer_frame_steps_tests.cpp
     renderer_light_tests.cpp

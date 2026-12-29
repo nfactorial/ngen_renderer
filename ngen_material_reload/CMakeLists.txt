@@ -13,6 +13,9 @@ target_link_libraries(ngen_material_reload
     PRIVATE
         ${NGEN_SLANG_LIBRARY}
 )
+# Tells a target that links the library that it does, so that a game's reloading code is under it and is left out with the
+# library.
+target_compile_definitions(ngen_material_reload INTERFACE NGEN_MATERIAL_RELOAD)
 # ngen's own shaders, which every material is compiled with from source, and the top project's folder, which the source
 # paths of layout headers are relative to (cmake/materials.cmake).
 target_compile_definitions(ngen_material_reload PRIVATE
