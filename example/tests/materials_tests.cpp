@@ -7,6 +7,8 @@
 #include "../support/pipeline_cache_file.h"
 #include "scene_fixture.h"
 
+#include <tile_material_layout.h>
+
 #include <ngen/renderer/renderer.h>
 
 #include <SDL3/SDL.h>
@@ -409,4 +411,10 @@ TEST_F(PipelineCacheFile, AFileThatCannotBeWrittenFails)
     const auto written = example::writePipelineCacheFile(path, std::vector<std::byte>(4));
     ASSERT_FALSE(written.has_value());
     EXPECT_NE(written.error().message.find(path), std::string::npos);
+}
+
+TEST_F(MaterialsScene, EveryMaterialItHasCanBeReloaded)
+{
+    expectMaterialsToBeReloadable(NGEN_TEST_TILE_MATERIAL_PATH, 9, "tile_material.slang",
+                                  tile_material_layout::kLayout);
 }

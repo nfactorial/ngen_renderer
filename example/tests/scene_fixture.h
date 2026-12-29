@@ -19,8 +19,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -135,6 +137,55 @@ namespace example::tests
                 static_cast<size_t>(found - forwarding.createdBindGroups.begin()));
         }
 
+        // What reloading asks of materials(), for a scene with materials: nothing before create and after destroy;
+        // between them `count` entries, each a live material built from `materialFile` with `layout`, such that
+        // replacing the shader of each, with the compiled one at `materialPath`, gives every mesh item of the next
+        // frame another pipeline.
+        void expectMaterialsToBeReloadable(const char *const materialPath, const size_t count,
+                                           const std::string_view materialFile,
+                                           const ngen::renderer::MaterialLayout &layout)
+        {
+            const auto bytes = example::loadShader(materialPath);
+            ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+            EXPECT_TRUE(scene->materials().empty());
+            ASSERT_NO_FATAL_FAILURE(createScene());
+
+            const std::vector<example::SceneMaterial> materials = scene->materials();
+            ASSERT_EQ(materials.size(), count);
+            for (const example::SceneMaterial &entry : materials)
+            {
+                EXPECT_TRUE(renderer->materials().contains(entry.material));
+                const std::filesystem::path source = pathOf(entry.source.material);
+                EXPECT_TRUE(std::filesystem::is_regular_file(source)) << entry.source.material;
+                EXPECT_EQ(source.filename(), pathOf(materialFile));
+                // A model of the game's, when the material has one.
+                EXPECT_TRUE(entry.source.model.empty() || std::filesystem::is_regular_file(pathOf(entry.source.model)));
+                EXPECT_EQ(entry.layout.parameterSize, layout.parameterSize);
+                EXPECT_EQ(entry.layout.fields.data(), layout.fields.data());
+                EXPECT_EQ(entry.layout.resources.data(), layout.resources.data());
+            }
+
+            const example::SceneFrame before = drawnFrame();
+            const std::vector<ngen::rhi::PipelineHandle> old = meshPipelines(before);
+            ASSERT_FALSE(old.empty());
+            for (const example::SceneMaterial &entry : materials)
+            {
+                const auto replaced = renderer->materials().replaceShader(entry.material, *bytes);
+                ASSERT_TRUE(replaced.has_value()) << replaced.error().message;
+            }
+            const example::SceneFrame next = drawnFrame();
+            const std::vector<ngen::rhi::PipelineHandle> replaced = meshPipelines(next);
+            ASSERT_EQ(replaced.size(), old.size());
+            for (size_t i = 0; i < old.size(); ++i)
+            {
+                EXPECT_NE(replaced[i], old[i]) << "mesh item " << i;
+            }
+            static_cast<void>(render(next));
+
+            scene->destroy();
+            EXPECT_TRUE(scene->materials().empty());
+        }
+
         // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps, and
         // `spriteGroups` the groups the renderer keeps for the textures it has drawn the scene's sprites with.
         void expectNothingLive(const size_t pages, const size_t spriteGroups = 0)
@@ -171,5 +222,33 @@ namespace example::tests
         size_t texturesBefore = 0;
         size_t samplersBefore = 0;
         size_t groupsBefore = 0;
+
+    private:
+        // A path given in UTF-8, as a material's sources are.
+        [[nodiscard]] static std::filesystem::path pathOf(const std::string_view utf8)
+        {
+            return std::u8string(utf8.begin(), utf8.end());
+        }
+
+        // The pipeline each mesh item of the frame is drawn with: the main list's, then each action's.
+        [[nodiscard]] std::vector<ngen::rhi::PipelineHandle> meshPipelines(const example::SceneFrame &frame) const
+        {
+            std::vector<ngen::rhi::PipelineHandle> pipelines;
+            const auto add = [&](const ngen::renderer::RenderList &list, const ngen::renderer::StageListId stageList)
+            {
+                for (const auto &item : list.meshes())
+                {
+                    const auto *const binding = renderer->materials().find(item.material, stageList);
+                    EXPECT_NE(binding, nullptr);
+                    pipelines.push_back(binding != nullptr ? binding->pipeline : ngen::rhi::PipelineHandle{});
+                }
+            };
+            add(frame.list, {});
+            for (const auto &action : frame.actions())
+            {
+                add(action.list, action.stageList);
+            }
+            return pipelines;
+        }
     };
 } // namespace example::tests

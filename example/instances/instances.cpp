@@ -236,6 +236,16 @@ namespace example
         return {};
     }
 
+    std::vector<SceneMaterial> Instances::materials() const
+    {
+        // The cubes share one shader, so the first stands for all of them.
+        if (cubes_[0].isNull())
+        {
+            return {};
+        }
+        return {{cubes_[0], cube_material_layout::kSource, cube_material_layout::kLayout}};
+    }
+
     void Instances::destroy() noexcept
     {
         if (device_ == nullptr)

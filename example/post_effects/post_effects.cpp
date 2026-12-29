@@ -456,6 +456,17 @@ namespace example
         return sprites_.draw(frame, size);
     }
 
+    std::vector<SceneMaterial> PostEffects::materials() const
+    {
+        // The cubes share one shader, so the first stands for all of them.
+        std::vector<SceneMaterial> materials = sprites_.materials();
+        if (!cubes_[0].isNull())
+        {
+            materials.push_back({cubes_[0], glow_material_layout::kSource, glow_material_layout::kLayout});
+        }
+        return materials;
+    }
+
     void PostEffects::destroy() noexcept
     {
         // The sprites were created last, so they go first.

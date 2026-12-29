@@ -232,6 +232,16 @@ namespace example
         return {};
     }
 
+    std::vector<SceneMaterial> Mesh::materials() const
+    {
+        std::vector<SceneMaterial> materials = sprites_.materials();
+        if (!material_.isNull())
+        {
+            materials.push_back({material_, mesh_material_layout::kSource, mesh_material_layout::kLayout});
+        }
+        return materials;
+    }
+
     void Mesh::destroy() noexcept
     {
         // The sprites were created last, so they go first.

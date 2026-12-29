@@ -78,6 +78,11 @@ namespace
             return {};
         }
 
+        [[nodiscard]] std::vector<example::SceneMaterial> materials() const override
+        {
+            return {};
+        }
+
         // The device goes with the test, and what is on it with the device.
         void destroy() noexcept override {}
 

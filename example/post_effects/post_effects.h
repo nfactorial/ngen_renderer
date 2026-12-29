@@ -52,6 +52,7 @@ namespace example
         // Makes the textures that follow the window's size, and the groups naming them, when `size` calls for others.
         [[nodiscard]] std::expected<void, ngen::Error> draw(SceneFrame &frame,
                                                             ngen::platform::PixelSize size) override;
+        [[nodiscard]] std::vector<SceneMaterial> materials() const override;
         void destroy() noexcept override;
 
     private:

@@ -7,6 +7,8 @@
 #include "../support/scene.h"
 #include "scene_fixture.h"
 
+#include <mesh_material_layout.h>
+
 #include <ngen/renderer/renderer.h>
 
 #include <SDL3/SDL.h>
@@ -386,4 +388,19 @@ TEST_F(MeshScene, DrawTurnsTheDieByTheSecondsSinceCreate)
     // Tilted 0.5 rad about X.
     EXPECT_NEAR(world[5], std::cos(0.5f), 1e-5f);
     EXPECT_NEAR(world[6], std::sin(0.5f), 1e-5f);
+}
+
+TEST_F(MeshScene, EveryMaterialItHasCanBeReloaded)
+{
+    expectMaterialsToBeReloadable(NGEN_TEST_MESH_MATERIAL_PATH, 1, "mesh_material.slang",
+                                  mesh_material_layout::kLayout);
+}
+
+TEST_F(MeshScene, TheSpritesSceneItDrawsHasNoMaterials)
+{
+    example::Sprites sprites;
+    const auto created = sprites.create(forwarding, *renderer);
+    ASSERT_TRUE(created.has_value()) << created.error().message;
+
+    EXPECT_TRUE(sprites.materials().empty());
 }
