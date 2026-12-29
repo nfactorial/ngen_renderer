@@ -155,11 +155,12 @@ namespace example::tests
             for (const example::SceneMaterial &entry : materials)
             {
                 EXPECT_TRUE(renderer->materials().contains(entry.material));
-                const std::filesystem::path source = pathOf(entry.source.material);
+                const std::filesystem::path source = fromRoot(entry.source.material);
                 EXPECT_TRUE(std::filesystem::is_regular_file(source)) << entry.source.material;
                 EXPECT_EQ(source.filename(), pathOf(materialFile));
                 // A model of the game's, when the material has one.
-                EXPECT_TRUE(entry.source.model.empty() || std::filesystem::is_regular_file(pathOf(entry.source.model)));
+                EXPECT_TRUE(entry.source.model.empty() ||
+                            std::filesystem::is_regular_file(fromRoot(entry.source.model)));
                 EXPECT_EQ(entry.layout.parameterSize, layout.parameterSize);
                 EXPECT_EQ(entry.layout.fields.data(), layout.fields.data());
                 EXPECT_EQ(entry.layout.resources.data(), layout.resources.data());
@@ -228,6 +229,12 @@ namespace example::tests
         [[nodiscard]] static std::filesystem::path pathOf(const std::string_view utf8)
         {
             return std::u8string(utf8.begin(), utf8.end());
+        }
+
+        // The file a material's source path names, a relative one being from the project's root.
+        [[nodiscard]] static std::filesystem::path fromRoot(const std::string_view utf8)
+        {
+            return pathOf(NGEN_TEST_PROJECT_ROOT) / pathOf(utf8);
         }
 
         // The pipeline each mesh item of the frame is drawn with: the main list's, then each action's.

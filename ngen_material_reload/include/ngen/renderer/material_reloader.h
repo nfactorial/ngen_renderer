@@ -13,8 +13,8 @@
 
 namespace ngen::renderer
 {
-    // One source `update` tried: the path of the material's source, and whether every material watched with it now
-    // draws with it.
+    // One source `update` tried: the path of the material's source, as the source gave it, and whether every material
+    // watched with it now draws with it.
     struct MaterialReload
     {
         std::string material;
@@ -41,8 +41,9 @@ namespace ngen::renderer
         MaterialReloader &operator=(MaterialReloader &&other) noexcept;
 
         // Watches a material built from that source, with that layout: kSource and kLayout of the layout header
-        // ngen_compile_material writes. Both are copied. Of materials that share a shader, one is watched. Watching a
-        // handle again replaces what it was watched with.
+        // ngen_compile_material writes. Both are copied. A relative path of the source is taken from the folder of the
+        // top CMake project this library was built in, as the header's are, whatever the working directory. Of
+        // materials that share a shader, one is watched. Watching a handle again replaces what it was watched with.
         //
         // A source not watched yet is loaded, to learn which files it reads. One that does not load is watched all the
         // same, and the next update that looks at the files returns the failure. What the material draws is left as it

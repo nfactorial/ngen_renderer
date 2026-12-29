@@ -13,10 +13,12 @@ target_link_libraries(ngen_material_reload
     PRIVATE
         ${NGEN_SLANG_LIBRARY}
 )
-# ngen's own shaders, which every material is compiled with from source.
+# ngen's own shaders, which every material is compiled with from source, and the top project's folder, which the source
+# paths of layout headers are relative to (cmake/materials.cmake).
 target_compile_definitions(ngen_material_reload PRIVATE
     NGEN_MATERIAL_SHADER_DIRECTORY="${NGEN_MATERIAL_SHADER_DIRECTORY}"
     NGEN_LIGHTING_SHADER_DIRECTORY="${NGEN_LIGHTING_SHADER_DIRECTORY}"
+    NGEN_PROJECT_ROOT_DIRECTORY="${CMAKE_SOURCE_DIR}"
 )
 # So that those folders' names are UTF-8 in the library, as Slang takes paths.
 target_compile_options(ngen_material_reload PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)

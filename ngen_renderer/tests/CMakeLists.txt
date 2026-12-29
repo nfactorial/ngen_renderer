@@ -253,11 +253,17 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
     )
 endforeach()
 # LAYOUT_HEADER's output and the macros that check a game's structs against it, in a project with a C++ compiler.
-foreach (entry IN ITEMS "matches;StructsAgreeingWithTheHeaderCompile"
-                       "rewrite;HeaderIsWrittenAgainWhenTheSpirvIs"
-                       "mismatches;StructMismatchingTheHeaderFailsTheBuild"
-                       "unsupported;BlockHoldingWhatNgenCannotBindFailsTheBuild"
-                       "usage;LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
+set(layoutChecks "matches|StructsAgreeingWithTheHeaderCompile"
+                 "rewrite|HeaderIsWrittenAgainWhenTheSpirvIs"
+                 "mismatches|StructMismatchingTheHeaderFailsTheBuild"
+                 "unsupported|BlockHoldingWhatNgenCannotBindFailsTheBuild"
+                 "usage|LayoutHeaderWithoutNamespaceOrTheReverseStopsConfigureWithUsage")
+# Only Windows has drives.
+if (WIN32)
+    list(APPEND layoutChecks "other_drive|SourceOnAnotherDriveIsNamedByNoPathAndConfigureWarns")
+endif()
+foreach (entry IN LISTS layoutChecks)
+    string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 check)
     list(GET entry 1 name)
     add_test(NAME MaterialLayout.${name}

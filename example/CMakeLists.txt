@@ -126,7 +126,8 @@ function(example_add_scene_tests target)
         target_include_directories(${target} PRIVATE ${layoutDirectories})
     endif()
     target_link_libraries(${target} PRIVATE example_support ngen_renderer_test_support GTest::gtest_main)
-    target_compile_definitions(${target} PRIVATE ${arg_DEFINITIONS})
+    # The project's root, which the source paths of the materials' layout headers are relative to.
+    target_compile_definitions(${target} PRIVATE NGEN_TEST_PROJECT_ROOT="${CMAKE_SOURCE_DIR}" ${arg_DEFINITIONS})
     example_copy_runtime_dlls(${target})
 
     if (DEFINED arg_GPU_TESTS)

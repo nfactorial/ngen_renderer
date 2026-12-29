@@ -386,6 +386,24 @@ TEST_F(EditedMaterialTest, AFailedCompileOrLoadGivesTheFilesItAskedFor)
     }
 }
 
+// A header's paths are relative: the files are read, and recorded, by the whole path from the project's root.
+TEST_F(MaterialCompilerTest, ARelativeSourceIsReadFromTheProjectsRoot)
+{
+    ASSERT_TRUE(std::filesystem::path(kTestModel.source.material).is_relative());
+    ASSERT_TRUE(std::filesystem::path(kTestModel.source.model).is_relative());
+    const Loading loaded = compiler().load(kTestModel.source);
+    ASSERT_TRUE(loaded.result.has_value()) << loaded.result.error().message;
+    const std::filesystem::path shaders = NGEN_TEST_SHADER_DIRECTORY;
+    for (const std::filesystem::path &path :
+         {shaders / "materials/test_model_material.slang", shaders / "models/test_model.slang"})
+    {
+        SCOPED_TRACE(path.string());
+        const SourceFile *const found = findFile(loaded.files, path);
+        ASSERT_NE(found, nullptr);
+        EXPECT_TRUE(found->time.has_value());
+    }
+}
+
 TEST_F(EditedMaterialTest, AMaterialWithNoFileFailsNamingItAndGivesBothSources)
 {
     const std::string path = folder.pathOf("materials/absent.slang");

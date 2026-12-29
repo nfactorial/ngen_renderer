@@ -9,18 +9,22 @@ set(CMAKE_CXX_STANDARD 23)
 include(${NGEN_ROOT}/cmake/shaders.cmake)
 include(${NGEN_ROOT}/cmake/materials.cmake)
 
-# A material built with a layout header named after it.
-function(addLayoutMaterial name material namespace)
-    ngen_compile_material(${TEST_SHADERS}/materials/${material}.slang MODEL unlit OUTPUT ${name}.spv
+# An unlit material built with a layout header named after it, from its source's path, or by its name among the test
+# materials.
+function(addLayoutMaterialAt name source namespace)
+    ngen_compile_material(${source} MODEL unlit OUTPUT ${name}.spv
                           LAYOUT_HEADER layouts/${name}.h LAYOUT_NAMESPACE ${namespace})
     add_custom_target(${name} DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${name}.spv)
+endfunction()
+function(addLayoutMaterial name material namespace)
+    addLayoutMaterialAt(${name} ${TEST_SHADERS}/materials/${material}.slang ${namespace})
 endfunction()
 
 # A material of the Standard model with no ParameterBlock.
 ngen_compile_material(${TEST_SHADERS}/materials/standard_plain.slang MODEL standard OUTPUT no_block.spv
                       LAYOUT_HEADER layouts/no_block.h LAYOUT_NAMESPACE no_block_layout)
 # A material of a model given by path, both named relative to this folder and with the machine's own separators, so the
-# header's paths show they were made absolute.
+# header's paths show they are given with forward slashes.
 function(nativeRelativePath path result)
     cmake_path(RELATIVE_PATH path BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     cmake_path(NATIVE_PATH path native)
@@ -31,6 +35,25 @@ nativeRelativePath(${TEST_SHADERS}/models/test_model.slang gameModel)
 ngen_compile_material("${modelMaterial}" MODEL "${gameModel}" OUTPUT game_model.spv
                       LAYOUT_HEADER layouts/game_model.h LAYOUT_NAMESPACE game_model_layout)
 add_custom_target(game_model DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/game_model.spv)
+
+# A material named with its drive letter in lower case, which is on the root's drive all the same.
+if (WIN32)
+    set(lowerDrive ${TEST_SHADERS}/materials/unlit_textured.slang)
+    string(SUBSTRING "${lowerDrive}" 0 1 letter)
+    string(SUBSTRING "${lowerDrive}" 1 -1 rest)
+    string(TOLOWER "${letter}" letter)
+    addLayoutMaterialAt(lower_drive "${letter}${rest}" lower_drive_layout)
+endif()
+
+# Given by the other-drive check alone: a letter that stands for a copy of the test shaders. A material there, and one
+# here whose model is there.
+if (DEFINED OTHER_DRIVE)
+    addLayoutMaterialAt(far_material ${OTHER_DRIVE}/materials/unlit_textured.slang far_material_layout)
+    ngen_compile_material(${TEST_SHADERS}/materials/test_model_material.slang
+                          MODEL ${OTHER_DRIVE}/models/test_model.slang OUTPUT far_model.spv
+                          LAYOUT_HEADER layouts/far_model.h LAYOUT_NAMESPACE far_model_layout)
+    add_custom_target(far_model DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/far_model.spv)
+endif()
 
 # The include folders a source including a generated header needs.
 set(layoutIncludes ${CMAKE_CURRENT_BINARY_DIR}/layouts

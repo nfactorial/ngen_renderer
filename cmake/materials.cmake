@@ -70,6 +70,22 @@ cmake_path(SET layoutHeaderWriter NORMALIZE "${CMAKE_CURRENT_LIST_DIR}/material_
 set(NGEN_REFLECTION_CHECK_INCLUDES ${blockCheck} ${layoutHeaderWriter} CACHE INTERNAL
     "The files the reflection check includes")
 
+# Sets <result> to <path>, an absolute normalised path, relative to the top project's folder, or to nothing when there is
+# no such path: on Windows, when it is on another drive.
+function(ngen_path_from_root path result)
+    set(root "${CMAKE_SOURCE_DIR}")
+    foreach (variable IN ITEMS path root)
+        # A drive letter names the same drive in either case, which cmake_path does not know.
+        if (${variable} MATCHES "^([a-z]):(.*)$")
+            set(rest "${CMAKE_MATCH_2}")
+            string(TOUPPER ${CMAKE_MATCH_1} drive)
+            set(${variable} "${drive}:${rest}")
+        endif()
+    endforeach()
+    cmake_path(RELATIVE_PATH path BASE_DIRECTORY "${root}" OUTPUT_VARIABLE relative)
+    set(${result} "${relative}" PARENT_SCOPE)
+endfunction()
+
 # ngen_compile_material(<material.slang> MODEL <unlit | standard | model.slang> OUTPUT <file.spv>
 #                       [LAYOUT_HEADER <file.h> LAYOUT_NAMESPACE <name>])
 # Adds the rules that build <file.spv>, SPIR-V 1.3 holding vertexMain and fragmentMain. MODEL names a built-in shading
@@ -87,7 +103,9 @@ set(NGEN_REFLECTION_CHECK_INCLUDES ${blockCheck} ${layoutHeaderWriter} CACHE INT
 # ParameterBlock at set 2, holding only values, resources shaders read and fixed-size arrays of these. A material importing another model links with that model, found
 # on the import path, in place of the one MODEL names. With LAYOUT_HEADER the same script then writes that C++ header, in
 # namespace <name>, of the material's layout and source paths (ngen/renderer/material_layout.h checks a game's structs
-# against it); it is an output of the link's rule, and a relative path is from the current binary folder.
+# against it); it is an output of the link's rule, and a relative path is from the current binary folder. The source paths
+# are relative to the top project's folder; when one has no such path, both are empty and configure warns that the
+# material cannot be reloaded.
 function(ngen_compile_material material)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT;LAYOUT_HEADER;LAYOUT_NAMESPACE" "")
     if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS
@@ -142,8 +160,28 @@ function(ngen_compile_material material)
         cmake_path(GET layoutHeader PARENT_PATH layoutDirectory)
         set(layoutOutputs ${layoutHeader})
         set(layoutMakeDirectory COMMAND ${CMAKE_COMMAND} -E make_directory ${layoutDirectory})
+        # The header names the sources from the project's root, so it holds no path of the machine it was built on.
+        ngen_path_from_root("${material}" materialSource)
+        set(modelSource "")
+        set(unreachable "")
+        if (model)
+            ngen_path_from_root("${model}" modelSource)
+            if (NOT modelSource)
+                set(unreachable "${model}")
+            endif()
+        endif()
+        if (NOT materialSource)
+            set(unreachable "${material}")
+        endif()
+        if (unreachable)
+            message(WARNING
+                "ngen_compile_material: '${unreachable}' is on another drive than the project's root folder "
+                "('${CMAKE_SOURCE_DIR}'), so ${outputName} cannot be reloaded")
+            set(materialSource "")
+            set(modelSource "")
+        endif()
         set(layoutArguments -DLAYOUT_HEADER=${layoutHeader} -DLAYOUT_NAMESPACE=${arg_LAYOUT_NAMESPACE}
-            -DMATERIAL_SOURCE=${material} -DMODEL_SOURCE=${model})
+            -DMATERIAL_SOURCE=${materialSource} -DMODEL_SOURCE=${modelSource})
     endif()
 
     set(linkPath)

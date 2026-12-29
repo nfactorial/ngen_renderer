@@ -2,14 +2,16 @@
 # Builds materials with LAYOUT_HEADER in material_layout's project, and C++ sources that check their structs against the
 # headers, and checks one behaviour, named by CHECK:
 # - matches: structs agreeing with the layouts compile with every macro, the header gives the layout's values, one by
-#   one and as kLayout, and in kSource the paths of the material and of a model given by path, and two sources including
-#   it share its constants.
+#   one, as kLayout and in kBuild, and in kSource the paths, from the project's root, of the material and of a model given
+#   by path, and two sources including it share its constants.
 # - rewrite: the header is written again, with the new layout, when the material changes and its SPIR-V is linked again.
 # - mismatches: a struct with its fields swapped, one with an extra field that changes its size, a texture checked at the
 #   wrong index, one checked with the wrong kind, count or dimension, and a field or texture the material lacks each fail
 #   the build, the compiler output naming the field or texture.
 # - unsupported: a block holding something ngen cannot bind (block_failures.cmake) fails the build naming the field, and
 #   leaves no SPIR-V.
+# - other_drive (Windows): a material, or its model, on another drive than the project's root builds, its header naming
+#   neither source, and configure warns that it cannot be reloaded.
 # - usage: LAYOUT_HEADER without LAYOUT_NAMESPACE, and the reverse, each stop configure with the function's usage.
 # Run with: cmake -DCHECK=<check> -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DSLANGC=<slangc> and child_project.cmake's
 #           variables (CXX_COMPILER included) -P material_layout.cmake
@@ -37,6 +39,59 @@ if (CHECK STREQUAL "usage")
     return()
 endif()
 
+if (CHECK STREQUAL "other_drive")
+    # The other drive is a letter that stands for a copy of the shaders until the end of this check.
+    file(COPY "${testShaders}/" DESTINATION "${WORK_DIR}/shaders")
+    cmake_path(NATIVE_PATH WORK_DIR NORMALIZE nativeWorkDirectory)
+    set(drive "")
+    foreach (letter IN ITEMS Y X W V U T S R Q P O N M)
+        if (NOT EXISTS "${letter}:/")
+            execute_process(COMMAND subst ${letter}: "${nativeWorkDirectory}\\shaders" RESULT_VARIABLE substResult)
+            if (substResult EQUAL 0)
+                set(drive ${letter}:)
+                break()
+            endif()
+        endif()
+    endforeach()
+    if (NOT drive)
+        message(FATAL_ERROR "No drive letter is free for subst")
+    endif()
+    # Nothing here stops the script, so the letter is always given back.
+    configureProject(-DOTHER_DRIVE=${drive})
+    set(targets far_material far_model)
+    foreach (target IN LISTS targets)
+        build(${target})
+        set(${target}Result ${buildResult})
+        set(${target}Output "${buildOutput}")
+    endforeach()
+    execute_process(COMMAND subst ${drive} /d)
+
+    if (NOT configureResult EQUAL 0)
+        message(FATAL_ERROR "Configuring with materials on another drive failed:\n${configureOutput}")
+    endif()
+    # CMake wraps a warning's lines, so compare with the whitespace collapsed.
+    string(REGEX REPLACE "[ \n]+" " " flat "${configureOutput}")
+    foreach (entry IN ITEMS "materials/unlit_textured.slang|far_material.spv" "models/test_model.slang|far_model.spv")
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 source)
+        list(GET entry 1 output)
+        if (NOT flat MATCHES "'${drive}/${source}' is on another drive[^)]*\\), so ${output} cannot be reloaded")
+            message(FATAL_ERROR "No warning names ${drive}/${source}:\n${configureOutput}")
+        endif()
+    endforeach()
+    foreach (target IN LISTS targets)
+        if (NOT ${target}Result EQUAL 0 OR NOT EXISTS "${WORK_DIR}/build/${target}.spv")
+            message(FATAL_ERROR "Building ${target} failed:\n${${target}Output}")
+        endif()
+        file(READ "${WORK_DIR}/build/layouts/${target}.h" header)
+        string(FIND "${header}" "kSource{\"\", \"\"};" position)
+        if (position EQUAL -1)
+            message(FATAL_ERROR "${target}.h names a source:\n${header}")
+        endif()
+    endforeach()
+    return()
+endif()
+
 if (CHECK STREQUAL "rewrite")
     # The material is changed in a copy of the shaders, so the repository's own are left alone.
     file(COPY "${SOURCE_ROOT}/ngen_renderer/tests/shaders/" DESTINATION "${WORK_DIR}/shaders")
@@ -49,6 +104,9 @@ if (NOT configureResult EQUAL 0)
 endif()
 
 if (CHECK STREQUAL "matches")
+    if (configureOutput MATCHES "cannot be reloaded")
+        message(FATAL_ERROR "Configure warned of a material on the root's own drive:\n${configureOutput}")
+    endif()
     expectBuilt(textured_matches)
     expectBuilt(pair_matches)
     expectBuilt(texture_only_matches)
@@ -69,20 +127,24 @@ if (CHECK STREQUAL "matches")
             endif()
         endforeach()
     endfunction()
-    # kSource names the sources by absolute path with forward slashes, and the model only when it is given by path.
-    set(materials "${testShaders}/materials")
-    foreach (entry IN ITEMS "textured|${materials}/unlit_textured.slang|"
-             "no_block|${materials}/standard_plain.slang|"
-             "game_model|${materials}/test_model_material.slang|${testShaders}/models/test_model.slang")
+    # kSource names the sources from the project's root, material_layout, which the shaders are beside, with forward
+    # slashes, and the model only when it is given by path.
+    set(materials "../shaders/materials")
+    set(headers "textured|${materials}/unlit_textured.slang|"
+        "no_block|${materials}/standard_plain.slang|"
+        "game_model|${materials}/test_model_material.slang|../shaders/models/test_model.slang")
+    if (CMAKE_HOST_WIN32)
+        expectBuilt(lower_drive)
+        list(APPEND headers "lower_drive|${materials}/unlit_textured.slang|")
+    endif()
+    foreach (entry IN LISTS headers)
         string(REPLACE "|" ";" entry "${entry}")
         list(GET entry 0 header)
         list(GET entry 1 material)
         list(GET entry 2 model)
-        cmake_path(NORMAL_PATH material)
-        cmake_path(NORMAL_PATH model)
         foreach (source IN ITEMS "${material}" "${model}")
-            if (source AND NOT EXISTS "${source}")
-                message(FATAL_ERROR "No source at ${source}")
+            if (source AND NOT EXISTS "${PROJECT_DIRECTORY}/${source}")
+                message(FATAL_ERROR "No source at ${source} from ${PROJECT_DIRECTORY}")
             endif()
         endforeach()
         expectLines(${header} "kSource{\"${material}\", \"${model}\"}\;")

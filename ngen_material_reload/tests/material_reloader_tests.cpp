@@ -70,6 +70,28 @@ namespace
 #endif
     };
 
+    // While it lives the working directory is `folder`.
+    class WorkingDirectory
+    {
+    public:
+        explicit WorkingDirectory(const std::filesystem::path &folder) : before_(std::filesystem::current_path())
+        {
+            std::filesystem::current_path(folder);
+        }
+
+        ~WorkingDirectory()
+        {
+            std::error_code ignored;
+            std::filesystem::current_path(before_, ignored);
+        }
+
+        WorkingDirectory(const WorkingDirectory &) = delete;
+        WorkingDirectory &operator=(const WorkingDirectory &) = delete;
+
+    private:
+        std::filesystem::path before_;
+    };
+
     // Each material is created from the build's SPIR-V, so that each has a shader of its own, and watched with the test's
     // copy of its source.
     class MaterialReloaderTest : public MaterialStoreTest
@@ -634,6 +656,29 @@ TEST_F(MaterialReloaderTest, ASourceThatDoesNotLoadWhenWatchedIsReportedByTheFir
     folder.edit("materials/unlit_probe.slang", "UnlitPins pins\n", "UnlitPins pins;\n");
     expectNothingAt(750);
     expectReloadAt(1000, kUnlitProbe);
+}
+
+TEST_F(MaterialReloaderTest, AHeadersOwnSourceIsFoundWhateverTheWorkingDirectory)
+{
+    const WorkingDirectory elsewhere(folder.file("materials"));
+    ASSERT_FALSE(std::filesystem::equivalent(std::filesystem::current_path(), NGEN_TEST_PROJECT_ROOT));
+    // One of a game's model too, so that the model's path is found as well as the material's.
+    for (const BuiltMaterial &material : {kUnlitProbe, kTestModel})
+    {
+        ASSERT_TRUE(reloader().watch(make(material), material.source, material.layout).has_value());
+    }
+    expectNothingAt(0);
+}
+
+TEST_F(MaterialReloaderTest, AnEntryAndItsMessageGiveARelativePathAsTheSourceDid)
+{
+    const std::string path = "absent/material.slang";
+    ASSERT_TRUE(reloader().watch(make(kUnlitProbe), {path, {}}, kUnlitProbe.layout).has_value());
+    const std::vector<MaterialReload> reloads = updateAt(0);
+    ASSERT_EQ(reloads.size(), 1u);
+    EXPECT_EQ(reloads[0].material, path);
+    ASSERT_FALSE(reloads[0].result.has_value());
+    EXPECT_EQ(reloads[0].result.error().message, "update: " + path + ": cannot read '" + path + "'");
 }
 
 TEST_F(MaterialReloaderTest, WatchRefusesANullHandleAndASourceWithNoMaterialPath)

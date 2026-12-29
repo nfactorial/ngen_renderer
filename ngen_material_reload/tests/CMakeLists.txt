@@ -55,6 +55,7 @@ find_program(SPIRV_VAL_EXECUTABLE spirv-val HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{V
 target_compile_definitions(ngen_material_reload_tests PRIVATE
     NGEN_TEST_SHADER_DIRECTORY="${TEST_SHADERS}"
     NGEN_TEST_MATERIAL_DIRECTORY="${TEST_MATERIAL_DIRECTORY}"
+    NGEN_TEST_PROJECT_ROOT="${CMAKE_SOURCE_DIR}"
     NGEN_TEST_STALE_MODULE_PATH="${TEST_STALE_MODULE}"
     NGEN_TEST_NGEN_SHADER_DIRECTORY="${PROJECT_SOURCE_DIR}/ngen_renderer/shaders"
     NGEN_TEST_SPIRV_VAL="${SPIRV_VAL_EXECUTABLE}"
@@ -70,6 +71,12 @@ gtest_discover_tests(ngen_material_reload_tests
     TEST_FILTER "-Vulkan*"
 )
 
+add_test(NAME MaterialReloadBuild.NoLayoutHeaderHoldsTheFolderNgenIsIn
+    COMMAND ${CMAKE_COMMAND}
+        -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/layout_header_paths.cmake
+)
 add_test(NAME MaterialReloadBuild.AnSdkWithoutSlangStopsConfigureNamingTheOptionAndWhatIsMissing
     COMMAND ${CMAKE_COMMAND}
         -DSOURCE_ROOT=${PROJECT_SOURCE_DIR}
