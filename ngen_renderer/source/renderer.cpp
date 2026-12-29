@@ -191,6 +191,13 @@ namespace ngen::renderer
 
     namespace
     {
+        // packLightPool of the list's ambient colour, exposure and lights, its error as it is.
+        [[nodiscard]] std::expected<void, ngen::Error> packListPool(const RenderList &list,
+                                                                    const std::span<std::byte, kLightPoolBytes> pool)
+        {
+            return packLightPool(list.ambient(), list.exposure(), list.lights(), pool);
+        }
+
         // Writes the uniforms and the sprites of the frame's lists, in the order drawn, and gives each its stages'
         // draws, its sprites and its frame group. Called after beginFrame. The frame is within the budget, each list
         // has passed checkList, or its action checkActions, and its light pool is packed.
@@ -439,9 +446,7 @@ namespace ngen::renderer
         for (size_t i = 0; i < actions.size(); ++i)
         {
             const RenderToTextureAction &action = actions[i];
-            if (auto packed = packLightPool(action.list.ambient(), action.list.exposure(), action.list.lights(),
-                                            storage_->lightPools[i]);
-                !packed)
+            if (auto packed = packListPool(action.list, storage_->lightPools[i]); !packed)
             {
                 return std::unexpected(makeError(ErrorCode::InvalidArgument, "render: " + actionName(i) + ": " +
                                                                                  packed.error().message));
@@ -452,9 +457,7 @@ namespace ngen::renderer
                              .list = &action.list,
                              .lightCount = action.list.lights().size()});
         }
-        if (auto packed = packLightPool(list.ambient(), list.exposure(), list.lights(),
-                                        storage_->lightPools[actions.size()]);
-            !packed)
+        if (auto packed = packListPool(list, storage_->lightPools[actions.size()]); !packed)
         {
             return std::unexpected(std::move(packed.error()));
         }

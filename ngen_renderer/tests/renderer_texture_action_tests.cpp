@@ -664,6 +664,60 @@ TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsLis
     }
 }
 
+TEST_F(RendererTextureActionTest, RenderGivesAnActionsLightPoolErrorAfterItsNameAndBeginsNoFrame)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    PointLight unreaching;
+    unreaching.range = 0;
+    std::vector<RenderToTextureAction> actions{{kView, t, d, {}}, {kView, t, d, {}}};
+    actions[1].list.addLight(unreaching);
+
+    const auto result = renderer->render(RenderList{}, actions);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_EQ(result.error().message,
+              "render: action 1: " + packedLightPool({0, 0, 0}, actions[1].list.lights()).error().message);
+    EXPECT_EQ(device.framesBegun(), 0u);
+}
+
+TEST_F(RendererTextureActionTest, RenderGivesTheLightPoolErrorOfTheFirstListDrawnThatHasOneAndBeginsNoFrame)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    PointLight unreaching;
+    unreaching.range = 0;
+    // Each list's light of range 0 is at an index of its own, so no list's error reads as another's.
+    const auto addLights = [&unreaching](RenderList &list, const size_t before) {
+        for (size_t i = 0; i < before; ++i)
+        {
+            list.addLight(PointLight{});
+        }
+        list.addLight(unreaching);
+    };
+    std::vector<RenderToTextureAction> actions{{kView, t, d, {}}, {kView, t, d, {}}};
+    addLights(actions[0].list, 0);
+    addLights(actions[1].list, 1);
+    RenderList main;
+    addLights(main, 2);
+    const auto poolError = [](const RenderList &list) {
+        return packedLightPool({0, 0, 0}, list.lights()).error().message;
+    };
+    const auto expectError = [&](const std::string &message) {
+        const auto result = renderer->render(main, actions);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_EQ(result.error().message, message);
+        EXPECT_EQ(device.framesBegun(), 0u);
+    };
+
+    expectError("render: action 0: " + poolError(actions[0].list));
+    actions[0].list.clear();
+    expectError("render: action 1: " + poolError(actions[1].list));
+    actions[1].list.clear();
+    expectError(poolError(main));
+}
+
 TEST_F(RendererTextureActionTest, RenderNamesTheSpriteOfAMainListInATextureStageListsStageAfterCheckingTheActions)
 {
     const TextureHandle t = makeViewColor();
