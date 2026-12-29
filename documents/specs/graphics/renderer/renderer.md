@@ -341,7 +341,8 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   count; then its list, as the main one is checked. A breach, or an error packing its lights, returns
   `InvalidArgument` whose message starts `render: action <i>: `, and begins no frame.
 - `render` also packs each list's ambient colour, exposure and lights with `packLightPool` before beginning a
-  frame; an error from the main list's is returned as it is, and begins no frame.
+  frame, through one internal helper that takes the list; an error from the main list's is returned as it is, and
+  begins no frame.
 - `render` then calls `beginFrame`. When it returns no command list, `render` returns
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
@@ -463,6 +464,12 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   `InvalidArgument` naming mesh item 0, and begins no frame.
 - A list with a point light of range 0 makes `render` return `InvalidArgument` naming light 0, and
   a list with 257 lights makes it return `packLightPool`'s error; neither begins a frame.
+- A frame of two actions, the second's list with a point light of range 0, makes `render` return `InvalidArgument`
+  whose message is `render: action 1: ` followed by the message `packLightPool` gives for that list, and begins no
+  frame.
+- When the lists of both of a frame's actions and the main list each have a point light of range 0, `render` returns
+  action 0's error; with action 0's light corrected, action 1's; with both corrected, the main list's. None begins a
+  frame.
 - `clear()` leaves `ambient()` black and `lights()` empty; `addLight` returns 0, then 1.
 - A list with `setEv100(15)`, an ambient colour, a light and a mesh item it lights has a frame group whose light
   pool range equals what `packLightPool` writes for them with `exposureOf(15)`; an action's list and the main one,
@@ -601,51 +608,3 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
-
-## Pending changes
-
-### Light pool packing in one place  [ready]
-
-**Blocked by:** none
-**Milestone:** [Photometric lighting](../../README.md)
-
-**Brief:** `Renderer::render` packs the light pools of the actions' lists and of the main list in two near-identical blocks. One
-helper packs a render list's pool for both, so what a pool is packed from is written once. What `render` does, and the text of
-its errors, stay as they are.
-
-**Changes:**
-- **Replace** (Renderer, Requirements): "- `render` also packs each list's ambient colour, exposure and lights with `packLightPool`
-  before beginning a frame; an error from the main list's is returned as it is, and begins no frame." with "- `render` also packs
-  each list's ambient colour, exposure and lights with `packLightPool` before beginning a frame, through one internal helper that
-  takes the list; an error from the main list's is returned as it is, and begins no frame."
-- **Add** (Renderer, Acceptance, after the item on a point light of range 0): "- A frame of two actions, the second's list with a point
-  light of range 0, makes `render` return `InvalidArgument` whose message is `render: action 1: ` followed by the message `packLightPool`
-  gives for that list, and begins no frame."
-- **Add** (Renderer, Acceptance, after that): "- When the lists of both of a frame's actions and the main list each have a point light of
-  range 0, `render` returns action 0's error; with action 0's light corrected, action 1's; with both corrected, the main list's. None
-  begins a frame."
-
-**Read first:** `ngen_renderer/source/renderer.cpp` `Renderer::render`, `ngen_renderer/source/frame_steps.h` `actionName`,
-`ngen_renderer/tests/renderer_texture_action_tests.cpp`, `ngen_renderer/tests/packed_light_pool.h`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_renderer/source/renderer.cpp` `Renderer::render` | modify | code |
-| `ngen_renderer/tests/renderer_texture_action_tests.cpp` | modify | code |
-
-**Fixed:** the pools are packed in the order the lists are drawn, each action's and then the main one, into the frame storage's
-light pool of the same index.
-**Free:** the helper's name and place.
-**Guardrails:**
-- The helper returns `packLightPool`'s error as it is. The caller adds an action's prefix, and builds that text only once the
-  error has happened, because a normal frame allocates nothing.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · `packLightPool` is called in one place in
-  `ngen_renderer/source/renderer.cpp` · CLAUDE.md's checks pass for the machine in use, the allocation tests included, existing
-  tests each checking what they checked.
-- *Human check:* none; the milestone check shows two actions and a main list drawn in one frame.
-
-**Delegation:** Sonnet implementer, light review: a private helper in one file, with no behaviour changed.

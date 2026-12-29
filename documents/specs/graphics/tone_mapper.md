@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** tone-mapper
 > - **Status:** built
-> - **Blocked by:** [Renderer](renderer/renderer.md), [Frame constants](renderer/frame_constants/frame_constants.md), [RHI](rhi/rhi.md), [RHI descriptions](rhi/descriptions/descriptions.md)
+> - **Blocked by:** [Renderer](renderer/renderer.md), [Frame constants](renderer/frame_constants/frame_constants.md), [RHI](rhi/rhi.md), [RHI descriptions](rhi/descriptions/descriptions.md), [Device resources](renderer/device_resources/device_resources.md)
 > - **Background (not needed to build):** Feature: [Graphics](README.md) · Design: [renderer](../../design/renderer.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -24,6 +24,9 @@ look draws a full-screen item of its own in its place.
 
 - It is in namespace `ngen::renderer`, in the `ngen_renderer` target, and reaches the GPU only through `rhi::Device`.
 - The renderer neither makes nor runs one: it is drawn only by the draw items a game adds.
+- Its shader, pipeline and sampler are owned through the
+  [Device resources](renderer/device_resources/device_resources.md) spec's `DeviceResources`, held in its hidden
+  implementation because `DeviceResources` is internal to `ngen_renderer`.
 - Its shader is `ngen_renderer/shaders/tone_mapper.slang`, with entry points `vertexMain` and `fragmentMain`, compiled and
   embedded in `ngen_renderer` as the sprite shader is, so it reads no file. It reads the vertex index as
   `SV_VulkanVertexID`.
@@ -93,7 +96,3 @@ Owns the tone mapping shader, pipeline and sampler, and gives the draw items tha
 - With `FrameConstants` that has under 16 bytes left, `item` returns `InvalidArgument`.
 - For each creation, a device that fails it makes `create` return that error, with the live counts back to what they
   were once frames complete. Destroying a tone mapper, and a moved-to one, does the same.
-
-## Pending changes
-
-### Samplers  (in [Device resources](renderer/device_resources/device_resources.md))
