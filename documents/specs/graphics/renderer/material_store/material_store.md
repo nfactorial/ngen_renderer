@@ -69,8 +69,10 @@ and bind group, named by a handle.
   its diffuse light faded by alpha. `Multiply` multiplies what is behind by the colour, ignoring alpha.
 - `enum class VertexLayout { OneUvSet, TwoUvSets }`: which of the [Materials](../material/material.md) spec's two
   vertex layouts a mesh's vertices have.
-- `struct MaterialDescription { std::span<const std::byte> spirv; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; std::vector<StageListId> stageLists = {StageListId{}}; }`:
-  `spirv` is `ngen_compile_material`'s output, copied by `create`; `parameters` are the bytes of
+- `struct MaterialDescription { std::span<const std::byte> spirv; MaterialBuild build; std::vector<std::byte> parameters; std::vector<MaterialResource> resources; MaterialDomain domain = MaterialDomain::Surface; MaterialBlend blend = MaterialBlend::Opaque; float cutoff = 0.5f; bool alphaToCoverage = false; rhi::CullMode cull = rhi::CullMode::Back; rhi::FrontFace frontFace = rhi::FrontFace::CounterClockwise; bool depth = true; bool depthTest = true; std::optional<bool> depthWrite; VertexLayout vertexLayout = VertexLayout::OneUvSet; std::vector<StageListId> stageLists = {StageListId{}}; }`:
+  `spirv` is `ngen_compile_material`'s output, copied by `create`; `build` is `kBuild` of the material's layout header, or
+  empty for a material whose build is not known, what it views outliving the last material sharing the shader, instances
+  included, as the header's constants do, and `create` not checking it nor drawing using it; `parameters` are the bytes of
   the material's parameter block; `resources` are its resource fields, in declaration order;
   `cutoff` is `Masked`'s;
   `alphaToCoverage` smooths a `Masked` material's edges where it is drawn with several samples per pixel;
@@ -86,9 +88,11 @@ and bind group, named by a handle.
 - `struct MaterialBinding { rhi::PipelineHandle pipeline; rhi::BindGroupHandle group; VertexLayout vertexLayout = VertexLayout::OneUvSet; }`:
   `group` is null for a material with no parameters and no resources; `vertexLayout` is the material's, an instance's
   being its base's.
+- `struct BuiltMaterial { MaterialHandle material; MaterialBuild build; }`: a shader made from a known build, and a live
+  material that uses it.
 - `class MaterialStore`, move-only (a moved-from store holds no device and no materials: its `size()`
-  is 0, its `find` null and its `contains` false, and otherwise it may only be destroyed or assigned
-  to), constructed as
+  is 0, its `find` null, its `contains` false and its `builtMaterials()` empty, and otherwise it may only be
+  destroyed or assigned to), constructed as
   `MaterialStore(rhi::Device&, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout, std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}})`:
   the device it creates on (not owned; it must outlive the store), what each stage list draws to, by its
   index (checked only by the device, as a pipeline is made with them), and the layouts of the groups
@@ -108,6 +112,9 @@ and bind group, named by a handle.
     handle, parameter value, resource and bind group stays as it is. Called between frames; a binding
     `find` gave before it is not used after it.
   - `size_t size() const`: live materials.
+  - `std::vector<BuiltMaterial> builtMaterials() const`: for each shader whose material was created with a `build`, in the
+    order created, that build and one live material that uses the shader: the base while it lives, then the oldest
+    instance left. A `build` whose `source.material` is empty names none, whatever its layout, so its shader has no entry.
   - `static rhi::BindGroupLayout groupLayout(const MaterialDescription&)`: the material's group
     layout: `0: UniformBuffer` when `parameters` is not empty, then for `resources[i]` a binding at
     `materialResourceBinding(i, hasParameters)` of its elements' kind, their number and its
@@ -254,6 +261,9 @@ and bind group, named by a handle.
   naming `material` or `spirv`, and create nothing.
 - `contains` is true for a material that names list 1 alone, and false for a null handle, for it once
   destroyed, and on a moved-from store.
+- With a base with a `build` and two instances, and a material without one, `builtMaterials()` has one entry, naming the
+  base; with the base destroyed it names the first instance, and with all three destroyed it is empty. It is as it was
+  after `replaceShader`.
 
 With a store on a device of 4 samples whose targets are `{SwapChainTarget}`, `{R16G16B16A16Float, 4}`,
 `{R8G8B8A8Unorm, 1}` and `{R16G16B16A16Float, 4}`:
@@ -344,7 +354,3 @@ Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen
   `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
   `R32G32Float` at 40.
 - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
-
-## Pending changes
-
-### One-call material reload  (in [Material reload](../../material_reload.md))

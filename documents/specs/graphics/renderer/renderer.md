@@ -46,7 +46,8 @@ presents. It keeps no game state between frames.
 - What a frame may need is a budget the game states in the configuration. The renderer allocates it when it is created
   and never exceeds or grows it: a request over it is an error naming the amounts, and the game then draws less or states
   a larger budget. So a `render` allocates nothing on the heap in the renderer, whatever its lists hold and from the
-  first frame on, unless it returns an error or makes a sprite pair's group. What the device allocates is the device's.
+  first frame on, unless it returns an error or makes a sprite pair's group. What the frame hook allocates is the hook's.
+  What the device allocates is the device's.
 - The renderer uses the device it was created with and does not own it. It must be destroyed
   before that device.
 - A stage with no draw items, mesh items or sprites in a frame adds no pass.
@@ -93,9 +94,9 @@ presents. It keeps no game state between frames.
 - The renderer's `FakeDevice` tests share one fixture (a device, a renderer and a check that no
   unexpected message reached the sink) from a test header, with the helpers more than one area
   uses in namespace `ngen::renderer::tests`, and are grouped in one source file per area:
-  configuration and stages, draw items, sprites, the frame group, the device resources, the frame
-  steps, mesh items, materials, lights, texture actions, and failures. A helper one area uses stays
-  in that area's file. The groups a frame bound at a slot are listed, in the order bound, by one
+  configuration and stages, draw items, sprites, the frame group, the frame hook, the device resources,
+  the frame steps, mesh items, materials, lights, texture actions, and failures. A helper one area uses
+  stays in that area's file. The groups a frame bound at a slot are listed, in the order bound, by one
   helper of that header, which every area uses.
 - The `FakeDevice` fixtures of `Renderer`, `MaterialStore` and the store's parameter storage each
   hold one test class, from a test header of its own: a `FakeDevice` with a 640 × 480 window
@@ -223,6 +224,7 @@ draw items, mesh items or sprites, in stage order, each action's before the main
 
 **Interface:**
 - `enum class FrameResult { Presented, Skipped }`
+- `class FrameHook`, in `ngen/renderer/frame_hook.h`: an interface with `virtual void beforeFrame(MaterialStore &) = 0`.
 - `class Renderer`:
   - `static std::expected<std::unique_ptr<Renderer>, ngen::Error> create(rhi::Device&, RendererConfiguration)`:
     validates the configuration first. A `Renderer` is movable and not copyable.
@@ -242,6 +244,9 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   - `MaterialStore &materials()` and `const MaterialStore &materials() const`: the renderer's
     materials, made on its device with `frameGroupLayout()` and `passGroupLayout()` as their
     `Frame` and `Pass` layouts, and each stage list's target. They are destroyed with the renderer.
+  - `void setFrameHook(std::unique_ptr<FrameHook>)`: the one hook `render` calls, replacing the one before it; null, as
+    at first, is none. The renderer owns it and destroys it before its materials, those of a renderer that is assigned to
+    included.
   - `FrameConstants &frameConstants()` and `const FrameConstants &frameConstants() const`: the memory for draw items'
     push constants, of `budget.pushConstantBytes`, a [Frame constants](frame_constants/frame_constants.md). The game adds
     to it while it fills the frame's lists. `render` gives it all back when it returns, whatever it returns, so a
@@ -313,6 +318,9 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   3) at pixel `position + c × size`, which maps to clip space as `pixel / targetSize × 2 − 1` in
   x and y, then is rotated by the frame's rotation; it samples at `uv0 + c × (uv1 − uv0)` and
   outputs the sample times `tint`.
+- `render` first calls the hook's `beforeFrame` with the renderer's materials, before it checks anything, so a shader
+  the hook replaces is the one the frame draws with. It is called once by every `render`, whatever that returns. The hook
+  does not call the renderer.
 - `render` checks a render list with `checkList`: every item: its `StageId` names a configured stage of the
   list's stage list, its `vertexCount` is above 0, and its `pushConstants` are of this frame (`frameConstants().bytes`
   has a value for them, so a size of 0 passes whatever its frame). A breach returns `InvalidArgument` naming the item's
@@ -329,8 +337,8 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   group is destroyed first; a kept pair whose sampler was destroyed is refused when it is bound.
 - A message about a stage that is not a configured stage of the list's stage list names that stage's index and its
   stage list.
-- `render` first checks that the actions and the main list are at most `budget.renderLists` lists, or returns
-  `InvalidArgument` naming both numbers, and begins no frame. It then checks that the frame's lists hold at most
+- `render`'s first check is that the actions and the main list are at most `budget.renderLists` lists; otherwise it
+  returns `InvalidArgument` naming both numbers, and begins no frame. It then checks that the frame's lists hold at most
   `budget.sprites` sprites together, and then at most `budget.draws` draw items and mesh items together, or returns
   `InvalidArgument` naming both numbers, and begins no frame.
 - A `render` refused for its budget leaves the renderer as usable as before, so a game can report the error, go without
@@ -346,8 +354,8 @@ draw items, mesh items or sprites, in stage order, each action's before the main
 - `render` then calls `beginFrame`. When it returns no command list, `render` returns
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
-- `render` runs, in order: the budget's checks, `checkActions`, `checkList`, `packLightPool` for each list,
-  `beginFrame`; then, in a frame with sprites, destroys the groups of destroyed textures; then for each action's list and
+- `render` runs, in order: the frame hook, the budget's checks, `checkActions`, `checkList`, `packLightPool` for each
+  list, `beginFrame`; then, in a frame with sprites, destroys the groups of destroyed textures; then for each action's list and
   then the main one, the frame's uniforms, `stageDraws` and each stage's camera block, from `cameraBlock`, and the list's
   sprites; then `buildFrameGraph`, the graph's `execute`, then `endFrame`.
 - A frame uses the frame uniforms' region `framesBegun() mod kMaxFramesInFlight`, read after `beginFrame` returned a
@@ -419,6 +427,10 @@ draw items, mesh items or sprites, in stage order, each action's before the main
 
 **Acceptance (against `FakeDevice` with a window attached):**
 - `stage("Opaque")` on the default configuration is `StageId{1}`; `stage("Missing")` is empty.
+- A hook that replaces a material's shader has the frame of that `render` draw with the new pipeline. It is called once
+  for a presented frame, a skipped one and one refused for its budget, and not after `setFrameHook` with null. After the
+  renderer is moved, the moved-to one calls it. A renderer with a hook and a live material, when another is move-assigned
+  to it, destroys its hook while that material is still live, and then calls the other's hook.
 - A list holding a UI item (pipeline p, buffer b at binding 0, 3 vertices), then an Opaque item
   (pipeline q, buffer c, 6 vertices), records one frame:
   `Barrier{SwapChainImage, Undefined, ColorAttachment}`, `beginRendering(Clear (0, 0, 0, 1))`,
@@ -608,7 +620,3 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
-
-## Pending changes
-
-### One-call material reload  (in [Material reload](../material_reload.md))

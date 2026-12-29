@@ -122,8 +122,6 @@ draws the frame above.
 - With that maximum, a `draw` at 1280 × 960 after one at 640 × 480 makes no texture, and its sprite covers 1280 × 960. A `draw` at
   640 × 240 then makes textures of 320 × 120, and `liveTextures()` is what it was once frames complete. After the scene's `destroy`
   and its frames finish, nothing of it is live.
-- `materials()` has one entry once the scene is created, whose material is live and whose source exists, and after `replaceShader`
-  for it the next frame's mesh item has another pipeline. It is empty before `create` and after `destroy`.
 - With a die's albedo of (0.6, 0.4, 0.2), a spots' albedo of (0.1, 0.3, 0.5) and roughness 0.8, drawn with no lights and ambient
   (1, 1, 1) at exposure 1, the material gives (0.1, 0.3, 0.5) where the spots' texture is white at `uv1` and (0.6, 0.4, 0.2) where
   it is black. In black ambient, lit and seen head on by one directional light of intensity π, each has 0.0244 more in every channel.
@@ -141,7 +139,3 @@ draws the frame above.
 | Ambient | each 0 – 1 | (0.05, 0.05, 0.05) | |
 | Light intensity | 0 – 10 | 3 | |
 | Clear colour (alpha 1) | each 0 – 1 | (0.02, 0.02, 0.03) | |
-
-## Pending changes
-
-### Examples reload with one call  (in [Example application](../example.md))
