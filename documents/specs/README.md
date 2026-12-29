@@ -55,6 +55,7 @@ Check: the example draws its scene at half the window's resolution, with and wit
 - `ngen_scene` (new spec): scene management built on the renderer.
 - `ngen_assets` (new spec): asset management.
 - `HandlePool` clear or iteration (change to `rhi-handles`): let a pool be cleared or iterated, so a backend can free its live resources without resetting the pool.
+- Destroying without allocating (change to `rhi-handles`): `HandlePool::remove` and `RetiringPool::retire` (`ngen_rhi/include/ngen/rhi/handle.h`, `retiring_pool.h`) can each grow a vector, so an allocation that fails while a destructor or a `noexcept` move destroys a handle ends the process; the room is made when the value is inserted instead; from the Samplers second opinion.
 - Barrier code in its own files (change to `rhi-barriers`): move the barrier model out of `descriptions.h` and `descriptions.cpp` into `barrier.h` and `barrier.cpp`, so each file belongs to one spec.
 - Clustered forward (change to `lighting`): lights binned into screen clusters on the CPU and uploaded in uniform buffers, reading the same light pool, for scenes past 8 lights per mesh.
 - Vertex attribute offset bound (change to `rhi-descriptions`): `validate(GraphicsPipelineDescription)` bounds `VertexAttribute::offset` to what every Vulkan device allows (`maxVertexInputAttributeOffset`, at least 2047); decided keep by the answerer for One RHI contract item 3.F1.

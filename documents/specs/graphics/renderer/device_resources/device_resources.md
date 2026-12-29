@@ -75,7 +75,12 @@ own for its shader, pipeline and sampler. The tone mapper's public interface and
   `liveBindGroups()`, `liveShaders()` and `livePipelines()`" with "two buffers, a bind group, a sampler, a shader and a pipeline leaves
   `liveBuffers()`, `liveBindGroups()`, `liveSamplers()`, `liveShaders()` and `livePipelines()`"; "then the buffers, then the shader;"
   with "then the buffers, then the sampler, then the shader;"; and "destroys all five." with "destroys all six."
-- **Add** (tone-mapper › header, *Blocked by*): the link to [Device resources](device_resources.md).
+- **Add** (DeviceResources, Acceptance): "- With one handle of each kind recorded, once `reserve` has made room for two more of each,
+  recording two more of each allocates nothing on the heap."
+- **Add** (DeviceResources, Acceptance): "- One made by moving from one that holds a handle of each kind, a sampler included, destroys them
+  all when it is destroyed. Assigning that one to another that holds handles of its own destroys the handles the other held, and
+  those moved in stay live until it is destroyed."
+- **Add** (tone-mapper › header, *Blocked by*): the link to [Device resources](renderer/device_resources/device_resources.md).
 - **Add** (tone-mapper › Constraints, after the item on the renderer neither making nor running one): "- Its shader, pipeline and
   sampler are owned through the [Device resources](renderer/device_resources/device_resources.md) spec's `DeviceResources`, held in its hidden implementation
   because `DeviceResources` is internal to `ngen_renderer`."
@@ -103,7 +108,7 @@ own for its shader, pipeline and sampler. The tone mapper's public interface and
 - The comment on `DeviceResources` names samplers and their place in the order.
 
 **Done when:**
-- *Agent-checkable:* the acceptance criterion in Changes is covered by tests · the tone mapper's tests still pass, each checking
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the tone mapper's tests still pass, each checking
   what it checked · `ngen_renderer/source/tone_mapper.cpp` calls no `destroy` · CLAUDE.md's checks pass for the machine in use.
 - *Human check:* run `example_photometric` and close it: it looks as before and prints nothing.
 
