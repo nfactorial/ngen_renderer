@@ -22,10 +22,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Material hot reload
-
-Check: on a desktop development build, editing a material's source while the example runs changes what it draws, and an edit that fails or changes the parameter layout logs an error while the old look stays.
-
 ### Milestone: Upscaled rendering
 
 Check: the example draws its scene at half the window's resolution, with and without multisampling, and upscales it to fill the window, while the sprites over it stay as sharp as at full resolution.
