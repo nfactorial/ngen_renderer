@@ -608,3 +608,7 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
+
+## Pending changes
+
+### One-call material reload  (in [Material reload](../material_reload.md))

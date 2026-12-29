@@ -144,6 +144,9 @@ Materials are compiled ahead of time, by CMake through `slangc`.
 - **Hot reload (desktop development builds):** a library beside the renderer watches the files each
   material is compiled from, and recompiles the material in process when one is saved. The frame
   waits for it.
+  - **What a game does:** link the library, name each material's build in its description, and make one call. The
+    renderer then runs the reloader before each frame, and the reloader finds the materials itself, those made later
+    included.
   - **What is watched:** the material, its helpers, its shading model and ngen's own modules.
   - **When it fails, or changes the layout:** an edit that does not compile, or that
     changes the parameter layout, is rejected with an error, and the old pipelines stay in use.
@@ -153,8 +156,9 @@ Materials are compiled ahead of time, by CMake through `slangc`.
     own shader interfaces. The build does not catch these either.
   - **When it succeeds:** the new ones replace them behind the same handle. The old ones are freed
     once no frame in flight uses them.
-- **Shipping builds** contain only compiled SPIR-V, never the compiler: a game leaves the reload
-  library out.
+- **Shipping builds** contain only compiled SPIR-V, never the compiler: the reload library
+  is linked in every configuration but the release ones, unless the game asks for it there. A material names its
+  sources relative to the project, so a shipped game holds no path of the machine it was built on from them.
 
 ## The Standard model
 

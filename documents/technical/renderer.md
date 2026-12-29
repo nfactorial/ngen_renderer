@@ -184,6 +184,13 @@ included, with the one the build wrote in the material's layout header.
   the compiler (about 31 MB of libraries on Windows) by forgetting to turn it off.
 - **Compiling on a second thread:** deemed unacceptable because the pause is about 0.1 s after a save, in development only, and
   pipelines would still be made on the frame's thread.
+- **The game watching each material and calling the reloader each frame:** deemed unacceptable as the way a game adds
+  reloading, because ngen already knows which materials are live and when a frame starts. It stays available beneath the
+  one call.
+- **Finding a material's source by matching its SPIR-V to a list the build writes:** it would need no line for each
+  material, but was deemed unacceptable because a game that packs or strips its shaders would stop reloading with no error.
+- **An empty library where reloading is off, so the game needs no `#if`:** deemed unacceptable because the definition that
+  comes with linking shows in the game's own code that reloading is optional.
 - **The game asking for each reload:** deemed unacceptable because the examples take no input, and a save already says it.
 - **Watching the files Slang lists as a module's dependencies:** deemed unacceptable because a module that fails to load gives
   no list, so mending a new, broken helper would not be noticed.

@@ -282,3 +282,74 @@ check its parameter struct and resources against it at compile time.
 - For a material of a model given by path, `kSource.model` names that model's file.
 - The header of a material with no `ParameterBlock`, that of one with values alone and that of one
   with resources alone each compile, and give a `kLayout` with no entry of the kind they lack.
+
+## Pending changes
+
+### Build record with project paths  [ready]
+
+**Blocked by:** [Material reload](../../material_reload.md)
+**Milestone:** [Simple material reload](../../../README.md)
+
+**Brief:** The generated layout header names a material's sources relative to the project's root folder in place of by
+absolute path, and gives the sources and the layout together as one constant, `kBuild`. The reload library, which reads
+those paths, is told the root folder by its own build.
+
+**Changes:**
+- **Replace** (ngen_compile_material › Requirements): "Each path is made absolute and lexically normalised, with symlinks
+  not resolved, and has forward slashes." becomes: "Each path is relative to the project's root folder
+  (`CMAKE_SOURCE_DIR`, the top project's, whichever project calls the function), lexically normalised, with symlinks not
+  resolved, and has forward slashes; one outside that folder starts with `..`. When either source has no path relative to
+  the root, being on another Windows drive, both paths are empty and configure warns, naming the source and saying the
+  material cannot be reloaded; the material builds as any other."
+- **Add** (ngen_compile_material › Requirements, after `kSource`): "`inline constexpr ngen::renderer::MaterialBuild
+  kBuild`: `kSource` and `kLayout`."
+- **Add** (Material layout checks › Interface): "`struct MaterialBuild { MaterialSource source; MaterialLayout layout; }`:
+  what a material was built from and with. It views what it names and does not own it. One whose `source.material` is
+  empty, as a default one's is, names no build."
+- **Replace** (Material layout checks › Acceptance): "`kSource.material` names an existing file, and `kSource.model` is
+  empty." becomes: "`kSource.material` is not absolute and, taken from the project's root folder, names an existing file;
+  `kSource.model` is empty. `kBuild` holds `kSource`'s paths and views `kLayout`'s entries."
+- **Replace** (Material layout checks › Acceptance): "`kSource.model` names that model's file." becomes: "`kSource.model`,
+  taken from the project's root folder, names that model's file."
+- **Add** (Material layout checks › Acceptance): "In a project whose material is in a folder beside its root,
+  `kSource.material` starts with `../` and names the file from the root." and "No generated layout header of ngen's own
+  build holds the path of the folder ngen is in."
+- **Add** (Material reload › Constraints and key decisions): "A relative path of a `MaterialSource` is taken from the
+  project's root folder, which the library's build gives it (`CMAKE_SOURCE_DIR`, the folder the layout headers' paths are
+  relative to), whatever the working directory. An absolute one is used as it is. `MaterialReload::material` and `update`'s
+  messages give the path as the source did."
+- **Add** (Material reload › MaterialReloader › Acceptance): "A material watched with its header's own `kSource`, with the
+  working directory a folder other than the project's root, makes the first `update` return nothing."
+
+**Read first:** `cmake/materials.cmake`, `cmake/material_layout_header.cmake`,
+`ngen_material_reload/source/material_reloader.cpp`, `ngen_material_reload/source/material_compiler.cpp`,
+`ngen_renderer/tests/material_layout.cmake`
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| cmake/materials.cmake `ngen_compile_material` | modify | code |
+| cmake/material_layout_header.cmake `writeLayoutHeader` | modify | code |
+| ngen_renderer/include/ngen/renderer/material_layout.h `MaterialSource`, `MaterialBuild` | modify | code |
+| ngen_material_reload/CMakeLists.txt, ngen_material_reload/source/ | modify | code |
+| ngen_material_reload/include/ngen/renderer/material_reloader.h (comments) | modify | code |
+| ngen_renderer/tests/material_layout.cmake, ngen_renderer/tests/material_layout/ | modify | code |
+| example/tests/scene_fixture.h `expectMaterialsToBeReloadable` | modify | code |
+| ngen_material_reload/tests/ | modify | code |
+
+**Fixed:** the names `MaterialBuild`, `source`, `layout` and `kBuild`; `kSource` and `kLayout` stay. `ngen_compile_material`'s
+arguments are unchanged.
+**Free:** the name of the library's root definition, and where the reloader joins it to a path.
+**Guardrails:**
+- The root is a private definition of the reload library alone, so a program that does not link it holds no path of the
+  machine it was built on from its materials.
+- Files are read, and imports found, by the joined absolute path, so what the reloader watches is unchanged.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · tests and build pass,
+  existing ones each checking what it checked, a source's path being taken from the root
+- *Human check:* run `example_mesh` from `build/windows/example/Debug`, save a visible edit to
+  `example/mesh/mesh_material.slang`, and see the die change
+
+**Delegation:** Sonnet implementer, full review. A generated format another library reads, with stated requirements.

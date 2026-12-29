@@ -269,3 +269,67 @@ examples share.
 - The triangle and sprites scenes have no materials.
 - `reportReloads` of a failed entry sends one `Error` with its message, of a good one one `Info`
   `reloaded <path>`, and of none sends nothing.
+
+## Pending changes
+
+### Examples reload with one call  [ready]
+
+**Blocked by:** [Material reload](../graphics/material_reload.md) › `One-call material reload`, [Upscaled](upscaled/upscaled.md)
+**Milestone:** [Simple material reload](../README.md)
+
+**Brief:** The examples reload their materials as a game does: each scene gives its materials' `build`, and `run` makes the
+one call. What they did by hand, listing materials and reporting reloads, goes.
+
+**Changes:**
+- **Remove** (Constraints and key decisions): the `Scene` item that begins "`std::vector<SceneMaterial> materials() const`
+  gives one of each group of the scene's live materials", with `SceneMaterial`.
+- **Add** (Constraints and key decisions): "Every material a scene creates is given `kBuild` of its layout header as its
+  `build`."
+- **Replace** (Constraints and key decisions): "its frame callback calls the material reloader's `update`, where there is a
+  reloader, then clears the frame," becomes: "its frame callback clears the frame,".
+- **Replace** (Constraints and key decisions): the item that begins "Where `ngen::material_reload`" becomes:
+  "`example_support` and every example call `ngen_use_material_reload`. Where that defines `NGEN_MATERIAL_RELOAD`, `run`
+  calls `enableMaterialReload` with the device's message sink, once the renderer is created. Elsewhere, in a `Release` build
+  and on Android, an example runs the same without it."
+- **Replace** (Constraints and key decisions): the item that begins "Each entry `update` returns goes to the device's
+  message sink" becomes: "A failed reload is an `Error` in the sink, so it is on `stderr` in every run, and one that
+  succeeded an `Info`, so it is printed only with `verbose`. A failed reload is not a failure of the example, which goes on
+  drawing. An `enableMaterialReload` that fails is a start-up failure as any other."
+- **Remove** (Constraints and key decisions): "The build copies Slang's libraries beside each example that links them, with
+  `ngen_copy_slang_runtime`."
+- **Remove** (Example support › Interface): the `reportReloads` item.
+- **Remove** (Example support › Acceptance): the items that begin "The triangle and sprites scenes have no materials" and
+  "`reportReloads` of a failed entry".
+- **Replace** (Example support › Acceptance): the item that begins "On a `FakeDevice`, for the mesh, materials, instances,
+  post effects and photometric scenes" becomes: "On a `FakeDevice`, for the mesh, materials, instances, post effects,
+  photometric and upscaled scenes: after `create`, the store's `builtMaterials()` has an entry for each shader the scene's
+  materials use, whose source, taken from the project's root folder, is an existing file, and once `replaceShader` has been
+  called for each, every mesh item of the next frame has a pipeline other than the one it had. After `destroy` it is empty.
+  For the triangle and sprites scenes it is always empty."
+- **Remove** (Upscaled example › Acceptance): the item that begins "`materials()` has one entry once the scene is created",
+  which the shared criterion covers.
+
+**Read first:** `example/support/run.cpp`, `example/support/scene.h`, `example/tests/scene_fixture.h`,
+`example/CMakeLists.txt`, `ngen_material_reload/include/ngen/renderer/material_reloader.h`
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| example/support/run.cpp, example/support/scene.h | modify | code |
+| example/support/material_reload.h, example/support/material_reload.cpp, example/tests/material_reload_tests.cpp | modify (deleted) | code |
+| example/triangle/, example/sprites/, example/mesh/, example/materials/, example/instances/, example/post_effects/, example/photometric/, example/upscaled/ | modify | code |
+| example/tests/ | modify | code |
+| example/CMakeLists.txt, example/readme.md | modify | code |
+
+**Fixed:** `run`'s and `Scene`'s other members.
+**Free:** how the tests share the check of `builtMaterials()`.
+**Guardrails:** `run.cpp` guards its include and its call with `NGEN_MATERIAL_RELOAD` alone.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · tests and build pass,
+  existing ones each checking what it checked · the examples build in `Release` · `example/` names neither `SceneMaterial`
+  nor `reportReloads`
+- *Human check:* the milestone's check
+
+**Delegation:** Sonnet implementer, full review. Mostly removal, across every scene.

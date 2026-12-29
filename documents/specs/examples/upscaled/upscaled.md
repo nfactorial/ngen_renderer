@@ -141,3 +141,7 @@ draws the frame above.
 | Ambient | each 0 – 1 | (0.05, 0.05, 0.05) | |
 | Light intensity | 0 – 10 | 3 | |
 | Clear colour (alpha 1) | each 0 – 1 | (0.02, 0.02, 0.03) | |
+
+## Pending changes
+
+### Examples reload with one call  (in [Example application](../example.md))

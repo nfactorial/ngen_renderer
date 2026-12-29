@@ -344,3 +344,7 @@ Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen
   `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
   `R32G32Float` at 40.
 - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
+
+## Pending changes
+
+### One-call material reload  (in [Material reload](../../material_reload.md))
