@@ -173,6 +173,8 @@ included, with the one the build wrote in the material's layout header.
 - **The game asking for each reload:** deemed unacceptable because the examples take no input, and a save already says it.
 - **Watching the files Slang lists as a module's dependencies:** deemed unacceptable because a module that fails to load gives
   no list, so mending a new, broken helper would not be noticed.
+- **Refusing changed element types and changed blocks of ngen's own:** deemed unacceptable for now because the build accepts
+  them, so a reload would be stricter than a build, and the layout header would have to record types.
 - **Slang's own check that a compiled module is current** (`UseUpToDateBinaryModule`): deemed unacceptable because it rejects
   every module kept away from its source, as ngen's are.
 
@@ -188,6 +190,9 @@ the mesh example's material):**
 - The file system was asked for a `.slang-module` in every folder before each source, and for missing files by every path
   tried.
 - A material loaded under the name `mesh` fails with `E38202`, because `forward.slang` has loaded ngen's module of that name.
+- Slang's API takes matrices as row-major by default, and `slangc` as column-major: in a block of a `float3x4` then a
+  `float4`, the second is at offset 48 from the API and 64 from the build. With the session's default set to column-major both
+  give 64.
 - It was not run on macOS, and no pipeline was made from the SPIR-V.
 
 ## Lighting: a frame light pool, with light sets the meshes name

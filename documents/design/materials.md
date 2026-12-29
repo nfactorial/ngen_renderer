@@ -145,8 +145,12 @@ Materials are compiled ahead of time, by CMake through `slangc`.
   material is compiled from, and recompiles the material in process when one is saved. The frame
   waits for it.
   - **What is watched:** the material, its helpers, its shading model and ngen's own modules.
-  - **When it fails, or changes the layout:** a reload that fails, or that changes the parameter
-    layout, is rejected with an error, and the old pipelines stay in use.
+  - **When it fails, or changes the layout:** an edit that does not compile, or that
+    changes the parameter layout, is rejected with an error, and the old pipelines stay in use.
+    When the device refuses one of several materials made from the source, that one keeps its old
+    pipelines and the others are replaced.
+  - **What is not caught:** an edit that keeps the layout but changes an element type, or ngen's
+    own shader interfaces. The build does not catch these either.
   - **When it succeeds:** the new ones replace them behind the same handle. The old ones are freed
     once no frame in flight uses them.
 - **Shipping builds** contain only compiled SPIR-V, never the compiler: a game leaves the reload

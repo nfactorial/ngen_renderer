@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** material-reload
 > - **Status:** ready
-> - **Blocked by:** [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md), [Material store](renderer/material_store/material_store.md) › `Shader replacement`, [Material build](renderer/material_build/material_build.md) › `Layout and source as values`
+> - **Blocked by:** [Renderer](renderer/renderer.md), [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md), [Material store](renderer/material_store/material_store.md) › `Shader replacement`, [Material build](renderer/material_build/material_build.md) › `Layout and source as values`
 > - **Background (not needed to build):** Feature: [Graphics](README.md) · Design: [materials](../../design/materials.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -25,6 +25,9 @@ library of its own for desktop development builds, so a game ships without the c
 - Changing a material's parameter values, resources or layout. A changed layout needs the game built again.
 - Compiling on another thread, or keeping compiled modules between reloads.
 - Reporting the warnings of a compile that succeeds.
+- Catching an edit that keeps the parameter layout but changes what the game's C++ must supply: the element type of a
+  texture or buffer, the type of a value of the same size, or the blocks and push constants of ngen's own modules. The build
+  accepts these too, so they are the editor's responsibility in a reload as in a build.
 
 ## Constraints and key decisions
 
@@ -72,20 +75,28 @@ Owns which materials are watched, when their files are looked at, and the replac
 - Materials watched with an equal source and an equal layout share one entry, compiled once for all of them.
 - `watch` loads the source, for a source not watched yet, to learn which files it reads, and generates no code. It succeeds
   even when the source does not load; the next `update` that checks then returns that failure as the source's entry.
-- What a material draws is left as it was built until a file changes: `watch` does not compare the source with the build.
+- For a source not reloaded yet, what a material draws is left as it was built until a file changes: `watch` does not compare
+  the source with the build.
 - A source's files are every path its last load or compile asked for, whether or not the file exists, with the sources of
   the material and of `forward.slang`. After one that failed, they also keep the files from before it, with their
-  times at the check that led to it. So creating a missing
-  import, or mending a broken one, is a change.
+  times at the check that led to it. So creating a missing import, or mending a broken one, is a change.
 - `update` makes a check when 250 ms or more have passed since the last one, by `now`, and the first `update` always makes
-  one. Between checks it reads no file and allocates nothing.
-- A check reads each file's modification time, a file that cannot be read having none. A source is reloaded when a file's
-  time differs from what it was just before the file was last read for that source, and is the same as at the check
-  before, so a file still being written is left until it settles. The check before the first is the source's `watch`.
-- A failed source is not tried again until one of its files changes again.
-- A check first forgets each material the store says it does not contain (`contains`), and each source with none left.
-- A reload compiles the source, then calls `replaceShader` for each of its materials. When one fails the rest are still
-  tried, and the entry holds the first error. When the compile fails, no material is touched.
+  one. Between checks it reads no file and, in an optimised build, allocates nothing.
+- A check reads each file's modification time, a file that cannot be read having none. A file has changed when its
+  time differs from what it was just before the file was last read for that source, and has settled when its time is the same
+  as at the check before. A source is reloaded when at least one of its files has changed and every one that has changed has
+  settled, so nothing is compiled while a file is still being written. The check before the first is the source's `watch`.
+- Watching a material with a source that `update` has already reloaded successfully makes the source due at the next check,
+  with no file changed, so that the material catches up with the others. Every changed file must still have settled. All the
+  source's materials are then replaced again, and a failure is reported as any other.
+- A failed source is not tried again until one of its files changes again, or a material watched with it makes it due as
+  above.
+- A check first forgets each material the store says it does not contain (`contains`). A source is remembered for the
+  reloader's life, with its files and their times, but one with no material left is neither checked nor compiled until a
+  material is watched with it again.
+- A reload compiles the source, then calls `replaceShader` for each of its materials. When one fails it keeps its
+  old pipelines, the rest are still tried, and the entry holds the first error. When the compile fails or its layout is
+  refused, no material is touched.
 - A returned error's message begins `update: <the material's path>: `.
 
 **Acceptance (against `FakeDevice`, on copies of test materials in a folder of the test's own, times passed as `now` and
@@ -95,6 +106,8 @@ files' modification times set by the test):**
   500 ms one entry with that path and no error. `find` then gives a new pipeline and the group it gave before. `update` at
   750 ms returns nothing.
 - A file whose time changes again between the checks at 250 and 500 ms is not reloaded at 500 ms, and is at 750 ms.
+- With a material and its helper both changed before 250 ms, and the helper's time changed again between 250 and 500 ms, 500 ms
+  returns nothing and 750 ms one entry.
 - An edit to a helper that the material's helper imports reloads the material, and so does one to a game's shading model
   given by path, and one to a helper of that model.
 - An edit that does not compile gives one entry whose `InvalidArgument` holds the material's path and Slang's message with
@@ -103,8 +116,14 @@ files' modification times set by the test):**
   reloads. So does mending a new helper that did not compile.
 - Two materials created from one source are both replaced by one entry; with a second source watched and unedited, its
   material keeps its pipeline.
-- With one of the two destroyed the other is still reloaded; with both destroyed an edit returns nothing.
-- With the store's pipeline creation failing, the entry holds the device's error and `find` gives the old pipeline.
+- With one of the two destroyed the other is still reloaded; with both destroyed an edit returns nothing. A new
+  material then watched with that source is reloaded, once the edit has settled.
+- A material created from the build's SPIR-V and watched after its source was reloaded is reloaded by the next check, with no
+  file touched, and the check after that returns nothing. One watched before any reload waits for an edit.
+- With the store's pipeline creation failing, the entry holds the device's error and `find` gives the old pipeline. With it
+  failing for the first of two materials of one source alone, the entry holds that error, `find` gives the first its old
+  pipeline and the second a new one.
+- In an optimised build, an `update` between checks, with materials watched, allocates nothing.
 - A source that does not load when it is watched makes the first `update` return its failure, once.
 - `watch` with a null handle, and with an empty source, returns `InvalidArgument` naming `material` and `source`.
 
@@ -129,7 +148,8 @@ refuses a layout other than the expected one. Internal to the library, and the o
 **Requirements:**
 - The program is what `ngen_compile_material` links: `forward.slang` and the material, with entry points `vertexMain` and
   `fragmentMain`, to SPIR-V 1.3 with the entry points under their own names. The shading model is the one the material
-  imports. The import path is ngen's material folder, its lighting folder, the material's folder and, when the source gives
+  imports. Matrices are column-major unless a source says otherwise, as `slangc` has them, which is set on the session because
+  Slang's API takes them as row-major by default. The import path is ngen's material folder, its lighting folder, the material's folder and, when the source gives
   a model, the model's folder.
 - The material is loaded under a module name no file can have, because Slang refuses a second module of one name and a
   material may be called `mesh.slang`, as one of ngen's modules is.
@@ -156,6 +176,8 @@ refuses a layout other than the expected one. Internal to the library, and the o
   `kLayout` gives SPIR-V that is valid for Vulkan 1.1 (`spirv-val`) and has both entry points.
 - So it does for the test material with a field of every readable resource, for one with resources and no values, for one
   with a field that holds nothing, for one whose block is a texture and for one with no block.
+- For a material whose block holds an unqualified `float3x4` and then a `float4`, `compile` with its header's `kLayout`
+  succeeds: the `float4` is at offset 64, as the build places it.
 - A copy of a `Standard` material named `mesh.slang` compiles.
 - With a stale `.slang-module` beside a helper, the helper's source is what is compiled.
 - Each of these edits is refused, the message naming the field and the problem: a `float4` added; one removed; two of one
@@ -171,7 +193,7 @@ refuses a layout other than the expected one. Internal to the library, and the o
 **Read first:** `cmake/materials.cmake`, `cmake/material_reflection_check.cmake`, `cmake/material_block_check.cmake`,
 `cmake/shaders.cmake`, `ngen_renderer/shaders/material/forward.slang`, `ngen_renderer/include/ngen/renderer/material.h`,
 `ngen_renderer/include/ngen/renderer/material_layout.h`, `ngen_renderer/tests/CMakeLists.txt`,
-`ngen_renderer/tests/checked_fake_device.h`, `ngen_renderer/tests/material_draw.h`, and the SDK's `slang.h`
+`ngen_renderer/tests/checked_fake_device.h`, `ngen_renderer/tests/material_draw.h`, `ngen_rhi/tests/allocation_counter.h`, and the SDK's `slang.h`
 (`IGlobalSession`, `ISession::loadModuleFromSourceString`, `ISlangFileSystem`, `ProgramLayout`)
 
 **Touchpoints:**
@@ -206,7 +228,8 @@ tests.
 
 **Done when:**
 - *Agent-checkable:* every requirement and acceptance criterion in the body is covered by a test · the checks in `CLAUDE.md`
-  for the machine pass · with `-DNGEN_BUILD_MATERIAL_RELOAD=OFF` a clean configure and build succeed and nothing links Slang ·
+  for the machine pass · the test of an `update` between checks is run in `RelWithDebInfo` on Windows, because MSVC's Debug
+  containers allocate for themselves · with `-DNGEN_BUILD_MATERIAL_RELOAD=OFF` a clean configure and build succeed and nothing links Slang ·
   the Android example's `assembleDebug` succeeds · `ngen_renderer`'s `CMakeLists.txt` and sources name neither Slang's
   library nor this one.
 - *Human check:* none of its own; the milestone's check shows it.
