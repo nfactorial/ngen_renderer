@@ -209,7 +209,7 @@ refuses a layout other than the expected one. Internal to the library, and the o
 
 ### One-call material reload  [ready]
 
-**Blocked by:** [Material build](renderer/material_build/material_build.md) › `Build record with project paths`, [Material store](renderer/material_store/material_store.md), [Renderer](renderer/renderer.md)
+**Blocked by:** [Material build](renderer/material_build/material_build.md) › `Build record with project paths`, [Material store](renderer/material_store/material_store.md), [Renderer](renderer/renderer.md), [RHI](rhi/rhi.md)
 **Milestone:** [Simple material reload](../README.md)
 
 **Brief:** A game that links the reload library makes one call, `enableMaterialReload`, and its materials reload. Each
@@ -241,20 +241,31 @@ links it in every configuration but the release ones.
   one watched already keeps what it was watched with. So a material made with a `build` needs no `watch`, whenever it is
   made, and its source is reloaded until the last material sharing its shader is destroyed. When the handle that stood for
   a shader is destroyed, the one that takes its place is newly watched, so a source already reloaded is compiled once more."
+- **Add** (MaterialReloader › Requirements): "`watch` is for a material whose shader has no `build` in the store. Watching
+  one that has is the caller's mistake, which the header says and nothing checks."
+- **Add** (MaterialReloader › Requirements): "A material found through the store is watched from the check that finds it,
+  the first one due after it is made. An edit saved before that check counts as part of what was built, as one before
+  `watch` does, and shows with the next edit."
 - **Add** (MaterialReloader › Acceptance): "With no `watch` call, a material created with a `build` is reloaded by an edit;
   so is one created after the first `update`, and an instance whose base is destroyed after it. One created without a
-  `build` is not."
+  `build` is not. An edit made after a material is created and before the check that finds it reloads nothing; the next one
+  reloads it."
 - **Add** (MaterialReloader › Acceptance): "After `enableMaterialReload` on a renderer on a `FakeDevice`, frames rendered
   after an edit has settled draw the material's mesh item with a new pipeline, and the sink has one `Info`,
   `reloaded <path>`. An edit that does not compile sends one `Error` holding the path and Slang's message, and `render`
   still returns `Presented`."
+- **Add** (MaterialReloader › Acceptance): "In an optimised build, with `enableMaterialReload` called and a material found
+  by a check, a `render` between checks that would allocate nothing without the reloader allocates nothing with it."
 - **Add** (MaterialReloader › Acceptance, build): "A project that adds ngen, whose program calls `ngen_use_material_reload`
   and nothing else for reloading, has `NGEN_MATERIAL_RELOAD` defined in `Debug` and, on Windows, Slang's three libraries
-  beside it; in `Release` it has neither and does not link the library. With the option off it configures and builds
-  without the definition."
+  beside it; in `Release` it has neither and does not link the library. `RelWithDebInfo` is as `Debug` and `MinSizeRel` as
+  `Release`, all four from one configure where the generator has several configurations, each with an output folder of its
+  own. Where `NGEN_MATERIAL_RELOAD` is defined the program calls `enableMaterialReload`, and it links. So does a program
+  whose call is in a static library, both targets being given to `ngen_use_material_reload`. With the option off the
+  project configures and builds without the definition."
 - **Add** (Material store › MaterialStore › Interface): "`MaterialDescription` has `MaterialBuild build`, after `spirv`:
   `kBuild` of the material's layout header, or empty for a material whose build is not known. What it views outlives the
-  material, as the header's constants do. `create` does not check it, and drawing does not use it."
+  last material sharing the shader, instances included, as the header's constants do. `create` does not check it, and drawing does not use it."
 - **Add** (Material store › MaterialStore › Interface): "`struct BuiltMaterial { MaterialHandle material; MaterialBuild
   build; }` and `std::vector<BuiltMaterial> builtMaterials() const`: for each shader whose material was created with a
   `build`, in the order created, that build and one live material that uses the shader: the base while it lives, then the
@@ -265,7 +276,7 @@ links it in every configuration but the release ones.
 - **Add** (Renderer › Renderer › Interface): "`class FrameHook`, in `ngen/renderer/frame_hook.h`, an interface with
   `virtual void beforeFrame(MaterialStore &) = 0`, and `void Renderer::setFrameHook(std::unique_ptr<FrameHook>)`: the one
   hook `render` calls, replacing the one before it; null, as at first, is none. The renderer owns it and destroys it before
-  its materials."
+  its materials, those of a renderer that is assigned to included."
 - **Add** (Renderer › Renderer › Requirements): "`render` first calls the hook's `beforeFrame` with the renderer's
   materials, before it checks anything, so a shader the hook replaces is the one the frame draws with. It is called once by
   every `render`, whatever that returns. The hook does not call the renderer."
@@ -273,7 +284,11 @@ links it in every configuration but the release ones.
   in order: the frame hook, the budget's checks,".
 - **Add** (Renderer › Renderer › Acceptance): "A hook that replaces a material's shader has the frame of that `render` draw
   with the new pipeline. It is called once for a presented frame, a skipped one and one refused for its budget, and not
-  after `setFrameHook` with null. After the renderer is moved, the moved-to one calls it."
+  after `setFrameHook` with null. After the renderer is moved, the moved-to one calls it.
+  A renderer with a hook and a live material, when another is move-assigned to it, destroys its hook while that material is
+  still live, and then calls the other's hook."
+- **Add** (Renderer › Constraints and key decisions, after "So a `render` allocates nothing on the heap in the renderer"):
+  "What the frame hook allocates is the hook's."
 
 **Read first:** `ngen_material_reload/include/ngen/renderer/material_reloader.h`,
 `ngen_material_reload/source/material_reloader.cpp`, `ngen_renderer/source/material.cpp`,
@@ -298,8 +313,8 @@ opens with `// Spec: renderer. Behaviour changes go through it.` The readmes sho
 **Free:** how the store finds a shader's oldest material, and the hook class inside the library.
 **Guardrails:**
 - `ngen_renderer` names neither Slang nor the reload library: it knows only `FrameHook`.
-- `render` with no hook, and with a reloader between two checks, allocates nothing in an optimised build: `builtMaterials()`
-  is called only when a check is due.
+- `render` with no hook allocates what it did before: nothing, but for an error and a sprite pair's new group. A reloader
+  adds nothing to that between two checks in an optimised build: `builtMaterials()` is called only when a check is due.
 - With a multi-configuration generator one configure serves every configuration, so the link, the definition and the copy
   are each conditional on the configuration built, not on `CMAKE_BUILD_TYPE`.
 
