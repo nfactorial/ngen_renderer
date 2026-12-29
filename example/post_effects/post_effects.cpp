@@ -257,6 +257,7 @@ namespace example
     {
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
+        description.build = glow_material_layout::kBuild;
         description.parameters = parameterBytes(kCubes[0]);
         description.stageLists = {sceneList_};
         auto base = renderer_->materials().create(description);
@@ -454,17 +455,6 @@ namespace example
             return added;
         }
         return sprites_.draw(frame, size);
-    }
-
-    std::vector<SceneMaterial> PostEffects::materials() const
-    {
-        // The cubes share one shader, so the first stands for all of them.
-        std::vector<SceneMaterial> materials = sprites_.materials();
-        if (!cubes_[0].isNull())
-        {
-            materials.push_back({cubes_[0], glow_material_layout::kSource, glow_material_layout::kLayout});
-        }
-        return materials;
     }
 
     void PostEffects::destroy() noexcept

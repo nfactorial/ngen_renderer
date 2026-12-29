@@ -3,8 +3,6 @@
 
 #include <ngen/error.h>
 #include <ngen/platform/window.h>
-#include <ngen/renderer/material.h>
-#include <ngen/renderer/material_layout.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
@@ -62,14 +60,6 @@ namespace example
         size_t actionCount_ = 0;
     };
 
-    // A live material of a scene, and what it was built from and with: kSource and kLayout of its layout header.
-    struct SceneMaterial
-    {
-        ngen::renderer::MaterialHandle material;
-        ngen::renderer::MaterialSource source;
-        ngen::renderer::MaterialLayout layout;
-    };
-
     // What one example draws. example::run owns the window, device and renderer; the scene owns its own resources.
     class Scene
     {
@@ -89,10 +79,6 @@ namespace example
         // example.
         [[nodiscard]] virtual std::expected<void, ngen::Error> draw(SceneFrame &frame,
                                                                     ngen::platform::PixelSize size) = 0;
-
-        // One of each group of the scene's live materials that share a shader, those of a scene it owns included, so
-        // that their sources can be reloaded. Empty for a scene with no materials, before create and after destroy.
-        [[nodiscard]] virtual std::vector<SceneMaterial> materials() const = 0;
 
         // Destroys what create made; safe after a failed or missing create, and when called twice. run calls it
         // before it destroys the renderer and device, which the scene's destructor (running in the caller) is too
@@ -129,7 +115,7 @@ namespace example
 
     // Runs one example: starts SDL, creates the window, the device and the renderer as `options` say, creates the
     // scene, runs the frame loop until the window is closed, shuts down in reverse order and returns the exit status
-    // (0, or 1 after printing a failure once). Where ngen_material_reload is built, the frame loop reloads the scene's
-    // materials when their sources are saved; a reload that fails goes to the device's message sink alone.
+    // (0, or 1 after printing a failure once). Where NGEN_MATERIAL_RELOAD is defined, the renderer reloads the
+    // scene's materials when their sources are saved; a reload that fails goes to the device's message sink alone.
     [[nodiscard]] int run(Scene &scene, const RunOptions &options = {});
 } // namespace example

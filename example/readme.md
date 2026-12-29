@@ -23,8 +23,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
     die's resolution may be and `--samples <n>` (1, 2, 4 or 8) its samples per pixel. The pattern a game copies to draw
     its scene below the display's resolution. Not built for Android.
   - `example_support` (`support/`): the static library they share (start-up, frame loop, shutdown, shader loading,
-    the cube, the die, material parameters, textures, matrices, projection, the pipeline cache file and material
-    reloading).
+    the cube, the die, material parameters, textures, matrices, projection and the pipeline cache file, and turning
+    material reloading on).
     Each executable supplies a `Scene`.
 - **Material reloading:** on Windows and macOS, the examples that draw materials (mesh, materials, instances, post
   effects, photometric and upscaled) recompile a material while they run, when a file it is compiled from is saved: its
@@ -38,8 +38,8 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   ```
 
   On macOS, `./example_mesh` prints to the terminal. An edit that fails leaves the old look, and the example keeps
-  running. `--verbose`, which only `example_materials` takes, also prints each reload that succeeded. A build with
-  `-DNGEN_BUILD_MATERIAL_RELOAD=OFF`, and Android, run without it.
+  running. `--verbose`, which only `example_materials` takes, also prints each reload that succeeded. A `Release` or
+  `MinSizeRel` build, one configured with `-DNGEN_BUILD_MATERIAL_RELOAD=OFF`, and Android, run without it.
 - **Shaders** are written in [Slang](https://shader-slang.org/): the triangle's and the post effects' are in
   `shaders/`, and the mesh's, materials', instances', post effects', photometric's and upscaled's materials are
   beside their examples. The build compiles them to SPIR-V with `slangc`
@@ -51,7 +51,9 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   material; `example_upscaled_wrong_argument` (the same script), which runs `example_upscaled` with a wrong argument;
   `example_support_tests` (the frame step, the projection and the parameter bytes);
   `example_draw_frame_tests` (one frame of the frame loop, the cube's buffers and the die's buffers and texture, on
-  the fake device, and the reporting of reloads);
+  the fake device);
+  `example_run_reload_tests` (that `run` reloads a scene's materials and prints what it reloads, on a real device;
+  labelled `gpu`, built where `ngen_material_reload` is, and skipped in `Release` and `MinSizeRel`);
   `example_allocation_tests` (the heap allocations of a warmed-up frame of the instances, mesh and post effects scenes
   on a real device; Windows only, run in `RelWithDebInfo` only, labelled `gpu` and `allocation`);
   `example_triangle_tests` (the triangle scene on the fake device);

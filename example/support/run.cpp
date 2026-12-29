@@ -3,9 +3,6 @@
 
 #include "draw_frame.h"
 #include "failure.h"
-#ifdef NGEN_EXAMPLE_MATERIAL_RELOAD
-#include "material_reload.h"
-#endif
 #include "message_sink.h"
 #include "pipeline_cache_file.h"
 
@@ -13,6 +10,9 @@
 #include <ngen/platform/event_loop.h>
 #include <ngen/platform/sdl_window.h>
 #include <ngen/platform/window.h>
+#ifdef NGEN_MATERIAL_RELOAD
+#include <ngen/renderer/material_reloader.h>
+#endif
 #include <ngen/renderer/renderer.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/vulkan/vulkan_device.h>
@@ -21,7 +21,6 @@
 
 #include <expected>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -76,72 +75,6 @@ namespace
         ngen::platform::SdlWindow &window_;
     };
 
-#ifdef NGEN_EXAMPLE_MATERIAL_RELOAD
-    // Reloads the scene's materials when their sources are saved, reporting each reload to `sink`. It is destroyed
-    // before the renderer whose materials it watches.
-    class SceneReloading
-    {
-    public:
-        // Watches the scene's materials, once it is created. A scene with none starts no reloader.
-        [[nodiscard]] static std::expected<SceneReloading, ngen::Error> create(const example::Scene &scene,
-                                                                               const ngen::rhi::MessageSink &sink)
-        {
-            SceneReloading reloading(sink);
-            const auto materials = scene.materials();
-            if (materials.empty())
-            {
-                return reloading;
-            }
-            auto reloader = ngen::renderer::MaterialReloader::create();
-            if (!reloader)
-            {
-                return std::unexpected(std::move(reloader.error()));
-            }
-            for (const auto &material : materials)
-            {
-                if (auto watched = reloader->watch(material.material, material.source, material.layout); !watched)
-                {
-                    return std::unexpected(std::move(watched.error()));
-                }
-            }
-            reloading.reloader_.emplace(std::move(*reloader));
-            return reloading;
-        }
-
-        // Called before each frame is drawn.
-        void update(ngen::renderer::MaterialStore &store)
-        {
-            if (reloader_)
-            {
-                example::reportReloads(reloader_->update(store), sink_);
-            }
-        }
-
-    private:
-        explicit SceneReloading(ngen::rhi::MessageSink sink) : sink_(std::move(sink))
-        {
-        }
-
-        std::optional<ngen::renderer::MaterialReloader> reloader_;
-        ngen::rhi::MessageSink sink_;
-    };
-#else
-    // A build without ngen_material_reload reloads nothing.
-    class SceneReloading
-    {
-    public:
-        [[nodiscard]] static std::expected<SceneReloading, ngen::Error> create(const example::Scene &,
-                                                                               const ngen::rhi::MessageSink &)
-        {
-            return SceneReloading{};
-        }
-
-        void update(ngen::renderer::MaterialStore &)
-        {
-        }
-    };
-#endif
-
     // Forwards the window's events to the device. Returns false once the window asks to close, which stops the loop.
     std::expected<bool, ngen::Error> forwardWindowEvents(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
                                                          const std::span<const ngen::platform::WindowEvent> events)
@@ -184,8 +117,7 @@ namespace
     // Runs the frame loop through the platform's event loop; the device waits idle after it ends, by closing or by
     // an error, before the caller destroys the scene and device.
     std::expected<void, ngen::Error> runFrameLoop(ngen::platform::SdlWindow &window, ngen::rhi::Device &device,
-                                                  ngen::renderer::Renderer &renderer, example::Scene &scene,
-                                                  SceneReloading &reloading)
+                                                  ngen::renderer::Renderer &renderer, example::Scene &scene)
     {
         example::SceneFrame frame;
         auto result = ngen::platform::runEventLoop(
@@ -194,7 +126,6 @@ namespace
             { return forwardWindowEvents(window, device, events); },
             [&]() -> std::expected<ngen::platform::FramePace, ngen::Error>
             {
-                reloading.update(renderer.materials());
                 const auto step = example::drawFrame(scene, renderer, frame, window.pixelSize());
                 if (!step)
                 {
@@ -275,19 +206,20 @@ namespace
             return std::unexpected(std::move(renderer.error()));
         }
 
+#ifdef NGEN_MATERIAL_RELOAD
+        if (auto enabled = ngen::renderer::enableMaterialReload(**renderer, sink); !enabled)
+        {
+            return std::unexpected(std::move(enabled.error()));
+        }
+#endif
+
         const SceneGuard guard(scene);
         if (auto created = scene.create(**device, **renderer); !created)
         {
             return std::unexpected(std::move(created.error()));
         }
 
-        auto reloading = SceneReloading::create(scene, sink);
-        if (!reloading)
-        {
-            return std::unexpected(std::move(reloading.error()));
-        }
-
-        if (auto ran = runFrameLoop(**window, **device, **renderer, scene, *reloading); !ran || cachePath.empty())
+        if (auto ran = runFrameLoop(**window, **device, **renderer, scene); !ran || cachePath.empty())
         {
             return ran;
         }

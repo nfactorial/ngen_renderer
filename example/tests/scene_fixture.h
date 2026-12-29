@@ -137,39 +137,39 @@ namespace example::tests
                 static_cast<size_t>(found - forwarding.createdBindGroups.begin()));
         }
 
-        // What reloading asks of materials(), for a scene with materials: nothing before create and after destroy;
-        // between them `count` entries, each a live material built from `materialFile` with `layout`, such that
-        // replacing the shader of each, with the compiled one at `materialPath`, gives every mesh item of the next
-        // frame another pipeline.
+        // What reloading asks of the store, for a scene with materials: its builtMaterials() is empty before create and
+        // after destroy; between them it has `count` entries, one for each shader, each a live material built from
+        // `materialFile` with `layout`, such that replacing the shader of each, with the compiled one at
+        // `materialPath`, gives every mesh item of the next frame another pipeline.
         void expectMaterialsToBeReloadable(const char *const materialPath, const size_t count,
                                            const std::string_view materialFile,
                                            const ngen::renderer::MaterialLayout &layout)
         {
             const auto bytes = example::loadShader(materialPath);
             ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
-            EXPECT_TRUE(scene->materials().empty());
+            EXPECT_TRUE(renderer->materials().builtMaterials().empty());
             ASSERT_NO_FATAL_FAILURE(createScene());
 
-            const std::vector<example::SceneMaterial> materials = scene->materials();
+            const std::vector<ngen::renderer::BuiltMaterial> materials = renderer->materials().builtMaterials();
             ASSERT_EQ(materials.size(), count);
-            for (const example::SceneMaterial &entry : materials)
+            for (const ngen::renderer::BuiltMaterial &entry : materials)
             {
                 EXPECT_TRUE(renderer->materials().contains(entry.material));
-                const std::filesystem::path source = fromRoot(entry.source.material);
-                EXPECT_TRUE(std::filesystem::is_regular_file(source)) << entry.source.material;
+                const ngen::renderer::MaterialSource &built = entry.build.source;
+                const std::filesystem::path source = fromRoot(built.material);
+                EXPECT_TRUE(std::filesystem::is_regular_file(source)) << built.material;
                 EXPECT_EQ(source.filename(), pathOf(materialFile));
                 // A model of the game's, when the material has one.
-                EXPECT_TRUE(entry.source.model.empty() ||
-                            std::filesystem::is_regular_file(fromRoot(entry.source.model)));
-                EXPECT_EQ(entry.layout.parameterSize, layout.parameterSize);
-                EXPECT_EQ(entry.layout.fields.data(), layout.fields.data());
-                EXPECT_EQ(entry.layout.resources.data(), layout.resources.data());
+                EXPECT_TRUE(built.model.empty() || std::filesystem::is_regular_file(fromRoot(built.model)));
+                EXPECT_EQ(entry.build.layout.parameterSize, layout.parameterSize);
+                EXPECT_EQ(entry.build.layout.fields.data(), layout.fields.data());
+                EXPECT_EQ(entry.build.layout.resources.data(), layout.resources.data());
             }
 
             const example::SceneFrame before = drawnFrame();
             const std::vector<ngen::rhi::PipelineHandle> old = meshPipelines(before);
             ASSERT_FALSE(old.empty());
-            for (const example::SceneMaterial &entry : materials)
+            for (const ngen::renderer::BuiltMaterial &entry : materials)
             {
                 const auto replaced = renderer->materials().replaceShader(entry.material, *bytes);
                 ASSERT_TRUE(replaced.has_value()) << replaced.error().message;
@@ -184,7 +184,7 @@ namespace example::tests
             static_cast<void>(render(next));
 
             scene->destroy();
-            EXPECT_TRUE(scene->materials().empty());
+            EXPECT_TRUE(renderer->materials().builtMaterials().empty());
         }
 
         // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps, and
