@@ -46,6 +46,8 @@ namespace ngen::renderer::tests
         size_t bindGroupsAllowed = SIZE_MAX;
         size_t pipelinesAllowed = SIZE_MAX;
         size_t writesAllowed = SIZE_MAX;
+        // createTexture fails once this many have succeeded.
+        size_t texturesAllowed = SIZE_MAX;
         // createPipeline fails for this many calls and then works again, so a test can fail the first of several.
         size_t pipelineCallsToFail = 0;
 
@@ -196,6 +198,10 @@ namespace ngen::renderer::tests
         }
         std::expected<rhi::TextureHandle, ngen::Error> createTexture(const rhi::TextureDescription &d) override
         {
+            if (textureDescriptions.size() >= texturesAllowed)
+            {
+                return std::unexpected(lost("createTexture failed for the test"));
+            }
             auto created = inner_.createTexture(d);
             if (created)
             {

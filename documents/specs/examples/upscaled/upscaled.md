@@ -1,7 +1,7 @@
 # Upscaled example — Spec
 
 > - **Template:** v1 · **ID:** example-upscaled
-> - **Status:** ready
+> - **Status:** built
 > - **Blocked by:** [Example application](../example.md), [Sprites example](../sprites/sprites.md), [Renderer](../../graphics/renderer/renderer.md), [Materials](../../graphics/renderer/material/material.md), [Material build](../../graphics/renderer/material_build/material_build.md), [Material store](../../graphics/renderer/material_store/material_store.md), [Forward lighting](../../graphics/renderer/lighting/lighting.md), [RHI](../../graphics/rhi/rhi.md), [RHI descriptions](../../graphics/rhi/descriptions/descriptions.md)
 > - **Background (not needed to build):** Feature: [Example application](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
@@ -67,9 +67,9 @@ draws the frame above.
 **Requirements:**
 - The arguments are `--max-size <width>x<height>` and `--samples <n>`, each optional, in either order, the value being the
   argument after the name. One not given keeps its default, and the last counts when one is given twice.
-- `<width>` and `<height>` are whole numbers from 1 to `kMaxTextureSize`, in decimal digits alone, and `<n>` is 1, 2, 4 or 8. Any
-  other value, a missing one, and an argument that is neither name are `InvalidArgument`, whose message names the argument and,
-  for a value, says what it takes.
+- `<width>` and `<height>` are whole numbers from 1 to `kMaxTextureSize`, in decimal digits alone, and `<n>` is exactly `1`, `2`,
+  `4` or `8`, so `04` is refused. Any other value, a missing one, and an argument that is neither name are `InvalidArgument`,
+  whose message names the argument and, for a value, says what it takes.
 - `main` parses the arguments first, then loads the material. A failure of either is reported with `reportFailure` and
   exits with status 1, before `run`.
 - `renderSize` takes each side of the window's size as at least 1, giving W × H, and with M the maximum's width and N its
@@ -78,7 +78,7 @@ draws the frame above.
   - otherwise, when W × N ≥ H × M, a width of M and a height of H × M / W;
   - otherwise a height of N and a width of W × N / H.
 
-  The computed side is rounded to the nearest whole number and is at least 1. The products are computed without overflow for
+  The computed side is rounded to the nearest whole number, halves up, and is at least 1. The products are computed without overflow for
   any window.
 - It runs with `upscaledConfiguration` of the samples asked for, and otherwise the default options, so the window itself has one
   sample per pixel. A sample count the device cannot draw with is a start-up failure, with the device's error. `create` fails with
@@ -141,43 +141,3 @@ draws the frame above.
 | Ambient | each 0 – 1 | (0.05, 0.05, 0.05) | |
 | Light intensity | 0 – 10 | 3 | |
 | Clear colour (alpha 1) | each 0 – 1 | (0.02, 0.02, 0.03) | |
-
-## Build
-
-**Milestone:** [Upscaled rendering](../../README.md)
-
-**Read first:** `example/photometric/` (the closest scene: the shared die, drawn to textures that follow the window) and its tests,
-`example/mesh/mesh.cpp` (a sprite that shows a texture, and an owned sprites scene), `example/support/scene.h`,
-`example/support/texture.h`, `example/support/die.h`, `example/support/failure.h`, `example/tests/scene_fixture.h`,
-`example/tests/ivory_material_tests.cpp`, `example/tests/missing_shader.cmake`, `example/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/upscaled/main.cpp`, `upscaled.h`, `upscaled.cpp`, `die_material.slang` | create | code |
-| `example/tests/upscaled_tests.cpp`, `example/tests/die_material_tests.cpp` | create | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md`, `readme.md` | modify | code |
-
-**Fixed:** the target names, paths, arguments and the interface above. Each created file opens with
-`// Spec: example-upscaled. Behaviour changes go through it.`
-**Free:** whether the arguments and the render size have files of their own, the split of `upscaled.cpp` into helpers, and how the
-run with a wrong argument is tested.
-**Guardrails:**
-- The sprite that shows Scene is sized from the window's W × H and the textures from R: the two agree only when the maximum is no
-  smaller than the window.
-- The samples asked for are the "Scene" list's and its textures', and `RunOptions::sampleCount` stays 1, because the window holds
-  only sprites.
-- The textures follow R, not the window: resizing a window that is past the maximum in the same shape remakes nothing.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test, bar the run that is closed by hand ·
-  CLAUDE.md's checks pass for the machine in use, existing tests each checking what they checked.
-- *Human check:* from the example's build folder, run `./example_upscaled`, then `./example_upscaled --max-size 320x240`, then the
-  second again with `--samples 4`. The die fills the same part of the window each time. In the second it is visibly softer and its
-  edges coarser, and in the third its edges are smoother. The sprites over it are equally sharp in all three. Resize the window to
-  a wide and then a tall shape: the die is never stretched out of shape. Close each, and see that it printed nothing.
-
-**Delegation:** Sonnet implementer, full review: a new example with stated requirements, and the pattern games will copy. Its knobs
-are settled by `L-tweak` at the human check.

@@ -170,8 +170,8 @@ endif()
 example_configure(example_triangle)
 example_add_shader(example_triangle triangle)
 
-# The sprites, mesh, materials, instances, post effects and photometric examples are not built for Android: the APK
-# packages the triangle only.
+# The sprites, mesh, materials, instances, post effects, photometric and upscaled examples are not built for Android:
+# the APK packages the triangle only.
 if (NOT ANDROID)
     add_executable(example_sprites sprites/main.cpp sprites/sprites.cpp)
     example_configure(example_sprites)
@@ -198,12 +198,18 @@ if (NOT ANDROID)
     add_executable(example_photometric photometric/main.cpp photometric/photometric.cpp)
     example_configure(example_photometric)
     example_add_material(example_photometric ivory photometric/ivory_material.slang)
+
+    # The upscaled example draws the sprites over its upscaled die, so it compiles the sprites' scene too.
+    add_executable(example_upscaled upscaled/main.cpp upscaled/upscaled.cpp sprites/sprites.cpp)
+    example_configure(example_upscaled)
+    example_add_material(example_upscaled die upscaled/die_material.slang)
 endif()
 
 # With a compiled shader (the triangle's or the post effects') or material (the mesh's, the materials', the instances',
-# the post effects' or the photometric's) missing, the example reports it and exits with status 1, printing nothing to
-# stdout. Each example, run and closed, exits with status 0 and prints nothing: that needs a GPU and a window, so it is
-# checked by running them (the human check), not here.
+# the post effects', the photometric's or the upscaled's) missing, or with a wrong argument to the upscaled example, the
+# example reports it and exits with status 1, printing nothing to stdout. Each example, run and closed, exits with
+# status 0 and prints nothing: that needs a GPU and a window, so it is checked by running them (the human check), not
+# here.
 if (NGEN_BUILD_TESTS)
     add_executable(example_support_tests tests/frame_step_tests.cpp tests/projection_tests.cpp
         tests/parameters_tests.cpp support/projection.cpp)
@@ -298,6 +304,26 @@ if (NGEN_BUILD_TESTS)
             SOURCES tests/photometric_tests.cpp tests/ivory_material_tests.cpp photometric/photometric.cpp
             DEFINITIONS NGEN_TEST_IVORY_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_photometric_shaders/ivory.spv"
             GPU_TESTS "IvoryMaterial*"
+        )
+
+        example_add_missing_file_test(example_upscaled_missing_material EXAMPLE example_upscaled MISSING die)
+        # The material is missing too: the arguments are read first, so the wrong one is what is reported.
+        add_test(NAME example_upscaled_wrong_argument
+            COMMAND ${CMAKE_COMMAND}
+                -DEXAMPLE=$<TARGET_FILE:example_upscaled>
+                "-DARGUMENTS=--samples 3"
+                "-DEXPECTED=--samples takes 1, 2, 4 or 8: got '3'"
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/example_upscaled_wrong_argument_cwd
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/missing_shader.cmake
+        )
+
+        # The upscaled example's arguments, render size and scene on the fake device and, on a real device and labelled
+        # gpu, what its material outputs.
+        example_add_scene_tests(example_upscaled_tests
+            EXAMPLE example_upscaled
+            SOURCES tests/upscaled_tests.cpp tests/die_material_tests.cpp upscaled/upscaled.cpp sprites/sprites.cpp
+            DEFINITIONS NGEN_TEST_DIE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_upscaled_shaders/die.spv"
+            GPU_TESTS "DieMaterial*"
         )
 
         # The heap allocations of a warmed-up frame of three scenes, on a real device. Windows alone, because on macOS

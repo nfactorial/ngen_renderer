@@ -13,7 +13,8 @@ interface (the RHI).
   materials when their Slang source is saved.
 - [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with
   glowing spots, a tile of each material blend mode, a grid of cubes that are instances of one material, glowing cubes
-  with bloom and tone mapping, and a die lit in real units, through the above.
+  with bloom and tone mapping, a die lit in real units, and a die drawn below the window's resolution and upscaled,
+  through the above.
 
 See [documents/design/renderer.md](documents/design/renderer.md) for the planned structure.
 
@@ -30,8 +31,8 @@ cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
 The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`, `example_instances`,
-`example_post_effects`, `example_photometric`) are written to `build/windows/example/Debug/`; all but `example_sprites` have their compiled
-shaders in a `shaders` folder beside them. Run those
+`example_post_effects`, `example_photometric`, `example_upscaled`) are written to `build/windows/example/Debug/`; all
+but `example_sprites` have their compiled shaders in a `shaders` folder beside them. Run those
 from that folder, as they load their shader by relative path.
 
 # Running the tests
@@ -40,8 +41,8 @@ ctest --test-dir build/windows -C Debug --output-on-failure     # macOS: ctest -
 ```
 This includes `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
 reports the missing file and exits with status 1, and the same for the materials of `example_mesh`,
-`example_materials`, `example_instances` and `example_photometric`, and for the material and the shader of
-`example_post_effects`.
+`example_materials`, `example_instances`, `example_photometric` and `example_upscaled`, and for the material and the
+shader of `example_post_effects`.
 
 Options (pass with `-D<option>=ON|OFF`):
 - `NGEN_BUILD_EXAMPLE` (default ON): the example applications.
