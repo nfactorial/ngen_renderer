@@ -762,6 +762,41 @@ TEST_F(VulkanRendererShadingTest, AStoredMaterialReadsBothUvSetsWithTwoAndUv0For
     }
 }
 
+// unlit_probe_swapped has unlit_probe's block and gives its colour with red and blue swapped.
+TEST_F(VulkanRendererShadingTest, AStoredMaterialWhoseShaderIsReplacedDrawsAsTheOtherShaderWithItsOwnParameters)
+{
+    const UnlitParameters parameters{{0.8f, 0.4f, 0.2f, 1.0f}};
+    const std::span<const std::byte> bytes = std::as_bytes(std::span(&parameters, 1));
+    const std::vector<std::byte> code = loadSpirv(NGEN_TEST_UNLIT_PROBE_PATH);
+    ASSERT_FALSE(code.empty()) << "the compiled material is missing: " << NGEN_TEST_UNLIT_PROBE_PATH;
+    const std::vector<std::byte> swapped = loadSpirv(NGEN_TEST_UNLIT_PROBE_SWAPPED_PATH);
+    ASSERT_FALSE(swapped.empty()) << "the compiled material is missing: " << NGEN_TEST_UNLIT_PROBE_SWAPPED_PATH;
+
+    MaterialDescription description;
+    description.spirv = code;
+    description.parameters.assign(bytes.begin(), bytes.end());
+    description.frontFace = FrontFace::Clockwise;
+    description.depth = false;
+    MaterialStore store(device(), Renderer::frameGroupLayout(), Renderer::passGroupLayout());
+    const auto material = store.create(description);
+    ASSERT_TRUE(material.has_value()) << material.error().message;
+    description.spirv = swapped;
+    const auto other = store.create(description);
+    ASSERT_TRUE(other.has_value()) << other.error().message;
+
+    const auto drawn = [&](const MaterialHandle handle) {
+        const MaterialBinding binding = *store.find(handle);
+        return drawBound(binding.pipeline, binding.group, {});
+    };
+    expectColor(drawn(*material), {0.8, 0.4, 0.2, 1.0}, 1);
+
+    const auto replaced = store.replaceShader(*material, swapped);
+    ASSERT_TRUE(replaced.has_value()) << replaced.error().message;
+
+    expectColor(drawn(*other), {0.2, 0.4, 0.8, 1.0}, 1);
+    expectColor(drawn(*material), {0.2, 0.4, 0.8, 1.0}, 1);
+}
+
 // Over a grey, so that what a blend does with what is behind shows in every channel.
 TEST_F(VulkanRendererShadingTest, AStoredMaterialMeetsWhatIsBehindItAsItsBlendSays)
 {

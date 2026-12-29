@@ -113,6 +113,17 @@ namespace ngen::renderer
             return std::visit([](const auto &bound) { return bindingKind(bound); }, element);
         }
 
+        // `call` begins the message.
+        [[nodiscard]] std::expected<void, ngen::Error> validateSpirv(const std::span<const std::byte> spirv,
+                                                                     const std::string &call)
+        {
+            if (spirv.empty() || spirv.size() % 4 != 0)
+            {
+                return invalid(call + ": spirv is empty or its size is not a multiple of 4");
+            }
+            return {};
+        }
+
         // Each entry has elements, all of one kind, and the default dimension unless they are textures. `call` begins
         // the message.
         [[nodiscard]] std::expected<void, ngen::Error> validate(const std::span<const MaterialResource> resources,
@@ -185,9 +196,9 @@ namespace ngen::renderer
         [[nodiscard]] std::expected<void, ngen::Error> validate(const MaterialDescription &description,
                                                                 const size_t targetCount)
         {
-            if (description.spirv.empty() || description.spirv.size() % 4 != 0)
+            if (auto valid = validateSpirv(description.spirv, "create"); !valid)
             {
-                return invalid("create: spirv is empty or its size is not a multiple of 4");
+                return valid;
             }
             if (description.parameters.size() % 16 != 0 || description.parameters.size() > kMaxParameterBytes)
             {
@@ -249,8 +260,8 @@ namespace ngen::renderer
             return variants;
         }
 
-        rhi::GraphicsPipelineDescription pipelineDescription(const rhi::ShaderHandle shader,
-                                                             const MaterialDescription &description,
+        // The variant's pipeline, its entry points naming no shader yet.
+        rhi::GraphicsPipelineDescription pipelineDescription(const MaterialDescription &description,
                                                              const rhi::BindGroupLayout &frameLayout,
                                                              const rhi::BindGroupLayout &passLayout,
                                                              const rhi::BindGroupLayout &materialLayout,
@@ -258,8 +269,8 @@ namespace ngen::renderer
         {
             const BlendState &state = variant.state;
             rhi::GraphicsPipelineDescription pipeline;
-            pipeline.vertex = {shader, "vertexMain"};
-            pipeline.fragment = {shader,
+            pipeline.vertex = {{}, "vertexMain"};
+            pipeline.fragment = {{},
                                  "fragmentMain",
                                  {{kAlphaTestConstant, state.alphaTest},
                                   {kAlphaCutoffConstant, std::bit_cast<uint32_t>(description.cutoff)},
@@ -284,6 +295,58 @@ namespace ngen::renderer
             }
             pipeline.targets = variant.targets;
             return pipeline;
+        }
+
+        // One pipeline of a program: what it is made from, the shader aside, and the stage lists drawn with it.
+        struct ProgramPipeline
+        {
+            rhi::GraphicsPipelineDescription description;
+            std::vector<StageListId> stageLists;
+        };
+
+        // A shader and the pipelines made from it.
+        struct CompiledProgram
+        {
+            DeviceResources resources;
+            // By stage list index; null for a list the material doesn't name.
+            std::vector<rhi::PipelineHandle> pipelines;
+        };
+
+        // Creates the shader, then each pipeline in order, with `listCount` stage lists to give pipelines for. A step
+        // that fails destroys what was created and returns the device's error.
+        [[nodiscard]] std::expected<CompiledProgram, ngen::Error> compile(
+            rhi::Device &device, const std::span<const std::byte> spirv,
+            const std::span<const ProgramPipeline> pipelines, const size_t listCount)
+        {
+            // Owns what is created, so an early return destroys it; room is reserved before each handle is created so
+            // recording it cannot fail and leak it.
+            CompiledProgram compiled{DeviceResources(device), std::vector<rhi::PipelineHandle>(listCount)};
+            compiled.resources.reserve({.pipelines = pipelines.size(), .shaders = 1});
+
+            auto shader = device.createShader(rhi::ShaderDescription{spirv});
+            if (!shader)
+            {
+                return std::unexpected(std::move(shader.error()));
+            }
+            compiled.resources.add(*shader);
+
+            for (const ProgramPipeline &made : pipelines)
+            {
+                rhi::GraphicsPipelineDescription description = made.description;
+                description.vertex.shader = *shader;
+                description.fragment.shader = *shader;
+                auto pipeline = device.createPipeline(description);
+                if (!pipeline)
+                {
+                    return std::unexpected(std::move(pipeline.error()));
+                }
+                compiled.resources.add(*pipeline);
+                for (const StageListId list : made.stageLists)
+                {
+                    compiled.pipelines[list.index] = *pipeline;
+                }
+            }
+            return compiled;
         }
 
         // A material's place in the parameter storage, released when it is destroyed. A default-constructed or
@@ -337,13 +400,15 @@ namespace ngen::renderer
 
     struct MaterialStore::Impl
     {
-        // What a material and its instances share: the shader and pipelines, the shape of each one's group and the
-        // vertex layout the pipelines read.
+        // What a material and its instances share: the shader and pipelines, what the pipelines are made from, the
+        // shape of each one's group, the vertex layout the pipelines read and which materials those are.
         struct Program
         {
-            DeviceResources resources;
-            // By stage list index; null for a list the material doesn't name.
-            std::vector<rhi::PipelineHandle> pipelines;
+            CompiledProgram compiled;
+            // In the order they are made.
+            std::vector<ProgramPipeline> pipelines;
+            // The live materials sharing this, whose bindings change when its shader is replaced.
+            std::vector<MaterialHandle> materials;
             rhi::BindGroupLayout layout;
             size_t parameterBytes = 0;
             VertexLayout vertexLayout = VertexLayout::OneUvSet;
@@ -355,9 +420,9 @@ namespace ngen::renderer
         struct Material
         {
             ParameterPlace parameters;
-            std::shared_ptr<const Program> program;
+            std::shared_ptr<Program> program;
             DeviceResources group;
-            // By stage list index, as the program's pipelines are.
+            // By stage list index, as the program's compiled pipelines are.
             std::vector<MaterialBinding> bindings;
         };
 
@@ -371,13 +436,13 @@ namespace ngen::renderer
         // Stores the parameters (when there are any), creates the bind group (when the program's layout is not empty)
         // and records the material. A failing step gives up what this call took, and its share of the program.
         // `values` and `resources` are those the program's layout was made for, or give the same one.
-        [[nodiscard]] std::expected<MaterialHandle, ngen::Error> add(std::shared_ptr<const Program> program,
+        [[nodiscard]] std::expected<MaterialHandle, ngen::Error> add(std::shared_ptr<Program> program,
                                                                      const std::span<const std::byte> values,
                                                                      const std::span<const MaterialResource> resources)
         {
             // The material owns what it takes and creates, so an early return gives it all up.
             Material material{{}, std::move(program), DeviceResources(device), {}};
-            for (const rhi::PipelineHandle pipeline : material.program->pipelines)
+            for (const rhi::PipelineHandle pipeline : material.program->compiled.pipelines)
             {
                 material.bindings.push_back({pipeline, {}, material.program->vertexLayout});
             }
@@ -423,7 +488,10 @@ namespace ngen::renderer
                 }
             }
 
-            return materials.insert(std::move(material));
+            Program &shared = *material.program;
+            const MaterialHandle handle = materials.insert(std::move(material));
+            shared.materials.push_back(handle);
+            return handle;
         }
 
         rhi::Device &device;
@@ -453,38 +521,24 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // The program owns what is created for it, so an early return destroys it; room is reserved before each handle
-        // is created so recording it cannot fail and leak it.
         rhi::Device &device = impl_->device;
-        const auto program = std::make_shared<Impl::Program>(Impl::Program{
-            DeviceResources(device), std::vector<rhi::PipelineHandle>(impl_->targets.size()), groupLayout(description),
-            description.parameters.size(), description.vertexLayout});
-        const std::vector<PipelineVariant> variants =
-            pipelineVariants(description, impl_->targets, device.sampleCount());
-        program->resources.reserve({.pipelines = variants.size(), .shaders = 1});
-
-        auto shader = device.createShader(rhi::ShaderDescription{description.spirv});
-        if (!shader)
+        const rhi::BindGroupLayout layout = groupLayout(description);
+        std::vector<ProgramPipeline> pipelines;
+        for (PipelineVariant &variant : pipelineVariants(description, impl_->targets, device.sampleCount()))
         {
-            return std::unexpected(std::move(shader.error()));
+            pipelines.push_back(
+                {pipelineDescription(description, impl_->frameLayout, impl_->passLayout, layout, variant),
+                 std::move(variant.stageLists)});
         }
-        program->resources.add(*shader);
-
-        for (const PipelineVariant &variant : variants)
+        auto compiled = compile(device, description.spirv, pipelines, impl_->targets.size());
+        if (!compiled)
         {
-            auto pipeline = device.createPipeline(pipelineDescription(
-                *shader, description, impl_->frameLayout, impl_->passLayout, program->layout, variant));
-            if (!pipeline)
-            {
-                return std::unexpected(std::move(pipeline.error()));
-            }
-            program->resources.add(*pipeline);
-            for (const StageListId list : variant.stageLists)
-            {
-                program->pipelines[list.index] = *pipeline;
-            }
+            return std::unexpected(std::move(compiled.error()));
         }
 
+        const auto program = std::make_shared<Impl::Program>(Impl::Program{std::move(*compiled), std::move(pipelines),
+                                                                           {}, layout, description.parameters.size(),
+                                                                           description.vertexLayout});
         return impl_->add(program, description.parameters, description.resources);
     }
 
@@ -497,7 +551,7 @@ namespace ngen::renderer
             return invalid("createInstance: base is a null or destroyed material");
         }
         // Copied out, because adding a material may move the one found.
-        const std::shared_ptr<const Impl::Program> program = found->program;
+        const std::shared_ptr<Impl::Program> program = found->program;
         if (description.parameters.size() != program->parameterBytes)
         {
             return invalid("createInstance: parameters holds " + std::to_string(description.parameters.size()) +
@@ -517,9 +571,52 @@ namespace ngen::renderer
 
     void MaterialStore::destroy(const MaterialHandle material)
     {
+        if (const Impl::Material *const found = impl_->materials.get(material))
+        {
+            std::erase(found->program->materials, material);
+        }
         // Removing the material from the pool destroys it: its group, its program if no other material shares it, then
         // its parameter place.
         impl_->materials.remove(material);
+    }
+
+    bool MaterialStore::contains(const MaterialHandle material) const
+    {
+        return impl_ != nullptr && impl_->materials.get(material) != nullptr;
+    }
+
+    std::expected<void, ngen::Error> MaterialStore::replaceShader(const MaterialHandle material,
+                                                                  const std::span<const std::byte> spirv)
+    {
+        const Impl::Material *const found = impl_->materials.get(material);
+        if (found == nullptr)
+        {
+            return invalid("replaceShader: material is a null or destroyed material");
+        }
+        if (auto valid = validateSpirv(spirv, "replaceShader"); !valid)
+        {
+            return valid;
+        }
+
+        Impl::Program &program = *found->program;
+        auto compiled = compile(impl_->device, spirv, program.pipelines, impl_->targets.size());
+        if (!compiled)
+        {
+            return std::unexpected(std::move(compiled.error()));
+        }
+
+        // Nothing from here on can fail, so every material sharing the program changes over together.
+        for (const MaterialHandle sharing : program.materials)
+        {
+            std::vector<MaterialBinding> &bindings = impl_->materials.get(sharing)->bindings;
+            for (size_t list = 0; list < bindings.size(); ++list)
+            {
+                bindings[list].pipeline = compiled->pipelines[list];
+            }
+        }
+        // Destroys the old pipelines and then the old shader.
+        program.compiled = std::move(*compiled);
+        return {};
     }
 
     const MaterialBinding *MaterialStore::find(const MaterialHandle material, const StageListId stageList) const

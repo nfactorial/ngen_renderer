@@ -118,8 +118,9 @@ namespace ngen::renderer
 
     // Owns the materials made on a device: for each, its shader, pipelines, place in the parameter storage and bind
     // group, named by a handle. An instance shares another material's shader and pipelines, which live until the last
-    // material sharing them is destroyed. A material's parameters keep the same place, and its bind group is written
-    // once, for the material's life. Destroying the store destroys every material still live.
+    // material sharing them is destroyed, or until replaceShader replaces them. A material's parameters keep the same
+    // place, and its bind group is written once, for the material's life. Destroying the store destroys every material
+    // still live.
     class MaterialStore
     {
     public:
@@ -160,8 +161,20 @@ namespace ngen::renderer
         void destroy(MaterialHandle material);
 
         // What a draw of the material in that stage list binds. Null for a null or stale handle, and for a list the
-        // material doesn't name. Valid until the material is destroyed or another is made.
+        // material doesn't name. Valid until the material is destroyed, another is made or its shader is replaced.
         [[nodiscard]] const MaterialBinding *find(MaterialHandle material, StageListId stageList = {}) const;
+
+        // Whether the handle names a live material, whatever stage lists it names; false for a null or stale handle.
+        [[nodiscard]] bool contains(MaterialHandle material) const;
+
+        // Gives the material, and every material that shares its shader, pipelines made from `spirv`. Every handle,
+        // parameter value, resource and bind group stays as it is. Called between frames; a binding find gave before
+        // it is not used after it. `spirv` declares the same parameter block and resources as the SPIR-V it replaces,
+        // as the caller's contract the store cannot check. InvalidArgument naming `material` when it is not live, or
+        // `spirv` when it is empty or its size is not a multiple of 4, creating nothing; a step that fails returns the
+        // device's error, destroys what it created and leaves every material its shader and pipelines.
+        [[nodiscard]] std::expected<void, ngen::Error> replaceShader(MaterialHandle material,
+                                                                     std::span<const std::byte> spirv);
 
         // The number of live materials.
         [[nodiscard]] size_t size() const;
