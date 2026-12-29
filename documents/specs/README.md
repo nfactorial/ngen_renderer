@@ -21,10 +21,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Photometric lighting
-
-Check: `example_photometric` shows the same die in 100,000 lux sunlight and by an 800 lumen bulb, each at its own camera exposure and tone mapped, and both look correctly exposed.
-
 ### Milestone: Material hot reload
 
 Check: on a desktop development build, editing a material's source while the example runs changes what it draws, and an edit that fails or changes the parameter layout logs an error while the old look stays.
