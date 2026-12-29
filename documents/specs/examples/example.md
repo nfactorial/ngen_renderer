@@ -11,10 +11,11 @@ The examples are ngen's visual checks: small executables, each a window that dra
 through ngen and keeps drawing it as the window is resized, minimised and restored. This spec is
 what they share: the static library `example_support` in `example/support/`, which creates the SDL
 window, the Vulkan device and the renderer and ties them to a scene, and the rules every example
-keeps. It mounts seven scenes, each with its own spec and executable: the
+keeps. It mounts eight scenes, each with its own spec and executable: the
 [triangle](triangle/triangle.md), the [sprites](sprites/sprites.md), the [mesh](mesh/mesh.md), the
 [materials](materials/materials.md), the [instances](instances/instances.md), the
-[post effects](post_effects/post_effects.md) and the [photometric](photometric/photometric.md).
+[post effects](post_effects/post_effects.md), the [photometric](photometric/photometric.md) and the
+[upscaled](upscaled/upscaled.md).
 
 ## Scope
 

@@ -104,6 +104,20 @@ the stage lists it is drawn in, and gets a pipeline for the target of each when 
   which are never drawn with.
 - **Making a missing pipeline on first use:** deemed unacceptable because it stalls the frame that needs it.
 
+## Upscaling: the game's own texture and a sprite
+
+**Selected:** a game that draws its scene below the display's resolution draws it into a texture it owns, multisampled or not,
+and shows that with a linear-filtered sprite over the whole window, under the UI. ngen adds nothing for it, and
+`example_upscaled` shows how. The resolution is given as a maximum for each side, kept to the window's shape.
+
+- **A render resolution set on the renderer:** deemed unacceptable because the renderer would own and resize the texture, which
+  is the game's, and the main stage list's materials, sprites and pipelines would all need the smaller texture's target as well
+  as the swap chain's.
+- **An upscaler class beside `ToneMapper`:** not selected because it is worth having only for a better filter than the sampler's
+  linear one. A game that wants one draws a full-screen item with its own shader.
+- **A fraction of the window's resolution:** not selected because the cost then still grows with the display's size, which a
+  maximum bounds.
+
 ## Combining a material with its shading model: at build time
 
 **Selected:** `slangc` combines a material and its shading model at build time, into one SPIR-V per

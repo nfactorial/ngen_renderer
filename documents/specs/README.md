@@ -17,17 +17,14 @@ backend) and renderer.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
 - [Material reload](graphics/material_reload.md): the desktop development library that recompiles a running game's materials when their source is saved.
 - [Tone mapper](graphics/tone_mapper.md): the optional tone mapping pass a game can add to its frame.
-- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances, a scene with bloom and tone mapping of its own and a die lit in real units, drawn through ngen, the visual checks.
+- [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances, a scene with bloom and tone mapping of its own, a die lit in real units and a die drawn below the window's resolution, drawn through ngen, the visual checks.
 - [Android example](example_android.md): the Gradle project that packages the triangle example as an APK, with the validation layer in debug builds.
 
 ## Not yet planned
 
 ### Milestone: Upscaled rendering
 
-Check: the example draws its scene at half the window's resolution, with and without multisampling, and upscales it to fill the window, while the sprites over it stay as sharp as at full resolution.
-
-- Upscaled rendering (change to `renderer`; needs render targets): the scene's stages draw at a render resolution below the window's, set by the game (1080p on a 4K display, say), and are upscaled into the swap chain image; the UI stage draws after that at full resolution, and multisampling applies to the smaller scene image, so neither costs what the display's size would.
-- Upscaled example (new spec in `examples/`): a mesh scene with sprites over it that takes its render resolution and sample count as arguments, so full and reduced resolution can be compared.
+Check: `example_upscaled --max-size 320x240`, with and without `--samples 4`, draws its die at half its 640 × 480 window's resolution and stretches it to fill the window, while the sprites over it stay as sharp as when it is run with no arguments.
 
 ### Later
 

@@ -87,7 +87,9 @@ someone can assemble their own.
   Each view has a camera exposure (EV100), which the renderer applies as it shades. A view with none set is not scaled.
 - **Render resolution:** a game can draw its scene below the display's resolution (at 1080p on a 4K
   display, say) and have it upscaled, to save GPU cost on slower machines. UI is drawn at the
-  display's own resolution. Later work.
+  display's own resolution. The game does this itself: it draws the scene into a texture of its own and stretches
+  that over the window. The resolution a player picks is a maximum for each side: the scene keeps the display's shape
+  and is never drawn above the display's resolution.
 - **Multisampling:** a sample count the game chooses, 1 by default.
 - **Post effects belong to the game:** bloom, tone mapping and the like are not features of the
   renderer. It gives a game what it needs to make them: high-dynamic-range textures to draw a view
