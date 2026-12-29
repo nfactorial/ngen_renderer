@@ -22,10 +22,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Simple material reload
-
-Check: `readme.md` shows reloading added to a game with one CMake call, one line for each material and one C++ call; `example_mesh`, run from `build/windows/example/Debug`, shows an edit saved to `example/mesh/mesh_material.slang` within about a second; and `example_mesh` built with `--config Release` in a clean `build/windows/example/Release` has no `slang.dll` beside it and ignores the edit.
-
 ### Later
 
 - Sprite batching by texture (change to `renderer`): ngen's sprites that aren't neighbours batched by texture and sampler where their order can't be seen to change, for fewer draws.
