@@ -23,6 +23,13 @@ namespace
     };
 } // namespace
 
+TEST_F(TriangleScene, ItHasNoMaterials)
+{
+    ASSERT_NO_FATAL_FAILURE(createScene());
+
+    EXPECT_TRUE(scene->materials().empty());
+}
+
 TEST_F(TriangleScene, DrawAddsOneDrawItemOfThreeVerticesInTheOpaqueStage)
 {
     ASSERT_NO_FATAL_FAILURE(createScene());

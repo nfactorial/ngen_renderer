@@ -4,6 +4,8 @@
 
 #include "scene_fixture.h"
 
+#include <cube_material_layout.h>
+
 #include <ngen/renderer/renderer.h>
 
 #include <SDL3/SDL.h>
@@ -408,4 +410,10 @@ TEST_F(InstancesScene, DestroyCleansUpAfterACreateThatFailedPartWayThroughTheIns
     EXPECT_EQ(device.liveShaders(), shadersBefore);
     // The material store keeps the one page its materials' parameters were in.
     EXPECT_EQ(device.liveBuffers(), buffersBefore + 1);
+}
+
+TEST_F(InstancesScene, EveryMaterialItHasCanBeReloaded)
+{
+    expectMaterialsToBeReloadable(NGEN_TEST_CUBE_MATERIAL_PATH, 1, "cube_material.slang",
+                                  cube_material_layout::kLayout);
 }

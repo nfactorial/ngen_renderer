@@ -101,6 +101,11 @@ namespace example
         return {};
     }
 
+    std::vector<SceneMaterial> Triangle::materials() const
+    {
+        return {};
+    }
+
     void Triangle::destroy() noexcept
     {
         if (device_ == nullptr)

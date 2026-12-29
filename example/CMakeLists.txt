@@ -4,12 +4,18 @@ target_include_directories(example_frame_step PUBLIC support)
 target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 
 # example_support: SDL start-up, the window, device and renderer, the frame loop, failure reporting, shader loading,
-# shutdown, the saved pipeline cache, and the geometry, die, material parameter, texture, matrix and projection
-# helpers, shared by the examples.
+# shutdown, the saved pipeline cache, material reloading, and the geometry, die, material parameter, texture, matrix and
+# projection helpers, shared by the examples.
 # Each example executable supplies only its scene.
 add_library(example_support STATIC support/run.cpp support/draw_frame.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
     support/die.cpp support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
+# Reloading materials whose source is saved, in the builds that have the library for it.
+if (TARGET ngen::material_reload)
+    target_sources(example_support PRIVATE support/material_reload.cpp)
+    target_link_libraries(example_support PUBLIC ngen::material_reload)
+    target_compile_definitions(example_support PRIVATE NGEN_EXAMPLE_MATERIAL_RELOAD)
+endif()
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
 # example loads it from (shaders/<name>.spv, relative to the working directory). Arguments after <name> are
@@ -91,6 +97,9 @@ function(example_configure target)
     endif()
 
     example_copy_runtime_dlls(${target})
+    if (TARGET ngen::material_reload)
+        ngen_copy_slang_runtime(${target})
+    endif()
 
     # Run from the executable's folder in Visual Studio so the relative shader paths resolve.
     set_target_properties(${target} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${target}>)
@@ -212,11 +221,14 @@ if (NGEN_BUILD_TESTS)
 
     example_add_missing_file_test(example_missing_shader EXAMPLE example_triangle MISSING triangle)
     if (NOT ANDROID)
-        # One frame of the frame loop, with a scene of the test's own, the shared cube's buffers, and the shared die's
-        # buffers and texture, on the fake device.
+        # One frame of the frame loop, with a scene of the test's own, the shared cube's buffers, the shared die's
+        # buffers and texture, on the fake device, and, where ngen_material_reload is built, the reporting of reloads.
         add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp tests/geometry_tests.cpp tests/die_tests.cpp)
         target_link_libraries(example_draw_frame_tests PRIVATE
             example_support ngen_renderer_test_support GTest::gtest_main)
+        if (TARGET ngen::material_reload)
+            target_sources(example_draw_frame_tests PRIVATE tests/material_reload_tests.cpp)
+        endif()
         example_copy_runtime_dlls(example_draw_frame_tests)
         gtest_discover_tests(example_draw_frame_tests)
 

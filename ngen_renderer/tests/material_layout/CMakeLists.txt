@@ -16,11 +16,30 @@ function(addLayoutMaterial name material namespace)
     add_custom_target(${name} DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${name}.spv)
 endfunction()
 
+# A material of the Standard model with no ParameterBlock.
+ngen_compile_material(${TEST_SHADERS}/materials/standard_plain.slang MODEL standard OUTPUT no_block.spv
+                      LAYOUT_HEADER layouts/no_block.h LAYOUT_NAMESPACE no_block_layout)
+# A material of a model given by path, both named relative to this folder and with the machine's own separators, so the
+# header's paths show they were made absolute.
+function(nativeRelativePath path result)
+    cmake_path(RELATIVE_PATH path BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    cmake_path(NATIVE_PATH path native)
+    set(${result} "${native}" PARENT_SCOPE)
+endfunction()
+nativeRelativePath(${TEST_SHADERS}/materials/test_model_material.slang modelMaterial)
+nativeRelativePath(${TEST_SHADERS}/models/test_model.slang gameModel)
+ngen_compile_material("${modelMaterial}" MODEL "${gameModel}" OUTPUT game_model.spv
+                      LAYOUT_HEADER layouts/game_model.h LAYOUT_NAMESPACE game_model_layout)
+add_custom_target(game_model DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/game_model.spv)
+
+# The include folders a source including a generated header needs.
+set(layoutIncludes ${CMAKE_CURRENT_BINARY_DIR}/layouts
+    ${NGEN_ROOT}/ngen_renderer/include ${NGEN_ROOT}/ngen_rhi/include ${NGEN_ROOT}/ngen_platform/include)
+
 # An object library of one source that includes the header `layout` writes, so building it checks the source.
 function(addLayoutSource name source layout)
     add_library(${name} OBJECT ${source} ${CMAKE_CURRENT_BINARY_DIR}/layouts/${layout}.h)
-    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/layouts
-        ${NGEN_ROOT}/ngen_renderer/include ${NGEN_ROOT}/ngen_rhi/include ${NGEN_ROOT}/ngen_platform/include)
+    target_include_directories(${name} PRIVATE ${layoutIncludes})
 endfunction()
 
 addLayoutMaterial(textured unlit_textured textured_layout)
@@ -39,6 +58,11 @@ foreach (name IN ITEMS rw_buffer rw_texture unbounded array_of_arrays struct mix
 endforeach()
 
 addLayoutSource(textured_matches textured_matches.cpp textured)
+addLayoutSource(no_block_matches no_block_matches.cpp no_block)
+add_executable(shared_header shared_header_main.cpp shared_header_other.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/layouts/textured.h)
+add_custom_command(TARGET shared_header POST_BUILD COMMAND shared_header)
+target_include_directories(shared_header PRIVATE ${layoutIncludes})
 addLayoutSource(pair_matches pair_matches.cpp pair)
 addLayoutSource(texture_only_matches texture_only_matches.cpp texture_only)
 addLayoutSource(pair_swapped pair_swapped.cpp pair)

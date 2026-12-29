@@ -27,6 +27,7 @@ namespace example
                                                               ngen::renderer::Renderer &renderer) override;
         [[nodiscard]] std::expected<void, ngen::Error> draw(SceneFrame &frame,
                                                             ngen::platform::PixelSize size) override;
+        [[nodiscard]] std::vector<SceneMaterial> materials() const override;
         void destroy() noexcept override;
 
     private:

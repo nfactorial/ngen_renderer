@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** example
 > - **Status:** built
-> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Material store](../graphics/renderer/material_store/material_store.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md)
+> - **Blocked by:** [Renderer](../graphics/renderer/renderer.md), [Materials](../graphics/renderer/material/material.md), [Material store](../graphics/renderer/material_store/material_store.md), [RHI Vulkan backend](../graphics/rhi_vulkan/rhi_vulkan.md), [RHI](../graphics/rhi/rhi.md), [Platform](../platform/platform.md), [Material build](../graphics/renderer/material_build/material_build.md), [Material reload](../graphics/material_reload.md)
 > - **Background (not needed to build):** Feature: [Example application](README.md) · Design: [renderer](../../design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal
@@ -19,7 +19,8 @@ keeps. It mounts seven scenes, each with its own spec and executable: the
 ## Scope
 
 **In:**
-- The shared start-up, frame loop, saved pipeline cache and shutdown, and the `Scene` interface.
+- The shared start-up, frame loop, saved pipeline cache, material reloading and shutdown, and the `Scene`
+  interface.
 - Forwarding the window's events to the device.
 - The geometry, die, material parameter, texture, matrix and projection helpers scenes share.
 - The test of a warmed-up frame's heap allocations.
@@ -46,7 +47,13 @@ keeps. It mounts seven scenes, each with its own spec and executable: the
   - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
     made before it failed, and does nothing after a missing `create` or when called again. `run`
     calls it before destroying the renderer and device, because the scene is owned by the caller
-    and its destructor runs too late; the destructor calls it as well.
+    and its destructor runs too late; the destructor calls it as well;
+  - `std::vector<SceneMaterial> materials() const` gives one of each group of the scene's live materials that
+    share a shader, with
+    `struct SceneMaterial { renderer::MaterialHandle material; renderer::MaterialSource source; renderer::MaterialLayout layout; }`
+    holding the `kSource` and `kLayout` of its layout header. It is empty for a scene with no materials, before
+    `create` and after `destroy`. A scene that owns another gives that one's too. The instances and post effects
+    scenes, whose cubes share one shader, list their entry only if cube 0's material exists.
 
   `struct RunOptions { renderer::RendererConfiguration renderer; uint32_t sampleCount = 1; std::string pipelineCacheFile; bool verbose = false; }`
   and `int example::run(Scene&, const RunOptions& = {})`, which runs one example: it starts SDL, creates
@@ -82,7 +89,8 @@ keeps. It mounts seven scenes, each with its own spec and executable: the
   `SDL_ShowSimpleMessageBox` (an error box titled "nGen - Vulkan Test", no parent window), which
   returns once the user dismisses it.
 - The frame loop is `ngen::platform::runEventLoop` on the example's window: its events callback
-  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the frame,
+  forwards `Resized` and `Resumed` events to the device, and its frame callback calls the material
+  reloader's `update`, where there is a reloader, then clears the frame,
   has the scene draw into it, renders its list and actions and returns `Wait` for `frameStep`'s `Wait`,
   `Continue` for `Continue`, and the render error for `Fail`, or the error of a `draw` that failed; `Suspended` reaches the device through the window's suspend
   handler, which calls `onSuspended`, so the queued `Suspended` event is not forwarded again. The
@@ -98,6 +106,16 @@ keeps. It mounts seven scenes, each with its own spec and executable: the
   runs the frame loop in another, which is given them and returns `std::expected<void, ngen::Error>`;
   it is reached only once the scene is created, and the device waits idle after the loop ends,
   whether it ended by closing or by an error.
+- Where `ngen::material_reload` ([Material reload](../graphics/material_reload.md)) is built, `example_support`
+  links it, and `run` makes a `MaterialReloader` once the scene is created and watches each of the scene's
+  `materials()`. It makes none for a scene with no materials. The frame loop calls its `update` with the
+  renderer's store before it draws each frame. Elsewhere, Android included, an example runs the same without it.
+- Each entry `update` returns goes to the device's message sink, the sink function `run` hands the device and
+  keeps a copy of: a failed one as an `Error` holding its message, so it is on `stderr` in every run, and one
+  that succeeded as an `Info`, `reloaded <the material's path>`, so it is printed only with `verbose`. A failed
+  reload is not a failure of the example, which goes on drawing. A reloader that cannot be made, or a `watch`
+  that is refused, is a start-up failure as any other.
+- The build copies Slang's libraries beside each example that links them, with `ngen_copy_slang_runtime`.
 - Shutdown runs in reverse order of creation: every handle the scene creates, and the renderer, are
   destroyed before the device, the device before the window, and the window before `SDL_Quit`.
 - Beyond the ngen modules (`ngen::platform_sdl` among them), the examples and `example_support`
@@ -153,7 +171,8 @@ keeps. It mounts seven scenes, each with its own spec and executable: the
 ### Example support  (example/support/)
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
-reports failures, loads shaders, saves and loads the pipeline cache, and shuts down in reverse order;
+reloads the scene's materials, reports failures, loads shaders, saves and loads the pipeline cache, and
+shuts down in reverse order;
 defines `Scene`, and holds the geometry, die, material parameter, texture, matrix and projection helpers the
 examples share.
 
@@ -197,6 +216,9 @@ examples share.
 - `opaqueDepthConfiguration()`, in `example/support/scene.h`: the default `RendererConfiguration` with depth in
   the Opaque stage.
 - `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
+- `reportReloads(std::span<const renderer::MaterialReload>, const rhi::MessageSink &)`, in
+  `example/support/material_reload.h`, built only where `ngen::material_reload` is: sends each entry to the
+  sink, as an `Error` or an `Info` as the constraints above say.
 - `readPipelineCacheFile(path)` and `writePipelineCacheFile(path, data)`, in
   `example/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
   naming the path, when it cannot be read or written.
@@ -239,90 +261,10 @@ examples share.
   leaves nothing live once the pending frames are finished.
 - A frame given two actions with a mesh item each, cleared, then given one action has one action, whose list is empty
   until filled, with the textures and stage list it was added with.
-
-## Pending changes
-
-### Reloading materials  [ready]
-
-**Blocked by:** [Material reload](../graphics/material_reload.md), [Material build](../graphics/renderer/material_build/material_build.md) › `Layout and source as values`
-**Milestone:** [Material hot reload](../README.md)
-
-**Brief:** On desktop, every example that draws materials reloads them while it runs: saving a material's Slang source
-changes what the window shows. A scene says which materials it has, and `run` watches them. An edit that fails prints its
-error, and the example keeps drawing the old look.
-
-**Changes:**
-- **Replace** (Scope, *In*): "The shared start-up, frame loop, saved pipeline cache and shutdown, and the `Scene`
-  interface." → "The shared start-up, frame loop, saved pipeline cache, material reloading and shutdown, and the `Scene`
-  interface."
-- **Add** (Constraints and key decisions, among `example::Scene`'s functions):
-  `std::vector<SceneMaterial> materials() const` gives one of each group of the scene's live materials that share a shader,
-  with `struct SceneMaterial { renderer::MaterialHandle material; renderer::MaterialSource source; renderer::MaterialLayout layout; }`
-  holding the `kSource` and `kLayout` of its layout header. It is empty for a scene with no materials, before `create` and
-  after `destroy`. A scene that owns another gives that one's too.
-- **Add** (Constraints and key decisions): Where `ngen::material_reload` is built, `example_support` links it, and `run`
-  makes a `MaterialReloader` once the scene is created and watches each of the scene's `materials()`. It makes none for a
-  scene with no materials. The frame loop calls its `update` with the renderer's store before it draws each frame.
-  Elsewhere, Android included, an example runs the same without it.
-- **Add** (Constraints and key decisions): Each entry `update` returns goes to the device's message sink: a failed one as an
-  `Error` holding its message, so it is on `stderr` in every run, and one that succeeded as an `Info`,
-  `reloaded <the material's path>`, so it is printed only with `verbose`. A failed reload is not a failure of the example,
-  which goes on drawing. A reloader that cannot be made, or a `watch` that is refused, is a start-up failure as any other.
-- **Add** (Constraints and key decisions): The build copies Slang's libraries beside each example that links them, with
-  `ngen_copy_slang_runtime`.
-- **Add** (Example support, *Interface*): `reportReloads(std::span<const renderer::MaterialReload>, const rhi::MessageSink &)`,
-  in `example/support/material_reload.h`, built only where `ngen::material_reload` is: sends each entry to the sink as
-  above.
-- **Add** (Example support, *Acceptance*):
-  - On a `FakeDevice`, for the mesh, materials, instances, post effects and photometric scenes: after `create`, every handle
-    of `materials()` is live, every source names an existing file, and once `replaceShader` has been called for each, every
-    mesh item of the next frame has a pipeline other than the one it had. After `destroy`, `materials()` is empty.
-  - The triangle and sprites scenes have no materials.
-  - `reportReloads` of a failed entry sends one `Error` with its message, of a good one one `Info`
-    `reloaded <path>`, and of none sends nothing.
-
-**Read first:** `example/support/run.cpp`, `example/support/scene.h`, `example/support/message_sink.cpp`,
-`example/CMakeLists.txt`, `example/tests/scene_fixture.h`,
-`ngen_material_reload/include/ngen/renderer/material_reloader.h`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/support/scene.h` `Scene`, `SceneMaterial` | modify | code |
-| `example/support/run.cpp` `runScene`, `runFrameLoop` | modify | code |
-| `example/support/material_reload.h`, `material_reload.cpp` | create | code |
-| `example/triangle/triangle.*`, `example/sprites/sprites.*` (no materials) | modify | code |
-| `example/mesh/mesh.*`, `example/materials/materials.*`, `example/instances/instances.*`, `example/post_effects/post_effects.*`, `example/photometric/photometric.*` | modify | code |
-| `example/tests/draw_frame_tests.cpp` `TestScene`, the scenes' tests, `example/tests/scene_fixture.h` | modify | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md` (how to try it, and the pipe that shows its errors on Windows) | modify | config |
-
-**Fixed:** `Scene::materials` is pure virtual, as `Scene`'s other functions are; `SceneMaterial`'s members; `drawFrame` as
-it is, so that the allocation tests count no reloading.
-**Free:** where the reloader lives in `run.cpp`, and how the build without it is written; the tests.
-**Guardrails:**
-- The materials example makes nine materials from one source, each with a shader of its own, so its `materials()` has nine
-  entries. The instances and post effects examples' cubes share one shader, so theirs have one, naming a cube that is still
-  live (the instances example destroys the base it makes them from).
-- The reloader is destroyed before the renderer.
-- A reload's error goes to the sink alone, never to `reportFailure`, whose message box would stop the example at every
-  mistyped edit.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · the checks in `CLAUDE.md` for the machine
-  pass, the allocation tests' limits still 0, existing tests each checking what they checked · the examples build and pass
-  their tests with `-DNGEN_BUILD_MATERIAL_RELOAD=OFF` · the Android example's `assembleDebug` succeeds.
-- *Human check:* from `build/windows/example/Debug`, run `./example_mesh 2>&1 | Out-Host` in PowerShell (without the
-  pipe the terminal shows nothing a `WIN32_EXECUTABLE` prints; on macOS run `./example_mesh`) and, while it runs, edit
-  `example/mesh/mesh_material.slang`:
-  1. set `pins.albedo` to `float3(0.8, 0.1, 0.1)` and save: the die, in both views, turns red within about a second;
-  2. delete a semicolon and save: the terminal shows an error with the file and line, and the red die goes on turning;
-  3. mend it, add `float4 extra;` to `Parameters` and save: the error says the parameter layout changed, naming `extra`, and
-     the die stays red;
-  4. restore the file and save: the die is dark blue again.
-
-  Then save a small change to `ngen_renderer/shaders/material/standard.slang` while `./example_materials` runs, and see
-  every tile change. Restore both files.
-
-**Delegation:** Sonnet implementer, full review. It changes an interface every scene implements, with stated requirements.
+- On a `FakeDevice`, for the mesh, materials, instances, post effects and photometric scenes: after `create`,
+  every handle of `materials()` is live, every source names an existing file, and once `replaceShader` has been
+  called for each, every mesh item of the next frame has a pipeline other than the one it had. After `destroy`,
+  `materials()` is empty.
+- The triangle and sprites scenes have no materials.
+- `reportReloads` of a failed entry sends one `Error` with its message, of a good one one `Info`
+  `reloaded <path>`, and of none sends nothing.

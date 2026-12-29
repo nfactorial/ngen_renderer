@@ -86,8 +86,8 @@ set(NGEN_REFLECTION_CHECK_INCLUDES ${blockCheck} ${layoutHeaderWriter} CACHE INT
 # material_reflection_check.cmake fails the build, leaving no SPIR-V, unless the material's resources are its one
 # ParameterBlock at set 2, holding only values, resources shaders read and fixed-size arrays of these. A material importing another model links with that model, found
 # on the import path, in place of the one MODEL names. With LAYOUT_HEADER the same script then writes that C++ header, in
-# namespace <name>, of the material's layout (ngen/renderer/material_layout.h checks a game's structs against it); it is
-# an output of the link's rule, and a relative path is from the current binary folder.
+# namespace <name>, of the material's layout and source paths (ngen/renderer/material_layout.h checks a game's structs
+# against it); it is an output of the link's rule, and a relative path is from the current binary folder.
 function(ngen_compile_material material)
     cmake_parse_arguments(PARSE_ARGV 1 arg "" "MODEL;OUTPUT;LAYOUT_HEADER;LAYOUT_NAMESPACE" "")
     if (NOT arg_MODEL OR NOT arg_OUTPUT OR DEFINED arg_UNPARSED_ARGUMENTS
@@ -113,6 +113,7 @@ function(ngen_compile_material material)
     # The material's folder is on the import path, so it can import helper modules kept in or below it.
     cmake_path(GET material PARENT_PATH materialDirectory)
     set(importPath ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY} ${materialDirectory})
+    set(model "")  # The path of a game's model; empty for a built-in one.
     if (arg_MODEL STREQUAL "unlit" OR arg_MODEL STREQUAL "standard")
         set(modelModule ${NGEN_SHARED_MODULE_DIRECTORY}/${arg_MODEL}.slang-module)
     else()
@@ -141,7 +142,8 @@ function(ngen_compile_material material)
         cmake_path(GET layoutHeader PARENT_PATH layoutDirectory)
         set(layoutOutputs ${layoutHeader})
         set(layoutMakeDirectory COMMAND ${CMAKE_COMMAND} -E make_directory ${layoutDirectory})
-        set(layoutArguments -DLAYOUT_HEADER=${layoutHeader} -DLAYOUT_NAMESPACE=${arg_LAYOUT_NAMESPACE})
+        set(layoutArguments -DLAYOUT_HEADER=${layoutHeader} -DLAYOUT_NAMESPACE=${arg_LAYOUT_NAMESPACE}
+            -DMATERIAL_SOURCE=${material} -DMODEL_SOURCE=${model})
     endif()
 
     set(linkPath)

@@ -4,6 +4,10 @@
 
 #include <every_kind.h>
 
+#include <algorithm>
+#include <array>
+#include <string_view>
+
 struct Parameters
 {
     float tint[4];
@@ -24,3 +28,14 @@ NGEN_CHECK_MATERIAL_RESOURCE(9, bytes, StorageBuffer, 1, every_kind_layout);
 NGEN_CHECK_MATERIAL_RESOURCE(10, texels, TexelBuffer, 1, every_kind_layout);
 NGEN_CHECK_MATERIAL_TEXTURE(11, set, Texture2D, 4, every_kind_layout);
 NGEN_CHECK_MATERIAL_RESOURCE(12, samplers, Sampler, 2, every_kind_layout);
+
+// kLayout lists every resource in declaration order.
+constexpr bool namesInOrder()
+{
+    constexpr std::array<std::string_view, 13> names{"line",   "lines",  "flat",  "layers",  "volume",
+                                                     "sky",    "skies",  "smooth", "items",  "bytes",
+                                                     "texels", "set",    "samplers"};
+    return std::ranges::equal(every_kind_layout::kLayout.resources, names, {},
+                              &ngen::renderer::NamedMaterialResource::name);
+}
+static_assert(namesInOrder());

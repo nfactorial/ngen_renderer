@@ -1,7 +1,9 @@
 # Spec: material-build. Behaviour changes go through it.
 # Builds materials with LAYOUT_HEADER in material_layout's project, and C++ sources that check their structs against the
 # headers, and checks one behaviour, named by CHECK:
-# - matches: structs agreeing with the layouts compile with every macro, and the header gives the layout's values.
+# - matches: structs agreeing with the layouts compile with every macro, the header gives the layout's values, one by
+#   one and as kLayout, and in kSource the paths of the material and of a model given by path, and two sources including
+#   it share its constants.
 # - rewrite: the header is written again, with the new layout, when the material changes and its SPIR-V is linked again.
 # - mismatches: a struct with its fields swapped, one with an extra field that changes its size, a texture checked at the
 #   wrong index, one checked with the wrong kind, count or dimension, and a field or texture the material lacks each fail
@@ -51,6 +53,9 @@ if (CHECK STREQUAL "matches")
     expectBuilt(pair_matches)
     expectBuilt(texture_only_matches)
     expectBuilt(every_kind_matches)
+    expectBuilt(no_block_matches)
+    expectBuilt(shared_header)
+    expectBuilt(game_model)
     # Resources that are not a Texture2D or a SamplerState, and structs of values alone, are described too.
     foreach (name IN ITEMS values buffer array texture_array readable_not_a_struct)
         expectBuilt(${name})
@@ -64,6 +69,33 @@ if (CHECK STREQUAL "matches")
             endif()
         endforeach()
     endfunction()
+    # kSource names the sources by absolute path with forward slashes, and the model only when it is given by path.
+    set(materials "${testShaders}/materials")
+    foreach (entry IN ITEMS "textured|${materials}/unlit_textured.slang|"
+             "no_block|${materials}/standard_plain.slang|"
+             "game_model|${materials}/test_model_material.slang|${testShaders}/models/test_model.slang")
+        string(REPLACE "|" ";" entry "${entry}")
+        list(GET entry 0 header)
+        list(GET entry 1 material)
+        list(GET entry 2 model)
+        cmake_path(NORMAL_PATH material)
+        cmake_path(NORMAL_PATH model)
+        foreach (source IN ITEMS "${material}" "${model}")
+            if (source AND NOT EXISTS "${source}")
+                message(FATAL_ERROR "No source at ${source}")
+            endif()
+        endforeach()
+        expectLines(${header} "kSource{\"${material}\", \"${model}\"}\;")
+    endforeach()
+    # Every constant of the header is inline, so sources including it share one of each.
+    file(READ "${WORK_DIR}/build/layouts/values.h" header)
+    string(REPLACE "inline constexpr" "" remaining "${header}")
+    if (remaining MATCHES "constexpr")
+        message(FATAL_ERROR "values.h declares a constant that is not inline:\n${header}")
+    endif()
+    # Structs of values are fields of kLayout like any other, and the empty one is not.
+    expectLines(values "NamedMaterialField, 2> kLayoutFields{{" "{\"style\", fields::style},"
+                "{\"styles\", fields::styles}," "{\"baseTexture\", resources::baseTexture},")
     set(kind "ngen::rhi::BindingKind::")
     set(dimension "ngen::rhi::TextureDimension::")
     set(binding 1)
@@ -93,9 +125,9 @@ if (CHECK STREQUAL "matches")
     expectLines(readable_not_a_struct "kParameterSize = 0;"
                 "LayoutBinding parameters{0, ${kind}SampledTexture, 1, ${dimension}Texture2D};")
     file(READ "${WORK_DIR}/build/layouts/readable_not_a_struct.h" header)
-    string(REGEX MATCHALL "inline constexpr ngen::[a-z]+::[A-Za-z]+ " declarations "${header}")
+    string(REGEX MATCHALL "inline constexpr ngen::rhi::LayoutBinding " declarations "${header}")
     list(LENGTH declarations declarationCount)
-    if (NOT declarationCount EQUAL 1)
+    if (NOT declarationCount EQUAL 1 OR header MATCHES "MaterialField [a-z]")
         message(FATAL_ERROR "readable_not_a_struct.h does not describe one resource alone:\n${header}")
     endif()
     # The header is written beside the SPIR-V's rule, and says what the reflection gave.

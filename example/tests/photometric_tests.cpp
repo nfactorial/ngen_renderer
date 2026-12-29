@@ -8,6 +8,8 @@
 #include "recorded_frame.h"
 #include "scene_fixture.h"
 
+#include <ivory_material_layout.h>
+
 #include <ngen/renderer/renderer.h>
 
 #include <SDL3/SDL.h>
@@ -460,4 +462,10 @@ TEST_F(PhotometricScene, DestroyCleansUpAfterACreateThatFailedAtTheToneMapper)
     // The spots' sampler is made; the tone mapper's pipeline fails after the material's.
     forwarding.pipelinesAllowed = forwarding.createdPipelines.size() + 1;
     failToCreateAndDestroy(ngen::ErrorCode::DeviceLost, 1);
+}
+
+TEST_F(PhotometricScene, EveryMaterialItHasCanBeReloaded)
+{
+    expectMaterialsToBeReloadable(NGEN_TEST_IVORY_MATERIAL_PATH, 1, "ivory_material.slang",
+                                  ivory_material_layout::kLayout);
 }

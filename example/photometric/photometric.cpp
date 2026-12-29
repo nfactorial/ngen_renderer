@@ -303,6 +303,15 @@ namespace example
         return addToneMapped(frame, sized_.roomGroup, {0.5f, 0, 0.5f, 1});
     }
 
+    std::vector<SceneMaterial> Photometric::materials() const
+    {
+        if (material_.isNull())
+        {
+            return {};
+        }
+        return {{material_, ivory_material_layout::kSource, ivory_material_layout::kLayout}};
+    }
+
     void Photometric::destroy() noexcept
     {
         if (device_ == nullptr)

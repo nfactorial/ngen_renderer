@@ -1,8 +1,8 @@
 # Material reload — Spec
 
 > - **Template:** v1 · **ID:** material-reload
-> - **Status:** ready
-> - **Blocked by:** [Renderer](renderer/renderer.md), [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md), [Material store](renderer/material_store/material_store.md) › `Shader replacement`, [Material build](renderer/material_build/material_build.md) › `Layout and source as values`
+> - **Status:** built
+> - **Blocked by:** [Renderer](renderer/renderer.md), [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md)
 > - **Background (not needed to build):** Feature: [Graphics](README.md) · Design: [materials](../../design/materials.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -42,14 +42,19 @@ library of its own for desktop development builds, so a game ships without the c
 - `ngen_copy_slang_runtime(<target>)`, in `cmake/material_reload.cmake`, available to every project that adds ngen with
   `add_subdirectory`, makes a build of `<target>` on Windows copy `slang.dll`, `slang-compiler.dll` and `slang-glslang.dll`
   beside it when they differ. All three are needed, because without the last Slang gives unoptimised SPIR-V and no error.
-  Elsewhere it does nothing: a program finds the libraries through its build's run path.
+  Elsewhere it does nothing: a program finds the libraries through its build's run path. With the option off it stops
+  configure with a message, so a project that may be configured that way calls it only `if (TARGET ngen::material_reload)`.
 - One Slang global session serves the reloader's life, because starting one takes over 100 ms. Each compile has a new
   session, because a session keeps the modules it has loaded and would not see an edit.
+- Everything made from the global session is released before it.
+- The SDK's `slang.lib` is a release build, so a Debug ngen uses it only through its COM interfaces and passes it no C++
+  library type.
 - Everything runs on the calling thread. A reload blocks it for about 0.1 s for each source.
 - A material is compiled from source alone, ngen's own modules included, so an edit to any of them is seen.
 - ngen's shader folders are the ones it is built from, `ngen_renderer/shaders/material` and `ngen_renderer/shaders/lighting`,
   given to the library as absolute paths by its build.
-- Paths are UTF-8, as Slang takes and gives them, and are converted as such to and from `std::filesystem::path`.
+- Paths are UTF-8, as Slang takes and gives them, and are converted as such to and from `std::filesystem::path`. The
+  library compiles with `/utf-8` on MSVC.
 
 ## Modules and interfaces
 
@@ -74,7 +79,8 @@ Owns which materials are watched, when their files are looked at, and the replac
 **Requirements:**
 - Materials watched with an equal source and an equal layout share one entry, compiled once for all of them.
 - `watch` loads the source, for a source not watched yet, to learn which files it reads, and generates no code. It succeeds
-  even when the source does not load; the next `update` that checks then returns that failure as the source's entry.
+  even when the source does not load; the first check at which the source has a live material then returns that failure as
+  the source's entry, and does not also reload it.
 - For a source not reloaded yet, what a material draws is left as it was built until a file changes: `watch` does not compare
   the source with the build.
 - A source's files are every path its last load or compile asked for, whether or not the file exists, with the sources of
@@ -82,13 +88,17 @@ Owns which materials are watched, when their files are looked at, and the replac
   times at the check that led to it. So creating a missing import, or mending a broken one, is a change.
 - `update` makes a check when 250 ms or more have passed since the last one, by `now`, and the first `update` always makes
   one. Between checks it reads no file and, in an optimised build, allocates nothing.
-- A check reads each file's modification time, a file that cannot be read having none. A file has changed when its
+- A check reads each file's modification time, a file that is not there having none. A file whose time differs from what it
+  was just before the file was last read for that source is opened, and one that cannot be opened has none, so a file that
+  becomes unreadable with its time unchanged counts as unchanged. A file has changed when its
   time differs from what it was just before the file was last read for that source, and has settled when its time is the same
   as at the check before. A source is reloaded when at least one of its files has changed and every one that has changed has
   settled, so nothing is compiled while a file is still being written. The check before the first is the source's `watch`.
 - Watching a material with a source that `update` has already reloaded successfully makes the source due at the next check,
   with no file changed, so that the material catches up with the others. Every changed file must still have settled. All the
-  source's materials are then replaced again, and a failure is reported as any other.
+  source's materials are then replaced again, and a failure is reported as any other. A source has been reloaded
+  successfully once a reload of it has replaced at least one material's shader, even if another's failed, and stays so. A
+  handle watched again with such a source makes it due too.
 - A failed source is not tried again until one of its files changes again, or a material watched with it makes it due as
   above.
 - A check first forgets each material the store says it does not contain (`contains`). A source is remembered for the
@@ -144,6 +154,8 @@ refuses a layout other than the expected one. Internal to the library, and the o
   `Compilation compile(const MaterialSource &, const MaterialLayout &expected)`.
 - `struct Loading { std::expected<void, ngen::Error> result; std::vector<SourceFile> files; }`, and
   `Loading load(const MaterialSource &)`: loads the modules `compile` would, and goes no further.
+- `std::optional<std::filesystem::file_time_type> modificationTime(const std::filesystem::path &)`: when a file was last
+  written; empty when there is no file of that path.
 
 **Requirements:**
 - The program is what `ngen_compile_material` links: `forward.slang` and the material, with entry points `vertexMain` and
@@ -151,11 +163,11 @@ refuses a layout other than the expected one. Internal to the library, and the o
   imports. Matrices are column-major unless a source says otherwise, as `slangc` has them, which is set on the session because
   Slang's API takes them as row-major by default. The import path is ngen's material folder, its lighting folder, the material's folder and, when the source gives
   a model, the model's folder.
-- The material is loaded under a module name no file can have, because Slang refuses a second module of one name and a
-  material may be called `mesh.slang`, as one of ngen's modules is.
+- The material is loaded under the module name `<material>`, which is not an identifier and no Windows file can have,
+  because Slang refuses a second module of one name and a material may be called `mesh.slang`, as one of ngen's modules is.
 - Slang reads files only through the compiler's own file system, which records each path asked for once, and answers that a
   `.slang-module` does not exist, because Slang would use one without checking that it is current. Such a path is not
-  recorded.
+  recorded. An empty file is given to Slang as one newline.
 - The linked program's layout is read before its code is generated, and is refused unless it equals `expected`:
   - Its global parameters, other than ngen's own, are at most one `ParameterBlock`, at set 2. ngen's own are recognised
     by name, kind and place together, as the [Material build](renderer/material_build/material_build.md) spec's reflection
@@ -166,9 +178,14 @@ refuses a layout other than the expected one. Internal to the library, and the o
     than a struct is one field, named as the block is. Names count because two fields of one type can trade places with every
     offset unchanged.
 - Errors are `InvalidArgument`, except `Internal` when Slang fails without a diagnostic:
+  - For a material's source or `forward.slang` that cannot be read, the message is `cannot read '<path>'`.
   - For a source that does not load, link or generate code, the message is Slang's diagnostics.
   - For a changed layout, it is `the parameter layout changed: '<name>' <problem>; build the game again to use it`, for the
-    first difference: `is new`, `is gone`, `has moved or changed type`, or `is outside the ParameterBlock at set 2`.
+    first difference: `is new`, `is gone`, `has moved or changed type`, or `is outside the ParameterBlock at set 2`. A
+    parameter outside the block is looked for first, then new names, then gone ones, then moved or changed fields, because
+    a field added or removed moves the others; a renamed field reads as `is new`. `is gone` is for a removed field that
+    nothing uses, and removing one the shader still uses gives Slang's diagnostics. When only the size of the block's
+    values differs, `<name>` is the block's own, with `has moved or changed type`.
 - A failed or refused compile gives the files it asked for, as a good one does.
 
 **Acceptance:**
@@ -180,58 +197,8 @@ refuses a layout other than the expected one. Internal to the library, and the o
   succeeds: the `float4` is at offset 64, as the build places it.
 - A copy of a `Standard` material named `mesh.slang` compiles.
 - With a stale `.slang-module` beside a helper, the helper's source is what is compiled.
-- Each of these edits is refused, the message naming the field and the problem: a `float4` added; one removed; two of one
-  type traded; a `Texture2D` made a `Texture3D`; an array of 2 made one of 3; a resource declared outside the block, at set 0
+- Each of these edits is refused, the message naming the field and the problem: a `float4` added; one removed that nothing
+  uses; two of one type traded; a `Texture2D` made a `Texture3D`; an array of 2 made one of 3; a resource declared outside the block, at set 0
   binding 0 included.
 - A material's files include its own source, `forward.slang`, `lighting.slang`, its model, its helper and its helper's
   helper, and no `.slang-module`.
-
-## Build
-
-**Milestone:** [Material hot reload](../README.md)
-
-**Read first:** `cmake/materials.cmake`, `cmake/material_reflection_check.cmake`, `cmake/material_block_check.cmake`,
-`cmake/shaders.cmake`, `ngen_renderer/shaders/material/forward.slang`, `ngen_renderer/include/ngen/renderer/material.h`,
-`ngen_renderer/include/ngen/renderer/material_layout.h`, `ngen_renderer/tests/CMakeLists.txt`,
-`ngen_renderer/tests/checked_fake_device.h`, `ngen_renderer/tests/material_draw.h`, `ngen_rhi/tests/allocation_counter.h`, and the SDK's `slang.h`
-(`IGlobalSession`, `ISession::loadModuleFromSourceString`, `ISlangFileSystem`, `ProgramLayout`)
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `ngen_material_reload/CMakeLists.txt`, `readme.md` | create | config |
-| `ngen_material_reload/include/ngen/renderer/material_reloader.h` | create | code |
-| `ngen_material_reload/source/material_reloader.cpp` | create | code |
-| `ngen_material_reload/source/material_compiler.h`, `material_compiler.cpp` | create | code |
-| `ngen_material_reload/tests/` (`ngen_material_reload_tests`) | create | code |
-| `cmake/material_reload.cmake` | create | config |
-| `cmake/material_reflection_check.cmake` (a comment that the compiler lists ngen's parameters too) | modify | config |
-| `CMakeLists.txt` (the option and the folder) | modify | config |
-| `readme.md` (the module, the option) | modify | config |
-
-**Fixed:** the names and signatures of `MaterialReload`, `MaterialReloader` and `ngen_copy_slang_runtime`; the target, its
-alias and the option; the 250 ms; the opening comment `Spec: material-reload. Behaviour changes go through it.` in
-`material_reloader.h`, `material_reloader.cpp`, `material_compiler.h`, `material_compiler.cpp` and
-`cmake/material_reload.cmake`.
-**Free:** how the reloader hides its implementation; the file system class; how the layout read from Slang is held; the
-tests.
-**Guardrails:**
-- Everything made from the global session is released before it.
-- `loadModuleFromSourceString` is given the source's true path, so diagnostics and the material's relative includes use it.
-- A parameter's binding space, count and access come from Slang's reflection as unsigned values.
-- A test that gives a material a compiled shader gives the store the SPIR-V the build made, and edits only copies of the
-  sources.
-- `slang.lib` is a release build; a Debug ngen uses it through its COM interfaces only, passing no C++ library type.
-- The library builds with MSVC and with Apple clang. Where the macOS SDK keeps `slang.h` and `libslang.dylib` has not been
-  checked, so the search covers `include/slang` and `lib` there and the report says it was not run on a Mac.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in the body is covered by a test · the checks in `CLAUDE.md`
-  for the machine pass · the test of an `update` between checks is run in `RelWithDebInfo` on Windows, because MSVC's Debug
-  containers allocate for themselves · with `-DNGEN_BUILD_MATERIAL_RELOAD=OFF` a clean configure and build succeed and nothing links Slang ·
-  the Android example's `assembleDebug` succeeds · `ngen_renderer`'s `CMakeLists.txt` and sources name neither Slang's
-  library nor this one.
-- *Human check:* none of its own; the milestone's check shows it.
-
-**Delegation:** deep implementer, full review. A third-party COM interface, file timing and lifetimes across frames.

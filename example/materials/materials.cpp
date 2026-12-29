@@ -252,6 +252,25 @@ namespace example
         return {};
     }
 
+    std::vector<SceneMaterial> Materials::materials() const
+    {
+        // Each has a shader of its own, though all are made from one source.
+        std::vector<SceneMaterial> materials;
+        const auto add = [&materials](const ngen::renderer::MaterialHandle material)
+        {
+            if (!material.isNull())
+            {
+                materials.push_back({material, tile_material_layout::kSource, tile_material_layout::kLayout});
+            }
+        };
+        add(wall_);
+        for (const auto material : tiles_)
+        {
+            add(material);
+        }
+        return materials;
+    }
+
     void Materials::destroy() noexcept
     {
         if (device_ == nullptr)

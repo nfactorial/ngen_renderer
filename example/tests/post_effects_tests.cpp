@@ -9,6 +9,8 @@
 #include "recorded_frame.h"
 #include "scene_fixture.h"
 
+#include <glow_material_layout.h>
+
 #include <ngen/renderer/renderer.h>
 
 #include <SDL3/SDL.h>
@@ -591,4 +593,10 @@ TEST_F(PostEffectsScene, DestroyCleansUpAfterACreateThatFailedAtTheSprites)
     std::erase_if(configuration.stages, [](const StageDescription &stage) { return stage.name == "UI"; });
     ASSERT_NO_FATAL_FAILURE(createRenderer(configuration));
     failToCreateAndDestroy(ngen::ErrorCode::Internal, 1);
+}
+
+TEST_F(PostEffectsScene, EveryMaterialItHasCanBeReloaded)
+{
+    expectMaterialsToBeReloadable(NGEN_TEST_GLOW_MATERIAL_PATH, 1, "glow_material.slang",
+                                  glow_material_layout::kLayout);
 }

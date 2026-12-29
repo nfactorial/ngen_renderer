@@ -25,6 +25,7 @@ add_executable(ngen_renderer_tests
     material_instance_tests.cpp
     material_lifetime_tests.cpp
     material_pipeline_tests.cpp
+    material_replacement_tests.cpp
     parameter_storage_tests.cpp
     render_graph_tests.cpp
     renderer_configuration_tests.cpp
@@ -87,6 +88,10 @@ set(TEST_TEXTURE_ONLY_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_texture_only.spv
 ngen_compile_material(shaders/materials/unlit_texture_only.slang MODEL unlit OUTPUT ${TEST_TEXTURE_ONLY_MATERIAL})
 set(TEST_UNLIT_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_probe.spv)
 ngen_compile_material(shaders/materials/unlit_probe.slang MODEL unlit OUTPUT ${TEST_UNLIT_PROBE_MATERIAL})
+# unlit_probe's block with another colour, which replaces unlit_probe's shader in a gpu test.
+set(TEST_UNLIT_PROBE_SWAPPED_MATERIAL ${TEST_MATERIAL_DIRECTORY}/unlit_probe_swapped.spv)
+ngen_compile_material(shaders/materials/unlit_probe_swapped.slang MODEL unlit
+                      OUTPUT ${TEST_UNLIT_PROBE_SWAPPED_MATERIAL})
 set(TEST_STANDARD_PROBE_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_probe.spv)
 ngen_compile_material(shaders/materials/standard_probe.slang MODEL standard OUTPUT ${TEST_STANDARD_PROBE_MATERIAL})
 set(TEST_STANDARD_DEFAULTS_MATERIAL ${TEST_MATERIAL_DIRECTORY}/standard_defaults.spv)
@@ -99,7 +104,7 @@ add_custom_target(ngen_renderer_test_materials
     DEPENDS ${TEST_UNLIT_MATERIAL} ${TEST_STANDARD_MATERIAL} ${TEST_MODEL_MATERIAL} ${TEST_HELPERS_MATERIAL}
             ${TEST_HELPED_MODEL_MATERIAL} ${TEST_TEXTURE_ONLY_MATERIAL} ${TEST_UNLIT_PROBE_MATERIAL}
             ${TEST_STANDARD_PROBE_MATERIAL} ${TEST_STANDARD_DEFAULTS_MATERIAL} ${TEST_EVERY_RESOURCE_MATERIAL}
-            ${TEST_UV_SETS_MATERIAL})
+            ${TEST_UV_SETS_MATERIAL} ${TEST_UNLIT_PROBE_SWAPPED_MATERIAL})
 add_dependencies(ngen_renderer_tests ngen_renderer_test_materials)
 target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_UNLIT_MATERIAL_PATH="${TEST_UNLIT_MATERIAL}"
@@ -109,6 +114,7 @@ target_compile_definitions(ngen_renderer_tests PRIVATE
     NGEN_TEST_HELPED_MODEL_MATERIAL_PATH="${TEST_HELPED_MODEL_MATERIAL}"
     NGEN_TEST_TEXTURE_ONLY_MATERIAL_PATH="${TEST_TEXTURE_ONLY_MATERIAL}"
     NGEN_TEST_UNLIT_PROBE_PATH="${TEST_UNLIT_PROBE_MATERIAL}"
+    NGEN_TEST_UNLIT_PROBE_SWAPPED_PATH="${TEST_UNLIT_PROBE_SWAPPED_MATERIAL}"
     NGEN_TEST_STANDARD_PROBE_PATH="${TEST_STANDARD_PROBE_MATERIAL}"
     NGEN_TEST_STANDARD_DEFAULTS_PATH="${TEST_STANDARD_DEFAULTS_MATERIAL}"
     NGEN_TEST_EVERY_RESOURCE_PATH="${TEST_EVERY_RESOURCE_MATERIAL}"
