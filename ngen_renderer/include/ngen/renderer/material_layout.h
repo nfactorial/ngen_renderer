@@ -4,8 +4,11 @@
 #include <ngen/renderer/material_bindings.h>
 #include <ngen/rhi/descriptions.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <string_view>
 
 // The C++ side of the header ngen_compile_material writes with LAYOUT_HEADER: the value types it uses, and the macros a
 // game puts beside its parameter struct and resources so a disagreement with the material stops the build.
@@ -17,6 +20,38 @@ namespace ngen::renderer
         uint32_t size = 0;
 
         bool operator==(const MaterialField &) const = default;
+    };
+
+    struct NamedMaterialField
+    {
+        std::string_view name;
+        MaterialField field;
+
+        bool operator==(const NamedMaterialField &) const = default;
+    };
+
+    struct NamedMaterialResource
+    {
+        std::string_view name;
+        rhi::LayoutBinding binding;
+
+        bool operator==(const NamedMaterialResource &) const = default;
+    };
+
+    // A material's whole layout, its entries in declaration order. It views them and does not own them.
+    struct MaterialLayout
+    {
+        std::size_t parameterSize = 0;
+        std::span<const NamedMaterialField> fields;
+        std::span<const NamedMaterialResource> resources;
+    };
+
+    // The sources a material is built from: absolute paths with forward slashes. `model` is the path of a game's
+    // shading model, and empty for one of ngen's.
+    struct MaterialSource
+    {
+        std::string_view material;
+        std::string_view model;
     };
 } // namespace ngen::renderer
 

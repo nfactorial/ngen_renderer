@@ -28,3 +28,22 @@ static_assert(textured_layout::resources::maskTexture ==
               ngen::rhi::LayoutBinding{3, ngen::rhi::BindingKind::SampledTexture, 1, ngen::rhi::TextureDimension::Texture2D});
 static_assert(textured_layout::resources::maskSampler ==
               ngen::rhi::LayoutBinding{4, ngen::rhi::BindingKind::Sampler, 1, ngen::rhi::TextureDimension::Texture2D});
+
+// The whole layout as one value: each entry is the constant of its name, in declaration order.
+using Field = ngen::renderer::NamedMaterialField;
+using Resource = ngen::renderer::NamedMaterialResource;
+static_assert(textured_layout::kLayout.parameterSize == 16);
+static_assert(textured_layout::kLayout.fields.size() == 1);
+static_assert(textured_layout::kLayout.fields[0] == Field{"tint", {0, 16}});
+static_assert(textured_layout::kLayout.resources.size() == 4);
+static_assert(textured_layout::kLayout.resources[0] ==
+              Resource{"baseTexture", textured_layout::resources::baseTexture});
+static_assert(textured_layout::kLayout.resources[1] ==
+              Resource{"baseSampler", textured_layout::resources::baseSampler});
+static_assert(textured_layout::kLayout.resources[2] ==
+              Resource{"maskTexture", textured_layout::resources::maskTexture});
+static_assert(textured_layout::kLayout.resources[3] ==
+              Resource{"maskSampler", textured_layout::resources::maskSampler});
+
+// A built-in model has no source of its own to name; material_layout.cmake checks the material's path.
+static_assert(textured_layout::kSource.model.empty());

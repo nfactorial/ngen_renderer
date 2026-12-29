@@ -10,8 +10,9 @@ cmake_minimum_required(VERSION 3.24)
 # The check then goes through the block's fields (material_block_check.cmake): each must be a value or a resource shaders
 # only read and ngen can bind.
 #
-# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name>, the checks passing, the script also writes the C++ header of
-# the material's layout from the same reflection (material_layout_header.cmake).
+# With -DLAYOUT_HEADER=<file.h> -DLAYOUT_NAMESPACE=<name> -DMATERIAL_SOURCE=<file.slang> -DMODEL_SOURCE=<model.slang,
+# or empty>, the checks passing, the script also writes the C++ header of the material's layout from the same reflection,
+# and of those sources (material_layout_header.cmake).
 
 # ngen's own parameters, each identified by name, binding kind, set and binding together, so a material resource
 # placed at an engine binding still fails. The entries are name|kind|set|binding (set and binding are empty for the push
