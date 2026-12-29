@@ -621,6 +621,9 @@ its errors, stay as they are.
 - **Add** (Renderer, Acceptance, after the item on a point light of range 0): "- A frame of two actions, the second's list with a point
   light of range 0, makes `render` return `InvalidArgument` whose message is `render: action 1: ` followed by the message `packLightPool`
   gives for that list, and begins no frame."
+- **Add** (Renderer, Acceptance, after that): "- When the lists of both of a frame's actions and the main list each have a point light of
+  range 0, `render` returns action 0's error; with action 0's light corrected, action 1's; with both corrected, the main list's. None
+  begins a frame."
 
 **Read first:** `ngen_renderer/source/renderer.cpp` `Renderer::render`, `ngen_renderer/source/frame_steps.h` `actionName`,
 `ngen_renderer/tests/renderer_texture_action_tests.cpp`, `ngen_renderer/tests/packed_light_pool.h`.
@@ -640,7 +643,7 @@ light pool of the same index.
   error has happened, because a normal frame allocates nothing.
 
 **Done when:**
-- *Agent-checkable:* the acceptance criterion in Changes is covered by a test · `packLightPool` is called in one place in
+- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · `packLightPool` is called in one place in
   `ngen_renderer/source/renderer.cpp` · CLAUDE.md's checks pass for the machine in use, the allocation tests included, existing
   tests each checking what they checked.
 - *Human check:* none; the milestone check shows two actions and a main list drawn in one frame.
