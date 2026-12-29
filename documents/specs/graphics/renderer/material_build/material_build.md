@@ -20,7 +20,7 @@ material's layout, so a disagreement fails the build.
 - `ngen_compile_material`, the CMake function that links a material, its shading model and ngen's
   forward shader (the [Materials](../material/material.md) spec's modules) into one SPIR-V, and
   its reflection check.
-- The C++ header of a material's layout that `ngen_compile_material` can write, and
+- The C++ header of a material's layout and sources that `ngen_compile_material` can write, and
   `material_layout.h`'s value types and compile-time checks against it.
 - `material_bindings.h`, the binding numbers of a material's resources in its group.
 
@@ -151,9 +151,17 @@ Builds a material and its shading model into one SPIR-V at build time.
     `SampledTexture` of its dimension, a sampler a `Sampler`, a structured or byte-address buffer a
     `StorageBuffer` and a `Buffer` a `TexelBuffer`; `count` is an array's size, or 1; `dimension` is
     `Texture2D` for all but a texture.
+  - `inline constexpr ngen::renderer::MaterialLayout kLayout`: `kParameterSize`, then every entry of
+    `fields` and of `resources` with its name, each in declaration order. The arrays it views are
+    constants of the same header.
+  - `inline constexpr ngen::renderer::MaterialSource kSource`: the path of the material's source, and of
+    the model's when `MODEL` is a path; the model is empty for `unlit` and `standard`. Each path is made
+    absolute and lexically normalised, with symlinks not resolved, and has forward slashes. They are
+    written into the header's string literals as UTF-8 with no escaping, so a path containing `"` or `\`
+    is not supported, and a game built by MSVC from a path that is not ASCII compiles with `/utf-8`.
 
-  A material with no `ParameterBlock` gives `kParameterSize` 0 and empty `fields` and
-  `resources`.
+  A material with no `ParameterBlock` gives `kParameterSize` 0, empty `fields` and
+  `resources`, and a `kLayout` with neither.
 - A relative material or model path is resolved from the calling folder's source directory,
   and a relative `OUTPUT` from its binary directory. A `MODEL` other than `unlit` or `standard`
   is a path to the game's model module, whose folder is added to the import path so its
@@ -223,10 +231,18 @@ The C++ side of a material's generated layout: its value types, and the macros a
 check its parameter struct and resources against it at compile time.
 
 **Interface:**
-- The header includes `ngen/renderer/material_bindings.h`, `ngen/rhi/descriptions.h`,
-  `<cstddef>` and `<cstdint>`, so a generated header that includes it compiles on its own; the
-  macros name everything fully qualified (`::ngen::renderer::`, `::ngen::rhi::`).
+- The header includes `ngen/renderer/material_bindings.h`, `ngen/rhi/descriptions.h`, `<array>`,
+  `<cstddef>`, `<cstdint>`, `<span>` and `<string_view>`, so a generated header that includes it
+  compiles on its own; the macros name everything fully qualified (`::ngen::renderer::`,
+  `::ngen::rhi::`).
 - `struct MaterialField { uint32_t offset; uint32_t size; }`, with a defaulted `operator==`.
+- `struct NamedMaterialField { std::string_view name; MaterialField field; }` and
+  `struct NamedMaterialResource { std::string_view name; rhi::LayoutBinding binding; }`, each with a
+  defaulted `operator==`.
+- `struct MaterialLayout { std::size_t parameterSize = 0; std::span<const NamedMaterialField> fields; std::span<const NamedMaterialResource> resources; }`:
+  a material's whole layout. It views its entries and does not own them.
+- `struct MaterialSource { std::string_view material; std::string_view model; }`: the sources a
+  material is built from. `model` is the path of a game's shading model, and empty for one of ngen's.
 - `NGEN_CHECK_MATERIAL_SIZE(Type, layout)`: `sizeof(Type)` equals `layout::kParameterSize`.
 - `NGEN_CHECK_MATERIAL_FIELD(Type, field, layout)`: `offsetof(Type, field)` and the member's
   size equal `layout::fields::field`'s.
@@ -259,74 +275,10 @@ check its parameter struct and resources against it at compile time.
   its array form, a `SamplerState`, a `StructuredBuffer`, a `ByteAddressBuffer`, a `Buffer<float4>`, a
   `Texture2D[4]` and a `SamplerState[2]`), the header gives bindings 1, 2, 3 and on in that order, each with its
   kind, count and dimension, and a source checking every one with the macros compiles.
-
-## Pending changes
-
-### Layout and source as values  [ready]
-
-**Blocked by:** none
-**Milestone:** [Material hot reload](../../../README.md)
-
-**Brief:** The layout header `ngen_compile_material` writes also gives the whole layout as one value, field names included,
-and the paths of the sources the material was built from, so code can compare another build of the material with this one
-and build it again.
-
-**Changes:**
-- **Replace** (Scope, *In*): "The C++ header of a material's layout that `ngen_compile_material` can write, and
-  `material_layout.h`'s value types and compile-time checks against it." → "The C++ header of a material's layout and
-  sources that `ngen_compile_material` can write, and `material_layout.h`'s value types and compile-time checks against
-  it."
-- **Add** (ngen_compile_material, *Requirements*, after `namespace resources` in the list of what the header declares):
-  - `inline constexpr ngen::renderer::MaterialLayout kLayout`: `kParameterSize`, then every entry of `fields` and of
-    `resources` with its name, each in declaration order. The arrays it views are constants of the same header.
-  - `inline constexpr ngen::renderer::MaterialSource kSource`: the absolute path of the material's source, and of the
-    model's when `MODEL` is a path; the model is empty for `unlit` and `standard`. Both have forward slashes.
-- **Replace** (ngen_compile_material, *Requirements*): "A material with no `ParameterBlock` gives `kParameterSize` 0 and
-  empty `fields` and `resources`." → "A material with no `ParameterBlock` gives `kParameterSize` 0, empty `fields` and
-  `resources`, and a `kLayout` with neither."
-- **Replace** (Material layout checks, *Interface*): "The header includes `ngen/renderer/material_bindings.h`,
-  `ngen/rhi/descriptions.h`, `<cstddef>` and `<cstdint>`, so a generated header that includes it compiles on its own" →
-  "The header includes `ngen/renderer/material_bindings.h`, `ngen/rhi/descriptions.h`, `<array>`, `<cstddef>`,
-  `<cstdint>`, `<span>` and `<string_view>`, so a generated header that includes it compiles on its own"
-- **Add** (Material layout checks, *Interface*):
-  - `struct NamedMaterialField { std::string_view name; MaterialField field; }` and
-    `struct NamedMaterialResource { std::string_view name; rhi::LayoutBinding binding; }`, each with a defaulted
-    `operator==`.
-  - `struct MaterialLayout { std::size_t parameterSize = 0; std::span<const NamedMaterialField> fields; std::span<const NamedMaterialResource> resources; }`:
-    a material's whole layout. It views its entries and does not own them.
-  - `struct MaterialSource { std::string_view material; std::string_view model; }`: the sources a material is built from.
-    `model` is the path of a game's shading model, and empty for one of ngen's.
-- **Add** (Material layout checks, *Acceptance (build)*):
-  - For the test material with a `float4 tint` and two textures, `kLayout` has `parameterSize` 16, one field
-    `{"tint", {0, 16}}` and four resources, `baseTexture`, `baseSampler`, `maskTexture` and `maskSampler` in that order,
-    each equal to the constant of its name. `kSource.material` names an existing file, and `kSource.model` is empty.
-  - For a material of a model given by path, `kSource.model` names that model's file.
-  - The header of a material with no `ParameterBlock`, that of one with values alone and that of one with resources alone
-    each compile, and give a `kLayout` with no entry of the kind they lack.
-
-**Read first:** `cmake/materials.cmake`, `cmake/material_layout_header.cmake`, `cmake/material_reflection_check.cmake`,
-`ngen_renderer/include/ngen/renderer/material_layout.h`, `ngen_renderer/tests/material_layout/`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `cmake/materials.cmake` `ngen_compile_material` | modify | config |
-| `cmake/material_layout_header.cmake` `writeLayoutHeader` | modify | config |
-| `cmake/material_reflection_check.cmake` (its opening comment's list of arguments) | modify | config |
-| `ngen_renderer/include/ngen/renderer/material_layout.h` | modify | code |
-| `ngen_renderer/tests/material_layout/`, `ngen_renderer/tests/material_layout.cmake` | modify | code |
-
-**Fixed:** the names `kLayout`, `kSource`, `NamedMaterialField`, `NamedMaterialResource`, `MaterialLayout` and
-`MaterialSource` and their members; every existing name of the header and every macro, as they are.
-**Free:** the names of the arrays `kLayout` views; how the paths reach the script; the tests.
-**Guardrails:**
-- A `std::array` of no elements is how a kind the material lacks is written, because a C array cannot be empty.
-- A header two source files include defines each constant once (`inline constexpr`).
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the checks in `CLAUDE.md`
-  for the machine pass, existing tests each checking what they checked · the Android example's `assembleDebug` succeeds.
-- *Human check:* none; the generated `mesh_material_layout.h` can be read under `build/windows/example/example_mesh_layout/`.
-
-**Delegation:** Sonnet implementer, full review. A data format other work reads.
+- For the test material with a `float4 tint` and two textures, `kLayout` has `parameterSize` 16, one
+  field `{"tint", {0, 16}}` and four resources, `baseTexture`, `baseSampler`, `maskTexture` and
+  `maskSampler` in that order, each equal to the constant of its name. `kSource.material` names an
+  existing file, and `kSource.model` is empty.
+- For a material of a model given by path, `kSource.model` names that model's file.
+- The header of a material with no `ParameterBlock`, that of one with values alone and that of one
+  with resources alone each compile, and give a `kLayout` with no entry of the kind they lack.
