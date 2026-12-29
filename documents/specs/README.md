@@ -22,10 +22,6 @@ backend) and renderer.
 
 ## Not yet planned
 
-### Milestone: Upscaled rendering
-
-Check: `example_upscaled --max-size 320x240`, with and without `--samples 4`, draws its die at half its 640 × 480 window's resolution and stretches it to fill the window, while the sprites over it stay as sharp as when it is run with no arguments.
-
 ### Later
 
 - Sprite batching by texture (change to `renderer`): ngen's sprites that aren't neighbours batched by texture and sampler where their order can't be seen to change, for fewer draws.
