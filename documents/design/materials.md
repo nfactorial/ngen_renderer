@@ -141,13 +141,16 @@ Materials are compiled ahead of time, by CMake through `slangc`.
   them by import, compiles them, and rebuilds the material whenever any module it imports,
   directly or indirectly, changes.
 - **Shared modules:** ngen's own modules are compiled once and shared by every material.
-- **Hot reload (desktop development builds):** the renderer can recompile a material in process,
-  from source.
+- **Hot reload (desktop development builds):** a library beside the renderer watches the files each
+  material is compiled from, and recompiles the material in process when one is saved. The frame
+  waits for it.
+  - **What is watched:** the material, its helpers, its shading model and ngen's own modules.
   - **When it fails, or changes the layout:** a reload that fails, or that changes the parameter
     layout, is rejected with an error, and the old pipelines stay in use.
   - **When it succeeds:** the new ones replace them behind the same handle. The old ones are freed
     once no frame in flight uses them.
-- **Shipping builds** contain only compiled SPIR-V, never the compiler.
+- **Shipping builds** contain only compiled SPIR-V, never the compiler: a game leaves the reload
+  library out.
 
 ## The Standard model
 

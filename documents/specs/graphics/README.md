@@ -14,6 +14,7 @@ The graphics layer, above the platform layer. Its milestones and later work are 
 - [RHI fake device](rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
+- [Material reload](material_reload.md): the desktop development library that watches materials' Slang sources, recompiles a changed one in process and replaces its shader.
 - [Tone mapper](tone_mapper.md): the optional pass that turns a high-dynamic-range texture into display colours with an ACES filmic curve.
 
 ## Not yet planned

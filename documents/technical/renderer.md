@@ -159,6 +159,37 @@ the link rule, which keeps its explicit `DEPENDS`.
   every rule (`MSB8029`).
 - slangc exits 0 without writing when the output folder is missing, so each rule creates it.
 
+## Material hot reload: a library of its own, compiling in the frame
+
+**Selected:** `ngen_material_reload`, a desktop library, holds Slang and the watching of files, and gives finished SPIR-V to
+the material store, which swaps it in behind the same handles. A reload runs on the frame's thread when a watched file is
+saved. Slang reads files through a file system of ours, which records every path it asks for. The layout is compared, names
+included, with the one the build wrote in the material's layout header.
+
+- **An option inside `ngen_renderer`:** deemed unacceptable because the renderer would have two builds, and a game would ship
+  the compiler (about 31 MB of libraries on Windows) by forgetting to turn it off.
+- **Compiling on a second thread:** deemed unacceptable because the pause is about 0.1 s after a save, in development only, and
+  pipelines would still be made on the frame's thread.
+- **The game asking for each reload:** deemed unacceptable because the examples take no input, and a save already says it.
+- **Watching the files Slang lists as a module's dependencies:** deemed unacceptable because a module that fails to load gives
+  no list, so mending a new, broken helper would not be noticed.
+- **Slang's own check that a compiled module is current** (`UseUpToDateBinaryModule`): deemed unacceptable because it rejects
+  every module kept away from its source, as ngen's are.
+
+**Spike evidence (2026-12-29, Slang 2026.17 from Vulkan SDK 1.4.363.1, Windows, a Debug C++ build, ngen's own shaders and
+the mesh example's material):**
+- Starting a global session took 120 ms. Each compile in a new session of it took 72 to 92 ms, and one that failed 24 to 35 ms.
+- A new session saw an edit to a helper's helper. Restoring the file gave the first SPIR-V again, byte for byte. The SPIR-V
+  passes `spirv-val` for Vulkan 1.1.
+- Loading `forward.slang` and the material alone is enough: the model comes in through the material's import, a game's own
+  included.
+- Slang's reflection gives the block's size and each field's name, offset, binding, kind, count and shape, for every kind of
+  resource a block may hold, and shows a resource declared outside it, one that no code reads included.
+- The file system was asked for a `.slang-module` in every folder before each source, and for missing files by every path
+  tried.
+- A material loaded under the name `mesh` fails with `E38202`, because `forward.slang` has loaded ngen's module of that name.
+- It was not run on macOS, and no pipeline was made from the SPIR-V.
+
 ## Lighting: a frame light pool, with light sets the meshes name
 
 **Selected:** each render list holds its own light pool (ambient is one colour for the list; directional

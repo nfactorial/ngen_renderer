@@ -15,6 +15,7 @@ backend) and renderer.
 - [RHI fake device](graphics/rhi_fake.md): the recording `Device` for tests without a GPU.
 - [RHI Vulkan backend](graphics/rhi_vulkan/README.md): the Vulkan implementation of the RHI, with its context, swap chain and rendering.
 - [Renderer](graphics/renderer/README.md): the renderer games draw through, with its stages, render list and render graph.
+- [Material reload](graphics/material_reload.md): the desktop development library that recompiles a running game's materials when their source is saved.
 - [Tone mapper](graphics/tone_mapper.md): the optional tone mapping pass a game can add to its frame.
 - [Example application](examples/README.md): the triangle, textured sprites, a lit, turning die with glowing spots, a scene of every kind of material, a grid of material instances, a scene with bloom and tone mapping of its own and a die lit in real units, drawn through ngen, the visual checks.
 - [Android example](example_android.md): the Gradle project that packages the triangle example as an APK, with the validation layer in debug builds.
@@ -24,8 +25,6 @@ backend) and renderer.
 ### Milestone: Material hot reload
 
 Check: on a desktop development build, editing a material's source while the example runs changes what it draws, and an edit that fails or changes the parameter layout logs an error while the old look stays.
-
-- Material hot reload (change to `material`): the renderer recompiles a material from source in process on desktop development builds, one global Slang session and a new session per reload; a reload that fails or changes the layout is rejected and the old pipelines stay, and a successful one replaces them behind the same handle, freeing the old once no frame in flight uses them.
 
 ### Milestone: Upscaled rendering
 

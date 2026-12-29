@@ -306,3 +306,89 @@ Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen
   `R32G32B32Float` at offset 0, `R32G32B32Float` at 12, `R32G32B32A32Float` at 24, `R32G32Float` at 40 and
   `R32G32Float` at 40.
 - `TwoUvSets` gives one per-vertex binding `{0, 56}` and the same attributes, but for location 4's offset, 48.
+
+## Pending changes
+
+### Shader replacement  [ready]
+
+**Blocked by:** none
+**Milestone:** [Material hot reload](../../../README.md)
+
+**Brief:** `MaterialStore` can replace the shader of a live material: `replaceShader` takes new SPIR-V, makes the
+material's pipelines again from it and swaps them in behind the same handles, for the material and every material that
+shares its shader. A failure leaves the old ones in use. `contains` says whether a handle is live.
+
+**Changes:**
+- **Add** (Scope, *In*): "Replacing the shader of a live material."
+- **Replace** (Constraints and key decisions): "Every pipeline a material is drawn with is made by `create`, one variant
+  for the target of each stage list its description names, so the store makes none while drawing." → "Every pipeline a
+  material is drawn with is made by `create` or `replaceShader`, one variant for the target of each stage list its
+  description names, so the store makes none while drawing."
+- **Replace** (Constraints and key decisions): "A shader and its pipelines belong to every material that shares them, and
+  live until the last of those is destroyed, in whatever order they are." → "A shader and its pipelines belong to every
+  material that shares them, and live until the last of those is destroyed, in whatever order they are, or until
+  `replaceShader` replaces them."
+- **Add** (MaterialStore, *Interface*, in `class MaterialStore`):
+  - `bool contains(MaterialHandle) const`: whether the handle names a live material, whatever stage lists it names; false
+    for a null or stale handle.
+  - `std::expected<void, ngen::Error> replaceShader(MaterialHandle, std::span<const std::byte> spirv)`: gives the material,
+    and every material that shares its shader, pipelines made from `spirv`. Every handle, parameter value, resource and
+    bind group stays as it is. Called between frames; a binding `find` gave before it is not used after it.
+- **Add** (MaterialStore, *Requirements*):
+  - `spirv` declares the same parameter block and resources as the SPIR-V it replaces, as the caller's contract: the store
+    cannot check it.
+  - `replaceShader` checks first that the material is live, and that `spirv` is not empty and its size is a multiple of 4.
+    A breach returns `InvalidArgument` whose message begins `replaceShader:` and names `material` or `spirv`, and creates
+    nothing.
+  - `replaceShader` then creates the shader, then the pipelines, in the order `create` makes them and with the descriptions
+    `create` gave them, the shader aside. Only once every one exists does it swap them in, for all the materials that share
+    them, and destroy the old pipelines and then the old shader, which the device frees once the frames using them have
+    finished. When a step fails it destroys what it created and returns the error as the device gave it, and every material
+    keeps the shader and pipelines it had.
+- **Add** (MaterialStore, *Acceptance (against `FakeDevice`)*):
+  - After `replaceShader` on a base with two instances, `find` gives all three one new pipeline handle and the groups they
+    had. `liveShaders()`, `livePipelines()`, `liveBindGroups()` and `liveBuffers()` are as they were before it once the
+    frames finish. The new pipeline's description equals the old one's but for the shader handle.
+  - `replaceShader` on an instance whose base has been destroyed gives every instance left the new pipeline.
+  - On the store of four targets below, a `Masked` material with `alphaToCoverage` naming lists 0 to 3 has two new pipelines
+    after it, whose targets, constants and `alphaToCoverage` are those of the two they replace, and `find` gives each for
+    the lists it did.
+  - While a frame begun before `replaceShader` is unfinished, the old pipeline is still live.
+  - With the shader's creation failing, the first pipeline's, or the second's of a material of two, it returns the device's
+    error, `find` gives the handles it gave before, and the live counts return to their values once the frames finish.
+  - A null handle, a destroyed one, empty `spirv` and `spirv` of 6 bytes each return `InvalidArgument` naming `material` or
+    `spirv`, and create nothing.
+  - `contains` is true for a material that names list 1 alone, and false for a null handle, for it once destroyed, and on a
+    moved-from store.
+- **Add** (MaterialStore, *Acceptance (a `gpu` test that reads the image back)*): an opaque material whose shader is
+  replaced by that of another material with the same block draws what that other material draws with the first one's
+  parameters, with no `Warning` or `Error` message.
+
+**Read first:** `ngen_renderer/source/material.cpp`, `ngen_renderer/include/ngen/renderer/material.h`,
+`ngen_renderer/source/device_resources.h`, `ngen_rhi/include/ngen/rhi/handle.h`
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/include/ngen/renderer/material.h` `MaterialStore` | modify | code |
+| `ngen_renderer/source/material.cpp` `MaterialStore::Impl` | modify | code |
+| `ngen_renderer/tests/material_*_tests.cpp` (a file for replacement, or the lifetime tests) | create or modify | code |
+| `ngen_renderer/tests/shaders/materials/` (a second material with a probe's block) | create | code |
+| `ngen_renderer/tests/CMakeLists.txt` | modify | config |
+
+**Fixed:** the two signatures above; `find`'s signature and its result; `HandlePool` as it is.
+**Free:** how the materials that share a program come to give its new pipelines, and what of the description is kept to make
+them again; the tests' files and names.
+**Guardrails:**
+- `HandlePool` cannot be iterated, so the store finds the materials sharing a program some other way.
+- The description's `spirv` span belongs to the caller of `create`, so what is kept never refers to it.
+- Room for the new handles is reserved in a new `DeviceResources` before each is created, as `create` does.
+- `find` still allocates nothing, because the renderer calls it for every mesh item.
+
+**Done when:**
+- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · the checks in `CLAUDE.md`
+  for the machine pass, the allocation tests included, existing tests each checking what they checked.
+- *Human check:* none of its own; the milestone's check shows it.
+
+**Delegation:** Sonnet implementer, full review. A public interface of shared code, with stated requirements.
