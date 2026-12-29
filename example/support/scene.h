@@ -123,7 +123,7 @@ namespace example
         // A file in the examples' preference folder that the device's pipeline cache starts from, when it exists, and
         // is saved to when the frame loop ends without an error. Empty for none.
         std::string pipelineCacheFile;
-        // Writes the device's Info messages to stderr too.
+        // Writes Info messages to stderr too: the device's, and one for each material reloaded.
         bool verbose = false;
     };
 

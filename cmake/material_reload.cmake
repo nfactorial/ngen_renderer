@@ -12,7 +12,7 @@ if (NGEN_BUILD_MATERIAL_RELOAD)
     find_library(NGEN_SLANG_LIBRARY slang
                  PATHS "$ENV{VULKAN_SDK}/Lib" "$ENV{VULKAN_SDK}/lib" NO_DEFAULT_PATH
                  DOC "Slang's library")
-    set(missing)
+    set(missing "")
     if (NOT NGEN_SLANG_INCLUDE_DIRECTORY)
         list(APPEND missing "slang.h, in include/slang")
     endif()

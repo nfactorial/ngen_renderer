@@ -61,6 +61,7 @@ addLayoutSource(textured_matches textured_matches.cpp textured)
 addLayoutSource(no_block_matches no_block_matches.cpp no_block)
 add_executable(shared_header shared_header_main.cpp shared_header_other.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/layouts/textured.h)
+add_custom_command(TARGET shared_header POST_BUILD COMMAND shared_header)
 target_include_directories(shared_header PRIVATE ${layoutIncludes})
 addLayoutSource(pair_matches pair_matches.cpp pair)
 addLayoutSource(texture_only_matches texture_only_matches.cpp texture_only)

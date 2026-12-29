@@ -113,7 +113,7 @@ function(ngen_compile_material material)
     # The material's folder is on the import path, so it can import helper modules kept in or below it.
     cmake_path(GET material PARENT_PATH materialDirectory)
     set(importPath ${NGEN_MATERIAL_SHADER_DIRECTORY} ${NGEN_LIGHTING_SHADER_DIRECTORY} ${materialDirectory})
-    set(model)  # The path of a game's model; empty for a built-in one.
+    set(model "")  # The path of a game's model; empty for a built-in one.
     if (arg_MODEL STREQUAL "unlit" OR arg_MODEL STREQUAL "standard")
         set(modelModule ${NGEN_SHARED_MODULE_DIRECTORY}/${arg_MODEL}.slang-module)
     else()

@@ -131,8 +131,8 @@ namespace ngen::renderer
         MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout,
                       std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}});
 
-        // A moved-from store holds no device and no materials: its size() is 0 and its find() null, and otherwise it
-        // may only be destroyed or assigned to.
+        // A moved-from store holds no device and no materials: its size() is 0, its find() null and its contains()
+        // false, and otherwise it may only be destroyed or assigned to.
         ~MaterialStore();
         MaterialStore(const MaterialStore &) = delete;
         MaterialStore &operator=(const MaterialStore &) = delete;
