@@ -1,4 +1,5 @@
 // Spec: tone-mapper. Behaviour changes go through it.
+#include "device_resources.h"
 #include "frame_group.h"
 
 #include <ngen/renderer/tone_mapper.h>
@@ -38,28 +39,17 @@ namespace ngen::renderer
         }
     } // namespace
 
-    // Its destructor releases whatever has been created, so it also cleans up after a create that fails part way:
-    // destroying a null handle is ignored.
+    // `resources` owns whatever has been created, so it also cleans up after a create that fails part way.
     struct ToneMapper::Impl
     {
-        explicit Impl(rhi::Device &owner) : device(owner)
+        explicit Impl(rhi::Device &owner) : device(owner), resources(owner)
         {
-        }
-
-        Impl(const Impl &) = delete;
-        Impl &operator=(const Impl &) = delete;
-
-        ~Impl()
-        {
-            device.destroy(sampler);
-            device.destroy(pipeline);
-            device.destroy(shader);
         }
 
         rhi::Device &device;
-        rhi::ShaderHandle shader;
-        rhi::PipelineHandle pipeline;
-        rhi::SamplerHandle sampler;
+        DeviceResources resources; // owns the shader, pipeline and sampler
+        rhi::PipelineHandle pipeline; // named by each item
+        rhi::SamplerHandle sampler; // named by each group
     };
 
     ToneMapper::ToneMapper(std::unique_ptr<Impl> impl) : impl_(std::move(impl))
@@ -87,6 +77,7 @@ namespace ngen::renderer
 
         // Made before anything is created, so that each handle has an owner as soon as it exists.
         auto impl = std::make_unique<Impl>(device);
+        impl->resources.reserve({.pipelines = 1, .shaders = 1, .samplers = 1});
 
         const std::span<const unsigned char> spirv(kToneMapperShaderSpirv, kToneMapperShaderSpirvSize);
         auto shader = device.createShader(rhi::ShaderDescription{std::as_bytes(spirv)});
@@ -94,13 +85,14 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(shader.error()));
         }
-        impl->shader = *shader;
+        impl->resources.add(*shader);
 
         auto pipeline = device.createPipeline(pipelineDescription(*shader, std::move(targets)));
         if (!pipeline)
         {
             return std::unexpected(std::move(pipeline.error()));
         }
+        impl->resources.add(*pipeline);
         impl->pipeline = *pipeline;
 
         auto sampler = device.createSampler({rhi::Filter::Linear, rhi::Filter::Linear, rhi::AddressMode::ClampToEdge,
@@ -109,6 +101,7 @@ namespace ngen::renderer
         {
             return std::unexpected(std::move(sampler.error()));
         }
+        impl->resources.add(*sampler);
         impl->sampler = *sampler;
 
         return ToneMapper(std::move(impl));

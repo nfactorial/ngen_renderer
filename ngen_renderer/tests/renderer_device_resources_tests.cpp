@@ -1,4 +1,5 @@
 // Spec: device-resources. Behaviour changes go through it.
+#include "allocation_counter.h"
 #include "renderer_test_fixture.h"
 
 #include "device_resources.h"
@@ -9,6 +10,30 @@ using namespace ngen::rhi;
 
 namespace
 {
+    // The device's live resources of each kind a DeviceResources owns.
+    struct Live
+    {
+        size_t buffers;
+        size_t groups;
+        size_t pipelines;
+        size_t shaders;
+        size_t samplers;
+
+        bool operator==(const Live &) const = default;
+    };
+
+    [[nodiscard]] Live liveOn(const FakeDevice &device)
+    {
+        return {device.liveBuffers(), device.liveBindGroups(), device.livePipelines(), device.liveShaders(),
+                device.liveSamplers()};
+    }
+
+    // `before` with what recordOneOfEach creates: two buffers and one of each other kind.
+    [[nodiscard]] Live withOneRecording(const Live &before)
+    {
+        return {before.buffers + 2, before.groups + 1, before.pipelines + 1, before.shaders + 1, before.samplers + 1};
+    }
+
     // Creates two buffers and a bind group over them on the device, recording each in `resources`.
     void recordTwoBuffersAndAGroup(Device &device, DeviceResources &resources)
     {
@@ -33,81 +58,128 @@ namespace
         pipeline.fragment = {shader, "fragmentMain"};
         resources.add(device.createPipeline(pipeline).value());
     }
+
+    // Two buffers, a bind group, a sampler, a shader and a pipeline.
+    void recordOneOfEach(Device &device, DeviceResources &resources)
+    {
+        recordAShaderAndAPipeline(device, resources);
+        resources.add(device.createSampler(SamplerDescription{}).value());
+        recordTwoBuffersAndAGroup(device, resources);
+    }
 }
 
 TEST_F(RendererTest, DeviceResourcesDestroysEverythingItRecordedWhenItIsDestroyed)
 {
     finishFrames();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
-    const size_t shaders = device.liveShaders();
-    const size_t pipelines = device.livePipelines();
+    const Live before = liveOn(device);
     ASSERT_TRUE(device.beginFrame().has_value());
     {
         DeviceResources resources(device);
-        recordTwoBuffersAndAGroup(device, resources);
-        recordAShaderAndAPipeline(device, resources);
-        EXPECT_EQ(device.liveBuffers(), buffers + 2);
-        EXPECT_EQ(device.liveBindGroups(), groups + 1);
-        EXPECT_EQ(device.liveShaders(), shaders + 1);
-        EXPECT_EQ(device.livePipelines(), pipelines + 1);
+        recordOneOfEach(device, resources);
+        EXPECT_EQ(liveOn(device), withOneRecording(before));
     }
     ASSERT_TRUE(device.endFrame().has_value());
 
     finishFrames();
-    EXPECT_EQ(device.liveBuffers(), buffers);
-    EXPECT_EQ(device.liveBindGroups(), groups);
-    EXPECT_EQ(device.liveShaders(), shaders);
-    EXPECT_EQ(device.livePipelines(), pipelines);
+    EXPECT_EQ(liveOn(device), before);
 }
 
-TEST_F(RendererTest, DeviceResourcesDestroysTheBindGroupThenThePipelineThenTheBuffersThenTheShader)
+TEST_F(RendererTest, DeviceResourcesDestroysByKindEndingWithTheBuffersThenTheSamplerThenTheShader)
 {
     ForwardingDevice forwarding(device);
     ASSERT_TRUE(device.beginFrame().has_value());
     {
         DeviceResources resources(forwarding);
-        // Recorded in the opposite order to the one they must be destroyed in.
-        recordAShaderAndAPipeline(forwarding, resources);
-        recordTwoBuffersAndAGroup(forwarding, resources);
+        // Recorded with the shader and pipeline ahead of the group, which must go first.
+        recordOneOfEach(forwarding, resources);
     }
     ASSERT_TRUE(device.endFrame().has_value());
 
     EXPECT_EQ(forwarding.destroyed, (std::vector<Destroyed>{Destroyed::BindGroup, Destroyed::Pipeline,
                                                             Destroyed::Buffer, Destroyed::Buffer,
-                                                            Destroyed::Shader}));
+                                                            Destroyed::Sampler, Destroyed::Shader}));
 }
 
 TEST_F(RendererTest, DeviceResourcesMovedFromDestroysNothingAndTheOneMovedToDestroysAll)
 {
     finishFrames();
-    const size_t buffers = device.liveBuffers();
-    const size_t groups = device.liveBindGroups();
-    const size_t shaders = device.liveShaders();
-    const size_t pipelines = device.livePipelines();
+    const Live before = liveOn(device);
     ASSERT_TRUE(device.beginFrame().has_value());
     auto moved = std::make_unique<DeviceResources>();
     {
         DeviceResources resources(device);
-        recordTwoBuffersAndAGroup(device, resources);
-        recordAShaderAndAPipeline(device, resources);
+        recordOneOfEach(device, resources);
         *moved = std::move(resources);
     } // the moved-from one is destroyed here
     ASSERT_TRUE(device.endFrame().has_value());
 
     finishFrames();
-    EXPECT_EQ(device.liveBuffers(), buffers + 2);
-    EXPECT_EQ(device.liveBindGroups(), groups + 1);
-    EXPECT_EQ(device.liveShaders(), shaders + 1);
-    EXPECT_EQ(device.livePipelines(), pipelines + 1);
+    EXPECT_EQ(liveOn(device), withOneRecording(before));
 
     ASSERT_TRUE(device.beginFrame().has_value());
     moved.reset();
     ASSERT_TRUE(device.endFrame().has_value());
 
     finishFrames();
-    EXPECT_EQ(device.liveBuffers(), buffers);
-    EXPECT_EQ(device.liveBindGroups(), groups);
-    EXPECT_EQ(device.liveShaders(), shaders);
-    EXPECT_EQ(device.livePipelines(), pipelines);
+    EXPECT_EQ(liveOn(device), before);
+}
+
+TEST_F(RendererTest, DeviceResourcesMoveConstructedDestroysEverythingMovedIntoIt)
+{
+    finishFrames();
+    const Live before = liveOn(device);
+    auto source = std::make_unique<DeviceResources>(device);
+    recordOneOfEach(device, *source);
+    auto constructed = std::make_unique<DeviceResources>(std::move(*source));
+    source.reset();
+    finishFrames();
+    EXPECT_EQ(liveOn(device), withOneRecording(before));
+
+    constructed.reset();
+    finishFrames();
+    EXPECT_EQ(liveOn(device), before);
+}
+
+TEST_F(RendererTest, DeviceResourcesAssignedOverAnotherDestroysWhatItHeldAndKeepsWhatWasMovedIn)
+{
+    finishFrames();
+    const Live before = liveOn(device);
+    {
+        DeviceResources source(device);
+        recordOneOfEach(device, source);
+        auto constructed = std::make_unique<DeviceResources>(std::move(source));
+
+        DeviceResources assigned(device);
+        recordOneOfEach(device, assigned);
+        assigned = std::move(*constructed);
+        finishFrames();
+        EXPECT_EQ(liveOn(device), withOneRecording(before)); // the assignment destroyed what `assigned` held
+        constructed.reset();
+        finishFrames();
+        EXPECT_EQ(liveOn(device), withOneRecording(before));
+    }
+    finishFrames();
+    EXPECT_EQ(liveOn(device), before);
+}
+
+TEST_F(RendererTest, DeviceResourcesRecordingIntoReservedRoomAllocatesNothing)
+{
+    // Null handles: they are recorded as given, and destroying them is ignored.
+    DeviceResources resources(device);
+    const auto recordOfEachKind = [&resources] {
+        resources.add(BufferHandle{});
+        resources.add(BindGroupHandle{});
+        resources.add(PipelineHandle{});
+        resources.add(ShaderHandle{});
+        resources.add(SamplerHandle{});
+    };
+    recordOfEachKind();
+    resources.reserve({.buffers = 2, .groups = 2, .pipelines = 2, .shaders = 2, .samplers = 2});
+
+    ASSERT_EQ(allocationsDuring([] { ::operator delete(::operator new(1)); }), 1u);
+    EXPECT_EQ(allocationsDuring([&] {
+                  recordOfEachKind();
+                  recordOfEachKind();
+              }),
+              0u);
 }

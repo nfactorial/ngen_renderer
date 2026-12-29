@@ -19,7 +19,8 @@ namespace ngen::renderer
           buffers_(std::exchange(other.buffers_, {})),
           groups_(std::exchange(other.groups_, {})),
           pipelines_(std::exchange(other.pipelines_, {})),
-          shaders_(std::exchange(other.shaders_, {}))
+          shaders_(std::exchange(other.shaders_, {})),
+          samplers_(std::exchange(other.samplers_, {}))
     {
     }
 
@@ -33,6 +34,7 @@ namespace ngen::renderer
             groups_ = std::exchange(other.groups_, {});
             pipelines_ = std::exchange(other.pipelines_, {});
             shaders_ = std::exchange(other.shaders_, {});
+            samplers_ = std::exchange(other.samplers_, {});
         }
         return *this;
     }
@@ -43,6 +45,7 @@ namespace ngen::renderer
         groups_.reserve(groups_.size() + room.groups);
         pipelines_.reserve(pipelines_.size() + room.pipelines);
         shaders_.reserve(shaders_.size() + room.shaders);
+        samplers_.reserve(samplers_.size() + room.samplers);
     }
 
     void DeviceResources::add(const rhi::BufferHandle buffer)
@@ -65,6 +68,11 @@ namespace ngen::renderer
         shaders_.push_back(shader);
     }
 
+    void DeviceResources::add(const rhi::SamplerHandle sampler)
+    {
+        samplers_.push_back(sampler);
+    }
+
     void DeviceResources::release()
     {
         if (device_ == nullptr)
@@ -83,6 +91,10 @@ namespace ngen::renderer
         {
             device_->destroy(buffer);
         }
+        for (const rhi::SamplerHandle sampler : samplers_)
+        {
+            device_->destroy(sampler);
+        }
         for (const rhi::ShaderHandle shader : shaders_)
         {
             device_->destroy(shader);
@@ -92,5 +104,6 @@ namespace ngen::renderer
         groups_.clear();
         pipelines_.clear();
         shaders_.clear();
+        samplers_.clear();
     }
 } // namespace ngen::renderer
