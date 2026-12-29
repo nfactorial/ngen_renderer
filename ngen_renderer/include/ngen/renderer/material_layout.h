@@ -46,12 +46,20 @@ namespace ngen::renderer
         std::span<const NamedMaterialResource> resources;
     };
 
-    // The sources a material is built from: absolute paths with forward slashes. `model` is the path of a game's
-    // shading model, and empty for one of ngen's.
+    // The sources a material is built from: paths with forward slashes, which a layout header gives relative to the
+    // project's root folder. `model` is the path of a game's shading model, and empty for one of ngen's.
     struct MaterialSource
     {
         std::string_view material;
         std::string_view model;
+    };
+
+    // What a material was built from and with. It views what it names and does not own it. One whose `source.material`
+    // is empty, as a default one's is, names no build.
+    struct MaterialBuild
+    {
+        MaterialSource source;
+        MaterialLayout layout;
     };
 } // namespace ngen::renderer
 

@@ -10,12 +10,8 @@ target_link_libraries(example_frame_step PUBLIC ngen::platform ngen::renderer)
 add_library(example_support STATIC support/run.cpp support/draw_frame.cpp support/failure.cpp support/shader.cpp support/geometry.cpp
     support/die.cpp support/texture.cpp support/matrix.cpp support/message_sink.cpp support/pipeline_cache_file.cpp support/projection.cpp)
 target_link_libraries(example_support PUBLIC example_frame_step ngen::platform_sdl ngen::renderer ngen::rhi_vulkan)
-# Reloading materials whose source is saved, in the builds that have the library for it.
-if (TARGET ngen::material_reload)
-    target_sources(example_support PRIVATE support/material_reload.cpp)
-    target_link_libraries(example_support PUBLIC ngen::material_reload)
-    target_compile_definitions(example_support PRIVATE NGEN_EXAMPLE_MATERIAL_RELOAD)
-endif()
+# Reloading materials whose source is saved, in every configuration but the release ones, where the library is built.
+ngen_use_material_reload(example_support)
 
 # Compiles a Slang shader to SPIR-V next to <target>'s executable (or into the APK's assets on Android), where the
 # example loads it from (shaders/<name>.spv, relative to the working directory). Arguments after <name> are
@@ -97,9 +93,7 @@ function(example_configure target)
     endif()
 
     example_copy_runtime_dlls(${target})
-    if (TARGET ngen::material_reload)
-        ngen_copy_slang_runtime(${target})
-    endif()
+    ngen_use_material_reload(${target})
 
     # Run from the executable's folder in Visual Studio so the relative shader paths resolve.
     set_target_properties(${target} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${target}>)
@@ -126,7 +120,8 @@ function(example_add_scene_tests target)
         target_include_directories(${target} PRIVATE ${layoutDirectories})
     endif()
     target_link_libraries(${target} PRIVATE example_support ngen_renderer_test_support GTest::gtest_main)
-    target_compile_definitions(${target} PRIVATE ${arg_DEFINITIONS})
+    # The project's root, which the source paths of the materials' layout headers are relative to.
+    target_compile_definitions(${target} PRIVATE NGEN_TEST_PROJECT_ROOT="${CMAKE_SOURCE_DIR}" ${arg_DEFINITIONS})
     example_copy_runtime_dlls(${target})
 
     if (DEFINED arg_GPU_TESTS)
@@ -228,13 +223,10 @@ if (NGEN_BUILD_TESTS)
     example_add_missing_file_test(example_missing_shader EXAMPLE example_triangle MISSING triangle)
     if (NOT ANDROID)
         # One frame of the frame loop, with a scene of the test's own, the shared cube's buffers, the shared die's
-        # buffers and texture, on the fake device, and, where ngen_material_reload is built, the reporting of reloads.
+        # buffers and texture, on the fake device.
         add_executable(example_draw_frame_tests tests/draw_frame_tests.cpp tests/geometry_tests.cpp tests/die_tests.cpp)
         target_link_libraries(example_draw_frame_tests PRIVATE
             example_support ngen_renderer_test_support GTest::gtest_main)
-        if (TARGET ngen::material_reload)
-            target_sources(example_draw_frame_tests PRIVATE tests/material_reload_tests.cpp)
-        endif()
         example_copy_runtime_dlls(example_draw_frame_tests)
         gtest_discover_tests(example_draw_frame_tests)
 
@@ -325,6 +317,23 @@ if (NGEN_BUILD_TESTS)
             DEFINITIONS NGEN_TEST_DIE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_upscaled_shaders/die.spv"
             GPU_TESTS "DieMaterial*"
         )
+
+        # That run turns material reloading on: a scene of the test's own with a material, run on a real device. It
+        # skips in a configuration that does not reload. The timeout ends a run that stops drawing before its deadline.
+        if (TARGET ngen::material_reload)
+            add_executable(example_run_reload_tests tests/run_reload_tests.cpp)
+            # For the materials example's compiled material, its layout header and its source.
+            add_dependencies(example_run_reload_tests example_materials)
+            get_target_property(layoutDirectories example_materials INCLUDE_DIRECTORIES)
+            target_include_directories(example_run_reload_tests PRIVATE ${layoutDirectories})
+            target_link_libraries(example_run_reload_tests PRIVATE example_support GTest::gtest_main)
+            ngen_use_material_reload(example_run_reload_tests)
+            target_compile_definitions(example_run_reload_tests PRIVATE
+                NGEN_TEST_PROJECT_ROOT="${CMAKE_SOURCE_DIR}"
+                NGEN_TEST_TILE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_materials_shaders/tile.spv")
+            example_copy_runtime_dlls(example_run_reload_tests)
+            gtest_discover_tests(example_run_reload_tests PROPERTIES LABELS gpu TIMEOUT 60)
+        endif()
 
         # The heap allocations of a warmed-up frame of three scenes, on a real device. Windows alone, because on macOS
         # the driver's own allocations go through the same operator new, and run in RelWithDebInfo only.

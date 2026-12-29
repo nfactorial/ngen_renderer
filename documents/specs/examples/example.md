@@ -48,13 +48,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
   - `void destroy() noexcept` destroys what `create` made, including what a failed `create` had
     made before it failed, and does nothing after a missing `create` or when called again. `run`
     calls it before destroying the renderer and device, because the scene is owned by the caller
-    and its destructor runs too late; the destructor calls it as well;
-  - `std::vector<SceneMaterial> materials() const` gives one of each group of the scene's live materials that
-    share a shader, with
-    `struct SceneMaterial { renderer::MaterialHandle material; renderer::MaterialSource source; renderer::MaterialLayout layout; }`
-    holding the `kSource` and `kLayout` of its layout header. It is empty for a scene with no materials, before
-    `create` and after `destroy`. A scene that owns another gives that one's too. The instances and post effects
-    scenes, whose cubes share one shader, list their entry only if cube 0's material exists.
+    and its destructor runs too late; the destructor calls it as well.
 
   `struct RunOptions { renderer::RendererConfiguration renderer; uint32_t sampleCount = 1; std::string pipelineCacheFile; bool verbose = false; }`
   and `int example::run(Scene&, const RunOptions& = {})`, which runs one example: it starts SDL, creates
@@ -71,6 +65,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
   and cannot be read, or cannot be written, is a failure as any other. With `verbose`, the device's `Info`
   messages are written to `stderr` as `info: <message>`; its warnings and errors are written as the
   default sink writes them, either way.
+- Every material a scene creates is given `kBuild` of its layout header as its `build`.
 - An example uses `ngen::platform::SdlWindow`, `ngen::rhi::vulkan::VulkanDevice` with
   validation on, and `ngen::renderer::Renderer`, with the default configuration
   except where its own spec says otherwise. It creates its
@@ -90,8 +85,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
   `SDL_ShowSimpleMessageBox` (an error box titled "nGen - Vulkan Test", no parent window), which
   returns once the user dismisses it.
 - The frame loop is `ngen::platform::runEventLoop` on the example's window: its events callback
-  forwards `Resized` and `Resumed` events to the device, and its frame callback calls the material
-  reloader's `update`, where there is a reloader, then clears the frame,
+  forwards `Resized` and `Resumed` events to the device, and its frame callback clears the frame,
   has the scene draw into it, renders its list and actions and returns `Wait` for `frameStep`'s `Wait`,
   `Continue` for `Continue`, and the render error for `Fail`, or the error of a `draw` that failed; `Suspended` reaches the device through the window's suspend
   handler, which calls `onSuspended`, so the queued `Suspended` event is not forwarded again. The
@@ -107,16 +101,13 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
   runs the frame loop in another, which is given them and returns `std::expected<void, ngen::Error>`;
   it is reached only once the scene is created, and the device waits idle after the loop ends,
   whether it ended by closing or by an error.
-- Where `ngen::material_reload` ([Material reload](../graphics/material_reload.md)) is built, `example_support`
-  links it, and `run` makes a `MaterialReloader` once the scene is created and watches each of the scene's
-  `materials()`. It makes none for a scene with no materials. The frame loop calls its `update` with the
-  renderer's store before it draws each frame. Elsewhere, Android included, an example runs the same without it.
-- Each entry `update` returns goes to the device's message sink, the sink function `run` hands the device and
-  keeps a copy of: a failed one as an `Error` holding its message, so it is on `stderr` in every run, and one
-  that succeeded as an `Info`, `reloaded <the material's path>`, so it is printed only with `verbose`. A failed
-  reload is not a failure of the example, which goes on drawing. A reloader that cannot be made, or a `watch`
-  that is refused, is a start-up failure as any other.
-- The build copies Slang's libraries beside each example that links them, with `ngen_copy_slang_runtime`.
+- `example_support` and every example call `ngen_use_material_reload` ([Material reload](../graphics/material_reload.md)).
+  Where that defines `NGEN_MATERIAL_RELOAD`, `run` calls `enableMaterialReload` with the device's message sink, the sink
+  function `run` hands the device and keeps a copy of, once the renderer is created. Elsewhere, in a `Release` or
+  `MinSizeRel` build and on Android among them, an example runs the same without it.
+- A failed reload is an `Error` in the sink, so it is on `stderr` in every run, and one that succeeded an `Info`, so it is
+  printed only with `verbose`. A failed reload is not a failure of the example, which goes on drawing. An
+  `enableMaterialReload` that fails is a start-up failure as any other.
 - Shutdown runs in reverse order of creation: every handle the scene creates, and the renderer, are
   destroyed before the device, the device before the window, and the window before `SDL_Quit`.
 - Beyond the ngen modules (`ngen::platform_sdl` among them), the examples and `example_support`
@@ -172,7 +163,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
 ### Example support  (example/support/)
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
-reloads the scene's materials, reports failures, loads shaders, saves and loads the pipeline cache, and
+turns material reloading on, reports failures, loads shaders, saves and loads the pipeline cache, and
 shuts down in reverse order;
 defines `Scene`, and holds the geometry, die, material parameter, texture, matrix and projection helpers the
 examples share.
@@ -217,9 +208,6 @@ examples share.
 - `opaqueDepthConfiguration()`, in `example/support/scene.h`: the default `RendererConfiguration` with depth in
   the Opaque stage.
 - `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
-- `reportReloads(std::span<const renderer::MaterialReload>, const rhi::MessageSink &)`, in
-  `example/support/material_reload.h`, built only where `ngen::material_reload` is: sends each entry to the
-  sink, as an `Error` or an `Info` as the constraints above say.
 - `readPipelineCacheFile(path)` and `writePipelineCacheFile(path, data)`, in
   `example/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
   naming the path, when it cannot be read or written.
@@ -262,74 +250,8 @@ examples share.
   leaves nothing live once the pending frames are finished.
 - A frame given two actions with a mesh item each, cleared, then given one action has one action, whose list is empty
   until filled, with the textures and stage list it was added with.
-- On a `FakeDevice`, for the mesh, materials, instances, post effects and photometric scenes: after `create`,
-  every handle of `materials()` is live, every source names an existing file, and once `replaceShader` has been
-  called for each, every mesh item of the next frame has a pipeline other than the one it had. After `destroy`,
-  `materials()` is empty.
-- The triangle and sprites scenes have no materials.
-- `reportReloads` of a failed entry sends one `Error` with its message, of a good one one `Info`
-  `reloaded <path>`, and of none sends nothing.
-
-## Pending changes
-
-### Examples reload with one call  [ready]
-
-**Blocked by:** [Material reload](../graphics/material_reload.md) › `One-call material reload`, [Upscaled](upscaled/upscaled.md)
-**Milestone:** [Simple material reload](../README.md)
-
-**Brief:** The examples reload their materials as a game does: each scene gives its materials' `build`, and `run` makes the
-one call. What they did by hand, listing materials and reporting reloads, goes.
-
-**Changes:**
-- **Remove** (Constraints and key decisions): the `Scene` item that begins "`std::vector<SceneMaterial> materials() const`
-  gives one of each group of the scene's live materials", with `SceneMaterial`.
-- **Add** (Constraints and key decisions): "Every material a scene creates is given `kBuild` of its layout header as its
-  `build`."
-- **Replace** (Constraints and key decisions): "its frame callback calls the material reloader's `update`, where there is a
-  reloader, then clears the frame," becomes: "its frame callback clears the frame,".
-- **Replace** (Constraints and key decisions): the item that begins "Where `ngen::material_reload`" becomes:
-  "`example_support` and every example call `ngen_use_material_reload`. Where that defines `NGEN_MATERIAL_RELOAD`, `run`
-  calls `enableMaterialReload` with the device's message sink, once the renderer is created. Elsewhere, in a `Release` build
-  and on Android, an example runs the same without it."
-- **Replace** (Constraints and key decisions): the item that begins "Each entry `update` returns goes to the device's
-  message sink" becomes: "A failed reload is an `Error` in the sink, so it is on `stderr` in every run, and one that
-  succeeded an `Info`, so it is printed only with `verbose`. A failed reload is not a failure of the example, which goes on
-  drawing. An `enableMaterialReload` that fails is a start-up failure as any other."
-- **Remove** (Constraints and key decisions): "The build copies Slang's libraries beside each example that links them, with
-  `ngen_copy_slang_runtime`."
-- **Remove** (Example support › Interface): the `reportReloads` item.
-- **Remove** (Example support › Acceptance): the items that begin "The triangle and sprites scenes have no materials" and
-  "`reportReloads` of a failed entry".
-- **Replace** (Example support › Acceptance): the item that begins "On a `FakeDevice`, for the mesh, materials, instances,
-  post effects and photometric scenes" becomes: "On a `FakeDevice`, for the mesh, materials, instances, post effects,
-  photometric and upscaled scenes: after `create`, the store's `builtMaterials()` has an entry for each shader the scene's
-  materials use, whose source, taken from the project's root folder, is an existing file, and once `replaceShader` has been
-  called for each, every mesh item of the next frame has a pipeline other than the one it had. After `destroy` it is empty.
-  For the triangle and sprites scenes it is always empty."
-- **Remove** (Upscaled example › Acceptance): the item that begins "`materials()` has one entry once the scene is created",
-  which the shared criterion covers.
-
-**Read first:** `example/support/run.cpp`, `example/support/scene.h`, `example/tests/scene_fixture.h`,
-`example/CMakeLists.txt`, `ngen_material_reload/include/ngen/renderer/material_reloader.h`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| example/support/run.cpp, example/support/scene.h | modify | code |
-| example/support/material_reload.h, example/support/material_reload.cpp, example/tests/material_reload_tests.cpp | modify (deleted) | code |
-| example/triangle/, example/sprites/, example/mesh/, example/materials/, example/instances/, example/post_effects/, example/photometric/, example/upscaled/ | modify | code |
-| example/tests/ | modify | code |
-| example/CMakeLists.txt, example/readme.md | modify | code |
-
-**Fixed:** `run`'s and `Scene`'s other members.
-**Free:** how the tests share the check of `builtMaterials()`.
-**Guardrails:** `run.cpp` guards its include and its call with `NGEN_MATERIAL_RELOAD` alone.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · tests and build pass,
-  existing ones each checking what it checked · the examples build in `Release` · `example/` names neither `SceneMaterial`
-  nor `reportReloads`
-- *Human check:* the milestone's check
-
-**Delegation:** Sonnet implementer, full review. Mostly removal, across every scene.
+- On a `FakeDevice`, for the mesh, materials, instances, post effects, photometric and upscaled scenes: after `create`,
+  the store's `builtMaterials()` has an entry for each shader the scene's materials use, whose source, taken from the
+  project's root folder, is an existing file, and once `replaceShader` has been called for each, every mesh item of the
+  next frame has a pipeline other than the one it had. After `destroy` it is empty. For the triangle and sprites scenes it
+  is always empty.

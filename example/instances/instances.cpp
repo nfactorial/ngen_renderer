@@ -181,6 +181,7 @@ namespace example
         // whether or not that succeeded: the instances keep what they share with it.
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
+        description.build = cube_material_layout::kBuild;
         description.parameters = cubeParameters(0, 0);
         description.resources = cubeResources(patterns_[0], sampler_);
         auto base = renderer.materials().create(description);
@@ -234,16 +235,6 @@ namespace example
             list.add(item);
         }
         return {};
-    }
-
-    std::vector<SceneMaterial> Instances::materials() const
-    {
-        // The cubes share one shader, so the first stands for all of them.
-        if (cubes_[0].isNull())
-        {
-            return {};
-        }
-        return {{cubes_[0], cube_material_layout::kSource, cube_material_layout::kLayout}};
     }
 
     void Instances::destroy() noexcept

@@ -276,7 +276,12 @@ namespace ngen::renderer
     {
     }
 
-    Renderer::~Renderer() = default;
+    Renderer::~Renderer()
+    {
+        // Before the materials.
+        hook_.reset();
+    }
+
     Renderer::Renderer(Renderer &&) noexcept = default;
     Renderer &Renderer::operator=(Renderer &&) noexcept = default;
 
@@ -389,9 +394,19 @@ namespace ngen::renderer
         return materials_;
     }
 
+    void Renderer::setFrameHook(std::unique_ptr<FrameHook> hook)
+    {
+        hook_ = std::move(hook);
+    }
+
     std::expected<FrameResult, ngen::Error> Renderer::render(const RenderList &list,
                                                              const std::span<const RenderToTextureAction> actions)
     {
+        if (hook_ != nullptr)
+        {
+            hook_->beforeFrame(materials_);
+        }
+
         const size_t listCount = actions.size() + 1;
         size_t spriteCount = list.sprites().size();
         size_t drawCount = list.items().size() + list.meshes().size();

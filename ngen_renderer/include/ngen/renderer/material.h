@@ -4,6 +4,7 @@
 #include <ngen/error.h>
 #include <ngen/renderer/configuration.h>
 #include <ngen/renderer/material_bindings.h>
+#include <ngen/renderer/material_layout.h>
 #include <ngen/rhi/descriptions.h>
 #include <ngen/rhi/device.h>
 #include <ngen/rhi/handle.h>
@@ -73,6 +74,10 @@ namespace ngen::renderer
     {
         // ngen_compile_material's output, copied by create.
         std::span<const std::byte> spirv;
+        // What the spirv was built from and with: kBuild of the material's layout header, or empty when that is not
+        // known. create does not check it and drawing does not use it; builtMaterials gives it back. What it views
+        // outlives the last material sharing the shader, instances included, as the header's constants do.
+        MaterialBuild build;
         // The bytes of the material's parameter block.
         std::vector<std::byte> parameters;
         // The block's resource fields, in declaration order.
@@ -116,6 +121,13 @@ namespace ngen::renderer
         VertexLayout vertexLayout = VertexLayout::OneUvSet;
     };
 
+    // A shader made from a known build, and the live material that stands for it.
+    struct BuiltMaterial
+    {
+        MaterialHandle material;
+        MaterialBuild build;
+    };
+
     // Owns the materials made on a device: for each, its shader, pipelines, place in the parameter storage and bind
     // group, named by a handle. An instance shares another material's shader and pipelines, which live until the last
     // material sharing them is destroyed, or until replaceShader replaces them. A material's parameters keep the same
@@ -131,8 +143,8 @@ namespace ngen::renderer
         MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout, rhi::BindGroupLayout passLayout,
                       std::vector<rhi::PipelineTarget> targets = {rhi::SwapChainTarget{}});
 
-        // A moved-from store holds no device and no materials: its size() is 0, its find() null and its contains()
-        // false, and otherwise it may only be destroyed or assigned to.
+        // A moved-from store holds no device and no materials: its size() is 0, its find() null, its contains() false
+        // and its builtMaterials() empty, and otherwise it may only be destroyed or assigned to.
         ~MaterialStore();
         MaterialStore(const MaterialStore &) = delete;
         MaterialStore &operator=(const MaterialStore &) = delete;
@@ -178,6 +190,10 @@ namespace ngen::renderer
 
         // The number of live materials.
         [[nodiscard]] size_t size() const;
+
+        // For each shader whose material was created with a build, in the order created: that build, and one live
+        // material that uses the shader, the base while it lives and then the oldest instance left.
+        [[nodiscard]] std::vector<BuiltMaterial> builtMaterials() const;
 
         // The material's group layout: 0: UniformBuffer when `parameters` is not empty, then for resources[i] a binding
         // at materialResourceBinding(i, hasParameters) of its elements' kind, their number and its dimension,

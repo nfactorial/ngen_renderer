@@ -5,12 +5,32 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
 using namespace ngen::renderer;
 using namespace ngen::renderer::tests;
 using namespace ngen::rhi;
+
+namespace
+{
+    // The build is that one, by the source it names and the entries it views.
+    void expectBuild(const MaterialBuild &build, const MaterialBuild &expected)
+    {
+        EXPECT_EQ(build.source.material, expected.source.material);
+        EXPECT_EQ(build.source.model, expected.source.model);
+        EXPECT_EQ(build.layout.parameterSize, expected.layout.parameterSize);
+        EXPECT_EQ(build.layout.fields.data(), expected.layout.fields.data());
+        EXPECT_EQ(build.layout.fields.size(), expected.layout.fields.size());
+        EXPECT_EQ(build.layout.resources.data(), expected.layout.resources.data());
+        EXPECT_EQ(build.layout.resources.size(), expected.layout.resources.size());
+    }
+
+    constexpr std::array<NamedMaterialField, 1> kFields{{{"tint", {0, 16}}}};
+    constexpr std::array<NamedMaterialResource, 1> kResources{{{"base", {1, BindingKind::Sampler}}}};
+    constexpr MaterialBuild kBuild{{"materials/brick.slang", "models/toon.slang"}, {16, kFields, kResources}};
+} // namespace
 
 TEST_F(MaterialStoreTest, InstancesShareTheBasesShaderAndPipelineAndHaveTheirOwnValuesAndResources)
 {
@@ -242,4 +262,67 @@ TEST_F(MaterialStoreTest, AnInstanceOfAMaterialWithNoParametersOrResourcesHasANu
     EXPECT_EQ(binding->pipeline, store.find(base)->pipeline);
     EXPECT_TRUE(forwarding.bufferDescriptions.empty());
     EXPECT_TRUE(forwarding.bindGroupDescriptions.empty());
+}
+
+TEST_F(MaterialStoreTest, BuiltMaterialsNamesTheBaseThenTheOldestInstanceLeftOfEachShaderMadeWithABuild)
+{
+    MaterialStore store = makeStore();
+    EXPECT_TRUE(store.builtMaterials().empty());
+    MaterialDescription description = plain();
+    ASSERT_TRUE(store.create(description).has_value()); // without a build
+    description.build = {{}, kBuild.layout};
+    ASSERT_TRUE(store.create(description).has_value()); // a layout, but no source to build from
+    description.build = kBuild;
+    const MaterialHandle base = store.create(description).value();
+    const MaterialHandle first = store.createInstance(base, {}).value();
+    // An instance's instance shares the shader too.
+    const MaterialHandle second = store.createInstance(first, {}).value();
+
+    const auto expectOnly = [&store](const MaterialHandle material) {
+        const std::vector<BuiltMaterial> built = store.builtMaterials();
+        ASSERT_EQ(built.size(), 1u);
+        EXPECT_EQ(built[0].material, material);
+        expectBuild(built[0].build, kBuild);
+    };
+    expectOnly(base);
+    ASSERT_TRUE(store.replaceShader(second, kSpirv).has_value());
+    expectOnly(base);
+    store.destroy(base);
+    expectOnly(first);
+    // One made since is younger, though it takes the base's slot.
+    const MaterialHandle third = store.createInstance(second, {}).value();
+    ASSERT_EQ(third.index, base.index);
+    expectOnly(first);
+    store.destroy(third);
+    store.destroy(first);
+    expectOnly(second);
+    store.destroy(second);
+    EXPECT_TRUE(store.builtMaterials().empty());
+}
+
+TEST_F(MaterialStoreTest, BuiltMaterialsAreInTheOrderTheirShadersWereCreatedAndLeaveOutAFailedOne)
+{
+    MaterialStore store = makeStore();
+    MaterialDescription description = plain();
+    description.build = kBuild;
+    const MaterialHandle gone = store.create(description).value();
+    const MaterialHandle first = store.create(description).value();
+    store.destroy(gone);
+    description.build = {{"materials/slate.slang", {}}, {}};
+    const MaterialHandle second = store.create(description).value();
+    ASSERT_EQ(second.index, gone.index);
+
+    // The bind group is the last thing a creation makes.
+    description.parameters = counting(16);
+    forwarding.bindGroupsAllowed = 0;
+    ASSERT_FALSE(store.create(description).has_value());
+
+    const MaterialStore moved = std::move(store);
+    const std::vector<BuiltMaterial> built = moved.builtMaterials();
+    ASSERT_EQ(built.size(), 2u);
+    EXPECT_EQ(built[0].material, first);
+    expectBuild(built[0].build, kBuild);
+    EXPECT_EQ(built[1].material, second);
+    expectBuild(built[1].build, description.build);
+    EXPECT_TRUE(store.builtMaterials().empty());
 }

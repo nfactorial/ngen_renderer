@@ -27,6 +27,9 @@ namespace ngen::renderer
         constexpr const char *kLightingFolder = NGEN_LIGHTING_SHADER_DIRECTORY;
         constexpr const char *kForwardPath = NGEN_MATERIAL_SHADER_DIRECTORY "/forward.slang";
 
+        // The folder a source's relative paths are from, as a layout header gives them. The build gives it.
+        constexpr const char *kProjectRoot = NGEN_PROJECT_ROOT_DIRECTORY;
+
         // The name the material's module is loaded under. Slang refuses a second module of one name, and a material may
         // have the name of one of ngen's modules, so this is a name no module's file has: it is not an identifier, and
         // Windows allows no such file.
@@ -41,10 +44,26 @@ namespace ngen::renderer
             return {std::u8string(utf8.begin(), utf8.end())};
         }
 
+        std::string toUtf8(const std::filesystem::path &path)
+        {
+            const std::u8string utf8 = path.generic_u8string();
+            return {utf8.begin(), utf8.end()};
+        }
+
         std::string folderOf(const std::string_view utf8)
         {
-            const std::u8string folder = toPath(utf8).parent_path().generic_u8string();
-            return {folder.begin(), folder.end()};
+            return toUtf8(toPath(utf8).parent_path());
+        }
+
+        // The path a source's file is read by, whatever the working directory: a relative one is taken from the project's
+        // root, and an absolute one, or none, is as it is.
+        std::string fromProjectRoot(const std::string_view utf8)
+        {
+            if (utf8.empty() || toPath(utf8).is_absolute())
+            {
+                return std::string(utf8);
+            }
+            return toUtf8((toPath(kProjectRoot) / toPath(utf8)).lexically_normal());
         }
 
         // What Slang reads files through, so that every path it asks for is known. Slang holds references to it that its
@@ -165,8 +184,8 @@ namespace ngen::renderer
             target.format = SLANG_SPIRV;
             target.profile = global.findProfile("spirv_1_3");
 
-            const std::string materialFolder = folderOf(source.material);
-            const std::string modelFolder = folderOf(source.model);
+            const std::string materialFolder = folderOf(fromProjectRoot(source.material));
+            const std::string modelFolder = folderOf(fromProjectRoot(source.model));
             std::vector<const char *> importPath{kMaterialFolder, kLightingFolder, materialFolder.c_str()};
             if (!source.model.empty())
             {
@@ -198,14 +217,14 @@ namespace ngen::renderer
                                                                             const MaterialSource &source)
         {
             // Both are read before either is loaded, so that both are recorded whatever fails.
-            const std::string materialPath(source.material);
+            const std::string materialPath = fromProjectRoot(source.material);
             const std::optional<std::string> material = files.read(toPath(materialPath));
             const std::optional<std::string> forward = files.read(toPath(kForwardPath));
             if (!material || !forward)
             {
                 return std::unexpected(
                     ngen::makeError(ngen::ErrorCode::InvalidArgument,
-                                    "cannot read '" + (material ? std::string(kForwardPath) : materialPath) + "'"));
+                                    "cannot read '" + std::string(material ? kForwardPath : source.material) + "'"));
             }
 
             auto session = createSession(global, files, source);

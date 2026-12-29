@@ -4,6 +4,7 @@
 #include <ngen/error.h>
 #include <ngen/renderer/configuration.h>
 #include <ngen/renderer/frame_constants.h>
+#include <ngen/renderer/frame_hook.h>
 #include <ngen/renderer/material.h>
 #include <ngen/renderer/render_list.h>
 #include <ngen/rhi/device.h>
@@ -56,7 +57,7 @@ namespace ngen::renderer
     //
     // Everything a frame is worked out in is allocated when the renderer is created, at the size the budget and the
     // stages allow, so render allocates nothing on the heap in the renderer unless it returns an error or makes one of
-    // those bind groups.
+    // those bind groups. What the frame hook allocates is the hook's.
     class Renderer
     {
     public:
@@ -76,9 +77,10 @@ namespace ngen::renderer
         // The stage of that name in that list, the main one unless given.
         [[nodiscard]] std::optional<StageId> stage(std::string_view name, StageListId list = {}) const;
 
-        // Draws the actions, in order, then `list`, the main stage list's request, and presents. A later action or the
-        // main list can sample what an earlier action drew. The actions and the main list are at most the budget's
-        // renderLists lists, and hold at most its sprites, and at most its draws of draw items and mesh items, together.
+        // Calls the frame hook, draws the actions, in order, then `list`, the main stage list's request, and presents.
+        // A later action or the main list can sample what an earlier action drew. The actions and the main list are at
+        // most the budget's renderLists lists, and hold at most its sprites, and at most its draws of draw items and
+        // mesh items, together.
         // The request is checked before the frame begins: a breach is InvalidArgument naming what is wrong, starting
         // `render: action <i>: ` for an action's, and leaves the renderer as usable as before. Whatever it returns,
         // frameConstants() is given back when it does, so a reference made there lasts for one render.
@@ -99,6 +101,10 @@ namespace ngen::renderer
         // renderer.
         [[nodiscard]] MaterialStore &materials();
         [[nodiscard]] const MaterialStore &materials() const;
+
+        // Gives the renderer the hook every render first calls, in place of the one before it; null, as at first, is
+        // none. The renderer owns it and destroys it before its materials.
+        void setFrameHook(std::unique_ptr<FrameHook> hook);
 
         // The layout of the Frame group (`BindingSlot::Frame`) the renderer binds after every bindPipeline: {0:
         // UniformBuffer, 1: UniformBuffer}. Binding 0's block is 16 bytes holding a float4 `rotation` (a, b, c, d);
@@ -121,6 +127,9 @@ namespace ngen::renderer
         Renderer(rhi::Device &device, RendererConfiguration configuration, std::unique_ptr<SpritePath> sprites,
                  std::unique_ptr<FrameUniforms> uniforms);
 
+        // Declared before the materials so that move assignment, which goes in this order, destroys the old hook before
+        // the old materials. The destructor, which goes in the reverse order, destroys it itself.
+        std::unique_ptr<FrameHook> hook_;
         rhi::Device *device_;
         RendererConfiguration configuration_;
         std::unique_ptr<SpritePath> sprites_;

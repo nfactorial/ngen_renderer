@@ -65,36 +65,38 @@ game built again.
 ```
 
 **To use it in a game:**
-1. Have the build write the material's layout header, and link the reloader where it is built (it is off for Android and
-   iOS):
+1. In CMake, have the material's build write its layout header, and give the game the reloader:
    ```cmake
    ngen_compile_material(brick.slang MODEL standard OUTPUT brick.spv
                          LAYOUT_HEADER brick_layout.h LAYOUT_NAMESPACE brick_layout)
-
-   if (TARGET ngen::material_reload)
-       target_link_libraries(game PRIVATE ngen::material_reload)
-       target_compile_definitions(game PRIVATE GAME_MATERIAL_RELOAD) # a name of the game's own
-       ngen_copy_slang_runtime(game) # on Windows, copies Slang's DLLs beside the game
-   endif()
+   ngen_use_material_reload(game)
    ```
-2. In the code under that definition, create one `MaterialReloader`, watch each material once it is created, and call
-   `update` before each frame:
+2. Say what each material was built from in the `MaterialDescription` you create it with:
    ```cpp
-   #include <ngen/renderer/material_reloader.h>
    #include "brick_layout.h"
 
-   auto reloader = ngen::renderer::MaterialReloader::create();
-   auto watched = reloader->watch(brick, brick_layout::kSource, brick_layout::kLayout);
-
-   // Before each frame:
-   for (const ngen::renderer::MaterialReload &reload : reloader->update(renderer.materials()))
-   {
-       // reload.material is the source's path; reload.result holds the error of an edit that failed.
-   }
+   description.build = brick_layout::kBuild;
    ```
-   `create` and `watch` return `std::expected`, to be checked before use. The material's handle stays the same.
+3. Turn reloading on, once, for the game's renderer:
+   ```cpp
+   #if defined(NGEN_MATERIAL_RELOAD)
+   #include <ngen/renderer/material_reloader.h>
+   #endif
 
-A shipped game leaves out the Slang compiler by not linking the library. See the
+   #if defined(NGEN_MATERIAL_RELOAD)
+   if (const auto enabled = ngen::renderer::enableMaterialReload(*renderer); !enabled)
+   {
+       // enabled.error() says why the Slang compiler did not start. The game runs on without reloading.
+   }
+   #endif
+   ```
+
+Every `render` then looks for saved files, and reports an edit that fails on `stderr`, or to the message sink given as
+`enableMaterialReload`'s second argument.
+
+`ngen_use_material_reload` links the library, defines `NGEN_MATERIAL_RELOAD` and, on Windows, copies Slang's DLLs beside
+the game, in every configuration but `Release` and `MinSizeRel`. So a shipped game leaves out the Slang compiler, and
+Android and iOS builds do in every configuration. See the
 [`ngen_material_reload` readme](ngen_material_reload/readme.md) for the details.
 
 # Development

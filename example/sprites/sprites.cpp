@@ -127,11 +127,6 @@ namespace example
         return {};
     }
 
-    std::vector<SceneMaterial> Sprites::materials() const
-    {
-        return {};
-    }
-
     void Sprites::destroy() noexcept
     {
         if (device_ == nullptr)

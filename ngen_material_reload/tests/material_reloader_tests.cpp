@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -70,8 +71,30 @@ namespace
 #endif
     };
 
-    // Each material is created from the build's SPIR-V, so that each has a shader of its own, and watched with the test's
-    // copy of its source.
+    // While it lives the working directory is `folder`.
+    class WorkingDirectory
+    {
+    public:
+        explicit WorkingDirectory(const std::filesystem::path &folder) : before_(std::filesystem::current_path())
+        {
+            std::filesystem::current_path(folder);
+        }
+
+        ~WorkingDirectory()
+        {
+            std::error_code ignored;
+            std::filesystem::current_path(before_, ignored);
+        }
+
+        WorkingDirectory(const WorkingDirectory &) = delete;
+        WorkingDirectory &operator=(const WorkingDirectory &) = delete;
+
+    private:
+        std::filesystem::path before_;
+    };
+
+    // Each material is created from the build's SPIR-V, so that each has a shader of its own. The reloader is given the
+    // test's copy of its source: by watch for one that makeWatched makes, and through the store for one of makeBuilt's.
     class MaterialReloaderTest : public MaterialStoreTest
     {
     protected:
@@ -87,13 +110,15 @@ namespace
             return *reloader_;
         }
 
-        // A material made from the SPIR-V the build made. Its block holds no resources.
-        [[nodiscard]] MaterialHandle make(const BuiltMaterial &material)
+        // A material made from the SPIR-V the build made, naming that build when one is given. Its block holds no
+        // resources.
+        [[nodiscard]] MaterialHandle make(const TestMaterial &material, const MaterialBuild &build = {})
         {
             EXPECT_TRUE(material.layout.resources.empty());
             const std::vector<std::byte> spirv = builtSpirv(material);
             MaterialDescription description;
             description.spirv = spirv;
+            description.build = build;
             description.parameters = counting(material.layout.parameterSize);
             const auto created = store.create(description);
             EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
@@ -101,18 +126,33 @@ namespace
         }
 
         // Watches the material with the folder's copy of its source.
-        void watch(const MaterialHandle handle, const BuiltMaterial &material)
+        void watch(const MaterialHandle handle, const TestMaterial &material)
         {
             const auto watched = reloader().watch(handle, folder.source(material).view(), material.layout);
             ASSERT_TRUE(watched.has_value()) << watched.error().message;
         }
 
         // Makes a material and watches it.
-        [[nodiscard]] MaterialHandle makeWatched(const BuiltMaterial &material)
+        [[nodiscard]] MaterialHandle makeWatched(const TestMaterial &material)
         {
             const MaterialHandle handle = make(material);
             watch(handle, material);
             return handle;
+        }
+
+        // Makes a material whose build is the folder's copy of its source, for update to find.
+        [[nodiscard]] MaterialHandle makeBuilt(const TestMaterial &material)
+        {
+            sources_.push_back(folder.source(material));
+            return make(material, {sources_.back().view(), material.layout});
+        }
+
+        // Makes an instance of a material that make made.
+        [[nodiscard]] MaterialHandle makeInstance(const MaterialHandle base, const TestMaterial &material)
+        {
+            const auto created = store.createInstance(base, {counting(material.layout.parameterSize), {}});
+            EXPECT_TRUE(created.has_value()) << (created.has_value() ? "" : created.error().message);
+            return created.value_or(MaterialHandle{});
         }
 
         [[nodiscard]] std::vector<MaterialReload> updateAt(const int milliseconds)
@@ -122,7 +162,7 @@ namespace
         }
 
         // The update at that time returned one entry, for that material, with no error.
-        void expectReloadAt(const int milliseconds, const BuiltMaterial &material)
+        void expectReloadAt(const int milliseconds, const TestMaterial &material)
         {
             const std::vector<MaterialReload> reloads = updateAt(milliseconds);
             ASSERT_EQ(reloads.size(), 1u);
@@ -131,7 +171,7 @@ namespace
         }
 
         // The update at that time returned one entry, for that material, with an error, which it gives.
-        [[nodiscard]] ngen::Error failureAt(const int milliseconds, const BuiltMaterial &material)
+        [[nodiscard]] ngen::Error failureAt(const int milliseconds, const TestMaterial &material)
         {
             const std::vector<MaterialReload> reloads = updateAt(milliseconds);
             if (reloads.size() != 1 || reloads[0].result.has_value())
@@ -170,6 +210,8 @@ namespace
         MaterialStore store = makeStore();
 
     private:
+        // What the builds of the store's materials view, in a container that leaves its elements where they are.
+        std::deque<CopiedSource> sources_;
         std::optional<MaterialReloader> reloader_;
     };
 } // namespace
@@ -634,6 +676,139 @@ TEST_F(MaterialReloaderTest, ASourceThatDoesNotLoadWhenWatchedIsReportedByTheFir
     folder.edit("materials/unlit_probe.slang", "UnlitPins pins\n", "UnlitPins pins;\n");
     expectNothingAt(750);
     expectReloadAt(1000, kUnlitProbe);
+}
+
+TEST_F(MaterialReloaderTest, AHeadersOwnSourceIsFoundWhateverTheWorkingDirectory)
+{
+    const WorkingDirectory elsewhere(folder.file("materials"));
+    ASSERT_FALSE(std::filesystem::equivalent(std::filesystem::current_path(), NGEN_TEST_PROJECT_ROOT));
+    // One of a game's model too, so that the model's path is found as well as the material's.
+    for (const TestMaterial &material : {kUnlitProbe, kTestModel})
+    {
+        ASSERT_TRUE(reloader().watch(make(material), material.source, material.layout).has_value());
+    }
+    expectNothingAt(0);
+}
+
+TEST_F(MaterialReloaderTest, AnEntryAndItsMessageGiveARelativePathAsTheSourceDid)
+{
+    const std::string path = "absent/material.slang";
+    ASSERT_TRUE(reloader().watch(make(kUnlitProbe), {path, {}}, kUnlitProbe.layout).has_value());
+    const std::vector<MaterialReload> reloads = updateAt(0);
+    ASSERT_EQ(reloads.size(), 1u);
+    EXPECT_EQ(reloads[0].material, path);
+    ASSERT_FALSE(reloads[0].result.has_value());
+    EXPECT_EQ(reloads[0].result.error().message, "update: " + path + ": cannot read '" + path + "'");
+}
+
+TEST_F(MaterialReloaderTest, AMaterialCreatedWithABuildIsReloadedByAnEditWithNoCallOfWatch)
+{
+    const MaterialHandle found = makeBuilt(kUnlitProbe);
+    const MaterialHandle unnamed = make(kUnlitProbe);
+    const PipelineHandle foundBefore = pipelineOf(found);
+    const PipelineHandle unnamedBefore = pipelineOf(unnamed);
+    expectNothingAt(0);
+    expectNothingAt(250);
+    EXPECT_EQ(forwarding.createdPipelines.size(), 2u);
+
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(500);
+    expectReloadAt(750, kUnlitProbe);
+    EXPECT_NE(pipelineOf(found), foundBefore);
+    // One created without a build is not known to be of that source.
+    EXPECT_EQ(pipelineOf(unnamed), unnamedBefore);
+    // The store still names the material, which is not watched again: that would make its reloaded source due.
+    expectNothingAt(1000);
+    expectNothingAt(1250);
+}
+
+TEST_F(MaterialReloaderTest, AMaterialCreatedAfterTheFirstUpdateIsFoundAndReloadedByAnEdit)
+{
+    expectNothingAt(0);
+    const MaterialHandle material = makeBuilt(kUnlitProbe);
+    const PipelineHandle before = pipelineOf(material);
+    expectNothingAt(250);
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(500);
+    expectReloadAt(750, kUnlitProbe);
+    EXPECT_NE(pipelineOf(material), before);
+}
+
+TEST_F(MaterialReloaderTest, MaterialsFoundWithOneBuildShareAnEntry)
+{
+    const MaterialHandle first = makeBuilt(kUnlitProbe);
+    const MaterialHandle second = makeBuilt(kUnlitProbe);
+    const PipelineHandle firstBefore = pipelineOf(first);
+    const PipelineHandle secondBefore = pipelineOf(second);
+    expectNothingAt(0);
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(250);
+    expectReloadAt(500, kUnlitProbe);
+    EXPECT_NE(pipelineOf(first), firstBefore);
+    EXPECT_NE(pipelineOf(second), secondBefore);
+}
+
+TEST_F(MaterialReloaderTest, AnInstanceWhoseBaseIsDestroyedAfterItIsStillReloadedByAnEdit)
+{
+    const MaterialHandle base = makeBuilt(kUnlitProbe);
+    const MaterialHandle instance = makeInstance(base, kUnlitProbe);
+    const PipelineHandle before = pipelineOf(instance);
+    expectNothingAt(0);
+    store.destroy(base);
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(250);
+    expectReloadAt(500, kUnlitProbe);
+    EXPECT_NE(pipelineOf(instance), before);
+    EXPECT_FALSE(pipelineOf(instance).isNull());
+
+    // With the last material sharing the shader gone, nothing is left to reload.
+    store.destroy(instance);
+    folder.touch("materials/unlit_probe.slang");
+    expectNothingAt(750);
+    expectNothingAt(1000);
+}
+
+TEST_F(MaterialReloaderTest, WhenAnInstanceTakesItsBasesPlaceAReloadedSourceIsCompiledOnceMore)
+{
+    const MaterialHandle base = makeBuilt(kUnlitProbe);
+    const MaterialHandle instance = makeInstance(base, kUnlitProbe);
+    expectNothingAt(0);
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(250);
+    expectReloadAt(500, kUnlitProbe);
+    expectNothingAt(750);
+
+    store.destroy(base);
+    const PipelineHandle before = pipelineOf(instance);
+    expectReloadAt(1000, kUnlitProbe);
+    EXPECT_NE(pipelineOf(instance), before);
+    expectNothingAt(1250);
+}
+
+TEST_F(MaterialReloaderTest, AnEditMadeBeforeTheCheckThatFindsAMaterialShowsWithTheNextEdit)
+{
+    expectNothingAt(0);
+    const MaterialHandle material = makeBuilt(kUnlitProbe);
+    const PipelineHandle before = pipelineOf(material);
+    ASSERT_NO_FATAL_FAILURE(editProbe());
+    expectNothingAt(250);
+    expectNothingAt(500);
+    expectNothingAt(750);
+    EXPECT_EQ(pipelineOf(material), before);
+
+    folder.edit("materials/unlit_probe.slang", "pins.color = 0.5 * parameters", "pins.color = 0.25 * parameters");
+    expectNothingAt(1000);
+    expectReloadAt(1250, kUnlitProbe);
+    EXPECT_NE(pipelineOf(material), before);
+}
+
+TEST_F(MaterialReloaderTest, ASourceThatDoesNotLoadWhenItsMaterialIsFoundIsReportedByThatUpdateOnce)
+{
+    folder.edit("materials/unlit_probe.slang", "UnlitPins pins;", "UnlitPins pins");
+    static_cast<void>(makeBuilt(kUnlitProbe));
+    EXPECT_TRUE(mentions(failureAt(0, kUnlitProbe), "unexpected"));
+    expectNothingAt(250);
+    expectNothingAt(500);
 }
 
 TEST_F(MaterialReloaderTest, WatchRefusesANullHandleAndASourceWithNoMaterialPath)

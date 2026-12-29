@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** material-reload
 > - **Status:** built
-> - **Blocked by:** [Renderer](renderer/renderer.md), [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md)
+> - **Blocked by:** [Renderer](renderer/renderer.md), [Materials](renderer/material/material.md), [Material store](renderer/material_store/material_store.md), [Material build](renderer/material_build/material_build.md), [RHI](rhi/rhi.md)
 > - **Background (not needed to build):** Feature: [Graphics](README.md) · Design: [materials](../../design/materials.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -15,7 +15,8 @@ library of its own for desktop development builds, so a game ships without the c
 ## Scope
 
 **In:**
-- The library `ngen_material_reload`, its build option and the copying of Slang's libraries beside a program.
+- The library `ngen_material_reload`, its build option, linking it to a program and copying Slang's libraries beside
+  it.
 - Compiling a material from source in process, and comparing its layout with the one the game was built with.
 - Watching files, and replacing the shaders of the materials whose files changed.
 
@@ -44,6 +45,14 @@ library of its own for desktop development builds, so a game ships without the c
   beside it when they differ. All three are needed, because without the last Slang gives unoptimised SPIR-V and no error.
   Elsewhere it does nothing: a program finds the libraries through its build's run path. With the option off it stops
   configure with a message, so a project that may be configured that way calls it only `if (TARGET ngen::material_reload)`.
+- A target that links the library is compiled with `NGEN_MATERIAL_RELOAD` defined, in the configurations that link it, so
+  a game puts its reloading code under `#if defined(NGEN_MATERIAL_RELOAD)` and sets no definition of its own.
+- `ngen_use_material_reload(<target>)`, in `cmake/material_reload.cmake`, available to every project that adds ngen with
+  `add_subdirectory`, links the library to `<target>`, privately, in every configuration but `Release` and `MinSizeRel`,
+  and in those configurations copies Slang's libraries beside it as `ngen_copy_slang_runtime` does, when it is an
+  executable, a shared library or a module. With the option off it does nothing, so a project calls it with no condition.
+  A game that wants reloading in a release configuration links `ngen::material_reload` itself and calls
+  `ngen_copy_slang_runtime`.
 - One Slang global session serves the reloader's life, because starting one takes over 100 ms. Each compile has a new
   session, because a session keeps the modules it has loaded and would not see an edit.
 - Everything made from the global session is released before it.
@@ -53,6 +62,9 @@ library of its own for desktop development builds, so a game ships without the c
 - A material is compiled from source alone, ngen's own modules included, so an edit to any of them is seen.
 - ngen's shader folders are the ones it is built from, `ngen_renderer/shaders/material` and `ngen_renderer/shaders/lighting`,
   given to the library as absolute paths by its build.
+- A relative path of a `MaterialSource` is taken from the project's root folder, which the library's build gives it
+  (`CMAKE_SOURCE_DIR`, the folder the layout headers' paths are relative to), whatever the working directory. An absolute
+  one is used as it is. `MaterialReload::material` and `update`'s messages give the path as the source did.
 - Paths are UTF-8, as Slang takes and gives them, and are converted as such to and from `std::filesystem::path`. The
   library compiles with `/utf-8` on MSVC.
 
@@ -75,6 +87,11 @@ Owns which materials are watched, when their files are looked at, and the replac
     called between frames, typically before each; looks at the files when a check is due and reloads what changed. It
     returns one entry for each source it tried, in the order first watched, and is empty when it tried none. The store is
     the one the handles are of.
+- `std::expected<void, ngen::Error> enableMaterialReload(Renderer &, rhi::MessageSink sink = {})`: makes a reloader and
+  gives it to the renderer as its frame hook, so that every `render` first calls its `update` with the renderer's
+  materials. The renderer owns it. An empty sink is `makeDefaultMessageSink()`. Each entry `update` returns goes to the
+  sink: a failure as an `Error` holding its message, and a success as an `Info`, `reloaded <the material's path>`. It
+  returns `create`'s error, leaving the renderer's hook as it was. Calling it again replaces the reloader.
 
 **Requirements:**
 - Materials watched with an equal source and an equal layout share one entry, compiled once for all of them.
@@ -94,16 +111,26 @@ Owns which materials are watched, when their files are looked at, and the replac
   time differs from what it was just before the file was last read for that source, and has settled when its time is the same
   as at the check before. A source is reloaded when at least one of its files has changed and every one that has changed has
   settled, so nothing is compiled while a file is still being written. The check before the first is the source's `watch`.
-- Watching a material with a source that `update` has already reloaded successfully makes the source due at the next check,
-  with no file changed, so that the material catches up with the others. Every changed file must still have settled. All the
-  source's materials are then replaced again, and a failure is reported as any other. A source has been reloaded
-  successfully once a reload of it has replaced at least one material's shader, even if another's failed, and stays so. A
-  handle watched again with such a source makes it due too.
+- Watching a material with a source that `update` has already reloaded successfully makes the source due at the next
+  check, or, for a material a check finds in the store, in that same check, with no file changed, so that the material
+  catches up with the others. Every changed file must still have settled. All the source's materials are then replaced
+  again, and a failure is reported as any other. A source has been reloaded successfully once a reload of it has
+  replaced at least one material's shader, even if another's failed, and stays so. A handle watched again with such a
+  source makes it due too.
 - A failed source is not tried again until one of its files changes again, or a material watched with it makes it due as
   above.
 - A check first forgets each material the store says it does not contain (`contains`). A source is remembered for the
   reloader's life, with its files and their times, but one with no material left is neither checked nor compiled until a
   material is watched with it again.
+- A check, once it has forgotten the materials the store does not contain, watches each entry of the store's
+  `builtMaterials()` whose handle is not watched yet, with its `build`, as `watch` does; one watched already keeps what it
+  was watched with. So a material made with a `build` needs no `watch`, whenever it is made, and its source is reloaded
+  until the last material sharing its shader is destroyed. When the handle that stood for a shader is destroyed, the one
+  that takes its place is newly watched, so a source already reloaded is compiled once more.
+- `watch` is for a material whose shader has no `build` in the store. Watching one that has is the caller's mistake, which
+  the header says and nothing checks.
+- A material found through the store is watched from the check that finds it, the first one due after it is made. An edit
+  saved before that check counts as part of what was built, as one before `watch` does, and shows with the next edit.
 - A reload compiles the source, then calls `replaceShader` for each of its materials. When one fails it keeps its
   old pipelines, the rest are still tried, and the entry holds the first error. When the compile fails or its layout is
   refused, no material is touched.
@@ -136,6 +163,25 @@ files' modification times set by the test):**
 - In an optimised build, an `update` between checks, with materials watched, allocates nothing.
 - A source that does not load when it is watched makes the first `update` return its failure, once.
 - `watch` with a null handle, and with an empty source, returns `InvalidArgument` naming `material` and `source`.
+- A material watched with its header's own `kSource`, with the working directory a folder other than the project's root,
+  makes the first `update` return nothing.
+- With no `watch` call, a material created with a `build` is reloaded by an edit; so is one created after the first
+  `update`, and an instance whose base is destroyed after it. One created without a `build` is not. An edit made after a
+  material is created and before the check that finds it reloads nothing; the next one reloads it.
+- After `enableMaterialReload` on a renderer on a `FakeDevice`, frames rendered after an edit has settled draw the
+  material's mesh item with a new pipeline, and the sink has one `Info`, `reloaded <path>`. An edit that does not compile
+  sends one `Error` holding the path and Slang's message, and `render` still returns `Presented`.
+- In an optimised build, with `enableMaterialReload` called and a material found by a check, a `render` between checks
+  that would allocate nothing without the reloader allocates nothing with it.
+
+**Acceptance (build):**
+- A project that adds ngen, whose program calls `ngen_use_material_reload` and nothing else for reloading, has
+  `NGEN_MATERIAL_RELOAD` defined in `Debug` and, on Windows, Slang's three libraries beside it; in `Release` it has
+  neither and does not link the library. `RelWithDebInfo` is as `Debug` and `MinSizeRel` as `Release`, all four from one
+  configure where the generator has several configurations, each with an output folder of its own. Where
+  `NGEN_MATERIAL_RELOAD` is defined the program calls `enableMaterialReload`, and it links. So does a program whose call
+  is in a static library, both targets being given to `ngen_use_material_reload`. With the option off the project
+  configures and builds without the definition.
 
 **Acceptance (a `gpu` test that reads the image back):** an `Unlit` material that draws its block's colour, edited to draw
 half of it and reloaded, draws half the colour within 2 of 255, with no `Warning` or `Error` message.
@@ -178,8 +224,10 @@ refuses a layout other than the expected one. Internal to the library, and the o
     than a struct is one field, named as the block is. Names count because two fields of one type can trade places with every
     offset unchanged.
 - Errors are `InvalidArgument`, except `Internal` when Slang fails without a diagnostic:
-  - For a material's source or `forward.slang` that cannot be read, the message is `cannot read '<path>'`.
-  - For a source that does not load, link or generate code, the message is Slang's diagnostics.
+  - For a material's source or `forward.slang` that cannot be read, the message is `cannot read '<path>'`, a material's
+    path being as the source gave it.
+  - For a source that does not load, link or generate code, the message is Slang's diagnostics, which give a relative
+    source's path joined to the project's root folder.
   - For a changed layout, it is `the parameter layout changed: '<name>' <problem>; build the game again to use it`, for the
     first difference: `is new`, `is gone`, `has moved or changed type`, or `is outside the ParameterBlock at set 2`. A
     parameter outside the block is looked for first, then new names, then gone ones, then moved or changed fields, because
@@ -202,126 +250,3 @@ refuses a layout other than the expected one. Internal to the library, and the o
   binding 0 included.
 - A material's files include its own source, `forward.slang`, `lighting.slang`, its model, its helper and its helper's
   helper, and no `.slang-module`.
-
-## Pending changes
-
-### Build record with project paths  (in [Material build](renderer/material_build/material_build.md))
-
-### One-call material reload  [ready]
-
-**Blocked by:** [Material build](renderer/material_build/material_build.md) › `Build record with project paths`, [Material store](renderer/material_store/material_store.md), [Renderer](renderer/renderer.md), [RHI](rhi/rhi.md)
-**Milestone:** [Simple material reload](../README.md)
-
-**Brief:** A game that links the reload library makes one call, `enableMaterialReload`, and its materials reload. Each
-material's description names its build, the store remembers it, the reloader finds the materials there, and the renderer
-calls the reloader before each frame. Linking the library defines `NGEN_MATERIAL_RELOAD`, and `ngen_use_material_reload`
-links it in every configuration but the release ones.
-
-**Changes:**
-- **Replace** (Scope › In): "The library `ngen_material_reload`, its build option and the copying of Slang's libraries
-  beside a program." becomes: "The library `ngen_material_reload`, its build option, linking it to a program and copying
-  Slang's libraries beside it."
-- **Add** (Constraints and key decisions): "A target that links the library is compiled with `NGEN_MATERIAL_RELOAD`
-  defined, in the configurations that link it, so a game puts its reloading code under `#if defined(NGEN_MATERIAL_RELOAD)`
-  and sets no definition of its own."
-- **Add** (Constraints and key decisions): "`ngen_use_material_reload(<target>)`, in `cmake/material_reload.cmake`,
-  available to every project that adds ngen with `add_subdirectory`, links the library to `<target>`, privately, in every
-  configuration but `Release` and `MinSizeRel`, and in those configurations copies Slang's libraries beside it as
-  `ngen_copy_slang_runtime` does, when it is an executable, a shared library or a module. With the option off it does
-  nothing, so a project calls it with no condition. A game that wants reloading in a release configuration links
-  `ngen::material_reload` itself and calls `ngen_copy_slang_runtime`."
-- **Add** (Modules and interfaces › MaterialReloader › Interface): "`std::expected<void, ngen::Error>
-  enableMaterialReload(Renderer &, rhi::MessageSink sink = {})`: makes a reloader and gives it to the renderer as its frame
-  hook, so that every `render` first calls its `update` with the renderer's materials. The renderer owns it. An empty sink
-  is `makeDefaultMessageSink()`. Each entry `update` returns goes to the sink: a failure as an `Error` holding its message,
-  and a success as an `Info`, `reloaded <the material's path>`. It returns `create`'s error, leaving the renderer's hook as
-  it was. Calling it again replaces the reloader."
-- **Add** (MaterialReloader › Requirements): "A check, once it has forgotten the materials the store does not contain,
-  watches each entry of the store's `builtMaterials()` whose handle is not watched yet, with its `build`, as `watch` does;
-  one watched already keeps what it was watched with. So a material made with a `build` needs no `watch`, whenever it is
-  made, and its source is reloaded until the last material sharing its shader is destroyed. When the handle that stood for
-  a shader is destroyed, the one that takes its place is newly watched, so a source already reloaded is compiled once more."
-- **Add** (MaterialReloader › Requirements): "`watch` is for a material whose shader has no `build` in the store. Watching
-  one that has is the caller's mistake, which the header says and nothing checks."
-- **Add** (MaterialReloader › Requirements): "A material found through the store is watched from the check that finds it,
-  the first one due after it is made. An edit saved before that check counts as part of what was built, as one before
-  `watch` does, and shows with the next edit."
-- **Add** (MaterialReloader › Acceptance): "With no `watch` call, a material created with a `build` is reloaded by an edit;
-  so is one created after the first `update`, and an instance whose base is destroyed after it. One created without a
-  `build` is not. An edit made after a material is created and before the check that finds it reloads nothing; the next one
-  reloads it."
-- **Add** (MaterialReloader › Acceptance): "After `enableMaterialReload` on a renderer on a `FakeDevice`, frames rendered
-  after an edit has settled draw the material's mesh item with a new pipeline, and the sink has one `Info`,
-  `reloaded <path>`. An edit that does not compile sends one `Error` holding the path and Slang's message, and `render`
-  still returns `Presented`."
-- **Add** (MaterialReloader › Acceptance): "In an optimised build, with `enableMaterialReload` called and a material found
-  by a check, a `render` between checks that would allocate nothing without the reloader allocates nothing with it."
-- **Add** (MaterialReloader › Acceptance, build): "A project that adds ngen, whose program calls `ngen_use_material_reload`
-  and nothing else for reloading, has `NGEN_MATERIAL_RELOAD` defined in `Debug` and, on Windows, Slang's three libraries
-  beside it; in `Release` it has neither and does not link the library. `RelWithDebInfo` is as `Debug` and `MinSizeRel` as
-  `Release`, all four from one configure where the generator has several configurations, each with an output folder of its
-  own. Where `NGEN_MATERIAL_RELOAD` is defined the program calls `enableMaterialReload`, and it links. So does a program
-  whose call is in a static library, both targets being given to `ngen_use_material_reload`. With the option off the
-  project configures and builds without the definition."
-- **Add** (Material store › MaterialStore › Interface): "`MaterialDescription` has `MaterialBuild build`, after `spirv`:
-  `kBuild` of the material's layout header, or empty for a material whose build is not known. What it views outlives the
-  last material sharing the shader, instances included, as the header's constants do. `create` does not check it, and drawing does not use it."
-- **Add** (Material store › MaterialStore › Interface): "`struct BuiltMaterial { MaterialHandle material; MaterialBuild
-  build; }` and `std::vector<BuiltMaterial> builtMaterials() const`: for each shader whose material was created with a
-  `build`, in the order created, that build and one live material that uses the shader: the base while it lives, then the
-  oldest instance left. Empty on a moved-from store."
-- **Add** (Material store › MaterialStore › Acceptance): "With a base with a `build` and two instances, and a material
-  without one, `builtMaterials()` has one entry, naming the base; with the base destroyed it names the first instance, and
-  with all three destroyed it is empty. It is as it was after `replaceShader`."
-- **Add** (Renderer › Renderer › Interface): "`class FrameHook`, in `ngen/renderer/frame_hook.h`, an interface with
-  `virtual void beforeFrame(MaterialStore &) = 0`, and `void Renderer::setFrameHook(std::unique_ptr<FrameHook>)`: the one
-  hook `render` calls, replacing the one before it; null, as at first, is none. The renderer owns it and destroys it before
-  its materials, those of a renderer that is assigned to included."
-- **Add** (Renderer › Renderer › Requirements): "`render` first calls the hook's `beforeFrame` with the renderer's
-  materials, before it checks anything, so a shader the hook replaces is the one the frame draws with. It is called once by
-  every `render`, whatever that returns. The hook does not call the renderer."
-- **Replace** (Renderer › Renderer › Requirements): "`render` runs, in order: the budget's checks," becomes: "`render` runs,
-  in order: the frame hook, the budget's checks,".
-- **Add** (Renderer › Renderer › Acceptance): "A hook that replaces a material's shader has the frame of that `render` draw
-  with the new pipeline. It is called once for a presented frame, a skipped one and one refused for its budget, and not
-  after `setFrameHook` with null. After the renderer is moved, the moved-to one calls it.
-  A renderer with a hook and a live material, when another is move-assigned to it, destroys its hook while that material is
-  still live, and then calls the other's hook."
-- **Add** (Renderer › Constraints and key decisions, after "So a `render` allocates nothing on the heap in the renderer"):
-  "What the frame hook allocates is the hook's."
-
-**Read first:** `ngen_material_reload/include/ngen/renderer/material_reloader.h`,
-`ngen_material_reload/source/material_reloader.cpp`, `ngen_renderer/source/material.cpp`,
-`ngen_renderer/source/renderer.cpp`, `cmake/material_reload.cmake`, `example/support/material_reload.cpp` (the reporting
-this takes over), `readme.md`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| ngen_renderer/include/ngen/renderer/frame_hook.h `FrameHook` | create | code |
-| ngen_renderer/include/ngen/renderer/renderer.h, ngen_renderer/source/renderer.cpp | modify | code |
-| ngen_renderer/include/ngen/renderer/material.h, ngen_renderer/source/material.cpp | modify | code |
-| ngen_material_reload/include/ngen/renderer/material_reloader.h, ngen_material_reload/source/material_reloader.cpp | modify | code |
-| ngen_material_reload/CMakeLists.txt, cmake/material_reload.cmake `ngen_use_material_reload` | modify | code |
-| ngen_material_reload/tests/, ngen_renderer/tests/ | modify | code |
-| readme.md, ngen_material_reload/readme.md | modify | code |
-
-**Fixed:** the public names above. `MaterialReloader`'s `create`, `watch` and `update` keep their signatures. `frame_hook.h`
-opens with `// Spec: renderer. Behaviour changes go through it.` The readmes show the short use alone: the CMake call,
-`description.build`, and `enableMaterialReload` under `#if defined(NGEN_MATERIAL_RELOAD)`; paths in them are relative.
-**Free:** how the store finds a shader's oldest material, and the hook class inside the library.
-**Guardrails:**
-- `ngen_renderer` names neither Slang nor the reload library: it knows only `FrameHook`.
-- `render` with no hook allocates what it did before: nothing, but for an error and a sprite pair's new group. A reloader
-  adds nothing to that between two checks in an optimised build: `builtMaterials()` is called only when a check is due.
-- With a multi-configuration generator one configure serves every configuration, so the link, the definition and the copy
-  are each conditional on the configuration built, not on `CMAKE_BUILD_TYPE`.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion in Changes is covered by a test · tests and build pass,
-  existing ones each checking what it checked, `example_allocation_tests` included
-- *Human check:* read *Reloading materials while a game runs* in `readme.md` and judge whether adding it to a game looks
-  simple
-
-**Delegation:** deep implementer, full review. Public interfaces of three libraries, and ownership between them.

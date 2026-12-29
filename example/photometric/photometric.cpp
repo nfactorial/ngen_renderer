@@ -176,6 +176,7 @@ namespace example
     {
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
+        description.build = ivory_material_layout::kBuild;
         description.parameters = parameterBytes(kParameters);
         // The block's resources, in declaration order.
         description.resources = {{.elements = {spots_}}, {.elements = {sampler_}}};
@@ -301,15 +302,6 @@ namespace example
             return added;
         }
         return addToneMapped(frame, sized_.roomGroup, {0.5f, 0, 0.5f, 1});
-    }
-
-    std::vector<SceneMaterial> Photometric::materials() const
-    {
-        if (material_.isNull())
-        {
-            return {};
-        }
-        return {{material_, ivory_material_layout::kSource, ivory_material_layout::kLayout}};
     }
 
     void Photometric::destroy() noexcept

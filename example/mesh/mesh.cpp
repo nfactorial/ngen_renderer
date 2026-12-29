@@ -163,6 +163,7 @@ namespace example
 
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
+        description.build = mesh_material_layout::kBuild;
         description.parameters = parameterBytes(kParameters);
         // The block's resources, in declaration order.
         description.resources = {{.elements = {spots_}}, {.elements = {sampler_}}};
@@ -230,16 +231,6 @@ namespace example
         viewSprite.size = {192, 192};
         list.add(viewSprite);
         return {};
-    }
-
-    std::vector<SceneMaterial> Mesh::materials() const
-    {
-        std::vector<SceneMaterial> materials = sprites_.materials();
-        if (!material_.isNull())
-        {
-            materials.push_back({material_, mesh_material_layout::kSource, mesh_material_layout::kLayout});
-        }
-        return materials;
     }
 
     void Mesh::destroy() noexcept

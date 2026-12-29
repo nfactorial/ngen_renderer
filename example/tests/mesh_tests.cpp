@@ -402,5 +402,8 @@ TEST_F(MeshScene, TheSpritesSceneItDrawsHasNoMaterials)
     const auto created = sprites.create(forwarding, *renderer);
     ASSERT_TRUE(created.has_value()) << created.error().message;
 
-    EXPECT_TRUE(sprites.materials().empty());
+    EXPECT_EQ(renderer->materials().size(), 0u);
+    EXPECT_TRUE(renderer->materials().builtMaterials().empty());
+    sprites.destroy();
+    EXPECT_TRUE(renderer->materials().builtMaterials().empty());
 }

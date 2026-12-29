@@ -61,7 +61,6 @@ namespace example
         // Makes the scene's textures when `size` calls for another render size than they have.
         [[nodiscard]] std::expected<void, ngen::Error> draw(SceneFrame &frame,
                                                             ngen::platform::PixelSize size) override;
-        [[nodiscard]] std::vector<SceneMaterial> materials() const override;
         void destroy() noexcept override;
 
     private:

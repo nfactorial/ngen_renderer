@@ -3,6 +3,8 @@
 
 #include "material_compiler.h"
 
+#include <ngen/renderer/frame_hook.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
@@ -126,6 +128,35 @@ namespace ngen::renderer
             }
             return wanted && settled;
         }
+
+        // Reloads a renderer's materials before each of its frames, and tells the sink of each reload.
+        class ReloadBeforeFrame final : public FrameHook
+        {
+        public:
+            ReloadBeforeFrame(MaterialReloader reloader, rhi::MessageSink sink)
+                : reloader_(std::move(reloader)), sink_(std::move(sink))
+            {
+            }
+
+            void beforeFrame(MaterialStore &materials) override
+            {
+                for (const MaterialReload &reload : reloader_.update(materials))
+                {
+                    if (reload.result)
+                    {
+                        sink_(rhi::Severity::Info, "reloaded " + reload.material);
+                    }
+                    else
+                    {
+                        sink_(rhi::Severity::Error, reload.result.error().message);
+                    }
+                }
+            }
+
+        private:
+            MaterialReloader reloader_;
+            rhi::MessageSink sink_;
+        };
     } // namespace
 
     struct MaterialReloader::Impl
@@ -145,7 +176,13 @@ namespace ngen::renderer
                 return std::unexpected(
                     ngen::makeError(ngen::ErrorCode::InvalidArgument, "watch: source has no material path"));
             }
+            add(material, source, layout);
+            return {};
+        }
 
+        // watch, for a handle that is not null and a source with a material path.
+        void add(const MaterialHandle material, const MaterialSource &source, const MaterialLayout &layout)
+        {
             for (WatchedSource &watched : sources)
             {
                 std::erase(watched.materials, material);
@@ -158,7 +195,7 @@ namespace ngen::renderer
             {
                 known->materials.push_back(material);
                 known->due = known->due || known->reloaded;
-                return {};
+                return;
             }
 
             Loading loading = compiler.load(source);
@@ -169,7 +206,13 @@ namespace ngen::renderer
                 watched.loadFailure = std::move(loading.result.error());
             }
             sources.push_back(std::move(watched));
-            return {};
+        }
+
+        [[nodiscard]] bool isWatched(const MaterialHandle material) const
+        {
+            return std::ranges::any_of(sources, [material](const WatchedSource &source) {
+                return std::ranges::find(source.materials, material) != source.materials.end();
+            });
         }
 
         [[nodiscard]] std::vector<MaterialReload> update(MaterialStore &store,
@@ -186,6 +229,17 @@ namespace ngen::renderer
             {
                 std::erase_if(source.materials,
                               [&store](const MaterialHandle material) { return !store.contains(material); });
+            }
+            for (const BuiltMaterial &built : store.builtMaterials())
+            {
+                if (!isWatched(built.material))
+                {
+                    add(built.material, built.build.source, built.build.layout);
+                }
+            }
+
+            for (WatchedSource &source : sources)
+            {
                 if (source.materials.empty())
                 {
                     continue;
@@ -270,5 +324,17 @@ namespace ngen::renderer
                                                          const std::chrono::steady_clock::time_point now)
     {
         return impl_->update(store, now);
+    }
+
+    std::expected<void, ngen::Error> enableMaterialReload(Renderer &renderer, rhi::MessageSink sink)
+    {
+        auto reloader = MaterialReloader::create();
+        if (!reloader)
+        {
+            return std::unexpected(std::move(reloader.error()));
+        }
+        renderer.setFrameHook(std::make_unique<ReloadBeforeFrame>(
+            std::move(*reloader), sink ? std::move(sink) : rhi::makeDefaultMessageSink()));
+        return {};
     }
 } // namespace ngen::renderer

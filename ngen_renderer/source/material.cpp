@@ -401,17 +401,19 @@ namespace ngen::renderer
     struct MaterialStore::Impl
     {
         // What a material and its instances share: the shader and pipelines, what the pipelines are made from, the
-        // shape of each one's group, the vertex layout the pipelines read and which materials those are.
+        // shape of each one's group, the vertex layout the pipelines read, which materials those are and what the shader
+        // was built from.
         struct Program
         {
             CompiledProgram compiled;
             // In the order they are made.
             std::vector<ProgramPipeline> pipelines;
-            // The live materials sharing this, whose bindings change when its shader is replaced.
+            // The live materials sharing this, in the order made, whose bindings change when its shader is replaced.
             std::vector<MaterialHandle> materials;
             rhi::BindGroupLayout layout;
             size_t parameterBytes = 0;
             VertexLayout vertexLayout = VertexLayout::OneUvSet;
+            MaterialBuild build;
         };
 
         // One material: its place in the parameter storage, its share of a program, its group on the device and the
@@ -502,6 +504,8 @@ namespace ngen::renderer
         // Declared before the materials, so it outlives their places and its pages outlive their groups.
         ParameterStorage parameters;
         rhi::HandlePool<MaterialTag, Material> materials;
+        // The programs with a live material that were created with a build, in the order created.
+        std::vector<const Program *> builtPrograms;
     };
 
     MaterialStore::MaterialStore(rhi::Device &device, rhi::BindGroupLayout frameLayout,
@@ -538,8 +542,13 @@ namespace ngen::renderer
 
         const auto program = std::make_shared<Impl::Program>(Impl::Program{std::move(*compiled), std::move(pipelines),
                                                                            {}, layout, description.parameters.size(),
-                                                                           description.vertexLayout});
-        return impl_->add(program, description.parameters, description.resources);
+                                                                           description.vertexLayout, description.build});
+        auto material = impl_->add(program, description.parameters, description.resources);
+        if (material && !description.build.source.material.empty())
+        {
+            impl_->builtPrograms.push_back(program.get());
+        }
+        return material;
     }
 
     std::expected<MaterialHandle, ngen::Error> MaterialStore::createInstance(
@@ -573,7 +582,12 @@ namespace ngen::renderer
     {
         if (const Impl::Material *const found = impl_->materials.get(material))
         {
-            std::erase(found->program->materials, material);
+            Impl::Program &program = *found->program;
+            std::erase(program.materials, material);
+            if (program.materials.empty())
+            {
+                std::erase(impl_->builtPrograms, &program);
+            }
         }
         // Removing the material from the pool destroys it: its group, its program if no other material shares it, then
         // its parameter place.
@@ -633,6 +647,19 @@ namespace ngen::renderer
     size_t MaterialStore::size() const
     {
         return impl_ != nullptr ? impl_->materials.size() : 0;
+    }
+
+    std::vector<BuiltMaterial> MaterialStore::builtMaterials() const
+    {
+        std::vector<BuiltMaterial> built;
+        if (impl_ != nullptr)
+        {
+            for (const Impl::Program *const program : impl_->builtPrograms)
+            {
+                built.push_back({program->materials.front(), program->build});
+            }
+        }
+        return built;
     }
 
     rhi::BindGroupLayout MaterialStore::groupLayout(const MaterialDescription &description)

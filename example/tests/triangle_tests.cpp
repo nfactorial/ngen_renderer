@@ -25,9 +25,13 @@ namespace
 
 TEST_F(TriangleScene, ItHasNoMaterials)
 {
+    EXPECT_TRUE(renderer->materials().builtMaterials().empty());
     ASSERT_NO_FATAL_FAILURE(createScene());
 
-    EXPECT_TRUE(scene->materials().empty());
+    EXPECT_EQ(renderer->materials().size(), 0u);
+    EXPECT_TRUE(renderer->materials().builtMaterials().empty());
+    scene->destroy();
+    EXPECT_TRUE(renderer->materials().builtMaterials().empty());
 }
 
 TEST_F(TriangleScene, DrawAddsOneDrawItemOfThreeVerticesInTheOpaqueStage)

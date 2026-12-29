@@ -45,5 +45,14 @@ static_assert(textured_layout::kLayout.resources[2] ==
 static_assert(textured_layout::kLayout.resources[3] ==
               Resource{"maskSampler", textured_layout::resources::maskSampler});
 
+// What the material was built from and with, as one value: kSource's paths, and kLayout's entries themselves.
+static_assert(textured_layout::kBuild.source.material == textured_layout::kSource.material);
+static_assert(textured_layout::kBuild.source.model == textured_layout::kSource.model);
+static_assert(textured_layout::kBuild.layout.parameterSize == 16);
+static_assert(textured_layout::kBuild.layout.fields.data() == textured_layout::kLayout.fields.data() &&
+              textured_layout::kBuild.layout.fields.size() == 1);
+static_assert(textured_layout::kBuild.layout.resources.data() == textured_layout::kLayout.resources.data() &&
+              textured_layout::kBuild.layout.resources.size() == 4);
+
 // A built-in model has no source of its own to name; material_layout.cmake checks the material's path.
 static_assert(textured_layout::kSource.model.empty());

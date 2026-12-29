@@ -193,6 +193,7 @@ namespace example
 
         ngen::renderer::MaterialDescription description;
         description.spirv = materialBytes_;
+        description.build = tile_material_layout::kBuild;
         auto wall = createMaterial(renderer.materials(), description, kWallParameters);
         if (!wall)
         {
@@ -250,25 +251,6 @@ namespace example
             add(kTiles[i].transparent ? transparent_ : opaque_, tiles_[i], tileWorld(i, seconds));
         }
         return {};
-    }
-
-    std::vector<SceneMaterial> Materials::materials() const
-    {
-        // Each has a shader of its own, though all are made from one source.
-        std::vector<SceneMaterial> materials;
-        const auto add = [&materials](const ngen::renderer::MaterialHandle material)
-        {
-            if (!material.isNull())
-            {
-                materials.push_back({material, tile_material_layout::kSource, tile_material_layout::kLayout});
-            }
-        };
-        add(wall_);
-        for (const auto material : tiles_)
-        {
-            add(material);
-        }
-        return materials;
     }
 
     void Materials::destroy() noexcept

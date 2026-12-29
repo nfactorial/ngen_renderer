@@ -2,7 +2,8 @@
 #
 # Writes the C++ header of a material's layout, for material_reflection_check.cmake, which includes this. Reads
 # OUTPUT_NAME, LAYOUT_HEADER, LAYOUT_NAMESPACE, MATERIAL_SOURCE and MODEL_SOURCE (empty for one of ngen's models), which
-# that script is given on its command line.
+# that script is given on its command line. The source paths are relative to the top project's folder, and both are empty
+# for a material that cannot be reloaded.
 
 # Writes LAYOUT_HEADER from the block's value size and its fields, each a list as checkMaterialBlock
 # (material_block_check.cmake) gives them.
@@ -69,6 +70,7 @@ ${resourceLines}    }
     inline constexpr std::array<ngen::renderer::NamedMaterialResource, ${resourceCount}> kLayoutResources${resourceInitialiser};
     inline constexpr ngen::renderer::MaterialLayout kLayout{kParameterSize, kLayoutFields, kLayoutResources};
     inline constexpr ngen::renderer::MaterialSource kSource{\"${MATERIAL_SOURCE}\", \"${MODEL_SOURCE}\"};
+    inline constexpr ngen::renderer::MaterialBuild kBuild{kSource, kLayout};
 }
 ")
 endfunction()

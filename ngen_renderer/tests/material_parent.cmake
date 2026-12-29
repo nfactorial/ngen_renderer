@@ -1,7 +1,8 @@
 # Spec: material-build. Behaviour changes go through it.
 # Configures material_parent, a project that adds ngen with add_subdirectory and has two sibling subdirectories that each
 # build a material: proves ngen_compile_material is available to such a project, finds ngen's shaders from there, and
-# compiles ngen's modules once for both, linking both after them.
+# compiles ngen's modules once for both, linking both after them, and that a layout header's paths are from the top
+# project's root.
 # Run with: cmake -DSOURCE_ROOT=<ngen> -DWORK_DIR=<dir> -DVMA_SOURCE_DIR=<dir> -DSLANGC=<slangc> and
 #           child_project.cmake's variables -P material_parent.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -37,6 +38,13 @@ foreach (name IN ITEMS first second)
         message(FATAL_ERROR "The parent project's build made no ${name}_material.spv:\n${output}")
     endif()
 endforeach()
+
+# The material built from a subproject is named from the top project's root, material_parent.
+file(READ "${WORK_DIR}/first/first_material.h" header)
+string(FIND "${header}" "kSource{\"../shaders/materials/unlit_textured.slang\", \"\"};" position)
+if (position EQUAL -1)
+    message(FATAL_ERROR "first_material.h does not name its source from the top project's root:\n${header}")
+endif()
 
 # Each of ngen's modules is compiled once for both materials, and both link the shared files.
 foreach (module IN ITEMS lighting mesh shading unlit standard)

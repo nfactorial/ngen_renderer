@@ -19,7 +19,7 @@
 
 namespace ngen::renderer::tests
 {
-    // The paths of a copied material's sources, as its layout header would give them.
+    // The absolute paths of a copied material's sources.
     struct CopiedSource
     {
         std::string material;
@@ -66,7 +66,7 @@ namespace ngen::renderer::tests
             return root_ / name;
         }
 
-        // The file's whole path in UTF-8 with forward slashes, as a layout header gives it.
+        // The file's whole path in UTF-8 with forward slashes.
         [[nodiscard]] std::string pathOf(const std::filesystem::path &name) const
         {
             const std::u8string path = file(name).generic_u8string();
@@ -74,7 +74,7 @@ namespace ngen::renderer::tests
         }
 
         // The folder's copy of what the material was built from.
-        [[nodiscard]] CopiedSource source(const BuiltMaterial &material) const
+        [[nodiscard]] CopiedSource source(const TestMaterial &material) const
         {
             CopiedSource copy{pathOf("materials/" + std::string(material.name) + ".slang"), {}};
             if (!material.source.model.empty())
