@@ -46,6 +46,9 @@ library of its own for desktop development builds, so a game ships without the c
   configure with a message, so a project that may be configured that way calls it only `if (TARGET ngen::material_reload)`.
 - One Slang global session serves the reloader's life, because starting one takes over 100 ms. Each compile has a new
   session, because a session keeps the modules it has loaded and would not see an edit.
+- Everything made from the global session is released before it.
+- The SDK's `slang.lib` is a release build, so a Debug ngen uses it only through its COM interfaces and passes it no C++
+  library type.
 - Everything runs on the calling thread. A reload blocks it for about 0.1 s for each source.
 - A material is compiled from source alone, ngen's own modules included, so an edit to any of them is seen.
 - ngen's shader folders are the ones it is built from, `ngen_renderer/shaders/material` and `ngen_renderer/shaders/lighting`,

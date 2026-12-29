@@ -51,6 +51,51 @@ Options (pass with `-D<option>=ON|OFF`):
 macOS support through MoltenVK has not been tested yet. The instance and device enable the Vulkan
 portability extensions MoltenVK requires, but the build has only been run on Windows.
 
+# Reloading materials while a game runs
+In a desktop development build, a running game can pick up edits to its materials: save a material's Slang source, or a
+file it imports, and everything drawn with it changes within about a second. An edit that doesn't compile, or that
+changes the material's parameter layout, is reported with its error and the old look stays. A changed layout needs the
+game built again.
+
+**To try it**, run an example from `build/windows/example/Debug` in PowerShell and, while it runs, edit
+`example/mesh/mesh_material.slang`. The pipe shows the errors, as the examples open no console on Windows:
+```
+./example_mesh 2>&1 | Out-Host
+```
+
+**To use it in a game:**
+1. Have the build write the material's layout header, and link the reloader where it is built (it is off for Android and
+   iOS):
+   ```cmake
+   ngen_compile_material(brick.slang MODEL standard OUTPUT brick.spv
+                         LAYOUT_HEADER brick_layout.h LAYOUT_NAMESPACE brick_layout)
+
+   if (TARGET ngen::material_reload)
+       target_link_libraries(game PRIVATE ngen::material_reload)
+       target_compile_definitions(game PRIVATE GAME_MATERIAL_RELOAD) # a name of the game's own
+       ngen_copy_slang_runtime(game) # on Windows, copies Slang's DLLs beside the game
+   endif()
+   ```
+2. In the code under that definition, create one `MaterialReloader`, watch each material once it is created, and call
+   `update` before each frame:
+   ```cpp
+   #include <ngen/renderer/material_reloader.h>
+   #include "brick_layout.h"
+
+   auto reloader = ngen::renderer::MaterialReloader::create();
+   auto watched = reloader->watch(brick, brick_layout::kSource, brick_layout::kLayout);
+
+   // Before each frame:
+   for (const ngen::renderer::MaterialReload &reload : reloader->update(renderer.materials()))
+   {
+       // reload.material is the source's path; reload.result holds the error of an edit that failed.
+   }
+   ```
+   `create` and `watch` return `std::expected`, to be checked before use. The material's handle stays the same.
+
+A shipped game leaves out the Slang compiler by not linking the library. See the
+[`ngen_material_reload` readme](ngen_material_reload/readme.md) for the details.
+
 # Development
 This project is planned and built with [Claude Code](https://claude.com/claude-code) and the
 [nfx-workflow](https://github.com/nfactorial/nfx-workflow) plugin. The design, technical
