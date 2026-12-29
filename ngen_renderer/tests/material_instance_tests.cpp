@@ -270,6 +270,8 @@ TEST_F(MaterialStoreTest, BuiltMaterialsNamesTheBaseThenTheOldestInstanceLeftOfE
     EXPECT_TRUE(store.builtMaterials().empty());
     MaterialDescription description = plain();
     ASSERT_TRUE(store.create(description).has_value()); // without a build
+    description.build = {{}, kBuild.layout};
+    ASSERT_TRUE(store.create(description).has_value()); // a layout, but no source to build from
     description.build = kBuild;
     const MaterialHandle base = store.create(description).value();
     const MaterialHandle first = store.createInstance(base, {}).value();
