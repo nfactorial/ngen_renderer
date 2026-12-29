@@ -8,7 +8,7 @@ import shading;
 
 // normal is in tangent space, (0, 0, 1) for a flat surface; roughness, metalness and specularWeight are from 0 to 1,
 // ior is at least 1, and specularColor and emissiveStrength are at least 0. ior and the specular pins shape a non-metal's
-// reflection only.
+// reflection only. emissive times emissiveStrength is a luminance in nits.
 public struct StandardPins
 {
     public float3 albedo;
@@ -51,8 +51,8 @@ static const float kPi = 3.14159265358979;
 static const float kHalfMax = 65504.0;
 
 // One surface point's response to a light: GGX distribution, height-correlated Smith visibility, Schlick Fresnel and
-// Lambert diffuse. Light radiance is radiometric and used as it is. The arithmetic is arranged to stay finite and
-// accurate in 16-bit floats, though the types are 32-bit.
+// Lambert diffuse. A light's radiance is used as it is, its exposure being in it. The arithmetic is arranged to stay
+// finite and accurate in 16-bit floats, though the types are 32-bit.
 struct StandardSurface : ILitSurface
 {
     float3 normal;
@@ -131,7 +131,7 @@ struct Standard : IShadingModel
         surface.diffuseColor = pins.albedo * (1.0 - pins.metalness) * opacity;
 
         const float3 color = ambientLight() * pins.albedo * opacity + sumLights(surface, input.worldPosition, lights)
-                             + pins.emissive * pins.emissiveStrength;
+                             + pins.emissive * pins.emissiveStrength * exposure();
         return min(color, float3(kHalfMax));
     }
 }

@@ -62,6 +62,7 @@ namespace ngen::renderer::tests
         std::array<float, 3> ambient{};
         // At most kMaxLightsPerSet; all of them light the mesh.
         std::span<const Light> lights;
+        float exposure = 1;
         // The camera is so far along +z that it is in one direction from every pixel; with `back`, along -z.
         bool back = false;
         std::array<float, 4> clearColor{};
@@ -73,7 +74,7 @@ namespace ngen::renderer::tests
     {
         rhi::Device &device = test.device();
         const std::array<float, 4> rotation{1, 0, 0, 1};
-        const auto pool = packedLightPool(draw.ambient, draw.lights);
+        const auto pool = packedLightPool(draw.ambient, draw.lights, draw.exposure);
         EXPECT_TRUE(pool.has_value()) << (pool.has_value() ? "" : pool.error().message);
         // The view, the projection, then the camera's position.
         std::array<float, 36> camera{};

@@ -3,6 +3,7 @@
 // drawn over an image with the scene's own pipeline description, and read back. Labelled gpu.
 #include "post_effects.h"
 
+#include "float_texture.h"
 #include "material_quad.h"
 #include "spirv_file.h"
 
@@ -24,6 +25,7 @@ using namespace ngen::renderer;
 using namespace ngen::rhi;
 using example::tests::drawQuad;
 using example::tests::expectPixel;
+using ngen::renderer::tests::makeFloatTexture;
 using ngen::rhi::vulkan::test_support::expectColor;
 using ngen::rhi::vulkan::test_support::kExtent;
 using ngen::rhi::vulkan::test_support::loadSpirv;
@@ -33,21 +35,6 @@ using ngen::rhi::vulkan::test_support::VulkanDeviceOffscreenTest;
 namespace
 {
     using Rgb = std::array<float, 3>;
-
-    // The 16-bit float of a value from 0 up, rounded to the nearest, for values no smaller than a 16-bit float's
-    // smallest normal one, and 0.
-    [[nodiscard]] uint16_t halfFloat(const float value)
-    {
-        if (value == 0)
-        {
-            return 0;
-        }
-        int exponent = 0;
-        const float fraction = std::frexp(value, &exponent); // from 0.5 up to 1
-        const auto mantissa = static_cast<int>(std::lround((fraction * 2 - 1) * 1024));
-        // A mantissa rounded up to 1024 carries into the exponent, as it should.
-        return static_cast<uint16_t>(((exponent - 1 + 15) << 10) + mantissa);
-    }
 
     class PostEffectsShader : public VulkanDeviceOffscreenTest
     {
@@ -63,22 +50,7 @@ namespace
         // A float texture of the image's size, its texel (x, y) being colourAt(x, y).
         template <typename ColourAt> [[nodiscard]] TextureHandle makeSource(const ColourAt &colourAt)
         {
-            std::vector<uint16_t> texels;
-            for (uint32_t y = 0; y < kExtent.height; ++y)
-            {
-                for (uint32_t x = 0; x < kExtent.width; ++x)
-                {
-                    const Rgb colour = colourAt(x, y);
-                    texels.insert(texels.end(), {halfFloat(colour[0]), halfFloat(colour[1]), halfFloat(colour[2]),
-                                                 halfFloat(1)});
-                }
-            }
-            const auto texture = device().createTexture(
-                {kExtent.width, kExtent.height, TextureFormat::R16G16B16A16Float});
-            EXPECT_TRUE(texture.has_value());
-            const TextureHandle handle = texture.value_or(TextureHandle{});
-            EXPECT_TRUE(device().writeTexture(handle, std::as_bytes(std::span(texels))).has_value());
-            return handle;
+            return makeFloatTexture(device(), kExtent.width, kExtent.height, colourAt);
         }
 
         [[nodiscard]] TextureHandle makeFlatSource(const Rgb &colour)

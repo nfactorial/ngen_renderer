@@ -1,8 +1,8 @@
 # Photometric example — Spec
 
 > - **Template:** v1 · **ID:** example-photometric
-> - **Status:** ready
-> - **Blocked by:** [Example application](../example.md) › `Shared die`, [Forward lighting](../../graphics/renderer/lighting/lighting.md) › `Photometric lights and exposure`, [Tone mapper](../../graphics/tone_mapper.md), [Renderer](../../graphics/renderer/renderer.md), [Materials](../../graphics/renderer/material/material.md), [Material build](../../graphics/renderer/material_build/material_build.md), [Material store](../../graphics/renderer/material_store/material_store.md), [RHI](../../graphics/rhi/rhi.md), [RHI descriptions](../../graphics/rhi/descriptions/descriptions.md)
+> - **Status:** built
+> - **Blocked by:** [Example application](../example.md), [Forward lighting](../../graphics/renderer/lighting/lighting.md), [Tone mapper](../../graphics/tone_mapper.md), [Renderer](../../graphics/renderer/renderer.md), [Materials](../../graphics/renderer/material/material.md), [Material build](../../graphics/renderer/material_build/material_build.md), [Material store](../../graphics/renderer/material_store/material_store.md), [RHI](../../graphics/rhi/rhi.md), [RHI descriptions](../../graphics/rhi/descriptions/descriptions.md)
 > - **Background (not needed to build):** Feature: [Example application](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -98,37 +98,3 @@ and draws the frame above.
 | Bulb's position | each −3 – 3 m | (0.8, 1.0, 1.3) | |
 | Room's ambient | 0 – 20 nits, each channel | (1, 0.9, 0.8) | |
 | Room's EV100 | 0 – 9 | 5 | |
-
-## Build
-
-**Milestone:** [Photometric lighting](../../README.md)
-
-**Read first:** `example/post_effects/` (textures that follow the window, a scene drawn through actions) and its tests,
-`example/mesh/` (a die with two UV sets), `example/support/die.h`, `ngen_renderer/include/ngen/renderer/tone_mapper.h`,
-`ngen_renderer/include/ngen/renderer/lighting.h`, `example/tests/scene_fixture.h`, `example/tests/material_quad.h`, `example/CMakeLists.txt`.
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/photometric/main.cpp`, `photometric.h`, `photometric.cpp`, `ivory_material.slang` | create | code |
-| `example/tests/photometric_tests.cpp`, `example/tests/ivory_material_tests.cpp` | create | code |
-| `example/CMakeLists.txt` | modify | config |
-| `example/readme.md` | modify | code |
-
-**Fixed:** the target names and paths above. Each created file opens with
-`// Spec: example-photometric. Behaviour changes go through it.`
-**Free:** the split of `photometric.cpp` into helpers.
-**Guardrails:**
-- The tone mapping items are made in `draw` each frame, because their push constants last for one `render`.
-- The glow is in nits, so the material passes it on unexposed: Standard applies the exposure.
-
-**Done when:**
-- *Agent-checkable:* every requirement and acceptance criterion above is covered by a test, bar the run that is closed by hand ·
-  CLAUDE.md's checks pass for the machine in use, existing tests each checking what they checked.
-- *Human check:* run `example_photometric`: the same ivory die turns on both sides, neither washed out nor too dark. On the left it is
-  in crisp white sunlight with dark spots; on the right it is in warm light, its spots glowing orange. Resize the window by its edge: both views
-  follow, with no flicker. Close it, and see that it printed nothing.
-
-**Delegation:** Sonnet implementer, full review: a new example, and the pattern games will copy. Its knobs are settled by `L-tweak` at
-the human check.

@@ -241,8 +241,8 @@ and 1; one whose block has values alone; and one with no parameters and no resou
 
 **Acceptance (a `gpu` test that reads the image back):** an `Unlit` material of colour
 (0.8, 0.4, 0.2), made by the store and drawn with the pipeline and group `find` gives over
-(0.5, 0.5, 0.5, 0.2) in a `UNORM` image, leaves these within 2 of 255, with no `Warning` or `Error`
-message:
+(0.5, 0.5, 0.5, 0.2) in a `UNORM` image, with a light pool of exposure 1, leaves these within 2 of 255, with no
+`Warning` or `Error` message:
 - With alpha 0.25 and cutoff 0.5: `Opaque` (0.8, 0.4, 0.2, 1); `Masked` (0.5, 0.5, 0.5, 0.2);
   `Premultiplied` (0.575, 0.475, 0.425, 0.4); `Additive` (0.7, 0.6, 0.55, 0.2); `Multiply`
   (0.4, 0.2, 0.1, 0.2).

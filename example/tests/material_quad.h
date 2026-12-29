@@ -29,12 +29,13 @@ namespace example::tests
 
     // Draws the material MaterialStore makes for the description, with the camera far along +z. The description's
     // front face, depth and vertex layout are set for the quad. `uv1`, when given, is the second UV set of the quad's
-    // corners, in the order of their uv0: (0, 0), (1, 0), (1, 1), (0, 1). Without it the quad has one set.
+    // corners, in the order of their uv0: (0, 0), (1, 0), (1, 1), (0, 1). Without it the quad has one set. `exposure`
+    // is the view's.
     [[nodiscard]] inline std::vector<Pixel> drawQuad(
         ngen::rhi::vulkan::test_support::VulkanDeviceOffscreenTest &test,
         ngen::renderer::MaterialDescription description, const std::array<float, 3> &ambient,
         const std::vector<ngen::renderer::Light> &lights,
-        const std::optional<std::array<std::array<float, 2>, 4>> &uv1 = std::nullopt)
+        const std::optional<std::array<std::array<float, 2>, 4>> &uv1 = std::nullopt, const float exposure = 1)
     {
         using ngen::renderer::Renderer;
 
@@ -79,6 +80,7 @@ namespace example::tests
         draw.world[0] = draw.world[5] = 2;
         draw.ambient = ambient;
         draw.lights = lights;
+        draw.exposure = exposure;
         return ngen::renderer::tests::drawMaterial(test, draw);
     }
 

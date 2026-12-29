@@ -6,6 +6,7 @@
 #include "../support/matrix.h"
 #include "../support/projection.h"
 #include "../support/shader.h"
+#include "recorded_frame.h"
 #include "scene_fixture.h"
 
 #include <ngen/renderer/renderer.h>
@@ -28,84 +29,13 @@
 
 using namespace ngen::renderer;
 using namespace ngen::rhi;
+using example::tests::floatsOf;
+using example::tests::Pass;
+using example::tests::sortedSlots;
 using ngen::renderer::tests::Destroyed;
 
 namespace
 {
-    // What one pass of a recorded frame drew to and drew.
-    struct Pass
-    {
-        BeginRenderingCommand begin;
-        std::vector<PipelineHandle> pipelines;
-        std::vector<BindGroupHandle> materialGroups;
-        std::vector<std::vector<std::byte>> pushConstants;
-        std::vector<DrawCommand> draws;
-        std::vector<uint32_t> indexCounts;
-    };
-
-    [[nodiscard]] std::vector<Pass> passesOf(const std::vector<RecordedCommand> &commands)
-    {
-        std::vector<Pass> passes;
-        for (const RecordedCommand &command : commands)
-        {
-            if (const auto *const begin = std::get_if<BeginRenderingCommand>(&command))
-            {
-                passes.push_back({*begin, {}, {}, {}, {}, {}});
-                continue;
-            }
-            if (passes.empty())
-            {
-                continue;
-            }
-            Pass &pass = passes.back();
-            if (const auto *const pipeline = std::get_if<BindPipelineCommand>(&command))
-            {
-                pass.pipelines.push_back(pipeline->pipeline);
-            }
-            else if (const auto *const group = std::get_if<BindGroupCommand>(&command))
-            {
-                if (group->slot == BindingSlot::Material)
-                {
-                    pass.materialGroups.push_back(group->group);
-                }
-            }
-            else if (const auto *const pushed = std::get_if<PushConstantsCommand>(&command))
-            {
-                pass.pushConstants.push_back(pushed->data);
-            }
-            else if (const auto *const draw = std::get_if<DrawCommand>(&command))
-            {
-                pass.draws.push_back(*draw);
-            }
-            else if (const auto *const indexed = std::get_if<DrawIndexedCommand>(&command))
-            {
-                pass.indexCounts.push_back(indexed->indexCount);
-            }
-        }
-        return passes;
-    }
-
-    [[nodiscard]] std::array<float, 4> floatsOf(const std::vector<std::byte> &bytes)
-    {
-        std::array<float, 4> values{};
-        EXPECT_EQ(bytes.size(), sizeof(values));
-        std::memcpy(values.data(), bytes.data(), std::min(bytes.size(), sizeof(values)));
-        return values;
-    }
-
-    // The handles' slots, in order. The fake device gives a destroyed handle's slot to the next one created, so a set
-    // takes the slots of the set it replaces only when that one was destroyed before it was made.
-    template <typename Handle> [[nodiscard]] std::vector<uint32_t> sortedSlots(const std::span<const Handle> handles)
-    {
-        std::vector<uint32_t> slots;
-        for (const Handle &handle : handles)
-        {
-            slots.push_back(handle.index);
-        }
-        std::ranges::sort(slots);
-        return slots;
-    }
-
     // The slots of the last four created, which are a sized set's textures or groups.
     template <typename Handle> [[nodiscard]] std::vector<uint32_t> lastFourSlots(const std::vector<Handle> &created)
     {
@@ -124,11 +54,7 @@ namespace
         // Makes a renderer of that configuration and a scene, and notes what is live before the scene is created.
         void createRenderer(const RendererConfiguration &configuration)
         {
-            scene.reset();
-            renderer.reset();
-            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
-            // Frees what an earlier renderer left for the frames to finish with.
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
+            ASSERT_NO_FATAL_FAILURE(remakeRenderer(configuration));
             auto material = example::loadShader(NGEN_TEST_GLOW_MATERIAL_PATH);
             ASSERT_TRUE(material.has_value()) << material.error().message;
             auto effects = example::loadShader(NGEN_TEST_POST_EFFECTS_SHADER_PATH);
@@ -143,36 +69,6 @@ namespace
             EXPECT_TRUE(bytes.has_value());
             const std::span<const std::byte> pushed = bytes.value_or(std::span<const std::byte>{});
             return {pushed.begin(), pushed.end()};
-        }
-
-        // Renders the frame, and gives its passes.
-        [[nodiscard]] std::vector<Pass> render(const example::SceneFrame &frame)
-        {
-            const size_t before = device.frames().size();
-            const auto rendered = renderer->render(frame.list, frame.actions());
-            EXPECT_TRUE(rendered.has_value()) << rendered.error().message;
-            EXPECT_EQ(device.frames().size(), before + 1);
-            return device.frames().size() > before ? passesOf(device.frames().back()) : std::vector<Pass>{};
-        }
-
-        [[nodiscard]] TextureDescription descriptionOf(const TextureHandle texture)
-        {
-            const auto description = device.textureDescription(texture);
-            EXPECT_TRUE(description.has_value());
-            return description.value_or(TextureDescription{0, 0});
-        }
-
-        // What the group was made from.
-        [[nodiscard]] BindGroupDescription groupDescription(const BindGroupHandle group)
-        {
-            const auto found = std::ranges::find(forwarding.createdBindGroups, group);
-            EXPECT_NE(found, forwarding.createdBindGroups.end());
-            if (found == forwarding.createdBindGroups.end())
-            {
-                return {};
-            }
-            return forwarding.bindGroupDescriptions.at(
-                static_cast<size_t>(found - forwarding.createdBindGroups.begin()));
         }
 
         // The textures a group names, in binding order from 1, its binding 0 being a sampler.
@@ -231,30 +127,6 @@ namespace
             }
             EXPECT_TRUE(found);
             return parameters;
-        }
-
-        // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps, and
-        // `spriteGroups` the groups the renderer keeps for the textures it has drawn the scene's sprites with.
-        void expectNothingLive(const size_t pages, const size_t spriteGroups = 0)
-        {
-            EXPECT_EQ(renderer->materials().size(), 0u);
-            EXPECT_EQ(device.liveBindGroups(), groupsBefore + spriteGroups);
-            EXPECT_EQ(device.liveTextures(), texturesBefore);
-            EXPECT_EQ(device.liveSamplers(), samplersBefore);
-            EXPECT_EQ(device.livePipelines(), pipelinesBefore);
-            EXPECT_EQ(device.liveShaders(), shadersBefore);
-            EXPECT_EQ(device.liveBuffers(), buffersBefore + pages);
-        }
-
-        // Creates the scene expecting it to fail, then destroys it.
-        void failToCreateAndDestroy(const ngen::ErrorCode code, const size_t pages)
-        {
-            const auto created = scene->create(forwarding, *renderer);
-            ASSERT_FALSE(created.has_value());
-            EXPECT_EQ(created.error().code, code);
-            scene->destroy();
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
-            expectNothingLive(pages);
         }
     };
 } // namespace

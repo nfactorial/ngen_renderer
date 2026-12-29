@@ -1,7 +1,6 @@
 // Spec: example. Behaviour changes go through it.
 #include "../support/geometry.h"
-#include "checked_fake_device.h"
-#include "forwarding_device.h"
+#include "buffers_fixture.h"
 
 #include <gtest/gtest.h>
 
@@ -12,39 +11,14 @@ namespace
 {
     using ngen::rhi::BufferUsage;
 
-    class CubeBuffersOnAFakeDevice : public ::testing::Test
+    class CubeBuffersOnAFakeDevice : public example::tests::BuffersFixture
     {
     protected:
-        void TearDown() override
-        {
-            EXPECT_TRUE(checked.problems.empty()) << checked.problems.front();
-        }
-
         // createCubeBuffers returns the error `message` and leaves the buffers as they were.
         void expectFailure(const char *const message)
         {
-            // A buffer of the test's own, so that destroying more than createCubeBuffers made would show.
-            ASSERT_TRUE(device.createBuffer({4, BufferUsage::Uniform}).has_value());
-            const size_t before = device.liveBuffers();
-
-            const auto cube = example::createCubeBuffers(forwarding);
-
-            ASSERT_FALSE(cube.has_value());
-            EXPECT_EQ(cube.error().code, ngen::ErrorCode::DeviceLost);
-            EXPECT_EQ(cube.error().message, message);
-            ASSERT_NO_FATAL_FAILURE(finishFrames());
-            EXPECT_EQ(device.liveBuffers(), before);
+            expectFailureOf([this] { return example::createCubeBuffers(forwarding); }, message);
         }
-
-        // Finishes every frame, then begins and ends one, which frees what the finished frames were keeping.
-        void finishFrames()
-        {
-            checked.finishFrames();
-        }
-
-        ngen::renderer::tests::CheckedFakeDevice checked;
-        ngen::rhi::FakeDevice &device = checked.device;
-        ngen::renderer::tests::ForwardingDevice forwarding{device};
     };
 } // namespace
 

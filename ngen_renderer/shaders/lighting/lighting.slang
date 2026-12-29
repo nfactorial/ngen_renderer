@@ -1,20 +1,24 @@
 // Spec: lighting. Behaviour changes go through it.
 //
 // The lights of one view and how a shader sums them. The pool (the Frame group's binding 1) holds the view's ambient
-// colour and up to 256 lights; a LightSetData, pushed or bound by the caller, names up to 8 of them. A surface
-// provides its response to one light through ILitSurface, and sumLights adds the responses up.
+// colour, its exposure and up to 256 lights; a LightSetData, pushed or bound by the caller, names up to 8 of them. A
+// surface provides its response to one light through ILitSurface, and sumLights adds the responses up.
+//
+// Light is in photometric units: what `radiance` names here is lux, candela or nits as a shader receives it, already
+// multiplied by the view's exposure.
 module lighting;
 
 // One light, 32 bytes. A point light's positionOrDirection is its position with w = 1; a directional light's is its
-// unit direction (the way its light travels) with w = 0. radianceAndRange is colour times intensity, and the range
-// of a point light (0 for a directional light).
+// unit direction (the way its light travels) with w = 0. radianceAndRange is colour times intensity times exposure,
+// and the range of a point light (0 for a directional light).
 public struct LightData
 {
     public float4 positionOrDirection;
     public float4 radianceAndRange;
 }
 
-// 8224 bytes: ambient (rgb, a = 0), count (x), then the lights, zero past the count.
+// 8224 bytes: ambient (rgb = ambient times exposure, a = the exposure), count (x), then the lights, zero past the
+// count.
 public struct LightPoolData
 {
     public float4 ambient;
@@ -31,7 +35,8 @@ public struct LightSetData
 
 [[vk::binding(1, 0)]] ConstantBuffer<LightPoolData> lightPool;
 
-// A light as seen from a surface point: the unit direction towards the light and the radiance arriving there.
+// A light as seen from a surface point: the unit direction towards the light and the radiance arriving there,
+// exposure included.
 public struct LightSample
 {
     public float3 direction;
@@ -44,9 +49,17 @@ public interface ILitSurface
     public float3 respond(LightSample light);
 }
 
+// The view's ambient colour, exposure included.
 public float3 ambientLight()
 {
     return lightPool.ambient.rgb;
+}
+
+// The view's exposure, for light a surface adds itself, or to divide by for a colour that is to look the same at any
+// exposure.
+public float exposure()
+{
+    return lightPool.ambient.a;
 }
 
 // Inverse square, windowed to 0 at range so that a light reaches exactly 0.

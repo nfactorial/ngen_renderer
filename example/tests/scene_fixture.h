@@ -7,6 +7,7 @@
 #include "../support/shader.h"
 #include "checked_fake_device.h"
 #include "forwarding_device.h"
+#include "recorded_frame.h"
 
 #include <ngen/platform/window.h>
 #include <ngen/renderer/render_list.h>
@@ -15,6 +16,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -24,7 +26,8 @@
 
 namespace example::tests
 {
-    // A fixture derives from this, and calls makeRenderer and then makeScene, or takeScene, before its test runs.
+    // A fixture derives from this, and calls makeRenderer, or remakeRenderer, and then makeScene, or takeScene, before
+    // its test runs.
     template <typename Scene> class SceneFixture : public ::testing::Test
     {
     protected:
@@ -40,6 +43,16 @@ namespace example::tests
             auto created = ngen::renderer::Renderer::create(forwarding, configuration);
             ASSERT_TRUE(created.has_value()) << created.error().message;
             renderer = std::move(*created);
+        }
+
+        // Drops any scene and renderer of before, then makes a renderer of that configuration.
+        void remakeRenderer(const ngen::renderer::RendererConfiguration &configuration)
+        {
+            scene.reset();
+            renderer.reset();
+            ASSERT_NO_FATAL_FAILURE(makeRenderer(configuration));
+            // Frees what an earlier renderer left for the frames to finish with.
+            ASSERT_NO_FATAL_FAILURE(finishFrames());
         }
 
         // Makes the scene with the compiled material at `materialPath`, then takes it.
@@ -90,6 +103,60 @@ namespace example::tests
         void finishFrames()
         {
             checked.finishFrames();
+        }
+
+        // Renders the frame, and gives its passes.
+        [[nodiscard]] std::vector<Pass> render(const example::SceneFrame &frame)
+        {
+            const size_t before = device.frames().size();
+            const auto rendered = renderer->render(frame.list, frame.actions());
+            EXPECT_TRUE(rendered.has_value()) << rendered.error().message;
+            EXPECT_EQ(device.frames().size(), before + 1);
+            return device.frames().size() > before ? passesOf(device.frames().back()) : std::vector<Pass>{};
+        }
+
+        [[nodiscard]] ngen::rhi::TextureDescription descriptionOf(const ngen::rhi::TextureHandle texture)
+        {
+            const auto description = device.textureDescription(texture);
+            EXPECT_TRUE(description.has_value());
+            return description.value_or(ngen::rhi::TextureDescription{0, 0});
+        }
+
+        // What the group was made from.
+        [[nodiscard]] ngen::rhi::BindGroupDescription groupDescription(const ngen::rhi::BindGroupHandle group)
+        {
+            const auto found = std::ranges::find(forwarding.createdBindGroups, group);
+            EXPECT_NE(found, forwarding.createdBindGroups.end());
+            if (found == forwarding.createdBindGroups.end())
+            {
+                return {};
+            }
+            return forwarding.bindGroupDescriptions.at(
+                static_cast<size_t>(found - forwarding.createdBindGroups.begin()));
+        }
+
+        // Nothing the scene made is live. `pages` is the pages of parameter storage the material store keeps, and
+        // `spriteGroups` the groups the renderer keeps for the textures it has drawn the scene's sprites with.
+        void expectNothingLive(const size_t pages, const size_t spriteGroups = 0)
+        {
+            EXPECT_EQ(renderer->materials().size(), 0u);
+            EXPECT_EQ(device.liveBindGroups(), groupsBefore + spriteGroups);
+            EXPECT_EQ(device.liveTextures(), texturesBefore);
+            EXPECT_EQ(device.liveSamplers(), samplersBefore);
+            EXPECT_EQ(device.livePipelines(), pipelinesBefore);
+            EXPECT_EQ(device.liveShaders(), shadersBefore);
+            EXPECT_EQ(device.liveBuffers(), buffersBefore + pages);
+        }
+
+        // Creates the scene expecting it to fail, then destroys it.
+        void failToCreateAndDestroy(const ngen::ErrorCode code, const size_t pages)
+        {
+            const auto created = scene->create(forwarding, *renderer);
+            ASSERT_FALSE(created.has_value());
+            EXPECT_EQ(created.error().code, code);
+            scene->destroy();
+            ASSERT_NO_FATAL_FAILURE(finishFrames());
+            expectNothingLive(pages);
         }
 
         ngen::renderer::tests::CheckedFakeDevice checked;

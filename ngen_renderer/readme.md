@@ -9,6 +9,10 @@ from its SPIR-V, which `ngen_compile_material` (`cmake/materials.cmake`) builds 
 `shaders/material/`. An instance made from a material shares its pipelines and has its own bind
 group.
 
-- **Specs:** [documents/specs/graphics/renderer/renderer.md](../documents/specs/graphics/renderer/renderer.md), the renderer's definition, [documents/specs/graphics/renderer/render_graph/render_graph.md](../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's, and [documents/specs/graphics/renderer/material/material.md](../documents/specs/graphics/renderer/material/material.md), materials'.
+`ToneMapper` (`tone_mapper.h`) is optional: it turns a high-dynamic-range texture into display colours with a fitted
+ACES filmic curve, through the draw items a game adds to a stage without depth. A game that wants another look draws a
+full-screen item of its own instead.
+
+- **Specs:** [documents/specs/graphics/renderer/renderer.md](../documents/specs/graphics/renderer/renderer.md), the renderer's definition, [documents/specs/graphics/renderer/render_graph/render_graph.md](../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's, [documents/specs/graphics/renderer/material/material.md](../documents/specs/graphics/renderer/material/material.md), materials', and [documents/specs/graphics/tone_mapper.md](../documents/specs/graphics/tone_mapper.md), the tone mapper's.
 - **Target:** `ngen_renderer` (alias `ngen::renderer`). Public headers are in `include/ngen/renderer/`.
 - **Tests:** `ngen_renderer_tests`, run with the root readme's `ctest` command.

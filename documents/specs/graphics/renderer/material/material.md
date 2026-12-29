@@ -22,7 +22,7 @@ forward shader into one program, a mesh's vertex and fragment shaders.
 
 **Out (non-goals):**
 - Lit shading for Unlit: it shades without lights.
-- Photometric light units and exposure: light values are radiometric.
+- Tone mapping.
 - Vertex layouts other than the two below.
 
 ## Constraints and key decisions
@@ -61,8 +61,9 @@ material, and what a shading model provides.
   length, `worldTangent.w` is the bitangent's sign; `uv1` is the mesh's second UV set, or `uv0` when it has one.
 - `public interface IShadingModel { associatedtype Surface; static const uint kId; static const bool kDeferrable; public Surface evaluate(MaterialInput input); public float alphaOf(Surface surface); public float3 shade(Surface surface, MaterialInput input, LightSetData lights, float opacity); }`:
   `evaluate` gives the surface its material outputs at a point, `alphaOf` that surface's alpha, and
-  `shade` its colour. `lights` is the mesh's light set, for `lighting`'s `sumLights`. `opacity`, from 0 to
-  1, scales the light the surface scatters diffusely, and not what it reflects or emits; a model with no
+  `shade` its colour, scaled by the view's exposure: what `sumLights` and `ambientLight` give is scaled already,
+  and a model multiplies any other light it adds by `lighting`'s `exposure()`. `lights` is the mesh's light set,
+  for `lighting`'s `sumLights`. `opacity`, from 0 to 1, scales the light the surface scatters diffusely, and not what it reflects or emits; a model with no
   such split scales its whole colour. `Surface` is the struct its materials output, the model's pins; `kId`
   is the model's ID, from 0 to 15 because a G-buffer stores it in four stencil bits, and unique
   among the models a game links; `kDeferrable` is false when the model's surface cannot be stored
@@ -75,7 +76,9 @@ material, and what a shading model provides.
 
 ### Unlit  (ngen_renderer/shaders/material/unlit.slang)
 
-The shading model that outputs its material's colour scaled by its opacity, ignoring its light set.
+The shading model that outputs its material's colour, a luminance in nits, scaled by its opacity and the view's
+exposure, ignoring its light set. A material whose colour is to look the same at any exposure divides it by
+`exposure()`.
 
 **Interface:**
 - `module unlit;`, importing `shading`.
@@ -83,7 +86,11 @@ The shading model that outputs its material's colour scaled by its opacity, igno
 - `public interface IUnlitMaterial { public UnlitPins evaluate(MaterialInput input); }`
 - `Surface` is `UnlitPins`, `kId` is 0 and `kDeferrable` is true.
 - `evaluate` returns its material's pins, `alphaOf` their `alpha`, and `shade` ignores `lights` and
-  returns `color × opacity`.
+  returns `color × opacity × exposure()`.
+
+**Acceptance:**
+- With exposure 0.5 and opacity 1, colour (0.8, 0.4, 0.2) shades to (0.4, 0.2, 0.1), and divided by `exposure()`
+  in the material, to (0.8, 0.4, 0.2).
 
 ### Standard  (ngen_renderer/shaders/material/standard.slang)
 
@@ -102,7 +109,7 @@ and emitted light.
 - `public interface IStandardMaterial { public StandardPins evaluate(MaterialInput input); }`
 - `Surface` is `StandardPins`, `kId` is 1 and `kDeferrable` is true.
 - `evaluate` returns its material's pins, and `alphaOf` their `alpha`.
-- `shade` returns `ambientLight() × albedo × opacity + sumLights(surface, worldPosition, lights) + emissive × emissiveStrength`,
+- `shade` returns `ambientLight() × albedo × opacity + sumLights(surface, worldPosition, lights) + emissive × emissiveStrength × exposure()`,
   where `surface` is an `ILitSurface` built from the pins and the input as *Requirements* says.
 
 **Requirements:**
@@ -124,9 +131,10 @@ and emitted light.
   F = F0 + (F90 − F0) × (1 − LoH)⁵.
 - `respond` and `shade` each return at most 65504, the largest 16-bit float, in every channel. The
   shader's types are 32-bit `float`.
-- Light values are radiometric: a light's radiance is used as it is, with no scale.
+- `emissive × emissiveStrength` is a luminance in nits. A light's `radiance` is used as it is, its exposure being
+  in it.
 
-**Acceptance:**
+**Acceptance (at exposure 1 unless one is given):**
 - With opacity 1, albedo (1, 1, 1), metalness 0, roughness 1, a flat normal, black ambient and no emissive,
   a surface lit head on (l = n = v) by one directional light of radiance (π, π, π) shades to
   (1.01, 1.01, 1.01): diffuse 1 plus a specular of D × Vis × F × π = 0.01, with D = 1/π,
@@ -162,6 +170,9 @@ and emitted light.
   normal turned from the viewer puts h below the surface, where D stays 1 / π: with the pins' normal (0.28, 0, −0.96),
   l = (1, 0, 0) and E = 20π, the surface shades to (0.421, 0.421, 0.421); with the pins' normal (0.766, 0, −0.643),
   l = (−0.342, 0, −0.940) and E = π, to (0.205, 0.205, 0.205).
+- The first head-on surface above, lit by a directional light of 100,000 lux at `exposureOf(15)`, shades to
+  (0.818, 0.818, 0.818). With exposure 0.5 and no light, `emissive` (0.2, 0.1, 0.05) at `emissiveStrength` 4 shades
+  to (0.4, 0.2, 0.1), and ambient (0.4, 0.4, 0.4) on albedo (0.5, 0.25, 1) to (0.1, 0.05, 0.2).
 
 ### Mesh data  (ngen_renderer/shaders/material/mesh.slang)
 
@@ -232,7 +243,3 @@ model.
   0, 0.5 and false, and no other.
 - The test material of each built-in model, and of a game model whose `alphaOf` returns 1, is valid
   SPIR-V 1.3 for Vulkan 1.1.
-
-## Pending changes
-
-### Photometric lights and exposure  (in [Forward lighting](../lighting/lighting.md))

@@ -53,6 +53,11 @@ namespace ngen::renderer
         ambient_ = ambient;
     }
 
+    void RenderList::setEv100(const float ev100)
+    {
+        exposure_ = exposureOf(ev100);
+    }
+
     uint32_t RenderList::addLight(const Light &light)
     {
         lights_.push_back(light);
@@ -66,6 +71,7 @@ namespace ngen::renderer
         cameras_.clear();
         sprites_.clear();
         ambient_ = {};
+        exposure_ = 1;
         lights_.clear();
     }
 
@@ -92,6 +98,11 @@ namespace ngen::renderer
     std::array<float, 3> RenderList::ambient() const
     {
         return ambient_;
+    }
+
+    float RenderList::exposure() const
+    {
+        return exposure_;
     }
 
     std::span<const Light> RenderList::lights() const
@@ -180,6 +191,13 @@ namespace ngen::renderer
 
     namespace
     {
+        // packLightPool of the list's ambient colour, exposure and lights, its error as it is.
+        [[nodiscard]] std::expected<void, ngen::Error> packListPool(const RenderList &list,
+                                                                    const std::span<std::byte, kLightPoolBytes> pool)
+        {
+            return packLightPool(list.ambient(), list.exposure(), list.lights(), pool);
+        }
+
         // Writes the uniforms and the sprites of the frame's lists, in the order drawn, and gives each its stages'
         // draws, its sprites and its frame group. Called after beginFrame. The frame is within the budget, each list
         // has passed checkList, or its action checkActions, and its light pool is packed.
@@ -421,14 +439,14 @@ namespace ngen::renderer
             return std::unexpected(std::move(valid.error()));
         }
 
-        // The render lists in the order they are drawn, each with its lights packed. prepareLists gives them the rest.
+        // The render lists in the order they are drawn, each with its light pool packed. prepareLists gives them the
+        // rest.
         std::vector<ListDraws> &lists = storage_->lists;
         lists.clear();
         for (size_t i = 0; i < actions.size(); ++i)
         {
             const RenderToTextureAction &action = actions[i];
-            if (auto packed = packLightPool(action.list.ambient(), action.list.lights(), storage_->lightPools[i]);
-                !packed)
+            if (auto packed = packListPool(action.list, storage_->lightPools[i]); !packed)
             {
                 return std::unexpected(makeError(ErrorCode::InvalidArgument, "render: " + actionName(i) + ": " +
                                                                                  packed.error().message));
@@ -439,7 +457,7 @@ namespace ngen::renderer
                              .list = &action.list,
                              .lightCount = action.list.lights().size()});
         }
-        if (auto packed = packLightPool(list.ambient(), list.lights(), storage_->lightPools[actions.size()]); !packed)
+        if (auto packed = packListPool(list, storage_->lightPools[actions.size()]); !packed)
         {
             return std::unexpected(std::move(packed.error()));
         }

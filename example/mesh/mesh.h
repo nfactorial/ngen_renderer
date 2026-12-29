@@ -2,6 +2,7 @@
 #pragma once
 
 #include "../sprites/sprites.h"
+#include "../support/geometry.h"
 #include "../support/scene.h"
 
 #include <ngen/renderer/configuration.h>
@@ -24,7 +25,7 @@ namespace example
 
     // A die with glowing spots turning in front of a fixed camera, lit by one directional light, with the sprites
     // example's sprites drawn over it in the UI stage, and after them a sprite showing the same die from another camera.
-    // It is the cube with a second UV set, which gives each face its own cell of the spots' texture.
+    // It is the shared die of ../support/die.h.
     class Mesh final : public Scene
     {
     public:
@@ -50,8 +51,7 @@ namespace example
         // "Die view" and its Opaque stage.
         ngen::renderer::StageListId view_{};
         ngen::renderer::StageId viewOpaque_{};
-        ngen::rhi::BufferHandle vertexBuffer_;
-        ngen::rhi::BufferHandle indexBuffer_;
+        CubeBuffers die_;
         ngen::rhi::TextureHandle spots_;
         ngen::rhi::SamplerHandle sampler_;
         ngen::rhi::TextureHandle viewColor_;

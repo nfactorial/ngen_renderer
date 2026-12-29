@@ -9,9 +9,9 @@
 
 namespace ngen::renderer
 {
-    // The buffers, bind groups, pipelines and shaders created on one device, owned in one place: it records each as
-    // it is created and destroys them all when it is destroyed, bind groups first, then pipelines, then buffers,
-    // then shaders. A default-constructed or moved-from one owns nothing.
+    // The buffers, bind groups, pipelines, samplers and shaders created on one device, owned in one place: it records
+    // each as it is created and destroys them all when it is destroyed, bind groups first, then pipelines, then
+    // buffers, then samplers, then shaders. A default-constructed or moved-from one owns nothing.
     class DeviceResources
     {
     public:
@@ -30,6 +30,7 @@ namespace ngen::renderer
             size_t groups = 0;
             size_t pipelines = 0;
             size_t shaders = 0;
+            size_t samplers = 0;
         };
 
         // Makes room for `room` more handles, so the adds that follow cannot allocate. A caller reserves before it
@@ -41,6 +42,7 @@ namespace ngen::renderer
         void add(rhi::BindGroupHandle group);
         void add(rhi::PipelineHandle pipeline);
         void add(rhi::ShaderHandle shader);
+        void add(rhi::SamplerHandle sampler);
 
     private:
         // Destroys everything recorded, leaving the object empty.
@@ -51,5 +53,6 @@ namespace ngen::renderer
         std::vector<rhi::BindGroupHandle> groups_;
         std::vector<rhi::PipelineHandle> pipelines_;
         std::vector<rhi::ShaderHandle> shaders_;
+        std::vector<rhi::SamplerHandle> samplers_;
     };
 } // namespace ngen::renderer

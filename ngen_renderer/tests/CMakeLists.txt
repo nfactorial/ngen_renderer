@@ -38,8 +38,10 @@ add_executable(ngen_renderer_tests
     renderer_mesh_item_tests.cpp
     renderer_sprite_tests.cpp
     renderer_texture_action_tests.cpp
+    tone_mapper_tests.cpp
     vertex_input_tests.cpp
     vulkan_renderer_tests.cpp
+    vulkan_tone_mapper_tests.cpp
 )
 
 target_link_libraries(ngen_renderer_tests PRIVATE

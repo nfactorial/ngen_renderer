@@ -75,6 +75,7 @@ namespace
         std::vector<ShaderConstant> constants;
         std::array<float, 3> ambient{};
         std::vector<Light> lights;
+        float exposure = 1;
         // Draws the triangle's back, seen by a camera on its other side.
         bool back = false;
         std::array<float, 4> clearColor = kClearColor;
@@ -172,6 +173,7 @@ namespace
             materialDraw.indices = indices;
             materialDraw.ambient = scene.ambient;
             materialDraw.lights = scene.lights;
+            materialDraw.exposure = scene.exposure;
             materialDraw.back = scene.back;
             materialDraw.clearColor = scene.clearColor;
             return drawMaterial(*this, materialDraw);
@@ -231,6 +233,37 @@ TEST_F(VulkanRendererShadingTest, ByDefaultASurfaceIsDrawnOpaqueWhateverItsAlpha
     Scene ambientOnly;
     ambientOnly.ambient = {0.2f, 0.2f, 0.2f};
     expectColor(drawStandard(parameters, ambientOnly), {0.1, 0.05, 0.2, 1.0}, 1);
+}
+
+TEST_F(VulkanRendererShadingTest, UnlitsColourIsScaledByTheExposureUnlessItsMaterialDividesByIt)
+{
+    Scene scene;
+    scene.exposure = 0.5f;
+    UnlitParameters parameters{{0.8f, 0.4f, 0.2f, 1.0f}};
+    expectColor(drawUnlit(parameters, scene), {0.4, 0.2, 0.1, 1.0}, 1);
+    parameters.variation = {0, 0, 0, 1};
+    expectColor(drawUnlit(parameters, scene), {0.8, 0.4, 0.2, 1.0}, 1);
+}
+
+// The light and the ambient colour arrive exposed, so Standard scales only what it emits.
+TEST_F(VulkanRendererShadingTest, StandardShadesLightInPhotometricUnitsAtTheViewsExposure)
+{
+    Scene sunlit;
+    sunlit.exposure = exposureOf(15);
+    sunlit.lights = {lightFrom({0, 0, 1}, 100000)};
+    expectColor(drawStandard({}, sunlit), {0.818, 0.818, 0.818, 1.0}, 2);
+
+    Scene halved;
+    halved.exposure = 0.5f;
+    StandardParameters emitting;
+    emitting.emissiveMetalness = {0.2f, 0.1f, 0.05f, 0.0f};
+    emitting.iorStrength = {1.5f, 4, 0, 0};
+    expectColor(drawStandard(emitting, halved), {0.4, 0.2, 0.1, 1.0}, 2);
+
+    halved.ambient = {0.4f, 0.4f, 0.4f};
+    StandardParameters albedo;
+    albedo.albedoAlpha = {0.5f, 0.25f, 1.0f, 1.0f};
+    expectColor(drawStandard(albedo, halved), {0.1, 0.05, 0.2, 1.0}, 1);
 }
 
 TEST_F(VulkanRendererShadingTest, WithAlphaFadesUnlitsWholeColourIsScaledByItsAlphaWhichIsWritten)

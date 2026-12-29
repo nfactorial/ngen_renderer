@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -186,6 +187,68 @@ TEST_F(RendererTextureActionTest, RenderDrawsAnActionUnrotatedWithItsOwnLightPoo
     EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packedLightPool({0, 0, 0}, {}).value());
     // Each list's rotation, light pool and sprite instances, and no more.
     EXPECT_EQ(forwarding.bufferWrites.size(), 6u);
+}
+
+TEST_F(RendererTextureActionTest, RenderPacksEachListsOwnExposureIntoItsLightPool)
+{
+    const TextureHandle t = makeViewColor();
+    forwarding.forgetResourceCalls();
+
+    RenderToTextureAction action{kView, t, makeViewDepth(), spriteList(kViewUi, makeTexture())};
+    action.list.setEv100(15);
+    action.list.setAmbient({100, 200, 300});
+    RenderList main = spriteList(StageId{4}, t);
+    main.setEv100(3);
+    main.setAmbient({100, 200, 300});
+    ASSERT_TRUE(renderer->render(main, {&action, 1}).has_value());
+
+    const std::vector<BindGroupHandle> bound = groupsAt(onlyFrame(), BindingSlot::Frame);
+    ASSERT_EQ(bound.size(), 2u);
+    EXPECT_EQ(forwarding.boundBytes(bound[0], 1), packedLightPool({100, 200, 300}, {}, exposureOf(15)).value());
+    EXPECT_EQ(forwarding.boundBytes(bound[1], 1), packedLightPool({100, 200, 300}, {}, exposureOf(3)).value());
+}
+
+TEST_F(RendererTextureActionTest, RenderLeavesClearColoursAndSpriteTintsUnscaledByAListsExposure)
+{
+    RendererConfiguration configuration = withView();
+    configuration.clearColor = {0.5f, 0.25f, 0.75f, 1.0f};
+    configuration.textureLists[0].clearColor = {0.2f, 0.4f, 0.6f, 1.0f};
+    recreate(configuration);
+    const TextureHandle t = makeViewColor();
+    const auto tinted = [this](const StageId stage, const TextureHandle texture, const std::array<float, 4> &tint) {
+        Sprite result = sprite(stage, texture, sampler);
+        result.tint = tint;
+        return result;
+    };
+    RenderToTextureAction action{kView, t, makeViewDepth(), {}};
+    action.list.setEv100(15);
+    action.list.add(tinted(kViewUi, makeTexture(), {0.1f, 0.3f, 0.5f, 0.7f}));
+    RenderList main;
+    main.setEv100(3);
+    main.add(tinted(StageId{4}, t, {0.9f, 0.8f, 0.6f, 0.4f}));
+    forwarding.forgetResourceCalls();
+    ASSERT_TRUE(renderer->render(main, {&action, 1}).has_value());
+
+    // The action's clear, then the main list's.
+    std::vector<std::array<float, 4>> clears;
+    for (const BeginRenderingCommand &begin : commandsOf<BeginRenderingCommand>(onlyFrame()))
+    {
+        if (begin.target.load == LoadOp::Clear)
+        {
+            clears.push_back(begin.target.clearColor);
+        }
+    }
+    EXPECT_EQ(clears, (std::vector<std::array<float, 4>>{{0.2f, 0.4f, 0.6f, 1.0f}, {0.5f, 0.25f, 0.75f, 1.0f}}));
+
+    // One instance of 12 floats for each list, its tint the last 4.
+    const std::vector<BindVertexBufferCommand> bound = commandsOf<BindVertexBufferCommand>(onlyFrame());
+    ASSERT_EQ(bound.size(), 2u);
+    const std::vector<float> instances = floatsOf(forwarding.bytesIn({bound[0].buffer, 0, 2 * 48}));
+    ASSERT_EQ(instances.size(), 24u);
+    EXPECT_EQ(std::vector<float>(instances.begin() + 8, instances.begin() + 12),
+              (std::vector<float>{0.1f, 0.3f, 0.5f, 0.7f}));
+    EXPECT_EQ(std::vector<float>(instances.begin() + 20, instances.end()),
+              (std::vector<float>{0.9f, 0.8f, 0.6f, 0.4f}));
 }
 
 TEST_F(RendererTextureActionTest, RenderBindsAFrameGroupOverItsOwnPoolForEachActionOfOneStageList)
@@ -590,6 +653,7 @@ TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsLis
          "mesh item 0 has a material that does not name the stage list"},
         {"destroyed material", [&](RenderList &list) { list = viewMeshList(destroyed); }, "not live"},
         {"light", [&](RenderList &list) { list.addLight(unreaching); }, "light 0"},
+        {"exposure", [&](RenderList &list) { list.setEv100(std::numeric_limits<float>::quiet_NaN()); }, "exposure"},
     };
     for (const Case &current : cases)
     {
@@ -598,6 +662,60 @@ TEST_F(RendererTextureActionTest, RenderNamesTheActionAndBeginsNoFrameWhenItsLis
         current.fill(action.list);
         expectRefused(RenderList{}, {action}, "render: action 0: ", current.mention);
     }
+}
+
+TEST_F(RendererTextureActionTest, RenderGivesAnActionsLightPoolErrorAfterItsNameAndBeginsNoFrame)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    PointLight unreaching;
+    unreaching.range = 0;
+    std::vector<RenderToTextureAction> actions{{kView, t, d, {}}, {kView, t, d, {}}};
+    actions[1].list.addLight(unreaching);
+
+    const auto result = renderer->render(RenderList{}, actions);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+    EXPECT_EQ(result.error().message,
+              "render: action 1: " + packedLightPool({0, 0, 0}, actions[1].list.lights()).error().message);
+    EXPECT_EQ(device.framesBegun(), 0u);
+}
+
+TEST_F(RendererTextureActionTest, RenderGivesTheLightPoolErrorOfTheFirstListDrawnThatHasOneAndBeginsNoFrame)
+{
+    const TextureHandle t = makeViewColor();
+    const TextureHandle d = makeViewDepth();
+    PointLight unreaching;
+    unreaching.range = 0;
+    // Each list's light of range 0 is at an index of its own, so no list's error reads as another's.
+    const auto addLights = [&unreaching](RenderList &list, const size_t before) {
+        for (size_t i = 0; i < before; ++i)
+        {
+            list.addLight(PointLight{});
+        }
+        list.addLight(unreaching);
+    };
+    std::vector<RenderToTextureAction> actions{{kView, t, d, {}}, {kView, t, d, {}}};
+    addLights(actions[0].list, 0);
+    addLights(actions[1].list, 1);
+    RenderList main;
+    addLights(main, 2);
+    const auto poolError = [](const RenderList &list) {
+        return packedLightPool({0, 0, 0}, list.lights()).error().message;
+    };
+    const auto expectError = [&](const std::string &message) {
+        const auto result = renderer->render(main, actions);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error().code, ngen::ErrorCode::InvalidArgument);
+        EXPECT_EQ(result.error().message, message);
+        EXPECT_EQ(device.framesBegun(), 0u);
+    };
+
+    expectError("render: action 0: " + poolError(actions[0].list));
+    actions[0].list.clear();
+    expectError("render: action 1: " + poolError(actions[1].list));
+    actions[1].list.clear();
+    expectError(poolError(main));
 }
 
 TEST_F(RendererTextureActionTest, RenderNamesTheSpriteOfAMainListInATextureStageListsStageAfterCheckingTheActions)

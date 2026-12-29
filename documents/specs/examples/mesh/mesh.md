@@ -15,7 +15,7 @@ emissive strength. It is a `Scene` run by the [Example application](../example.m
 
 ## Scope
 
-**In:** the die's vertices, spots' texture, material, cameras and light, the textures its second view is
+**In:** the die's material, cameras and light, the textures its second view is
 drawn to, and the sprites drawn over it.
 
 **Out (non-goals):** loading images from files.
@@ -28,17 +28,9 @@ drawn to, and the sprites drawn over it.
   having no such list is a start-up failure. Its scene owns a sprites scene, created after the
   die's resources, drawn after the mesh item and destroyed first. Its UI stage holds the sprites example's
   three sprites, then the view's.
-- It draws the shared cube with two UV sets, in one `Vertex` buffer of stride 56, each shared vertex, then its
-  `uv1`, and one `Index` buffer, both written once at start-up. Its faces are numbered in the order +X 1, −X 6, +Y 2,
-  −Y 5, +Z 3, −Z 4, so opposite faces add up to 7. The face
-  numbered k has the cell at column (k − 1) mod 3 and row (k − 1) div 3 of a grid of 3 columns and 2 rows over the
-  texture: `uv1` is ((column + uv0.x) / 3, (row + uv0.y) / 2). Its material and its mesh item have `vertexLayout`
-  `TwoUvSets`.
-- The spots' texture is 192 × 128 `R8G8B8A8Unorm`, generated in code, opaque: white where a texel's centre is within 7
-  texels of a spot's centre, else black. Cell k is 64 × 64 texels and has k spots, laid out as on a die, at 16, 32 and 48
-  texels across and down it: 1 the middle; 2 the opposite corners at (16, 16) and (48, 48); 3 those and the middle; 4 the
-  corners; 5 those and the middle; 6 two columns of three. Its sampler has `Linear` filters and `ClampToEdge`
-  addressing.
+- It draws the [Example application](../example.md)'s shared die, its two buffers written once at start-up. Its
+  material and its mesh item have `vertexLayout` `TwoUvSets`.
+- The spots' texture is the shared die's. Its sampler has `Linear` filters and `ClampToEdge` addressing.
 - The material is `example/mesh/mesh_material.slang`, for the Standard model, built with
   `ngen_compile_material` to `shaders/mesh.spv`. Its `ParameterBlock` at set 2 holds
   64 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha), `float4 surface` (x roughness, y metalness,
@@ -88,10 +80,8 @@ compiled into `example_mesh` too.
 - Started with the compiled material missing, `example_mesh` prints an error naming
   `shaders/mesh.spv` and exits with status 1, printing nothing to `stdout`.
 - Run normally and closed, it exits with status 0 and prints nothing to `stdout` or `stderr`.
-- On a `FakeDevice` with a window attached, the vertex buffer `create` writes is 24 × 56 bytes. The
-  +X face's `uv1` spans (0, 0) to (1/3, 1/2), and the −X face's (2/3, 1/2) to (1, 1). The texture's cell k has k separate
-  white spots. A frame renders with no `Warning` or `Error`, and after the scene's `destroy` and its frames finish
-  nothing of it is live.
+- On a `FakeDevice` with a window attached, a frame renders with no `Warning` or `Error`, and after the scene's
+  `destroy` and its frames finish nothing of it is live.
 - On a `FakeDevice` with a window attached, a frame has a pass clearing the view's texture to the *Tunables*'
   colour, with depth, that records one `drawIndexed(36)`, then the main passes: one with depth and one
   `drawIndexed(36)`, and one drawing 4 sprites. It sends no `Warning` or `Error`.
@@ -111,7 +101,3 @@ compiled into `example_mesh` too.
 | Roughness / metalness | 0 – 1 | 0.4 / 0 | 0.4 / 0 |
 | Light intensity | 0 – 10 | 3 | 3 |
 | View clear colour (alpha 1) | each 0 – 1 | (0.15, 0.15, 0.2) | |
-
-## Pending changes
-
-### Shared die  (in [Example application](../example.md))

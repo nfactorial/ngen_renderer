@@ -36,6 +36,7 @@ namespace ngen::renderer::tests
 
         bool failCreateShader = false;
         bool failCreatePipeline = false;
+        bool failCreateSampler = false;
         bool failCreateBuffer = false;
         bool failEndFrame = false;
         bool failWriteBuffer = false;
@@ -208,6 +209,10 @@ namespace ngen::renderer::tests
         }
         std::expected<rhi::SamplerHandle, ngen::Error> createSampler(const rhi::SamplerDescription &d) override
         {
+            if (failCreateSampler)
+            {
+                return std::unexpected(lost("createSampler failed for the test"));
+            }
             samplerDescriptions.push_back(d);
             return inner_.createSampler(d);
         }

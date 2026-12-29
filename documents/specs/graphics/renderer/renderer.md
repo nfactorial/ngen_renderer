@@ -199,8 +199,11 @@ them, and a camera for each stage that has one.
   `std::span<const StageCamera> cameras() const`, one per stage, in the order each stage's camera was first set.
 - `void setAmbient(const std::array<float, 3>&)` and `std::array<float, 3> ambient() const`
   (black until set); `uint32_t addLight(const Light&)`, returning the light's index in the pool,
-  in the order added; `std::span<const Light> lights() const`. `clear()` also resets the ambient
-  colour and removes every light.
+  in the order added; `std::span<const Light> lights() const`;
+  `void setEv100(float ev100)`, which sets the list's exposure to `exposureOf(ev100)`, and `float exposure() const`,
+  1 until set. `clear()` also resets the exposure and the ambient colour and removes every light.
+- The exposure scales what materials shade. A clear colour, a sprite and a draw item's output are written as they
+  are given; a draw item's shader can read the exposure in the frame group's light pool.
 - `struct RenderToTextureAction { StageListId stageList; rhi::TextureHandle color; rhi::TextureHandle depth; RenderList list; }`:
   one use of a texture stage list in a frame. `color` is drawn to; `depth` is the depth its stages with `depth` use,
   null when it has none. Both are the game's. The list's items sample only textures that are not drawn to by the
@@ -337,8 +340,9 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   no stage of the list has depth, and otherwise a live `Depth` render target of `color`'s width, height and sample
   count; then its list, as the main one is checked. A breach, or an error packing its lights, returns
   `InvalidArgument` whose message starts `render: action <i>: `, and begins no frame.
-- `render` also packs each list's ambient colour and lights with `packLightPool` before beginning a
-  frame; an error from the main list's is returned as it is, and begins no frame.
+- `render` also packs each list's ambient colour, exposure and lights with `packLightPool` before beginning a
+  frame, through one internal helper that takes the list; an error from the main list's is returned as it is, and
+  begins no frame.
 - `render` then calls `beginFrame`. When it returns no command list, `render` returns
   `Skipped`, records nothing and does not call `endFrame`. An error from `beginFrame` or
   `endFrame` is returned as it is.
@@ -460,7 +464,17 @@ draw items, mesh items or sprites, in stage order, each action's before the main
   `InvalidArgument` naming mesh item 0, and begins no frame.
 - A list with a point light of range 0 makes `render` return `InvalidArgument` naming light 0, and
   a list with 257 lights makes it return `packLightPool`'s error; neither begins a frame.
+- A frame of two actions, the second's list with a point light of range 0, makes `render` return `InvalidArgument`
+  whose message is `render: action 1: ` followed by the message `packLightPool` gives for that list, and begins no
+  frame.
+- When the lists of both of a frame's actions and the main list each have a point light of range 0, `render` returns
+  action 0's error; with action 0's light corrected, action 1's; with both corrected, the main list's. None begins a
+  frame.
 - `clear()` leaves `ambient()` black and `lights()` empty; `addLight` returns 0, then 1.
+- A list with `setEv100(15)`, an ambient colour, a light and a mesh item it lights has a frame group whose light
+  pool range equals what `packLightPool` writes for them with `exposureOf(15)`; an action's list and the main one,
+  with different EV100s, each have their own. A list with `setEv100` of NaN makes `render` return `InvalidArgument`
+  naming `exposure`, and begins no frame. After `clear()`, `exposure()` is 1.
 - With Opaque given `depth`, a list with an Opaque mesh item and a UI sprite records one depth
   barrier; the UI pass's `beginRendering` has no depth, and its sprite is drawn with the sprite
   pipeline. An Opaque sprite in the same list is drawn in the Opaque pass with a different
@@ -594,7 +608,3 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
-
-## Pending changes
-
-### Photometric lights and exposure  (in [Forward lighting](lighting/lighting.md))
