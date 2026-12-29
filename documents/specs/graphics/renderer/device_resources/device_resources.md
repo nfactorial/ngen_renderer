@@ -51,3 +51,60 @@ Owns the handles recorded in it, all from the device it was made on.
   once it is destroyed, `completeFrames()` and the next `beginFrame` have run, and destroys the bind
   group, then the pipeline, then the buffers, then the shader; one moved from destroys nothing, and
   the one moved to destroys all five.
+
+## Pending changes
+
+### Samplers  [ready]
+
+**Blocked by:** [Tone mapper](../../tone_mapper.md)
+**Milestone:** [Photometric lighting](../../../README.md)
+
+**Brief:** `DeviceResources` owns samplers as it owns its other handles, and `ToneMapper` holds one in place of a destructor of its
+own for its shader, pipeline and sampler. The tone mapper's public interface and behaviour stay as they are.
+
+**Changes:**
+- **Replace** (Goal): "owns buffers, bind groups, pipelines and shaders created" with "owns buffers, bind groups, pipelines,
+  samplers and shaders created".
+- **Replace** (Scope, Out): "- Textures and samplers." with "- Textures."
+- **Replace** (DeviceResources, Interface): "size_t shaders = 0;" with "size_t shaders = 0; size_t samplers = 0;".
+- **Replace** (DeviceResources, Interface): "likewise for `BindGroupHandle`, `PipelineHandle` and `ShaderHandle`" with "likewise for
+  `BindGroupHandle`, `PipelineHandle`, `ShaderHandle` and `SamplerHandle`".
+- **Replace** (DeviceResources, Requirements): "bind groups first, then pipelines, then buffers, then shaders." with "bind groups
+  first, then pipelines, then buffers, then samplers, then shaders."
+- **Replace** (DeviceResources, Acceptance): "two buffers, a bind group, a shader and a pipeline leaves `liveBuffers()`,
+  `liveBindGroups()`, `liveShaders()` and `livePipelines()`" with "two buffers, a bind group, a sampler, a shader and a pipeline leaves
+  `liveBuffers()`, `liveBindGroups()`, `liveSamplers()`, `liveShaders()` and `livePipelines()`"; "then the buffers, then the shader;"
+  with "then the buffers, then the sampler, then the shader;"; and "destroys all five." with "destroys all six."
+- **Add** (tone-mapper › header, *Blocked by*): the link to [Device resources](device_resources.md).
+- **Add** (tone-mapper › Constraints, after the item on the renderer neither making nor running one): "- Its shader, pipeline and
+  sampler are owned through the [Device resources](renderer/device_resources/device_resources.md) spec's `DeviceResources`, held in its hidden implementation
+  because `DeviceResources` is internal to `ngen_renderer`."
+- **Replace** (the [Renderer index](../README.md) › Specs, this spec's line): "the owner of the buffers, bind groups, pipelines and
+  shaders" with "the owner of the buffers, bind groups, pipelines, samplers and shaders".
+
+**Read first:** `ngen_renderer/source/device_resources.h`, `ngen_renderer/source/device_resources.cpp`,
+`ngen_renderer/source/tone_mapper.cpp`, `ngen_renderer/tests/renderer_device_resources_tests.cpp`,
+`ngen_renderer/tests/tone_mapper_tests.cpp`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/device_resources.h`, `ngen_renderer/source/device_resources.cpp` | modify | code |
+| `ngen_renderer/source/tone_mapper.cpp` `ToneMapper::Impl`, `ToneMapper::create` | modify | code |
+| `ngen_renderer/tests/renderer_device_resources_tests.cpp` | modify | code |
+
+**Fixed:** the names above, `samplers` being `Room`'s last member. `tone_mapper.h` stays as it is.
+**Free:** how `ToneMapper::Impl` keeps the pipeline and sampler handles it uses.
+**Guardrails:**
+- `ToneMapper::create` reserves room for all three handles before it creates the first, and records each as soon as it exists.
+- `ToneMapper::Impl` owns nothing itself, so it declares no destructor, copy or move.
+- The move operations and `release` handle the samplers as they do the other kinds.
+- The comment on `DeviceResources` names samplers and their place in the order.
+
+**Done when:**
+- *Agent-checkable:* the acceptance criterion in Changes is covered by tests · the tone mapper's tests still pass, each checking
+  what it checked · `ngen_renderer/source/tone_mapper.cpp` calls no `destroy` · CLAUDE.md's checks pass for the machine in use.
+- *Human check:* run `example_photometric` and close it: it looks as before and prints nothing.
+
+**Delegation:** Sonnet implementer, full review: ownership code that every part of the renderer relies on.

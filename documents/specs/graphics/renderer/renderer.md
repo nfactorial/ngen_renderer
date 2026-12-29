@@ -601,3 +601,48 @@ fragment shader multiplies the sample by its push constants, renders 3 frames wi
 device of 4 samples, an action drawing a depth-tested `Standard` mesh item, a draw item and a sprite in its stage with
 depth into an `R16G16B16A16Float` texture of 1 and then of 4 samples, shown by a main list sprite, renders 3 frames with
 no `Warning` or `Error`.
+
+## Pending changes
+
+### Light pool packing in one place  [ready]
+
+**Blocked by:** none
+**Milestone:** [Photometric lighting](../../README.md)
+
+**Brief:** `Renderer::render` packs the light pools of the actions' lists and of the main list in two near-identical blocks. One
+helper packs a render list's pool for both, so what a pool is packed from is written once. What `render` does, and the text of
+its errors, stay as they are.
+
+**Changes:**
+- **Replace** (Renderer, Requirements): "- `render` also packs each list's ambient colour, exposure and lights with `packLightPool`
+  before beginning a frame; an error from the main list's is returned as it is, and begins no frame." with "- `render` also packs
+  each list's ambient colour, exposure and lights with `packLightPool` before beginning a frame, through one internal helper that
+  takes the list; an error from the main list's is returned as it is, and begins no frame."
+- **Add** (Renderer, Acceptance, after the item on a point light of range 0): "- A frame of two actions, the second's list with a point
+  light of range 0, makes `render` return `InvalidArgument` whose message is `render: action 1: ` followed by the message `packLightPool`
+  gives for that list, and begins no frame."
+
+**Read first:** `ngen_renderer/source/renderer.cpp` `Renderer::render`, `ngen_renderer/source/frame_steps.h` `actionName`,
+`ngen_renderer/tests/renderer_texture_action_tests.cpp`, `ngen_renderer/tests/packed_light_pool.h`.
+
+**Touchpoints:**
+
+| Path / symbol | Create / modify | Kind |
+|---|---|---|
+| `ngen_renderer/source/renderer.cpp` `Renderer::render` | modify | code |
+| `ngen_renderer/tests/renderer_texture_action_tests.cpp` | modify | code |
+
+**Fixed:** the pools are packed in the order the lists are drawn, each action's and then the main one, into the frame storage's
+light pool of the same index.
+**Free:** the helper's name and place.
+**Guardrails:**
+- The helper returns `packLightPool`'s error as it is. The caller adds an action's prefix, and builds that text only once the
+  error has happened, because a normal frame allocates nothing.
+
+**Done when:**
+- *Agent-checkable:* the acceptance criterion in Changes is covered by a test · `packLightPool` is called in one place in
+  `ngen_renderer/source/renderer.cpp` · CLAUDE.md's checks pass for the machine in use, the allocation tests included, existing
+  tests each checking what they checked.
+- *Human check:* none; the milestone check shows two actions and a main list drawn in one frame.
+
+**Delegation:** Sonnet implementer, light review: a private helper in one file, with no behaviour changed.

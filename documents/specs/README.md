@@ -25,9 +25,6 @@ backend) and renderer.
 
 Check: `example_photometric` shows the same die in 100,000 lux sunlight and by an 800 lumen bulb, each at its own camera exposure and tone mapped, and both look correctly exposed.
 
-- Light pool packing in one place (change to `renderer`): `Renderer::render` (`ngen_renderer/source/renderer.cpp`) packs every render list's light pool through one helper, in place of the two near-identical blocks for the actions' lists and the main one, the caller adding the action's name to an error; behaviour and error text stay as they are; decided by the user, item 1.F1.
-- Samplers in `DeviceResources` (change to `device-resources` and `tone-mapper`): `DeviceResources` owns samplers as it owns its other handles, and `ToneMapper` holds one in place of a destructor of its own for its shader, pipeline and sampler; decided by the user, item 2.F1.
-
 ### Milestone: Material hot reload
 
 Check: on a desktop development build, editing a material's source while the example runs changes what it draws, and an edit that fails or changes the parameter layout logs an error while the old look stays.

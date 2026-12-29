@@ -93,3 +93,7 @@ Owns the tone mapping shader, pipeline and sampler, and gives the draw items tha
 - With `FrameConstants` that has under 16 bytes left, `item` returns `InvalidArgument`.
 - For each creation, a device that fails it makes `create` return that error, with the live counts back to what they
   were once frames complete. Destroying a tone mapper, and a moved-to one, does the same.
+
+## Pending changes
+
+### Samplers  (in [Device resources](renderer/device_resources/device_resources.md))
