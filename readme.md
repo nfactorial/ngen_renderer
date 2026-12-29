@@ -8,6 +8,9 @@ interface (the RHI).
 - [`ngen_platform`](ngen_platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
 - [`ngen_rhi`](ngen_rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
 - [`ngen_rhi_vulkan`](ngen_rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
+- [`ngen_renderer`](ngen_renderer/readme.md): the renderer games draw through, with its render graph, materials and tone mapper.
+- [`ngen_material_reload`](ngen_material_reload/readme.md): for desktop development builds, reloads a running game's
+  materials when their Slang source is saved.
 - [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with
   glowing spots, a tile of each material blend mode, a grid of cubes that are instances of one material, glowing cubes
   with bloom and tone mapping, and a die lit in real units, through the above.
@@ -17,7 +20,7 @@ See [documents/design/renderer.md](documents/design/renderer.md) for the planned
 # Dependencies
 - **CMake 3.24 or later.**
 - **Vulkan SDK** from [LunarG](https://vulkan.lunarg.com/sdk/home). The installer sets the `VULKAN_SDK`
-  environment variable, which CMake uses to find Vulkan and the `slangc` shader compiler.
+  environment variable, which CMake uses to find Vulkan, the `slangc` shader compiler and the Slang library.
 - **SDL3.** If CMake can find an installed SDL3 (through its CMake package, e.g. by adding the install
   folder to `CMAKE_PREFIX_PATH`), that is used. Otherwise SDL3 is downloaded and built automatically.
 
@@ -42,6 +45,8 @@ reports the missing file and exits with status 1, and the same for the materials
 
 Options (pass with `-D<option>=ON|OFF`):
 - `NGEN_BUILD_EXAMPLE` (default ON): the example applications.
+- `NGEN_BUILD_MATERIAL_RELOAD` (default ON, and OFF for Android and iOS): `ngen_material_reload`, which needs the Vulkan
+  SDK's Slang library.
 
 macOS support through MoltenVK has not been tested yet. The instance and device enable the Vulkan
 portability extensions MoltenVK requires, but the build has only been run on Windows.

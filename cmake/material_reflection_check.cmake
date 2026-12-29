@@ -17,6 +17,7 @@ cmake_minimum_required(VERSION 3.24)
 # ngen's own parameters, each identified by name, binding kind, set and binding together, so a material resource
 # placed at an engine binding still fails. The entries are name|kind|set|binding (set and binding are empty for the push
 # constants, which have neither; a specialization constant has no set, and its binding is its id).
+# ngen_material_reload/source/material_compiler.cpp lists them too.
 set(engineParameters
     "frame|descriptorTableSlot|0|0"
     "lightPool|descriptorTableSlot|0|1"

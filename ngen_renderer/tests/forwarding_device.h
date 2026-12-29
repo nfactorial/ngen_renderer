@@ -46,6 +46,8 @@ namespace ngen::renderer::tests
         size_t bindGroupsAllowed = SIZE_MAX;
         size_t pipelinesAllowed = SIZE_MAX;
         size_t writesAllowed = SIZE_MAX;
+        // createPipeline fails for this many calls and then works again, so a test can fail the first of several.
+        size_t pipelineCallsToFail = 0;
 
         std::optional<rhi::GraphicsPipelineDescription> lastPipeline;
         std::vector<rhi::GraphicsPipelineDescription> pipelineDescriptions;
@@ -174,6 +176,11 @@ namespace ngen::renderer::tests
         std::expected<rhi::PipelineHandle, ngen::Error> createPipeline(
             const rhi::GraphicsPipelineDescription &d) override
         {
+            if (pipelineCallsToFail > 0)
+            {
+                --pipelineCallsToFail;
+                return std::unexpected(lost("createPipeline failed for one of pipelineCallsToFail"));
+            }
             if (failCreatePipeline || createdPipelines.size() >= pipelinesAllowed)
             {
                 return std::unexpected(lost("createPipeline failed for the test"));
