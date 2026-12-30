@@ -1,3 +1,5 @@
+# Spec: renderer, material-build, lighting. Behaviour changes go through them.
+
 # What more than one test program needs to draw a material into an image and read it back (material_draw.h), through the
 # offscreen fixture of the Vulkan backend's tests. A test program that links it names no folder itself. It can include the
 # FakeDevice fixtures' checked_fake_device.h too.
@@ -9,14 +11,10 @@ target_link_libraries(ngen_renderer_test_support INTERFACE
     GTest::gtest
 )
 
-# What the tests of other libraries use of this folder. Cache variables, because their directories do not inherit this
+# What the tests of other libraries use of this folder. A cache variable, because their directories do not inherit this
 # one's.
 set(NGEN_RENDERER_TEST_SHADER_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/shaders CACHE INTERNAL
     "The renderer's test shaders")
-set(NGEN_TEST_CHILD_PROJECT_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/child_project.cmake CACHE INTERNAL
-    "What a test script configures and builds a project of its own with")
-set(NGEN_TEST_SDL3_STUB_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/material_parent/sdl3_stub CACHE INTERNAL
-    "An SDL3 package that stands in for SDL3 in such a project")
 
 add_executable(ngen_renderer_tests
     frame_constants_tests.cpp
@@ -230,6 +228,7 @@ target_compile_definitions(ngen_renderer_tests PRIVATE NGEN_TEST_SCALED_SHADE_PA
 
 # ngen_compile_material's and ngen_compile_slang_module's build behaviour, in projects of their own that the tests
 # configure and build. Each works in its own folder, so they can run at once.
+include(${NGEN_CMAKE_DIRECTORY}/testing/child_project_arguments.cmake)
 foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMaterialSourceChanges"
                        "helpers;MaterialIsRebuiltWhenANestedHelperChanges"
                        "module;SlangModuleIsRebuiltWhenSourceImportOrIncludeChanges"
@@ -246,12 +245,7 @@ foreach (entry IN ITEMS "rebuild;OutputIsRebuiltWhenForwardShadingModelOrMateria
             -DCHECK=${check}
             -DNGEN_GRAPHICS_CMAKE_DIRECTORY=${NGEN_GRAPHICS_CMAKE_DIRECTORY}
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/material_build/${check}
-            -DGENERATOR=${CMAKE_GENERATOR}
-            -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
-            -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
-            -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
-            -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-            -DCONFIG=$<CONFIG>
+            ${NGEN_CHILD_PROJECT_ARGUMENTS}
             -DSLANGC=${SLANGC_EXECUTABLE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_build.cmake
     )
@@ -277,13 +271,7 @@ foreach (entry IN LISTS layoutChecks)
             # The renderer's own include folders and those of every library it links.
             "-DNGEN_INCLUDE_DIRECTORIES=$<TARGET_PROPERTY:ngen_renderer,INTERFACE_INCLUDE_DIRECTORIES>"
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/material_layout/${check}
-            -DGENERATOR=${CMAKE_GENERATOR}
-            -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
-            -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
-            -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
-            -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-            -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
-            -DCONFIG=$<CONFIG>
+            ${NGEN_CHILD_PROJECT_ARGUMENTS}
             -DSLANGC=${SLANGC_EXECUTABLE}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/material_layout.cmake
     )
@@ -296,15 +284,9 @@ add_test(NAME MaterialBuild.SlangModuleWithoutOutputOrWithExtraArgumentStopsConf
 )
 add_test(NAME MaterialBuild.AvailableToAProjectThatAddsNgenWithAddSubdirectory
     COMMAND ${CMAKE_COMMAND}
-        -DNGEN_SOURCE_DIR=${NGEN_ROOT_DIRECTORY}
+        -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/material_parent
-        -DGENERATOR=${CMAKE_GENERATOR}
-        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
-        -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
-        -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
-        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
-        -DCONFIG=$<CONFIG>
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
         -DVMA_SOURCE_DIR=${vulkanmemoryallocator_SOURCE_DIR}
         -DSLANGC=${SLANGC_EXECUTABLE}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/material_parent.cmake

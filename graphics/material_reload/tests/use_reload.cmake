@@ -1,29 +1,23 @@
 # Spec: material-reload. Behaviour changes go through it.
-# Configures use_reload, a project that adds ngen with add_subdirectory and calls ngen_use_material_reload alone, and
-# builds and runs its programs: in Debug and RelWithDebInfo each has NGEN_MATERIAL_RELOAD defined, calls
-# enableMaterialReload and, on Windows, has Slang's three libraries beside it; in Release and MinSizeRel, and in every
-# configuration once NGEN_BUILD_MATERIAL_RELOAD is off, it has none of this. A generator of several configurations gives
-# all four from one configure.
-# Run with: cmake -DNGEN_SOURCE_DIR=<ngen> -DCHILD_PROJECT_SCRIPT=<child_project.cmake> -DSDL3_STUB_DIRECTORY=<dir>
-#           -DWORK_DIR=<dir> -DVMA_SOURCE_DIR=<dir> -DSLANGC=<slangc> -DMULTI_CONFIG=<bool> and child_project.cmake's
-#           variables but for CONFIG -P use_reload.cmake
+# Configures use_reload, a project that adds the graphics module with add_subdirectory and calls
+# ngen_use_material_reload alone, and builds and runs its programs: in Debug and RelWithDebInfo each has
+# NGEN_MATERIAL_RELOAD defined, calls enableMaterialReload and, on Windows, has Slang's three libraries beside it; in
+# Release and MinSizeRel, and in every configuration once NGEN_BUILD_MATERIAL_RELOAD is off, it has none of this. A
+# generator of several configurations gives all four from one configure.
+# Run with: cmake -DNGEN_GRAPHICS_DIRECTORY=<graphics> -DWORK_DIR=<dir> -DVMA_SOURCE_DIR=<dir> -DSLANGC=<slangc>
+#           -DMULTI_CONFIG=<bool> and child_project_arguments.cmake's -P use_reload.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
+
+# The main build's configuration, which this script leaves out: it builds each one itself.
+set(CONFIG "")
 
 include("${CHILD_PROJECT_SCRIPT}")
 set(PROJECT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/use_reload")
 set(PROJECT_ARGUMENTS
-    -DNGEN_SOURCE_DIR=${NGEN_SOURCE_DIR}
-    -DNGEN_BUILD_TESTS=OFF -DNGEN_BUILD_EXAMPLES=OFF
+    -DNGEN_GRAPHICS_DIRECTORY=${NGEN_GRAPHICS_DIRECTORY}
     -DSDL3_DIR=${SDL3_STUB_DIRECTORY}
     -DFETCHCONTENT_SOURCE_DIR_VULKANMEMORYALLOCATOR=${VMA_SOURCE_DIR}
     -DSLANGC_EXECUTABLE=${SLANGC})
-
-macro(expectConfigured)
-    configureProject(${ARGN})
-    if (NOT configureResult EQUAL 0)
-        message(FATAL_ERROR "The project was not configured:\n${configureOutput}")
-    endif()
-endmacro()
 
 # Builds every target in that configuration. The two programs then print `state`, and Slang's libraries are beside each
 # target but the static library exactly when that is `reloading`.

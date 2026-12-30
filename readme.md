@@ -5,6 +5,9 @@ nGen uses the Vulkan graphics API for cross-platform rendering, behind a small g
 interface (the RHI).
 
 # Modules
+Each module is a folder with a CMake project of its own, which holds its libraries. `platform/` holds the first library
+below, and `graphics/`, which needs `platform/`, the others and the examples.
+
 - [`ngen_platform`](platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
 - [`ngen_rhi`](graphics/rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
 - [`ngen_rhi_vulkan`](graphics/rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
@@ -20,32 +23,51 @@ See [documents/design/renderer.md](documents/design/renderer.md) for the planned
 
 # Dependencies
 - **CMake 3.24 or later.**
-- **Vulkan SDK** from [LunarG](https://vulkan.lunarg.com/sdk/home). The installer sets the `VULKAN_SDK`
+- **Vulkan SDK**, for `graphics/`, from [LunarG](https://vulkan.lunarg.com/sdk/home). The installer sets the `VULKAN_SDK`
   environment variable, which CMake uses to find Vulkan, the `slangc` shader compiler and the Slang library.
-- **SDL3.** If CMake can find an installed SDL3 (through its CMake package, e.g. by adding the install
+- **SDL3**, for `platform/`. If CMake can find an installed SDL3 (through its CMake package, e.g. by adding the install
   folder to `CMAKE_PREFIX_PATH`), that is used. Otherwise SDL3 is downloaded and built automatically.
 
+# Using ngen in a game
+Every module works from a clone of this repository. Add the folder of the module you want, which adds the modules it
+needs, and link its libraries:
+```cmake
+add_subdirectory(ngen/graphics)     # or ngen/platform, for the window alone
+target_link_libraries(game PRIVATE ngen::platform_sdl ngen::rhi_vulkan ngen::renderer)
+```
+For the whole engine, add the root instead, with `add_subdirectory(ngen)`. ngen's tests and examples are not built unless
+the game turns them on. A module that is already in the build is not added again, so the order matters only for the
+tests: with `NGEN_BUILD_TESTS` on, a game that adds `ngen/graphics` before `ngen/platform` or the root gets no platform
+tests, and one that adds `ngen/platform` first gets them.
+
 # Building
+From the root, for the whole engine, or from `platform/` or `graphics/`, for that module and what it needs. Each builds
+in its own `build` folder.
 ```
 cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
 The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`, `example_instances`,
-`example_post_effects`, `example_photometric`, `example_upscaled`) are written to `build/windows/graphics/examples/Debug/`; all
-but `example_sprites` have their compiled shaders in a `shaders` folder beside them. Run those
-from that folder, as they load their shader by relative path.
+`example_post_effects`, `example_photometric`, `example_upscaled`) are written to `build/windows/graphics/examples/Debug/`, or
+to `graphics/build/windows/examples/Debug/` when built from `graphics/`; all but `example_sprites` have their compiled
+shaders in a `shaders` folder beside them. Run those from that folder, as they load their shader by relative path.
 
 # Running the tests
 ```
 ctest --test-dir build/windows -C Debug --output-on-failure     # macOS: ctest --test-dir build/macos
 ```
-This includes `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
+Run it from the folder that was built. The root's runs every module's tests; a module's runs its own, and not those of
+the modules it needs.
+
+The tests include `example_missing_shader`, which runs `example_triangle` without its compiled shader and checks it
 reports the missing file and exits with status 1, and the same for the materials of `example_mesh`,
 `example_materials`, `example_instances`, `example_photometric` and `example_upscaled`, and for the material and the
 shader of `example_post_effects`.
 
 Options (pass with `-D<option>=ON|OFF`):
-- `NGEN_BUILD_EXAMPLES` (default ON): the example applications.
+- `NGEN_BUILD_TESTS` (default ON, and OFF in a game that adds ngen): the tests.
+- `NGEN_BUILD_EXAMPLES` (default ON, and OFF in a game that adds ngen): the example applications.
+- `NGEN_BUILD_GRAPHICS` (default ON; the root's only): `graphics/`, and `platform/`, which it needs.
 - `NGEN_BUILD_MATERIAL_RELOAD` (default ON, and OFF for Android and iOS): `ngen_material_reload`, which needs the Vulkan
   SDK's Slang library.
 

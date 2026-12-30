@@ -1,3 +1,5 @@
+# Spec: rhi. Behaviour changes go through it.
+
 # Replaces the global operator new and delete of a test program that links it, to count its allocations. An object
 # library, so that the replacements are linked in rather than left for the linker to find.
 add_library(ngen_allocation_counter OBJECT allocation_counter.cpp)

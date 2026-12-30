@@ -1,34 +1,32 @@
 # Spec: build. Behaviour changes go through it.
+# The whole engine: every module together. A project that wants one module adds that module's folder instead.
 cmake_minimum_required(VERSION 3.24)
 
 project(ngen LANGUAGES CXX)
 
-# For the tests that add ngen to a project of their own, as a game does.
-set(NGEN_ROOT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+option(NGEN_BUILD_TESTS     "Build the unit tests." ${PROJECT_IS_TOP_LEVEL})
+option(NGEN_BUILD_EXAMPLES  "Build the examples." ${PROJECT_IS_TOP_LEVEL})
+option(NGEN_BUILD_GRAPHICS  "Build the graphics module, and the platform module it needs." ON)
 
-option(NGEN_BUILD_EXAMPLES  "Build the examples." ON)
-option(NGEN_BUILD_TESTS     "Build the unit tests." ON)
-# A library for desktop development builds: it compiles Slang in the running game.
-set(NGEN_MATERIAL_RELOAD_DEFAULT ON)
-if (ANDROID OR IOS)
-    set(NGEN_MATERIAL_RELOAD_DEFAULT OFF)
-endif()
-option(NGEN_BUILD_MATERIAL_RELOAD "Build ngen_material_reload, which reloads materials whose source is saved."
-       ${NGEN_MATERIAL_RELOAD_DEFAULT})
-
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-# Vulkan comes from the LunarG SDK; FindVulkan locates it through the VULKAN_SDK environment variable. On Android it
-# resolves to the NDK's sysroot instead, and the SDK is used only for slangc (the graphics module's shaders.cmake).
-find_package(Vulkan REQUIRED)
-
-include(cmake/dependencies.cmake)
+include(cmake/module.cmake)
 
 if (NGEN_BUILD_TESTS)
     enable_testing()
 endif()
 
-add_subdirectory(platform)
-add_subdirectory(graphics)
+# Where the modules are built. In a game it is not add_subdirectory's default, which the game's own add_subdirectory of
+# one of these folders takes, and CMake lets a build folder be used once only.
+set(moduleDirectory ${CMAKE_CURRENT_BINARY_DIR})
+if (NOT PROJECT_IS_TOP_LEVEL)
+    set(moduleDirectory ${CMAKE_CURRENT_BINARY_DIR}/modules)
+endif()
+
+if (NGEN_BUILD_GRAPHICS)
+    add_subdirectory(platform ${moduleDirectory}/platform)
+    add_subdirectory(graphics ${moduleDirectory}/graphics)
+
+    # Projects that add these modules, so they need both.
+    if (NGEN_BUILD_TESTS)
+        add_subdirectory(tests)
+    endif()
+endif()

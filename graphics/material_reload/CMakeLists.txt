@@ -1,3 +1,5 @@
+# Spec: material-reload. Behaviour changes go through it.
+
 add_library(ngen_material_reload STATIC
     source/material_compiler.cpp
     source/material_reloader.cpp

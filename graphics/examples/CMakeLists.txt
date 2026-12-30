@@ -1,3 +1,5 @@
+# Spec: example. Behaviour changes go through it.
+
 # example_frame_step: what the frame loop does after each render, a pure function with no SDL so a test can link it alone.
 add_library(example_frame_step STATIC support/frame_step.cpp)
 target_include_directories(example_frame_step PUBLIC support)
@@ -347,8 +349,10 @@ if (NGEN_BUILD_TESTS)
                 target_include_directories(example_allocation_tests PRIVATE ${layoutDirectories})
             endforeach()
             target_link_libraries(example_allocation_tests PRIVATE example_support GTest::gtest_main)
+            # The folder that holds every module, whichever project was configured, for naming where an allocation is made.
+            cmake_path(GET NGEN_CMAKE_DIRECTORY PARENT_PATH ngenDirectory)
             target_compile_definitions(example_allocation_tests PRIVATE
-                NGEN_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+                NGEN_TEST_SOURCE_DIR="${ngenDirectory}"
                 NGEN_TEST_CUBE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_instances_shaders/cube.spv"
                 NGEN_TEST_MESH_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_mesh_shaders/mesh.spv"
                 NGEN_TEST_GLOW_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/glow.spv"

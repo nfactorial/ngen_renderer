@@ -1,3 +1,5 @@
+# Spec: platform. Behaviour changes go through it.
+
 add_executable(ngen_platform_tests
     error_tests.cpp
     event_loop_tests.cpp

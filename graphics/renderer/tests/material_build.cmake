@@ -21,15 +21,14 @@
 #   (block_failures.cmake) fails the build naming the field, and leaves no SPIR-V, with no layout header asked for.
 # - model_members: a game's shading model that omits Surface, kId or kDeferrable fails the build, at the link.
 # Run with: cmake -DCHECK=<check> -DNGEN_GRAPHICS_CMAKE_DIRECTORY=<graphics/cmake> -DWORK_DIR=<dir> -DSLANGC=<slangc>
-#           and child_project.cmake's variables (its project enables no language, so CXX_COMPILER is not given)
-#           -P material_build.cmake
+#           and child_project_arguments.cmake's -P material_build.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(copy "${WORK_DIR}/ngen")
 set(shaders "${WORK_DIR}/shaders")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/../cmake" "${CMAKE_CURRENT_LIST_DIR}/../shaders" DESTINATION "${copy}")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/shaders/" DESTINATION "${shaders}")
 
-include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
+include("${CHILD_PROJECT_SCRIPT}")
 include("${CMAKE_CURRENT_LIST_DIR}/block_failures.cmake")
 set(PROJECT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/material_build")
 set(PROJECT_ARGUMENTS -DNGEN_GRAPHICS_CMAKE_DIRECTORY=${NGEN_GRAPHICS_CMAKE_DIRECTORY} -DNGEN_COPY=${copy}

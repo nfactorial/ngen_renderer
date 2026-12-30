@@ -1,0 +1,64 @@
+# Spec: build. Behaviour changes go through it.
+# Configures added_modules, a game that adds the root or modules named by ADDED, and checks which targets it has:
+# - With WITH_TESTS off the game sets none of ngen's options: each library once, no test or example, and no GoogleTest.
+# - With WITH_TESTS on it asks for tests and examples: those of the module it adds, and none of a module that one needs.
+# Run with: cmake -DADDED=<names, separated by commas> -DWITH_TESTS=<bool> -DNGEN_ROOT_DIRECTORY=<ngen>
+#           -DNGEN_PLATFORM_DIRECTORY=<platform> -DNGEN_GRAPHICS_DIRECTORY=<graphics> -DWORK_DIR=<dir>
+#           -DVMA_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> -DSLANGC=<slangc> and child_project_arguments.cmake's
+#           -P added_modules.cmake
+file(REMOVE_RECURSE "${WORK_DIR}")
+
+include("${CHILD_PROJECT_SCRIPT}")
+set(PROJECT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/added_modules")
+set(PROJECT_ARGUMENTS
+    -DADDED=${ADDED}
+    -DNGEN_ROOT_DIRECTORY=${NGEN_ROOT_DIRECTORY}
+    -DNGEN_PLATFORM_DIRECTORY=${NGEN_PLATFORM_DIRECTORY}
+    -DNGEN_GRAPHICS_DIRECTORY=${NGEN_GRAPHICS_DIRECTORY}
+    -DSDL3_DIR=${SDL3_STUB_DIRECTORY}
+    -DFETCHCONTENT_SOURCE_DIR_VULKANMEMORYALLOCATOR=${VMA_SOURCE_DIR}
+    -DSLANGC_EXECUTABLE=${SLANGC})
+if (WITH_TESTS)
+    list(APPEND PROJECT_ARGUMENTS -DNGEN_BUILD_TESTS=ON -DNGEN_BUILD_EXAMPLES=ON
+         -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GOOGLETEST_SOURCE_DIR})
+endif()
+
+# CMake's file API lists the targets of the configured project, whatever folder each is in.
+set(api "${WORK_DIR}/build/.cmake/api/v1")
+file(WRITE "${api}/query/codemodel-v2" "")
+expectConfigured()
+file(GLOB reply "${api}/reply/codemodel-v2-*.json")
+file(READ "${reply}" codemodel)
+string(JSON count LENGTH "${codemodel}" configurations 0 targets)
+math(EXPR last "${count} - 1")
+set(targets)
+foreach (index RANGE ${last})
+    string(JSON name GET "${codemodel}" configurations 0 targets ${index} name)
+    # The generator's own, and the package's that every game has.
+    if (NOT name MATCHES "^(ALL_BUILD|ZERO_CHECK|RUN_TESTS|VulkanMemoryAllocator)$")
+        list(APPEND targets ${name})
+    endif()
+endforeach()
+list(SORT targets)
+
+if (WITH_TESTS)
+    foreach (expected IN ITEMS ngen_rhi_tests ngen_renderer_tests example_mesh)
+        if (NOT expected IN_LIST targets)
+            message(FATAL_ERROR "The game asked for tests and examples and has no ${expected}: ${targets}")
+        endif()
+    endforeach()
+    if ("ngen_platform_tests" IN_LIST targets)
+        message(FATAL_ERROR "The game has the tests of a module it did not add: ${targets}")
+    endif()
+    return()
+endif()
+
+set(expected ngen_platform ngen_platform_sdl)
+if (NOT ADDED STREQUAL "platform")
+    list(APPEND expected ngen_material_reload ngen_renderer ngen_rhi ngen_rhi_vulkan ngen_shared_slang_modules)
+endif()
+list(SORT expected)
+if (NOT targets STREQUAL expected)
+    message(FATAL_ERROR "With '${ADDED}' added the game has the targets '${targets}', not '${expected}'")
+endif()
+expectNotFetched(googletest)

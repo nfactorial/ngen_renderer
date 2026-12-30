@@ -1,28 +1,9 @@
 {
   "version": 6,
   "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
-  "configurePresets": [
-    {
-      "name": "windows",
-      "displayName": "Windows (Visual Studio 2022, x64)",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/build/windows",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
-    },
-    {
-      "name": "macos",
-      "displayName": "macOS (Ninja, Debug)",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/macos",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }
-    }
-  ],
+  "include": ["cmake/presets.json"],
   "buildPresets": [
-    { "name": "windows", "configurePreset": "windows", "configuration": "Debug" },
     { "name": "windows-allocation", "configurePreset": "windows", "configuration": "RelWithDebInfo",
-      "targets": ["example_allocation_tests"] },
-    { "name": "macos", "configurePreset": "macos" }
+      "targets": ["example_allocation_tests"] }
   ]
 }

@@ -1,3 +1,5 @@
+# Spec: renderer. Behaviour changes go through it.
+
 include(cmake/materials.cmake)
 
 # Compiles shaders/<name>.slang to SPIR-V, then writes a C++ source that embeds it as a byte array called <symbol>, so

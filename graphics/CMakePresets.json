@@ -1,0 +1,9 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "include": ["../cmake/presets.json"],
+  "buildPresets": [
+    { "name": "windows-allocation", "configurePreset": "windows", "configuration": "RelWithDebInfo",
+      "targets": ["example_allocation_tests"] }
+  ]
+}

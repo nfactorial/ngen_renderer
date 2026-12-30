@@ -7,16 +7,16 @@
 
 ## Goal
 
-The build is ngen's root CMake project: the one a developer configures to build and test ngen, and
-the one a game adds with `add_subdirectory`. It sets the language and options every module builds
-with, gets the third-party packages, and adds the modules.
+The build is how ngen's modules are configured, one alone or all together. A game that wants one
+module adds that module's folder with `add_subdirectory`; one that wants the whole engine adds the
+root. A developer configures the same folders to build and test them.
 
 ## Scope
 
 **In:**
-- The root `CMakeLists.txt`, its options and its presets.
+- The root `CMakeLists.txt` and each module's, their options and their presets.
 - Where modules sit in the repository, and the order they are added in.
-- Fetching the packages, the test framework among them.
+- Fetching the test framework, and which module gets each other package.
 
 **Out (non-goals):**
 - What a module's own targets hold and link.
@@ -25,33 +25,52 @@ with, gets the third-party packages, and adds the modules.
 ## Constraints and key decisions
 
 - The whole project builds as C++23 (`CMAKE_CXX_STANDARD 23`, required, no extensions).
-- The Windows configure preset, `windows`, uses the "Visual Studio 17 2022" generator, x64, and builds in
-  `build/windows`; the macOS preset, `macos`, uses Ninja, Debug, and builds in `build/macos`. Both
-  platforms are supported.
-- The root project is named `ngen`.
-- A module is a root folder with a `CMakeLists.txt` that adds its libraries: `platform/` (`ngen_platform`,
-  and `ngen_platform_sdl` in `platform/sdl/`), then `graphics/`, which adds `rhi/` (`ngen_rhi`),
-  `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and `material_reload/`
-  (`ngen_material_reload`), in that order. `graphics/` then adds `examples/`, its examples. A module's
+- The root and each module have the same two configure presets, each building in the `build/` of the
+  folder configured: `windows` uses the "Visual Studio 17 2022" generator, x64, and builds in
+  `build/windows`; `macos` uses Ninja, Debug, and builds in `build/macos`. Both platforms are supported.
+- The root project is named `ngen`, and a module's is named after its folder: `ngen_platform`,
+  `ngen_graphics`.
+- A module is a root folder that is a CMake project. In the order the root adds them, they are
+  `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), and `graphics/`, which adds
+  `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and
+  `material_reload/` (`ngen_material_reload`), in that order, then `examples/`. `graphics/` needs `platform/`.
+  A library's folder is its target's name without `ngen_`; the target keeps the prefix. A module's
   examples are in its own `examples/` folder; an example that combines modules belongs in a root
-  `examples/`. A library's folder is its target's name without `ngen_`; the target keeps the prefix.
-- A build file or test script names only paths inside its own library's folder. What another library needs
-  from it (shaders, private headers for tests, test shaders and scripts) is given by the library that owns
-  it, as a target's usage requirement or one variable or property that the owner sets. A script run with
-  `cmake -P` receives such paths as arguments. The only build paths naming another folder are the
-  `add_subdirectory` and `include` calls of the `CMakeLists.txt` directly above it, because a library must
-  be movable by editing its parent alone. Three places belong to no library and may be named through a
-  variable: ngen's root, set once by the root `CMakeLists.txt`, for a test that adds ngen as a game does;
-  the top project's source and build folders, which a check over the whole of ngen's own build uses; and
-  `graphics/cmake/`, set by `graphics/CMakeLists.txt`. No path to a library's folder is built from them.
+  `examples/`.
+- A module's `CMakeLists.txt` adds each module it needs from the folder beside it (`../platform`), so every
+  module works from a clone of the repository with no other step. A module already in the build is not
+  added again, whichever of the root, a game and another module added it first.
+- In a game that adds the root, the modules build in `modules/` under the root's build folder, because CMake
+  lets a build folder be used only once and the game may add a module's folder too.
+- What every module's project sets up is in the root `cmake/`, which each includes: the language standard,
+  adding a needed module, and GoogleTest.
+- The root's `tests/` holds the tests whose projects configure or add the modules, or the root. It is added
+  only when `NGEN_BUILD_TESTS` and `NGEN_BUILD_GRAPHICS` are both on, because its tests need both modules.
+- A library's build files and test scripts name only paths inside that library's folder. What another
+  library needs from it (shaders, private headers for tests, test shaders and scripts) is given by the
+  library that owns it, as a target's usage requirement or one variable or property that the owner sets. A
+  script run with `cmake -P` receives such paths as arguments. The only build paths naming another folder are
+  the `add_subdirectory` and `include` calls of the `CMakeLists.txt` directly above it, and a module's
+  `CMakeLists.txt` naming the modules it needs and the root `cmake/`, because a library must be movable by
+  editing its parent alone. Four places belong to no library and may be named through a variable: a module's
+  own folder, or ngen's root, for a test that configures or adds it as a game does; the root `cmake/`, and
+  through it the folder that holds every module, for a check that tells ngen's sources from others; the top
+  project's source and build folders, which a check over the whole of a build uses; and `graphics/cmake/`. No
+  path to a library's folder is built from them.
 - A CMake script sits with what it serves: material building and shader embedding in
   `graphics/renderer/cmake/`, Slang's libraries in `graphics/material_reload/cmake/`, shader compiling, which
-  several graphics libraries and the examples use, in `graphics/cmake/`, and package fetching in the root
-  `cmake/`.
+  several graphics libraries and the examples use, in `graphics/cmake/`, and what every module shares in
+  the root `cmake/`.
+- Each package is got by the module that needs it: SDL3 by `platform/`; Vulkan, `slangc` and
+  VulkanMemoryAllocator by `graphics/`. GoogleTest is fetched only when tests are built.
 - `graphics/CMakeLists.txt` includes the material reload script whether or not that library is built, so
   `ngen_use_material_reload` can always be called.
-- The options are `NGEN_BUILD_TESTS` (default ON), `NGEN_BUILD_EXAMPLES` (default ON) and
-  `NGEN_BUILD_MATERIAL_RELOAD`. A test target is built only when `NGEN_BUILD_TESTS` is on.
+- The options are `NGEN_BUILD_TESTS` and `NGEN_BUILD_EXAMPLES`, each on by default only when the project
+  configured is ngen's own (its root or a module), and `NGEN_BUILD_MATERIAL_RELOAD`. They apply to the root's
+  modules, or to the one module configured or added: a module that is in the build only because another needs
+  it builds neither its tests nor its examples. A game that then adds that module itself still gets
+  neither, because it is already in the build; adding it first gives them. The root also has
+  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`.
 - Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
   with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools
   registered with `add_test`. `ctest` runs both.
@@ -60,150 +79,28 @@ with, gets the third-party packages, and adds the modules.
 
 ## Modules and interfaces
 
-### Root project  (CMakeLists.txt, graphics/CMakeLists.txt, CMakePresets.json, cmake/dependencies.cmake)
+### Projects  (CMakeLists.txt, platform/CMakeLists.txt, graphics/CMakeLists.txt, cmake/)
 
-Configures ngen as a whole. It owns the options, the package fetching and the list of modules.
+Configures one module, or ngen as a whole. The root project owns the list of modules; a module's owns the
+modules and packages it needs, and its options.
 
 **Requirements:**
-- Every ngen target and CMake function a game calls is usable from the project that added ngen
-  with `add_subdirectory`.
+- Every ngen target and CMake function a game calls is usable from the project that added ngen, or the
+  module that holds it, with `add_subdirectory`.
+
+**Acceptance:**
+- `platform/` configured alone, with Vulkan unfindable, builds, and its tests run.
+- A project that adds only `graphics/` builds a program in the game's own folder that links
+  `ngen::platform_sdl` and `ngen::rhi_vulkan`, with SDL3 found as an installed package (the folder this build
+  got SDL3 from serves).
+- A project that adds `graphics/` and then `platform/`, one that adds them the other way round, and one that
+  adds a module and then the root, each configure, with each ngen target defined once.
 
 ## Pending changes
 
-### Modules as projects  [ready]
-
-**Blocked by:** [Android example](example_android.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** Each module becomes a CMake project of its own. Someone who wants one module adds or configures that
-module's folder; someone who wants the whole engine uses the root, which only combines the modules.
-
-**Changes:**
-- **Replace** (Goal): "The build is ngen's root CMake project: the one a developer configures to build and test ngen, and
-  the one a game adds with `add_subdirectory`. It sets the language and options every module builds
-  with, gets the third-party packages, and adds the modules." with "The build is how ngen's modules are
-  configured, one alone or all together. A game that wants one module adds that module's folder with
-  `add_subdirectory`; one that wants the whole engine adds the root. A developer configures the same folders to build
-  and test them."
-- **Replace** (Scope): "The root `CMakeLists.txt`, its options and its presets." with "The root `CMakeLists.txt` and each
-  module's, their options and their presets."
-- **Replace** (Scope): "Fetching the packages, the test framework among them." with "Fetching the test framework, and
-  which module gets each other package."
-- **Replace** (Constraints and key decisions): "The Windows configure preset, `windows`, uses the "Visual Studio 17 2022"
-  generator, x64, and builds in `build/windows`; the macOS preset, `macos`, uses Ninja, Debug, and builds in
-  `build/macos`." with "The root and each module have the same two configure presets, each building in the `build/` of the
-  folder configured: `windows` uses the "Visual Studio 17 2022" generator, x64, and builds in `build/windows`;
-  `macos` uses Ninja, Debug, and builds in `build/macos`."
-- **Replace** (Constraints and key decisions): "The root project is named `ngen`." with "The root project is named `ngen`, and a
-  module's is named after its folder: `ngen_platform`, `ngen_graphics`."
-- **Replace** (Constraints and key decisions): the item that begins "A module is a root folder with a `CMakeLists.txt` that
-  adds its libraries" with "A module is a root folder that is a CMake project. In the order the root adds them, they are
-  `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), and `graphics/`, which adds
-  `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and `material_reload/`
-  (`ngen_material_reload`), in that order, then `examples/`. `graphics/` needs `platform/`. A library's folder is its
-  target's name without `ngen_`; the target keeps the prefix. A module's examples are in its own `examples/` folder; an
-  example that combines modules belongs in a root `examples/`."
-- **Add** (Constraints and key decisions): "A module's `CMakeLists.txt` adds each module it needs from the folder beside it
-  (`../platform`), so every module works from a clone of the repository with no other step. A module already in the build is
-  not added again, whichever of the root, a game and another module added it first."
-- **Add** (Constraints and key decisions): "What every module's project sets up is in the root `cmake/`, which each includes:
-  the language standard, adding a needed module, and GoogleTest."
-- **Replace** (Constraints and key decisions): the item that begins "A build file or test script names only paths inside its
-  own library's folder" with "A library's build files and test scripts name only paths inside that library's folder. What
-  another library needs from it (shaders, private headers for tests, test shaders and scripts) is given by the library that
-  owns it, as a target's usage requirement or one variable or property that the owner sets. A script run with `cmake -P`
-  receives such paths as arguments. The only build paths naming another folder are the `add_subdirectory` and `include` calls
-  of the `CMakeLists.txt` directly above it, and a module's `CMakeLists.txt` naming the modules it needs and the root
-  `cmake/`, because a library must be movable by editing its parent alone. Four places belong to no library and may be named
-  through a variable: the module's own folder, for a test that adds the module as a game does; the root `cmake/`; the top
-  project's source and build folders, which a check over the whole of a build uses; and `graphics/cmake/`. No path to a
-  library's folder is built from them."
-- **Replace** (Constraints and key decisions): "and package fetching in the root `cmake/`." with "and what every module shares in
-  the root `cmake/`."
-- **Add** (Constraints and key decisions): "Each package is got by the module that needs it: SDL3 by `platform/`; Vulkan, `slangc`
-  and VulkanMemoryAllocator by `graphics/`. GoogleTest is fetched only when tests are built."
-- **Replace** (Constraints and key decisions): "The options are `NGEN_BUILD_TESTS` (default ON), `NGEN_BUILD_EXAMPLES` (default ON)
-  and `NGEN_BUILD_MATERIAL_RELOAD`. A test target is built only when `NGEN_BUILD_TESTS` is on." with "The options are
-  `NGEN_BUILD_TESTS` and `NGEN_BUILD_EXAMPLES`, each on by default only when the project configured is ngen's own (its root or
-  a module), and `NGEN_BUILD_MATERIAL_RELOAD`. They apply to the root's modules, or to the one module configured or added: a module
-  that is in the build only because another needs it builds neither its tests nor its examples. The root also has
-  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`."
-- **Replace** (Modules and interfaces): the heading "### Root project  (CMakeLists.txt, graphics/CMakeLists.txt, CMakePresets.json,
-  cmake/dependencies.cmake)" and the text under it, "Configures ngen as a whole. It owns the options, the package fetching
-  and the list of modules.", with "### Projects  (CMakeLists.txt, platform/CMakeLists.txt, graphics/CMakeLists.txt, cmake/)" and
-  "Configures one module, or ngen as a whole. The root project owns the list of modules; a module's owns the modules and
-  packages it needs, and its options."
-- **Replace** (Modules and interfaces › Projects): "is usable from the project that added ngen with `add_subdirectory`." with "is
-  usable from the project that added ngen, or the module that holds it, with `add_subdirectory`."
-- **Add** (Modules and interfaces › Projects, as acceptance):
-  - "`platform/` configured alone, with Vulkan unfindable, builds, and its tests run."
-  - "A project that adds only `graphics/` builds a program in the game's own folder that links `ngen::platform_sdl` and
-    `ngen::rhi_vulkan`, with SDL3 found as an installed package (a stub serves)."
-  - "A project that adds `graphics/` and then `platform/`, one that adds them the other way round, and one that adds a module
-    and then the root, each configure, with each ngen target defined once."
-  - "A project that adds the root, or a module, and sets no option gets no ngen test or example target and does not fetch
-    GoogleTest."
-  - "With `NGEN_BUILD_GRAPHICS` off, the root configures with Vulkan and SDL3 unfindable, and fetches neither SDL3 nor
-    VulkanMemoryAllocator."
-- **Replace** (example-android › Constraints and key decisions): "Its native build is the repository's root `CMakeLists.txt` with
-  `NGEN_BUILD_TESTS` off" with "Its native build is the graphics module's `CMakeLists.txt` with `NGEN_BUILD_TESTS` off".
-
-**Read first:** `CMakeLists.txt`, `CMakePresets.json`, `cmake/dependencies.cmake`, `platform/CMakeLists.txt`,
-`platform/sdl/CMakeLists.txt`, `graphics/CMakeLists.txt`, `graphics/renderer/tests/CMakeLists.txt` and the `.cmake` scripts beside it,
-`graphics/material_reload/tests/CMakeLists.txt` and the scripts beside it
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CMakeLists.txt`, `platform/CMakeLists.txt`, `graphics/CMakeLists.txt` | modify | code |
-| `cmake/`: `dependencies.cmake` goes, its parts to the module that needs each; what the modules share | modify | code |
-| `CMakePresets.json` | modify | config |
-| `platform/CMakePresets.json`, `graphics/CMakePresets.json` | create | config |
-| `graphics/renderer/tests/child_project.cmake` and the SDL3 stand-in: move to the root `cmake/`, where every module's tests reach them | modify | code |
-| `graphics/renderer/tests/`, `graphics/material_reload/tests/`: the tests that build a project of their own | modify | code |
-| `tests/` at the root: the projects that add ngen's root, and modules in either order | create | code |
-| Each library's `CMakeLists.txt`, its tests', and the examples': the opening `# Spec:` line | modify | code |
-| `graphics/examples/android/app/build.gradle` | modify | code |
-| `readme.md`, `platform/readme.md`: how to use one module, and the whole engine | modify | config |
-| `CLAUDE.md`: the checks (main session) | modify | config |
-
-**Fixed:** target names and aliases, include paths, option and preset names, the CMake functions a game calls and their
-arguments, package versions, existing test names; the root keeps its `windows-allocation` build preset, and `graphics/` has one too;
-a new build file, and a module's own `CMakeLists.txt`, open with `# Spec: build. Behaviour changes go through it.`
-(`platform/CMakeLists.txt`, its library's too, names `build` and `platform`), and a library's or the examples' name the spec of
-that library or of the examples.
-**Free:** the names and split of the files in the root `cmake/`; whether the presets share one included file; how a module is kept
-from being added twice; how the test projects are laid out.
-**Guardrails:**
-- The main session edits `CLAUDE.md` and the specs, after the build and before the review; the implementer reports the commands they
-  should hold.
-- An imported target a module finds (`Vulkan::Vulkan`, an installed SDL3) is visible to every directory that links that module, the
-  game's included, because an imported target is otherwise local to the directory that found it.
-- A needed module is added with a build folder of its own named explicitly, because its source folder is outside the one adding it.
-- An explicit `-D` value for an option always wins over its default.
-- ctest runs from the build folder of whichever project was configured, so each project that builds tests enables testing itself.
-- The tests that add ngen's graphics functions to a game add `graphics/`, because they also run when it is the project configured.
-- The generator and tool arguments a child-project test passes come from one list beside `child_project.cmake`, whose opening comment
-  says it serves any module's tests, and `material_parent.cmake` configures and builds with its helpers.
-- The new tests use the packages this build already has, so they need no network. A test outside the folder that fetches a package gets
-  its source folder with `FetchContent_GetProperties`, and configure stops if it is empty, because an empty override downloads silently.
-- A test that a package is not fetched gives the child project no override for it, and checks that the child's `_deps` holds no folder
-  of that package.
-- Each new test's work folder is added to the names `layout_header_paths.cmake` skips.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · built and tested from the root, from `platform/` and
-  from `graphics/`, everything passes, the `allocation` tests included · the root's `ctest -N` lists every test it listed before ·
-  the Android APK builds · every `CMakeLists.txt` that builds an ngen library, its tests or the examples opens with a `# Spec:` line
-- *Human check:* from `graphics/`, run `cmake --preset windows` and `cmake --build --preset windows`, then `example_mesh` from
-  `graphics/build/windows/examples/Debug/`; it looks as it did before.
-
-**Delegation:** deep implementer, full review. Changes how every game and developer adds ngen.
-
 ### Documents by module  [ready]
 
-**Blocked by:** [Build](build.md) › `Modules as projects`, [Platform](platform/platform.md)
+**Blocked by:** [Platform](platform/platform.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** Each module holds its own documents and agent instructions, so a session started in the module's

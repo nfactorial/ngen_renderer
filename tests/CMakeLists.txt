@@ -1,0 +1,79 @@
+# Spec: build. Behaviour changes go through it.
+# What a project gets when it configures or adds one of ngen's modules, several, or the root: each test configures such
+# a project. They have the packages this build already has, so they need no network.
+include(${NGEN_CMAKE_DIRECTORY}/testing/child_project_arguments.cmake)
+
+include(FetchContent)
+FetchContent_GetProperties(VulkanMemoryAllocator SOURCE_DIR vmaSource)
+FetchContent_GetProperties(googletest SOURCE_DIR googletestSource)
+# The SDL3 this build found, or the one it fetched, whose build folder is an SDL3 package too.
+if (SDL3_DIR)
+    set(sdl3Package ${SDL3_DIR})
+else()
+    FetchContent_GetProperties(SDL3 BINARY_DIR sdl3Package)
+endif()
+# An empty folder given to a project would make it download the package, and say nothing.
+foreach (folder IN ITEMS vmaSource googletestSource sdl3Package)
+    if (NOT ${folder})
+        message(FATAL_ERROR "ngen's tests have no ${folder} for the projects they configure")
+    endif()
+endforeach()
+
+add_test(NAME ModuleBuild.PlatformConfiguredAloneBuildsAndPassesItsTestsWithoutVulkan
+    COMMAND ${CMAKE_COMMAND}
+        -DNGEN_PLATFORM_DIRECTORY=${ngen_platform_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/platform_alone
+        -DSDL3_PACKAGE=${sdl3Package}
+        -DGOOGLETEST_SOURCE_DIR=${googletestSource}
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/platform_alone.cmake
+)
+add_test(NAME ModuleBuild.ProgramOfAProjectThatAddsOnlyGraphicsLinksPlatformSdlAndRhiVulkan
+    COMMAND ${CMAKE_COMMAND}
+        -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/graphics_alone
+        -DSDL3_PACKAGE=${sdl3Package}
+        -DVMA_SOURCE_DIR=${vmaSource}
+        -DSLANGC=${SLANGC_EXECUTABLE}
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/graphics_alone.cmake
+)
+add_test(NAME ModuleBuild.RootWithoutGraphicsNeedsAndFetchesNoPackage
+    COMMAND ${CMAKE_COMMAND}
+        -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/without_graphics
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/without_graphics.cmake
+)
+
+# What is added, in order; whether NGEN_BUILD_TESTS and NGEN_BUILD_EXAMPLES are given as ON, or not at all; the test.
+foreach (entry IN ITEMS
+         "platform|OFF|PlatformAddedWithNoOptionGivesItsLibrariesAlone"
+         "graphics|OFF|GraphicsAddedWithNoOptionGivesTheLibrariesAlone"
+         "root|OFF|RootAddedWithNoOptionGivesTheLibrariesAlone"
+         "graphics,platform|OFF|GraphicsThenPlatformDefinesEachTargetOnce"
+         "platform,graphics|OFF|PlatformThenGraphicsDefinesEachTargetOnce"
+         "platform,root|OFF|PlatformThenRootDefinesEachTargetOnce"
+         "graphics,root|OFF|GraphicsThenRootDefinesEachTargetOnce"
+         "root,platform|OFF|RootThenPlatformDefinesEachTargetOnce"
+         "root,graphics|OFF|RootThenGraphicsDefinesEachTargetOnce"
+         "graphics|ON|GraphicsAddedWithItsTestsHasNoneOfThePlatformItNeeds")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 added)
+    list(GET entry 1 withTests)
+    list(GET entry 2 name)
+    add_test(NAME ModuleBuild.${name}
+        COMMAND ${CMAKE_COMMAND}
+            -DADDED=${added}
+            -DWITH_TESTS=${withTests}
+            -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
+            -DNGEN_PLATFORM_DIRECTORY=${ngen_platform_SOURCE_DIR}
+            -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/added_modules/${name}
+            -DVMA_SOURCE_DIR=${vmaSource}
+            -DGOOGLETEST_SOURCE_DIR=${googletestSource}
+            -DSLANGC=${SLANGC_EXECUTABLE}
+            ${NGEN_CHILD_PROJECT_ARGUMENTS}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/added_modules.cmake
+    )
+endforeach()

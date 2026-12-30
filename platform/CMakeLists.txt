@@ -1,3 +1,22 @@
+# Spec: build, platform. Behaviour changes go through them.
+cmake_minimum_required(VERSION 3.24)
+
+# Already in the build: a game, the root or another module added it first.
+if (TARGET ngen_platform)
+    return()
+endif()
+
+project(ngen_platform LANGUAGES CXX)
+
+option(NGEN_BUILD_TESTS "Build the unit tests." ${PROJECT_IS_TOP_LEVEL})
+
+include(../cmake/module.cmake)
+
+if (NGEN_BUILD_TESTS)
+    enable_testing()
+    include(../cmake/fetch_googletest.cmake)
+endif()
+
 add_library(ngen_platform STATIC
     source/error.cpp
     source/fake_window.cpp

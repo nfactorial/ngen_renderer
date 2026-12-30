@@ -1,3 +1,5 @@
+# Spec: material-reload. Behaviour changes go through it.
+
 add_executable(ngen_material_reload_tests
     enable_material_reload_tests.cpp
     material_compiler_tests.cpp
@@ -84,19 +86,12 @@ add_test(NAME MaterialReloadBuild.AnSdkWithoutSlangStopsConfigureNamingTheOption
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/missing_slang
         -P ${CMAKE_CURRENT_SOURCE_DIR}/missing_slang.cmake
 )
+include(${NGEN_CMAKE_DIRECTORY}/testing/child_project_arguments.cmake)
 add_test(NAME MaterialReloadBuild.AProjectThatAddsNgenCopiesSlangsLibrariesBesideItsProgram
     COMMAND ${CMAKE_COMMAND}
-        -DNGEN_SOURCE_DIR=${NGEN_ROOT_DIRECTORY}
-        -DCHILD_PROJECT_SCRIPT=${NGEN_TEST_CHILD_PROJECT_SCRIPT}
-        -DSDL3_STUB_DIRECTORY=${NGEN_TEST_SDL3_STUB_DIRECTORY}
+        -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/reload_parent
-        -DGENERATOR=${CMAKE_GENERATOR}
-        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
-        -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
-        -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
-        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
-        -DCONFIG=$<CONFIG>
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
         -DVMA_SOURCE_DIR=${vulkanmemoryallocator_SOURCE_DIR}
         -DSLANGC=${SLANGC_EXECUTABLE}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/reload_parent.cmake
@@ -104,16 +99,9 @@ add_test(NAME MaterialReloadBuild.AProjectThatAddsNgenCopiesSlangsLibrariesBesid
 get_property(multiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 add_test(NAME MaterialReloadBuild.AProgramThatUsesMaterialReloadHasItInEveryConfigurationThatDoesNotShip
     COMMAND ${CMAKE_COMMAND}
-        -DNGEN_SOURCE_DIR=${NGEN_ROOT_DIRECTORY}
-        -DCHILD_PROJECT_SCRIPT=${NGEN_TEST_CHILD_PROJECT_SCRIPT}
-        -DSDL3_STUB_DIRECTORY=${NGEN_TEST_SDL3_STUB_DIRECTORY}
+        -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
         -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/use_reload
-        -DGENERATOR=${CMAKE_GENERATOR}
-        -DPLATFORM=${CMAKE_GENERATOR_PLATFORM}
-        -DTOOLSET=${CMAKE_GENERATOR_TOOLSET}
-        -DGENERATOR_INSTANCE=${CMAKE_GENERATOR_INSTANCE}
-        -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}
-        -DCXX_COMPILER=${CMAKE_CXX_COMPILER}
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
         -DMULTI_CONFIG=$<BOOL:${multiConfig}>
         -DVMA_SOURCE_DIR=${vulkanmemoryallocator_SOURCE_DIR}
         -DSLANGC=${SLANGC_EXECUTABLE}

@@ -15,7 +15,7 @@
 # - usage: LAYOUT_HEADER without LAYOUT_NAMESPACE, and the reverse, each stop configure with the function's usage.
 # Run with: cmake -DCHECK=<check> -DNGEN_GRAPHICS_CMAKE_DIRECTORY=<graphics/cmake> -DNGEN_INCLUDE_DIRECTORIES=<the
 #           include folders of ngen_renderer and what it links, a list> -DWORK_DIR=<dir> -DSLANGC=<slangc> and
-#           child_project.cmake's variables (CXX_COMPILER included) -P material_layout.cmake
+#           child_project_arguments.cmake's -P material_layout.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(testShaders "${CMAKE_CURRENT_LIST_DIR}/shaders")
 if (CHECK STREQUAL "rewrite")
@@ -23,7 +23,7 @@ if (CHECK STREQUAL "rewrite")
     file(COPY "${testShaders}/" DESTINATION "${WORK_DIR}/shaders")
     set(testShaders "${WORK_DIR}/shaders")
 endif()
-include("${CMAKE_CURRENT_LIST_DIR}/child_project.cmake")
+include("${CHILD_PROJECT_SCRIPT}")
 include("${CMAKE_CURRENT_LIST_DIR}/block_failures.cmake")
 
 set(PROJECT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/material_layout")

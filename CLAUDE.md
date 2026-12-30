@@ -10,7 +10,8 @@ Work follows the nfx workflow (https://github.com/nfactorial/nfx-workflow): spec
 
 ## Checks before a commit
 
-Run the commands for the machine you are on.
+Run the commands for the machine you are on, from the root and again from each module's folder (`platform/` and
+`graphics/`): each is a CMake project with the same presets, and builds in its own `build/`.
 
 **Windows** (PowerShell):
 
@@ -22,8 +23,9 @@ cmake --build --preset windows-allocation
 ctest --test-dir build/windows -C RelWithDebInfo -L allocation --output-on-failure
 ```
 
-The last two check that a warmed-up frame of the instances, mesh and post effects scenes makes no more heap allocations
-than its limit. They need an optimised build, because MSVC's Debug containers allocate for themselves.
+The last two are run from the root and from `graphics/` only, as `platform/` has no allocation tests. They check that a
+warmed-up frame of the instances, mesh and post effects scenes makes no more heap allocations than its limit. They need
+an optimised build, because MSVC's Debug containers allocate for themselves.
 
 **macOS:**
 

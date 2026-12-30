@@ -31,7 +31,7 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   Slang source or any of ngen's material and lighting shaders. To try it, run one from its build folder and edit its
   material, such as `mesh/mesh_material.slang`. On Windows the examples have no console, so pipe what they print to see the errors
   of an edit that does not compile, or changes the parameter layout; run this in PowerShell from
-  `build/windows/graphics/examples/Debug`:
+  `build/windows/graphics/examples/Debug` (`graphics/build/windows/examples/Debug` when built from `graphics/`):
 
   ```
   ./example_mesh 2>&1 | Out-Host

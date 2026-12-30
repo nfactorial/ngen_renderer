@@ -9,7 +9,7 @@ backend) and renderer.
 
 ## Specs
 
-- [Build](build.md): the root CMake project: the module folders, options, presets and package fetching.
+- [Build](build.md): how ngen's modules are configured, one alone or all together: the module folders, options, presets and package fetching.
 - [Platform](platform/platform.md): the window interface (native handles, pixel size, resize and suspend events), its SDL3 implementation, and `ngen::Error`.
 - [RHI](graphics/rhi/README.md): the backend-neutral device and command list, with its handles, descriptions, barrier model and binding rules.
 - [RHI command state](graphics/rhi_command_state.md): the frame state and command rules every command list shares.
@@ -79,3 +79,5 @@ Check: from `audio/`, configure, build and test with the commands in `audio/CLAU
 - One pipeline failure setting (change to `renderer`): one "which calls fail" setting in `ForwardingDevice` (`graphics/renderer/tests/forwarding_device.h`) replaces `failCreatePipeline`, `pipelinesAllowed` and `pipelineCallsToFail`, three overlapping ways to make `createPipeline` fail; from Material hot reload item 3.F1.
 - Shared die resources (change to `example`): a type in `graphics/examples/support/die.h` owns the die's buffers, spots' texture and sampler, and a helper there returns the die's `MeshItem`, in place of the copies in `graphics/examples/mesh/mesh.cpp`, `graphics/examples/photometric/photometric.cpp` and `graphics/examples/upscaled/upscaled.cpp`; from Upscaled example item D1.
 - Optimised allocation tests of the reload library (change to `material-reload`): the `windows-allocation` preset (`CMakePresets.json`) also builds `ngen_material_reload_tests`, whose two allocation tests get the `allocation` label, so the standard check holds `update` and `render` between checks to no allocation in an optimised build; from One-call material reload item 2.F1.
+- One folder for tests' child projects (change to `material-build`): the tests that configure a project of their own put its work folder under one shared parent, which `graphics/material_reload/tests/layout_header_paths.cmake` skips in place of a list of names each new test must be added to; from Modules as projects item F1.
+- Spec line in two example test scripts (change to `example`): `missing_shader.cmake` and `windows_subsystem.cmake` in `graphics/examples/tests/` start with the `# Spec:` line every source file has; from Modules as projects item F2.

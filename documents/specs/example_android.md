@@ -26,7 +26,7 @@ the debug APK.
 - The Gradle project is `graphics/examples/android/`, built with its Gradle wrapper
   (`gradlew assembleDebug`). It pins NDK `30.0.16248370`, CMake `4.1.2`, `compileSdk` and
   `targetSdk` 37, `minSdk` 29 (the first Android release that requires Vulkan 1.1 on 64-bit
-  devices), and the ABI `arm64-v8a` only. Its native build is the repository's root
+  devices), and the ABI `arm64-v8a` only. Its native build is the graphics module's
   `CMakeLists.txt` with `NGEN_BUILD_TESTS` off and the static C++ runtime (`c++_static`). The
   application ID is `org.ngen.example`, its label "nGen Example", with no launcher icon. The
   manifest requires `android.hardware.vulkan.version` `0x401000` (Vulkan 1.1), so the APK is
@@ -69,7 +69,3 @@ checks the debug APK.
   `android.hardware.vulkan.version` `0x401000` feature in its manifest.
 - With the build folder's `generated/validationLayer` deleted, `gradlew assembleDebug` fetches the
   layer again and passes.
-
-## Pending changes
-
-### Modules as projects  (in [Build](build.md))

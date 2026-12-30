@@ -1,3 +1,5 @@
+# Spec: rhi-vulkan. Behaviour changes go through it.
+
 add_library(ngen_rhi_vulkan STATIC
     source/bind_group.cpp
     source/buffer.cpp

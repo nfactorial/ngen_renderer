@@ -1,8 +1,9 @@
-# Spec: material-build. Behaviour changes go through it.
-# Included by material_build.cmake, material_layout.cmake and material_parent.cmake: the arguments that configure and
-# build a test's own project with the main build's generator and tools, and (at the end) helpers that drive one. Reads
-# GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE, MAKE_PROGRAM, CXX_COMPILER and CONFIG; each but GENERATOR may be
-# empty, and an empty one is not passed on, so no option is left without its value.
+# Spec: build, material-build. Behaviour changes go through them.
+# Included by the test scripts of any module that configure a project of their own: the arguments that configure and
+# build it with the main build's generator and tools, and (at the end) helpers that drive one. Reads
+# GENERATOR, PLATFORM, TOOLSET, GENERATOR_INSTANCE, MAKE_PROGRAM, CXX_COMPILER and CONFIG, which
+# child_project_arguments.cmake gives; each but GENERATOR may be empty, and an empty one is not passed on, so no option
+# is left without its value.
 set(childConfigureArguments -G "${GENERATOR}")
 if (PLATFORM)
     list(APPEND childConfigureArguments -A "${PLATFORM}")
@@ -26,6 +27,9 @@ if (CONFIG)
     list(APPEND childBuildArguments --config "${CONFIG}")
 endif()
 
+# An SDL3 package for SDL3_DIR, for a project that builds nothing of SDL's.
+set(SDL3_STUB_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/sdl3_stub")
+
 # The helpers a test script drives its project with. The script sets PROJECT_DIRECTORY (the project's source folder),
 # PROJECT_ARGUMENTS (the -D options every configure gives it) and WORK_DIR (the project is built in WORK_DIR/build), and
 # sets EXPECT_SPIRV when each target it builds writes <target>.spv there, which then must exist after a successful build
@@ -42,6 +46,22 @@ function(configureProject)
     )
     set(configureResult ${result} PARENT_SCOPE)
     set(configureOutput "${output}" PARENT_SCOPE)
+endfunction()
+
+# A macro, so configureOutput reaches its caller.
+macro(expectConfigured)
+    configureProject(${ARGN})
+    if (NOT configureResult EQUAL 0)
+        message(FATAL_ERROR "Configuring the project failed:\n${configureOutput}")
+    endif()
+endmacro()
+
+# Checks that the configured project fetched no `package`, a FetchContent name in lower case.
+function(expectNotFetched package)
+    file(GLOB fetched "${WORK_DIR}/build/_deps/${package}-*")
+    if (fetched)
+        message(FATAL_ERROR "The project fetched ${package}: ${fetched}")
+    endif()
 endfunction()
 
 # Builds the target, setting buildResult and buildOutput.

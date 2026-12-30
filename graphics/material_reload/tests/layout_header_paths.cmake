@@ -1,12 +1,13 @@
 # Spec: material-build. Behaviour changes go through it.
-# Checks that no layout header ngen_compile_material generated in ngen's own build holds the path of the folder ngen is
-# in. The folders the tests work in are never entered: the projects configured there have roots of their own, and other
-# tests may be rewriting them while this one runs. _deps holds only what was fetched.
-# Run after a build with: cmake -DPROJECT_ROOT=<ngen, the build's top project> -DBUILD_DIR=<build>
+# Checks that no layout header ngen_compile_material generated in ngen's own build holds the path of the build's
+# top project: ngen's root, or graphics/ when that is the folder configured. The folders the tests work in
+# are never entered: the projects configured there have roots of their own, and other tests may be rewriting them while
+# this one runs. _deps holds only what was fetched.
+# Run after a build with: cmake -DPROJECT_ROOT=<the build's top project> -DBUILD_DIR=<build>
 #                         -P layout_header_paths.cmake
 # Each test's WORK_DIR, by folder name: a new one is added here.
-set(skipped "^(_deps|material_build|material_layout|material_parent|module_usage|missing_slang|reload_parent|use_reload)$")
-string(APPEND skipped "|_cwd$")
+set(skipped "^(_deps|material_build|material_layout|material_parent|module_usage|missing_slang|reload_parent|use_reload")
+string(APPEND skipped "|added_modules|graphics_alone|platform_alone|without_graphics)$|_cwd$")
 set(folders "${BUILD_DIR}")
 set(headers)
 while (folders)

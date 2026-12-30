@@ -135,8 +135,9 @@ namespace
         return result;
     }
 
-    // The innermost frame of `trace` that is in ngen's own sources: the function, file and line that allocated, past
-    // the operator new above and the standard library.
+    // The innermost frame of `trace` that is in the sources of any of ngen's modules: the function, file and line that
+    // allocated, past the operator new above, the standard library and the fetched packages, which are in the _deps of
+    // a build folder that may itself be in ngen's folder or a module's.
     std::string place(const std::stacktrace &trace)
     {
         const std::string sources = comparable(NGEN_TEST_SOURCE_DIR) + "/";
@@ -144,7 +145,9 @@ namespace
         for (const auto &entry : trace)
         {
             const std::string file = comparable(entry.source_file());
-            if (file.starts_with(sources) && !file.starts_with(sources + "build/") && file != thisFile)
+            // From the slash that ends `sources`, because ngen's own folder may be in a game's _deps.
+            const bool fetched = file.find("/_deps/", sources.size() - 1) != std::string::npos;
+            if (file.starts_with(sources) && !fetched && file != thisFile)
             {
                 return entry.description() + " at " + entry.source_file() + ":" + std::to_string(entry.source_line());
             }

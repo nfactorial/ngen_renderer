@@ -1,3 +1,5 @@
+# Spec: rhi. Behaviour changes go through it.
+
 add_library(ngen_rhi STATIC
     source/binding_state.cpp
     source/command_state.cpp

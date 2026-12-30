@@ -1,3 +1,5 @@
+# Spec: rhi-vulkan. Behaviour changes go through it.
+
 # The backend's internal headers and its tests' own (the offscreen fixture, the SPIR-V loader), for its tests and those of
 # the libraries built on it. A test program that links it names none of these folders itself.
 add_library(ngen_rhi_vulkan_test_support INTERFACE)
