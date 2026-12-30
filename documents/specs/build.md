@@ -39,6 +39,8 @@ root. A developer configures the same folders to build and test them.
   A library's folder is its target's name without `ngen_`; the target keeps the prefix. A module's
   examples are in its own `examples/` folder; an example that combines modules belongs in a root
   `examples/`.
+- The repository is `ngen`. One clone holds every module, because a module finds the
+  modules it needs, and the shared CMake files, beside it.
 - A module's `CMakeLists.txt` adds each module it needs from the folder beside it (`../core`), so every
   module works from a clone of the repository with no other step. A module already in the build is not
   added again, whichever of the root, a game and another module added it first.
@@ -116,48 +118,4 @@ modules and packages it needs, and its options.
 
 ## Pending changes
 
-### Repository named ngen  [ready]
-
-**Blocked by:** [Build](build.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** The repository takes the name `ngen`, and the working copy becomes a fresh clone of it in place of the separate
-renderer, core and audio folders.
-
-**Changes:**
-- **Add** (Constraints and key decisions): "The repository is `ngen`. One clone holds every module, because a module finds the
-  modules it needs, and the shared CMake files, beside it."
-
-**Migration:** the user does the steps marked *user*; nothing is deleted before the fresh clone is checked.
-1. The main session renames what still calls the repository `ngen_renderer` (`CLAUDE.md`'s title among them; the library
-   `ngen_renderer` keeps its name), and pushes.
-2. The main session lists what git doesn't hold in the renderer, core and audio folders: ignored and untracked files, stashes,
-   and branches, tags and commits not on GitHub. The user says what to keep: `documents/exploration/`, the line
-   `documents/exploration/materials/` of `.git/info/exclude` (a clone doesn't carry it),
-   `graphics/examples/android/local.properties` and `CMakeUserPresets.json`.
-3. *User:* delete the GitHub repository `ngen` of 2016, which holds the name, then rename `ngen_renderer` to `ngen`, and
-   archive `ngen_audio`, or leave it. `ngen_core` is not on GitHub.
-4. *User:* clone `ngen` into a new folder beside `E:\dev\ngen`, and copy into it what step 2 kept.
-5. The checks run in the fresh clone.
-6. *User:* delete the old folders, and move the clone to `E:\dev\ngen`. Claude Code's saved sessions belong to the old
-   folder's path, so they are not listed in the new one.
-
-**Read first:** `CLAUDE.md`, `readme.md`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CLAUDE.md`, `readme.md` | modify | config |
-
-**Guardrails:**
-- `ngen_core`'s local branch tracks no remote, so step 2 compares its commits with `core/`'s history before its folder is
-  counted as safe to delete.
-
-**Done when:**
-- *Agent-checkable:* no tracked file calls the repository `ngen_renderer` · in the fresh clone, the root's checks and each
-  module's pass
-- *Human check:* open the fresh clone, see `core/`, `platform/`, `audio/` and `graphics/` at its root, and run `example_mesh` from
-  `graphics/build/windows/examples/Debug/`.
-
-**Delegation:** main session only, light review. Mostly steps only the user can take.
+None.
