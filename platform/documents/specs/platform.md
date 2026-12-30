@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** platform
 > - **Status:** built
-> - **Blocked by:** none
+> - **Blocked by:** [Core](../../../core/documents/specs/core.md)
 > - **Background (not needed to build):** Feature: [ngen](../../../documents/specs/README.md) · Design: [renderer](../../../graphics/documents/design/renderer.md) · Technical: [renderer](../../../graphics/documents/technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -11,12 +11,11 @@
 was made. It reports the window's native handles and pixel size, and the events that change
 them: resizes, suspend and resume (on mobile the surface goes away while suspended), and close
 requests. It ships one implementation, built on SDL3 in a target of its own, and a fake window for
-tests. It also holds `ngen::Error`, the error type every ngen module returns.
+tests.
 
 ## Scope
 
 **In:**
-- `ngen::Error`, the shared error value.
 - The `Window` interface, the `NativeWindow` and `PixelSize` values, and `WindowEvent`.
 - `SdlWindow`, the SDL3 implementation, for Windows, macOS, Android and iOS.
 - `runEventLoop`, the SDL event loop for one `SdlWindow`, in the SDL target.
@@ -36,16 +35,14 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - Functions that can fail return `std::expected<T, ngen::Error>`, marked `[[nodiscard]]`. ngen
   code throws no exceptions.
 - `ngen_platform` prints nothing; failures are returned as errors.
-- Every public type is in namespace `ngen::platform`, except `ngen::Error` and
-  `ngen::ErrorCode`.
-- Public headers live under `platform/include/ngen/platform/` (and
-  `platform/include/ngen/error.h`), and the SDL target's under
-  `platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`,
-  except `error.h`, included as `<ngen/error.h>`.
-- The CMake target `ngen_platform` (alias `ngen::platform`) holds `Error`, `Window` and `FakeWindow`
+- Every public type is in namespace `ngen::platform`.
+- Public headers live under `platform/include/ngen/platform/`, and the SDL target's under
+  `platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`.
+- The CMake target `ngen_platform` (alias `ngen::platform`) holds `Window` and `FakeWindow`
   and links no SDL3. `SdlWindow` and `runEventLoop` are in `ngen_platform_sdl` (alias
   `ngen::platform_sdl`), in `platform/sdl/`, which links `ngen::platform` and SDL3 publicly,
   because its public header includes SDL's.
+- `ngen_platform` links `ngen::core` publicly, for `ngen::Error`.
 - Building `ngen_platform` alone compiles no SDL source and needs no SDL3 include path.
 - Every target that creates an `SdlWindow` (the platform, RHI Vulkan and renderer tests, the
   examples) links `ngen::platform_sdl`.
@@ -55,19 +52,6 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - The test target is `ngen_platform_tests`.
 
 ## Modules and interfaces
-
-### Error  (platform/include/ngen/error.h)
-
-The value every ngen operation returns on failure: what kind of failure, and a message saying
-what failed and why.
-
-**Interface:**
-- `enum class ngen::ErrorCode { InvalidArgument, Unsupported, OutOfMemory, NotFound, SurfaceLost, DeviceLost, Internal }`
-- `struct ngen::Error { ErrorCode code; std::string message; }`
-- `ngen::Error ngen::makeError(ErrorCode, std::string message)`
-
-**Requirements:**
-- `message` is never empty: `makeError` with an empty message gives "unspecified <Code> error".
 
 ### Window  (platform/include/ngen/platform/window.h)
 
@@ -234,10 +218,9 @@ A `Window` whose state and events a test sets directly.
 
 ## Pending changes
 
-### Core in the repository  (in [Build](../../../documents/specs/build.md))
+None.
 
 ## Not yet planned
 
 - iOS build (change to `platform` and `example`): the example on iOS through MoltenVK.
-- One `invalid` helper (change to `platform`): the eight identical `invalid(std::string)` helpers in `ngen_rhi`, `ngen_renderer` and `ngen_rhi_vulkan` become one function beside `makeError`; decided keep by the answerer for Render to texture item 4.F1.
 - Build folders for CLion and the command line (change to `platform`): the Windows configure preset and a CLion preset that uses CLion's own CMake get a build folder each, because both configure `build/windows` and two configures failed while SDL3 was being cloned again; that switching between the two CMakes causes the clone is not confirmed; decided keep by the answerer for Tone mapper item 2.F2.

@@ -87,6 +87,21 @@ macro(expectBuilt target)
     endif()
 endmacro()
 
+# Runs the built project's tests, which must pass and be at least one. `whose` begins the failure's message:
+# "<whose> tests did not pass".
+function(expectTestsPass whose)
+    execute_process(
+        COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${WORK_DIR}/build" -C "${CONFIG}" --no-tests=error
+                --output-on-failure
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE output
+    )
+    if (NOT result EQUAL 0)
+        message(FATAL_ERROR "${whose} tests did not pass:\n${output}")
+    endif()
+endfunction()
+
 # Builds the target, which must fail with an error (the compiler's, slangc's or the reflection check's) matching `pattern`.
 function(expectFailure target pattern)
     build(${target})

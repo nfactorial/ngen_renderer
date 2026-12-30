@@ -1,6 +1,6 @@
 # graphics
 ngen's graphics module. It draws with the Vulkan graphics API, behind a small graphics-API-neutral interface (the RHI),
-and needs [`platform/`](../platform/readme.md), which it adds itself.
+and needs [`core/`](../core/README.md) and [`platform/`](../platform/readme.md), which it adds itself.
 
 # Libraries
 - [`ngen_rhi`](rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.

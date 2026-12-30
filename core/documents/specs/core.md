@@ -3,7 +3,7 @@
 > - **Template:** v1 · **ID:** core
 > - **Status:** built
 > - **Blocked by:** none
-> - **Background (not needed to build):** Feature: [ngen_core](README.md) · Inputs: the renderer repo's `platform` spec (`ngen::Error`) and `rhi-handles` spec (`Handle`, `HandlePool`), which these were taken from
+> - **Background (not needed to build):** Feature: [ngen_core](README.md) · Inputs: none
 
 ## Goal
 
@@ -16,32 +16,26 @@ module.
 **In:**
 - `ngen::Error`, `ngen::ErrorCode` and `ngen::makeError`.
 - `ngen::Handle<Tag>` and `ngen::HandlePool<Tag, T>`.
-- The build that lets a module fetch ngen_core and link it.
 
 **Out (non-goals):**
 - Module-specific handle types (`BufferHandle`, a sound handle): each module declares its own.
-- The renderer's `RetiringPool`: only the renderer needs it.
+- Keeping a removed value until something has finished with it.
 - Clearing or iterating a `HandlePool`.
 
 ## Constraints and key decisions
 
 - ngen_core depends on no third-party library; GoogleTest is fetched only for its own tests.
-- Every public type is in namespace `ngen`. Headers live under `include/ngen/` and are included as
-  `<ngen/error.h>` and `<ngen/handle.h>`, so the renderer's existing `#include <ngen/error.h>` keeps working.
+- Every public type is in namespace `ngen`. Headers live under `core/include/ngen/` and are included
+  as `<ngen/error.h>` and `<ngen/handle.h>`.
 - `ErrorCode` is one enum shared by every module, so an error can pass between modules unchanged.
   A new code is a change to this spec.
 - The CMake target is `ngen_core`, with the alias `ngen::core`. It requires C++23 of whatever links it.
-- Other modules consume it with `FetchContent`, pinned to a tag, so a clone and one configure is
-  enough to build them. A local checkout is used in its place with
-  `FETCHCONTENT_SOURCE_DIR_NGEN_CORE`.
-- Its tests (`ngen_core_tests`) are built only when the CMake option `NGEN_CORE_BUILD_TESTS` is on,
-  which defaults to whether ngen_core is the top-level project. The `windows` and `macos` presets
-  match the renderer's.
+- Its tests (`ngen_core_tests`) are built when `NGEN_BUILD_TESTS` applies to it.
 - A pool holds no global or static state.
 
 ## Modules and interfaces
 
-### Error  (include/ngen/error.h)
+### Error  (core/include/ngen/error.h)
 
 The value every ngen operation returns on failure: what kind of failure, and a message saying
 what failed and why.
@@ -58,7 +52,7 @@ what failed and why.
 - `makeError(NotFound, "no such thing")` keeps the code and the message.
 - `makeError(Internal, "")` gives a non-empty message.
 
-### Handles  (include/ngen/handle.h)
+### Handles  (core/include/ngen/handle.h)
 
 Small, freely copied values that name a resource, and the pool that issues them and tells a live
 handle from a stale one.
@@ -66,6 +60,7 @@ handle from a stale one.
 **Interface:**
 - `template <typename Tag> struct Handle { uint32_t index; uint32_t generation; }`, comparable
   with `==`; `bool isNull() const`. A default-constructed handle is null.
+- `uint32_t nextGeneration(uint32_t generation)`: the generation a slot takes when its value is removed.
 - `template <typename Tag, typename T> class HandlePool`:
   - `Handle<Tag> insert(T value)`
   - `T *get(Handle<Tag>)` and `const T *get(Handle<Tag>) const`: the value, or `nullptr` for a
@@ -77,10 +72,16 @@ handle from a stale one.
 **Requirements:**
 - The null handle is `{0, 0}`; issued handles have a generation of 1 or more.
 - Removing a value increments its slot's generation; a later `insert` may reuse the slot, and
-  the earlier handle stays stale.
+  the earlier handle stays stale until the slot's generation, which wraps past 0 to 1, comes round
+  to its own.
 
 **Acceptance:**
 - Insert A then B, remove A, insert C: C reuses A's index with a higher generation; `get` on A's
   handle returns `nullptr`; `get` on C returns C; `size()` is 2.
 - `remove` called twice on one handle returns the value the first time and empty the second.
 - `get` and `remove` reject a null handle, an out-of-range index, and a live slot's wrong generation.
+- `nextGeneration(1)` is 2, and `nextGeneration(UINT32_MAX)` is 1.
+
+## Pending changes
+
+None.

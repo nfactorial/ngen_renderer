@@ -24,6 +24,13 @@ namespace ngen
         friend bool operator==(const Handle &, const Handle &) = default;
     };
 
+    // The generation a slot takes when its value is removed. It wraps past 0, which only the null handle has.
+    [[nodiscard]] inline uint32_t nextGeneration(const uint32_t generation)
+    {
+        const uint32_t next = generation + 1;
+        return next != 0 ? next : 1;
+    }
+
     // Issues handles for values and tells a live handle from a stale one.
     template <typename Tag, typename T>
     class HandlePool
@@ -73,11 +80,7 @@ namespace ngen
 
             std::optional<T> removed = std::move(slot->value);
             slot->value.reset();
-            ++slot->generation;
-            if (slot->generation == 0)
-            {
-                slot->generation = 1;
-            }
+            slot->generation = nextGeneration(slot->generation);
             freeSlots_.push_back(handle.index);
             --liveCount_;
             return removed;

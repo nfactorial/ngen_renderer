@@ -1,17 +1,18 @@
 # ngen
 
 > - **Template:** v1
-> - **Area:** the ngen rendering package: platform layer, RHI, Vulkan backend and renderer
+> - **Area:** the ngen rendering package: core types, platform layer, RHI, Vulkan backend and renderer
 > - **Design:** [renderer](../../graphics/documents/design/renderer.md) · **Technical:** [renderer](../../graphics/documents/technical/renderer.md)
 
-ngen is rendering infrastructure for smaller games, layered as platform, RHI (with its Vulkan
+ngen is rendering infrastructure for smaller games, layered as core, platform, RHI (with its Vulkan
 backend) and renderer. Each module's specs and later work are in its own `documents/specs/`; this index links to them, and holds
 the milestones and later work that belong to no one module.
 
 ## Specs
 
 - [Build](build.md): how ngen's modules are configured, one alone or all together: the module folders, options, presets and package fetching.
-- [Platform](../../platform/documents/specs/platform.md): the window interface (native handles, pixel size, resize and suspend events), its SDL3 implementation, and `ngen::Error`.
+- [Core](../../core/documents/specs/README.md): the error value and the handle types every module shares.
+- [Platform](../../platform/documents/specs/platform.md): the window interface (native handles, pixel size, resize and suspend events) and its SDL3 implementation.
 - [Graphics](../../graphics/documents/specs/README.md): the RHI, its Vulkan backend, the renderer, material reload, the tone mapper and the examples.
 
 ## Not yet planned

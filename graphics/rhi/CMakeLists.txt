@@ -10,7 +10,7 @@ add_library(ngen_rhi STATIC
 add_library(ngen::rhi ALIAS ngen_rhi)
 
 target_include_directories(ngen_rhi PUBLIC include)
-target_link_libraries(ngen_rhi PUBLIC ngen::platform)
+target_link_libraries(ngen_rhi PUBLIC ngen::core ngen::platform)
 
 if (NGEN_BUILD_TESTS)
     add_subdirectory(tests)

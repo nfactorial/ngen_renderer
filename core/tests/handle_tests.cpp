@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
 
 using namespace ngen;
@@ -28,6 +29,12 @@ TEST(Handle, IssuedHandlesAreNotNullAndHaveGenerationOfOneOrMore)
     const TestHandle first = pool.insert("a");
     EXPECT_FALSE(first.isNull());
     EXPECT_GE(first.generation, 1u);
+}
+
+TEST(Handle, NextGenerationIsOneHigherAndWrapsPastZeroToOne)
+{
+    EXPECT_EQ(nextGeneration(1), 2u);
+    EXPECT_EQ(nextGeneration(UINT32_MAX), 1u);
 }
 
 TEST(HandlePool, ReusedSlotGetsHigherGenerationAndOldHandleStaysStale)

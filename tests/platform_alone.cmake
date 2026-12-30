@@ -15,12 +15,4 @@ set(PROJECT_ARGUMENTS
 expectConfigured()
 # The tests link both of the module's libraries.
 expectBuilt(ngen_platform_tests)
-execute_process(
-    COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${WORK_DIR}/build" -C "${CONFIG}" --no-tests=error --output-on-failure
-    RESULT_VARIABLE result
-    OUTPUT_VARIABLE output
-    ERROR_VARIABLE output
-)
-if (NOT result EQUAL 0)
-    message(FATAL_ERROR "The platform module's tests did not pass:\n${output}")
-endif()
+expectTestsPass("The platform module's")

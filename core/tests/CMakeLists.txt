@@ -1,3 +1,5 @@
+# Spec: core. Behaviour changes go through it.
+
 add_executable(ngen_core_tests
     error_tests.cpp
     handle_tests.cpp

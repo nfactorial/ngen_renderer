@@ -31,13 +31,14 @@ root. A developer configures the same folders to build and test them.
 - The root project is named `ngen`, and a module's is named after its folder: `ngen_platform`,
   `ngen_graphics`.
 - A module is a root folder that is a CMake project. In the order the root adds them, they are
-  `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), and `graphics/`, which adds
-  `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and
-  `material_reload/` (`ngen_material_reload`), in that order, then `examples/`. `graphics/` needs `platform/`.
+  `core/` (`ngen_core`), `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), and `graphics/`,
+  which adds `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and
+  `material_reload/` (`ngen_material_reload`), in that order, then `examples/`. `core/` needs no other module;
+  `platform/` needs `core/`, and `graphics/` needs both.
   A library's folder is its target's name without `ngen_`; the target keeps the prefix. A module's
   examples are in its own `examples/` folder; an example that combines modules belongs in a root
   `examples/`.
-- A module's `CMakeLists.txt` adds each module it needs from the folder beside it (`../platform`), so every
+- A module's `CMakeLists.txt` adds each module it needs from the folder beside it (`../core`), so every
   module works from a clone of the repository with no other step. A module already in the build is not
   added again, whichever of the root, a game and another module added it first.
 - In a game that adds the root, the modules build in `modules/` under the root's build folder, because CMake
@@ -45,7 +46,8 @@ root. A developer configures the same folders to build and test them.
 - What every module's project sets up is in the root `cmake/`, which each includes: the language standard,
   adding a needed module, and GoogleTest.
 - The root's `tests/` holds the tests whose projects configure or add the modules, or the root. It is added
-  only when `NGEN_BUILD_TESTS` and `NGEN_BUILD_GRAPHICS` are both on, because its tests need both modules.
+  only when `NGEN_BUILD_TESTS` and `NGEN_BUILD_GRAPHICS` are both on, because its tests need `platform/`
+  and `graphics/`.
 - A library's build files and test scripts name only paths inside that library's folder. What another
   library needs from it (shaders, private headers for tests, test shaders and scripts) is given by the
   library that owns it, as a target's usage requirement or one variable or property that the owner sets. A
@@ -70,7 +72,8 @@ root. A developer configures the same folders to build and test them.
   modules, or to the one module configured or added: a module that is in the build only because another needs
   it builds neither its tests nor its examples. A game that then adds that module itself still gets
   neither, because it is already in the build; adding it first gives them. The root also has
-  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`.
+  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`. `core/` is
+  always added.
 - Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
   with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools
   registered with `add_test`. `ctest` runs both.
@@ -106,88 +109,9 @@ modules and packages it needs, and its options.
 
 ## Pending changes
 
-### Core in the repository  [ready]
-
-**Blocked by:** [Build](build.md), [Platform](../../platform/documents/specs/platform.md), [RHI handles](../../graphics/documents/specs/rhi/handles/handles.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** ngen_core joins as the module `core/`, and the platform and graphics modules take `ngen::Error`, `Handle` and
-`HandlePool` from it in place of their own copies.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): in the modules' line, "they are `platform/` (`ngen_platform`" with
-  "they are `core/` (`ngen_core`), `platform/` (`ngen_platform`".
-- **Replace** (Constraints and key decisions): "`graphics/` needs `platform/`." with "`core/` needs no other module; `platform/`
-  needs `core/`, and `graphics/` needs both."
-- **Replace** (Constraints and key decisions): "(`../platform`)" with "(`../core`)".
-- **Replace** (Constraints and key decisions): "`NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor
-  `platform/`." with "`NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`. `core/` is always
-  added."
-- **Remove** (platform › Goal): "It also holds `ngen::Error`, the error type every ngen module returns."
-- **Remove** (platform › Scope): "`ngen::Error`, the shared error value."
-- **Remove** (platform › Modules and interfaces): the *Error* module, and every mention of `error.h`
-  in *Constraints and key decisions*.
-- **Replace** (platform › Constraints and key decisions): "holds `Error`, `Window` and `FakeWindow`" with
-  "holds `Window` and `FakeWindow`". The exception for `ngen::Error` and `ngen::ErrorCode` in the namespace
-  constraint goes too.
-- **Add** (platform › Constraints and key decisions): "`ngen_platform` links `ngen::core` publicly, for
-  `ngen::Error`." Its *Blocked by* gains Core.
-- **Remove** (rhi-handles › Modules and interfaces): the declarations of `Handle` and `HandlePool`, the
-  first two *Requirements* and the first two *Acceptance* items. The RHI's handle types and `RetiringPool` stay.
-- **Add** (rhi-handles › Modules and interfaces): "`Handle` and `HandlePool` are core's, named in
-  `ngen::rhi` too by using-declarations in `<ngen/rhi/handle.h>`." Its *Blocked by* gains Core.
-- **Add** (core › Handles, in its stale-handle requirement): a stale handle stays stale "until the slot's
-  generation, which wraps past 0 to 1, comes round to its own".
-- **Remove** (core › Scope and Constraints): the lines on modules fetching ngen_core with `FetchContent`, its tag, its
-  local checkout and `NGEN_CORE_BUILD_TESTS`. (The core spec arrives with the import, so it has no pointer to this
-  change until then.)
-- **Add** (core › Constraints and key decisions): "Its tests (`ngen_core_tests`) are built when
-  `NGEN_BUILD_TESTS` applies to it."
-
-**Migration:**
-- Before the implementer starts, the main session imports the module on the branch the change is built on with
-  `git subtree add --prefix=core ../ngen_core master`, which commits and keeps its history.
-- What the root already provides is deleted from `core/`: `cmake/`, `.clang-tidy`, `.gitignore`, `license.txt`. Its
-  presets stay, brought in line with the other modules'. `core/CLAUDE.md` keeps only what is core's own: its checks, run
-  from `core/`, that it holds nothing backend-specific, and that a change to it runs every module's checks and the root's.
-- The line in core's index about the renderer moving to ngen_core goes.
-
-**Read first:** `core/CMakeLists.txt`, `core/include/ngen/`, `graphics/rhi/include/ngen/rhi/handle.h`, `platform/CMakeLists.txt`,
-`graphics/CMakeLists.txt`, the root `cmake/`, `graphics/renderer/tests/material_layout.cmake`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CMakeLists.txt`, `core/CMakeLists.txt`, `core/tests/CMakeLists.txt` | modify | code |
-| `core/CMakePresets.json` | modify | config |
-| `platform/include/ngen/error.h`, `platform/source/error.cpp`, `platform/tests/error_tests.cpp` | delete | code |
-| `platform/CMakeLists.txt`, `platform/tests/CMakeLists.txt`, `graphics/CMakeLists.txt` | modify | code |
-| `graphics/rhi/include/ngen/rhi/handle.h`, `graphics/rhi/CMakeLists.txt`, `graphics/rhi/tests/handle_tests.cpp` | modify | code |
-| `core/README.md`, `platform/readme.md`, `graphics/rhi/readme.md` | modify | config |
-| `core/CLAUDE.md`, and `documents/specs/README.md`, which links core's index and no longer says platform defines `ngen::Error` (main session) | modify | config |
-
-**Fixed:** `<ngen/error.h>` and `<ngen/rhi/handle.h>` stay includable; code naming `ngen::rhi::Handle`,
-`ngen::rhi::HandlePool` or an RHI handle type compiles unchanged; target `ngen_core`, alias `ngen::core`; `core/CMakeLists.txt`
-opens with `# Spec: build, core. Behaviour changes go through them.`
-**Free:** which of two duplicate tests is kept, so long as each thing checked still is.
-**Guardrails:**
-- The main session edits the `CLAUDE.md` files and the specs, after the build and before the review; the
-  implementer reports the commands they should hold.
-- `ngen_rhi` links `ngen::core` itself, because its public header includes core's, so `graphics/` adds `core/` itself too.
-- The RHI's tag types (`BufferTag` and the others) stay in `ngen::rhi`, so a handle's type is unchanged.
-
-**Done when:**
-- *Agent-checkable:* `git grep` finds one definition each of `makeError`, `struct Handle` and `class HandlePool` · core's tests
-  run from `core/` and in the root build · tests and build pass from the root and from each module, existing ones each checking what
-  they checked, the `allocation` ones included · the Android APK builds
-- *Human check:* none; the tests cover it.
-
-**Delegation:** Sonnet implementer, full review. Small, but it is shared code every library includes.
-
 ### Audio in the repository  [ready]
 
-**Blocked by:** [Build](build.md) › `Core in the repository`
+**Blocked by:** [Build](build.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** ngen_audio joins as the module `audio/`, with its history. It takes core from the folder beside it, and works alone

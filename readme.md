@@ -4,9 +4,11 @@ Infrastructure for smaller games, as a set of modules a game can use alone or to
 # Modules
 Each module is a folder with a CMake project of its own, which holds its libraries:
 
-- [`platform/`](platform/readme.md): the window interface, its SDL3 implementation and a fake window for tests.
+- [`core/`](core/README.md): the error value and handle types the other modules share.
+- [`platform/`](platform/readme.md): the window interface, its SDL3 implementation and a fake window for tests. It
+  needs `core/`.
 - [`graphics/`](graphics/readme.md): rendering with Vulkan, behind a graphics-API-neutral interface, with the renderer games
-  draw through, material reloading and the examples. It needs `platform/`.
+  draw through, material reloading and the examples. It needs `core/` and `platform/`.
 
 # Dependencies
 - **CMake 3.24 or later.**
@@ -23,12 +25,12 @@ target_link_libraries(game PRIVATE ngen::platform_sdl ngen::rhi_vulkan ngen::ren
 ```
 For the whole engine, add the root instead, with `add_subdirectory(ngen)`. ngen's tests and examples are not built unless
 the game turns them on. A module that is already in the build is not added again, so the order matters only for the
-tests: with `NGEN_BUILD_TESTS` on, a game that adds `ngen/graphics` before `ngen/platform` or the root gets no platform
-tests, and one that adds `ngen/platform` first gets them.
+tests: with `NGEN_BUILD_TESTS` on, a module that another module added first, because it needs it, gets no tests. To get
+them, add that module yourself first.
 
 # Building
-From the root, for the whole engine, or from `platform/` or `graphics/`, for that module and what it needs. Each builds
-in its own `build` folder.
+From the root, for the whole engine, or from `core/`, `platform/` or `graphics/`, for that module and what it needs.
+Each builds in its own `build` folder.
 ```
 cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
@@ -44,7 +46,8 @@ the modules it needs.
 Options (pass with `-D<option>=ON|OFF`):
 - `NGEN_BUILD_TESTS` (default ON, and OFF in a game that adds ngen): the tests.
 - `NGEN_BUILD_EXAMPLES` (default ON, and OFF in a game that adds ngen): the example applications.
-- `NGEN_BUILD_GRAPHICS` (default ON; the root's only): `graphics/`, and `platform/`, which it needs.
+- `NGEN_BUILD_GRAPHICS` (default ON; the root's only): `graphics/`, and `platform/`, which it needs. `core/` is always
+  added.
 
 Each module's readme gives the options that are its own.
 

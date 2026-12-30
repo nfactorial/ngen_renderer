@@ -1,6 +1,6 @@
 # platform
 
-The window interface, its SDL3 implementation, the fake window for tests, and `ngen::Error`. The root `CLAUDE.md` holds
+The window interface, its SDL3 implementation and the fake window for tests. It needs `core/`. The root `CLAUDE.md` holds
 the rules every module shares; this file adds what is this module's alone. Its spec is `documents/specs/platform.md`.
 
 ## Checks before a commit

@@ -7,8 +7,8 @@ Work follows the nfx workflow (https://github.com/nfactorial/nfx-workflow): code
 
 ## Modules
 
-ngen is a set of modules, each a folder at the root that is a CMake project of its own: `platform/` and `graphics/`,
-which needs `platform/`.
+ngen is a set of modules, each a folder at the root that is a CMake project of its own: `core/`, which needs no other
+module, `platform/`, which needs `core/`, and `graphics/`, which needs both.
 
 - **Start a session in the folder of the module it works on.** That module's `CLAUDE.md` holds the checks and rules
   that are its alone; this file holds what every module shares. Start at the root only for work on the root build, the

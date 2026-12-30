@@ -2,23 +2,23 @@
 
 > - **Template:** v1 · **ID:** rhi-handles
 > - **Status:** built
-> - **Blocked by:** none
+> - **Blocked by:** [Core](../../../../../core/documents/specs/core.md)
 > - **Background (not needed to build):** Feature: [RHI](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
 
-Handles are small, freely copied values that name a GPU resource. A handle pool issues them and
-tells a live handle from a stale one. A retiring pool does the same, and it also keeps destroyed
-values until the frames that may use them have finished.
+The RHI's handles name its GPU resources, one handle type for each kind. A retiring pool issues
+them and tells a live handle from a stale one, as core's handle pool does, and it also keeps
+destroyed values until the frames that may use them have finished.
 
 ## Scope
 
 **In:**
-- `Handle<Tag>` and the RHI's handle types.
-- `HandlePool` and `RetiringPool`.
+- The RHI's handle types.
+- `RetiringPool`.
 
 **Out (non-goals):**
-- Clearing or iterating a `HandlePool`.
+- `Handle<Tag>` and `HandlePool`, which are [core's](../../../../../core/documents/specs/core.md).
 - Deciding when a frame has finished: the pool is told.
 
 ## Constraints and key decisions
@@ -30,21 +30,14 @@ values until the frames that may use them have finished.
 
 ### Handles  (graphics/rhi/include/ngen/rhi/handle.h, retiring_pool.h)
 
-Handles naming resources, the pool that issues and checks them, and the pool that also keeps
-destroyed values until they are finished with.
+Handles naming the RHI's resources, and the pool that issues and checks them and keeps destroyed
+values until they are finished with.
 
 **Interface:**
-- `template <typename Tag> struct Handle { uint32_t index; uint32_t generation; }`, comparable
-  with `==`; `bool isNull() const`. A default-constructed handle is null.
+- `Handle` and `HandlePool` are core's, named in `ngen::rhi` too by using-declarations in
+  `<ngen/rhi/handle.h>`.
 - `using BufferHandle = Handle<struct BufferTag>`, `ShaderHandle`, `PipelineHandle`,
   `TextureHandle`, `SamplerHandle` and `BindGroupHandle` likewise.
-- `template <typename Tag, typename T> class HandlePool`:
-  - `Handle<Tag> insert(T value)`
-  - `T *get(Handle<Tag>)` and `const T *get(Handle<Tag>) const`: the value, or `nullptr` for a
-    null, stale or out-of-range handle.
-  - `std::optional<T> remove(Handle<Tag>)`: removes and returns the value; empty for a handle
-    `get` would reject.
-  - `size_t size() const`: live values.
 - `template <typename Tag, typename T> class RetiringPool`:
   - `Handle<Tag> insert(T)`, `T *get(Handle<Tag>)` and `const T *get(Handle<Tag>) const`, as
     `HandlePool`'s.
@@ -57,19 +50,13 @@ destroyed values until they are finished with.
     handles issued before it are not detected as stale; it is for destruction.
 
 **Requirements:**
-- The null handle is `{0, 0}`; issued handles have a generation of 1 or more.
-- Removing a value increments its slot's generation; a later `insert` may reuse the slot, and
-  the earlier handle stays stale until the slot's generation, which wraps past 0 to 1, comes round to its own.
 - A retired value is destroyed only by `freeFinished`, `clear` or the pool's destructor; its
   handle is stale from `retire` on.
 
 **Acceptance:**
-- Insert A then B, remove A, insert C: C reuses A's index with a higher generation; `get` on A's
-  handle returns `nullptr`; `get` on C returns C; `size()` is 2.
-- `remove` called twice on one handle returns the value the first time and empty the second.
 - Insert A and B in a `RetiringPool`, retire A at 1 and B at 2: `live()` is 0, `retired()` 2;
   `freeFinished(1)` leaves `retired()` 1; `freeFinished(2)` leaves 0.
 
 ## Pending changes
 
-### Core in the repository  (in [Build](../../../../../documents/specs/build.md))
+None.

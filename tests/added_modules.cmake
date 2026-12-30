@@ -3,7 +3,7 @@
 # - With WITH_TESTS off the game sets none of ngen's options: each library once, no test or example, and no GoogleTest.
 # - With WITH_TESTS on it asks for tests and examples: those of the module it adds, and none of a module that one needs.
 # Run with: cmake -DADDED=<names, separated by commas> -DWITH_TESTS=<bool> -DNGEN_ROOT_DIRECTORY=<ngen>
-#           -DNGEN_PLATFORM_DIRECTORY=<platform> -DNGEN_GRAPHICS_DIRECTORY=<graphics> -DWORK_DIR=<dir>
+#           -DNGEN_CORE_DIRECTORY=<core> -DNGEN_PLATFORM_DIRECTORY=<platform> -DNGEN_GRAPHICS_DIRECTORY=<graphics> -DWORK_DIR=<dir>
 #           -DVMA_SOURCE_DIR=<dir> -DGOOGLETEST_SOURCE_DIR=<dir> -DSLANGC=<slangc> and child_project_arguments.cmake's
 #           -P added_modules.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
@@ -13,6 +13,7 @@ set(PROJECT_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/added_modules")
 set(PROJECT_ARGUMENTS
     -DADDED=${ADDED}
     -DNGEN_ROOT_DIRECTORY=${NGEN_ROOT_DIRECTORY}
+    -DNGEN_CORE_DIRECTORY=${NGEN_CORE_DIRECTORY}
     -DNGEN_PLATFORM_DIRECTORY=${NGEN_PLATFORM_DIRECTORY}
     -DNGEN_GRAPHICS_DIRECTORY=${NGEN_GRAPHICS_DIRECTORY}
     -DSDL3_DIR=${SDL3_STUB_DIRECTORY}
@@ -47,14 +48,19 @@ if (WITH_TESTS)
             message(FATAL_ERROR "The game asked for tests and examples and has no ${expected}: ${targets}")
         endif()
     endforeach()
-    if ("ngen_platform_tests" IN_LIST targets)
-        message(FATAL_ERROR "The game has the tests of a module it did not add: ${targets}")
-    endif()
+    foreach (unexpected IN ITEMS ngen_core_tests ngen_platform_tests)
+        if (unexpected IN_LIST targets)
+            message(FATAL_ERROR "The game has the tests of a module it did not add: ${targets}")
+        endif()
+    endforeach()
     return()
 endif()
 
-set(expected ngen_platform ngen_platform_sdl)
-if (NOT ADDED STREQUAL "platform")
+set(expected ngen_core)
+if (NOT ADDED STREQUAL "core")
+    list(APPEND expected ngen_platform ngen_platform_sdl)
+endif()
+if (NOT ADDED MATCHES "^(core|platform)$")
     list(APPEND expected ngen_material_reload ngen_renderer ngen_rhi ngen_rhi_vulkan ngen_shared_slang_modules)
 endif()
 list(SORT expected)

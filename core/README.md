@@ -5,24 +5,12 @@ Shared types for the ngen modules: `ngen::Error` (`<ngen/error.h>`) and `ngen::H
 
 ## Build and test
 
-```
-cmake --preset windows        # or: macos
-cmake --build --preset windows
-ctest --test-dir build/windows -C Debug --output-on-failure
-```
+Run the [root readme's commands](../readme.md#building) from this folder.
 
-## Using it from another module
+## Using it
 
-```cmake
-include(FetchContent)
-FetchContent_Declare(ngen_core
-    GIT_REPOSITORY <this repo's URL>
-    GIT_TAG        <tag>
-    GIT_SHALLOW    TRUE
-)
-FetchContent_MakeAvailable(ngen_core)
-target_link_libraries(my_module PUBLIC ngen::core)
-```
+`core/` is a CMake project that needs no other module. The modules that need it add it themselves; a game that wants it
+alone adds it with `add_subdirectory(ngen/core)` and links `ngen::core`.
 
-Its tests are built only when it is the top-level project. To work on it beside a module, point
-that module at a local checkout with `-DFETCHCONTENT_SOURCE_DIR_NGEN_CORE=<path>`.
+Its tests (`ngen_core_tests`) are built when `NGEN_BUILD_TESTS` applies to it: by default when `core/` or ngen's root is
+the project configured, and not when another module adds it.

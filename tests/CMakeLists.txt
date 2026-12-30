@@ -41,13 +41,24 @@ add_test(NAME ModuleBuild.ProgramOfAProjectThatAddsOnlyGraphicsLinksPlatformSdlA
 add_test(NAME ModuleBuild.RootWithoutGraphicsNeedsAndFetchesNoPackage
     COMMAND ${CMAKE_COMMAND}
         -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
-        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/without_graphics
+        -DWITH_TESTS=OFF
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/without_graphics/no_tests
+        ${NGEN_CHILD_PROJECT_ARGUMENTS}
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/without_graphics.cmake
+)
+add_test(NAME ModuleBuild.RootWithoutGraphicsBuildsAndPassesCoresTests
+    COMMAND ${CMAKE_COMMAND}
+        -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
+        -DWITH_TESTS=ON
+        -DGOOGLETEST_SOURCE_DIR=${googletestSource}
+        -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/without_graphics/with_tests
         ${NGEN_CHILD_PROJECT_ARGUMENTS}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/without_graphics.cmake
 )
 
 # What is added, in order; whether NGEN_BUILD_TESTS and NGEN_BUILD_EXAMPLES are given as ON, or not at all; the test.
 foreach (entry IN ITEMS
+         "core|OFF|CoreAddedWithNoOptionGivesItsLibraryAlone"
          "platform|OFF|PlatformAddedWithNoOptionGivesItsLibrariesAlone"
          "graphics|OFF|GraphicsAddedWithNoOptionGivesTheLibrariesAlone"
          "root|OFF|RootAddedWithNoOptionGivesTheLibrariesAlone"
@@ -55,9 +66,11 @@ foreach (entry IN ITEMS
          "platform,graphics|OFF|PlatformThenGraphicsDefinesEachTargetOnce"
          "platform,root|OFF|PlatformThenRootDefinesEachTargetOnce"
          "graphics,root|OFF|GraphicsThenRootDefinesEachTargetOnce"
+         "core,graphics|OFF|CoreThenGraphicsDefinesEachTargetOnce"
+         "graphics,core|OFF|GraphicsThenCoreDefinesEachTargetOnce"
          "root,platform|OFF|RootThenPlatformDefinesEachTargetOnce"
          "root,graphics|OFF|RootThenGraphicsDefinesEachTargetOnce"
-         "graphics|ON|GraphicsAddedWithItsTestsHasNoneOfThePlatformItNeeds")
+         "graphics|ON|GraphicsAddedWithItsTestsHasNoneOfTheModulesItNeeds")
     string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 added)
     list(GET entry 1 withTests)
@@ -67,6 +80,7 @@ foreach (entry IN ITEMS
             -DADDED=${added}
             -DWITH_TESTS=${withTests}
             -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
+            -DNGEN_CORE_DIRECTORY=${ngen_core_SOURCE_DIR}
             -DNGEN_PLATFORM_DIRECTORY=${ngen_platform_SOURCE_DIR}
             -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/added_modules/${name}

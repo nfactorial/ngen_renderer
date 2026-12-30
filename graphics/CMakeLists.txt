@@ -19,6 +19,7 @@ option(NGEN_BUILD_MATERIAL_RELOAD "Build ngen_material_reload, which reloads mat
        ${NGEN_MATERIAL_RELOAD_DEFAULT})
 
 include(../cmake/module.cmake)
+ngen_add_needed_module(../core)
 ngen_add_needed_module(../platform)
 
 # Vulkan comes from the LunarG SDK; FindVulkan locates it through the VULKAN_SDK environment variable. On Android it

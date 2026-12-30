@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi
 > - **Status:** built
-> - **Blocked by:** [RHI handles](handles/handles.md), [RHI descriptions](descriptions/descriptions.md), [RHI barriers](barriers/barriers.md), [RHI binding state](binding_state/binding_state.md), [Platform](../../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI handles](handles/handles.md), [RHI descriptions](descriptions/descriptions.md), [RHI barriers](barriers/barriers.md), [RHI binding state](binding_state/binding_state.md), [Core](../../../../core/documents/specs/core.md), [Platform](../../../../platform/documents/specs/platform.md)
 > - **Background (not needed to build):** Feature: [RHI](README.md) · Design: [renderer](../../design/renderer.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal
@@ -33,8 +33,8 @@ descriptions, barrier model and binding rules the contract is written in are its
 - No graphics API type or header appears in `ngen_rhi`'s public headers.
 - Every public type is in namespace `ngen::rhi`. Public headers live under
   `graphics/rhi/include/ngen/rhi/` and are included as `<ngen/rhi/…>`.
-- The CMake target is `ngen_rhi`, with the alias `ngen::rhi`; it depends on `ngen::platform` for
-  `ngen::Error`, `NativeWindow` and `PixelSize`.
+- The CMake target is `ngen_rhi`, with the alias `ngen::rhi`; it depends on `ngen::core` for
+  `ngen::Error` and the handle types, and on `ngen::platform` for `NativeWindow` and `PixelSize`.
 - Functions that can fail return `std::expected<T, ngen::Error>` (or `std::expected<void, ngen::Error>`),
   marked `[[nodiscard]]`. No exceptions.
 - All rendering happens on the thread that created the device. The API holds no global or
