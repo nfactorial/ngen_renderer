@@ -1,5 +1,5 @@
 # Spec: build. Behaviour changes go through it.
-# A game that adds what ADDED names (root, core, platform, graphics), separated by commas and in that order, from
+# A game that adds what ADDED names (root, core, platform, graphics, audio), separated by commas and in that order, from
 # added_modules.cmake.
 cmake_minimum_required(VERSION 3.24)
 project(ngen_added_modules_test LANGUAGES CXX)
@@ -15,7 +15,9 @@ foreach (name IN LISTS added)
         add_subdirectory(${NGEN_PLATFORM_DIRECTORY} ngen/platform)
     elseif (name STREQUAL "graphics")
         add_subdirectory(${NGEN_GRAPHICS_DIRECTORY} ngen/graphics)
+    elseif (name STREQUAL "audio")
+        add_subdirectory(${NGEN_AUDIO_DIRECTORY} ngen/audio)
     else()
-        message(FATAL_ERROR "ADDED names '${name}', not root, core, platform or graphics")
+        message(FATAL_ERROR "ADDED names '${name}', not root, core, platform, graphics or audio")
     endif()
 endforeach()

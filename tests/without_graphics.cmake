@@ -1,9 +1,10 @@
 # Spec: build. Behaviour changes go through it.
 # Configures ngen's root with NGEN_BUILD_GRAPHICS off, where neither Vulkan nor SDL3 can be found: it stops for neither
-# and fetches neither, and still has core. With WITH_TESTS off it fetches no package at all; with it on, core's tests
-# build and pass.
+# and fetches neither, and still has core. With MINIAUDIO_SOURCE_DIR given, the audio module is on, has that miniaudio,
+# and builds. Without it the audio module is off, and then: with WITH_TESTS off the project fetches no package at all;
+# with it on, core's tests build and pass.
 # Run with: cmake -DNGEN_ROOT_DIRECTORY=<ngen> -DWITH_TESTS=<bool> -DWORK_DIR=<dir> [-DGOOGLETEST_SOURCE_DIR=<dir>]
-#           and child_project_arguments.cmake's -P without_graphics.cmake
+#           [-DMINIAUDIO_SOURCE_DIR=<dir>] and child_project_arguments.cmake's -P without_graphics.cmake
 file(REMOVE_RECURSE "${WORK_DIR}")
 
 include("${CHILD_PROJECT_SCRIPT}")
@@ -17,10 +18,21 @@ set(PROJECT_ARGUMENTS
 if (WITH_TESTS)
     list(APPEND PROJECT_ARGUMENTS -DFETCHCONTENT_SOURCE_DIR_GOOGLETEST=${GOOGLETEST_SOURCE_DIR})
 endif()
+if (MINIAUDIO_SOURCE_DIR)
+    list(APPEND PROJECT_ARGUMENTS -DFETCHCONTENT_SOURCE_DIR_MINIAUDIO=${MINIAUDIO_SOURCE_DIR})
+else()
+    list(APPEND PROJECT_ARGUMENTS -DNGEN_BUILD_AUDIO=OFF)
+endif()
 
 expectConfigured()
 expectNotFetched(sdl3)
 expectNotFetched(vulkanmemoryallocator)
+if (MINIAUDIO_SOURCE_DIR)
+    expectNotFetched(googletest)
+    expectBuilt(ngen_audio)
+    return()
+endif()
+expectNotFetched(miniaudio)
 if (NOT WITH_TESTS)
     expectNotFetched(googletest)
     expectBuilt(ngen_core)

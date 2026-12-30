@@ -7,6 +7,7 @@ project(ngen LANGUAGES CXX)
 option(NGEN_BUILD_TESTS     "Build the unit tests." ${PROJECT_IS_TOP_LEVEL})
 option(NGEN_BUILD_EXAMPLES  "Build the examples." ${PROJECT_IS_TOP_LEVEL})
 option(NGEN_BUILD_GRAPHICS  "Build the graphics module, and the platform module it needs." ON)
+option(NGEN_BUILD_AUDIO     "Build the audio module." ON)
 
 include(cmake/module.cmake)
 
@@ -25,9 +26,14 @@ add_subdirectory(core ${moduleDirectory}/core)
 
 if (NGEN_BUILD_GRAPHICS)
     add_subdirectory(platform ${moduleDirectory}/platform)
+endif()
+if (NGEN_BUILD_AUDIO)
+    add_subdirectory(audio ${moduleDirectory}/audio)
+endif()
+if (NGEN_BUILD_GRAPHICS)
     add_subdirectory(graphics ${moduleDirectory}/graphics)
 
-    # Projects that add these modules, so they need both.
+    # Projects that add the modules, so they need platform and graphics.
     if (NGEN_BUILD_TESTS)
         add_subdirectory(tests)
     endif()

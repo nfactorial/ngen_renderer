@@ -6,7 +6,7 @@
 
 ngen_audio plays music and sound effects for smaller games. A miniaudio backend drives the
 platform's output (WASAPI, Core Audio, AAudio); a fake backend lets the mixing logic be tested
-without audio hardware. It depends on ngen_core and nothing of the renderer's.
+without audio hardware. It is the module `audio/`, and needs `core/` alone.
 
 ## Specs
 
@@ -23,4 +23,7 @@ without audio hardware. It depends on ngen_core and nothing of the renderer's.
 ### Later
 
 - Move `Vec3` and `Listener` to a shared ngen maths library once one exists (Mixer).
+- Audio on Android (change to `audio-device`): build `ngen_audio` with the NDK and play a sound on a phone, fixing what doesn't
+  compile, link or play. Nothing builds it for Android yet, though a game that adds the root there gets it by default. A game
+  that wants the renderer without audio must still be able to leave it out; from Audio in the repository item D1.
 - Android and iOS: AAudio latency, the iOS audio session and its interruptions (Audio device).

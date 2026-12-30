@@ -26,7 +26,7 @@ new); an archive or bank file format; other formats.
 - Decoding uses miniaudio's `ma_decoder` (WAV, MP3, and Ogg Vorbis through stb_vorbis), configured
   to output f32 at 48 000 Hz, keeping 1 or 2 channels and downmixing more than 2 to stereo.
   miniaudio is pinned to 0.11.26 and fetched with `FetchContent`; stb_vorbis (v1.22) comes from
-  miniaudio's `extras/`. Both are implemented in one translation unit, `source/miniaudio_impl.cpp`.
+  miniaudio's `extras/`. Both are implemented in one translation unit, `audio/source/miniaudio_impl.cpp`.
 - A resident sound is decoded whole on the worker. A streamed sound keeps its decoder, which the
   worker uses to refill its `StreamBuffer`.
 - A streamed sound plays at most one voice at a time: its `maxConcurrent` is 1 and its `onLimit` is
@@ -65,11 +65,11 @@ new); an archive or bank file format; other formats.
 
 ## Modules and interfaces
 
-### BankStore  (source/bank/bank_store.h, source/bank/bank_store.cpp)
+### BankStore  (audio/source/bank/bank_store.h, audio/source/bank/bank_store.cpp)
 
 Owns all banks and their sounds, their decoded memory and streams, and the budget. Runs on the
 game thread, using the worker for decoding and the mixer for releasing. The budget is
-`MemoryBudget` in `source/bank/memory_budget.h`, an atomic count the worker reserves against while
+`MemoryBudget` in `audio/source/bank/memory_budget.h`, an atomic count the worker reserves against while
 it decodes and the game thread releases.
 
 **Interface:**
@@ -97,7 +97,7 @@ it decodes and the game thread releases.
   may call back into the store. A stream is reported once, however often this is called; a stream
   whose first fill failed is reported once its bank is `Ready`.
 
-**Public types** (`include/ngen/audio/bank.h`, namespace `ngen::audio`):
+**Public types** (`audio/include/ngen/audio/bank.h`, namespace `ngen::audio`):
 - `BankEntry { SoundData source; SoundFormat format; bool streamed = false; BusId bus; float volume = 1; uint32_t maxConcurrent = 0; LimitPolicy onLimit = LimitPolicy::StopOldest; int32_t priority = 0; bool looping = false; }`
 - `SoundData` = `std::variant<std::span<const std::byte>, ReadCallback>`;
   `ReadCallback { std::function<size_t(std::span<std::byte>)> read; std::function<bool(uint64_t offset)> seek; }`.
@@ -142,7 +142,7 @@ it decodes and the game thread releases.
   as having read nothing after rewinding.
 - A non-looping streamed sound that reaches its end normally is never reported.
 
-### PcmSource  (source/bank/pcm_source.h)
+### PcmSource  (audio/source/bank/pcm_source.h)
 
 Where a stream reads its decoded interleaved float frames from: an abstract class (deleted copies,
 virtual destructor) with one implementation in the library, `SoundDecoder`, and test doubles that
@@ -154,10 +154,10 @@ fail on demand, since a miniaudio decoder rarely reports a read error.
   `size / channels()` whole frames and returns how many; 0 at the end.
 - `[[nodiscard]] std::expected<void, Error> seekToStart()`: back to frame 0.
 
-### SoundDecoder  (source/bank/sound_decoder.h, source/bank/sound_decoder.cpp)
+### SoundDecoder  (audio/source/bank/sound_decoder.h, audio/source/bank/sound_decoder.cpp)
 
 A `final` `PcmSource` that decodes one encoded sound to interleaved 48 kHz float with 1 or 2
-channels, wrapping `ma_decoder` so that no miniaudio header leaves `source/`. It owns the
+channels, wrapping `ma_decoder` so that no miniaudio header leaves `audio/source/`. It owns the
 `ma_decoder` and its read callback.
 
 **Interface:**
@@ -167,7 +167,7 @@ channels, wrapping `ma_decoder` so that no miniaudio header leaves `source/`. It
 - `channels()`, `read` and `seekToStart` as `PcmSource` gives them; `uint64_t lengthFrames() const`:
   the length in frames, or 0 when the format can't tell without decoding it (Ogg Vorbis).
 
-### SoundStream  (source/bank/sound_stream.h, source/bank/sound_stream.cpp)
+### SoundStream  (audio/source/bank/sound_stream.h, audio/source/bank/sound_stream.cpp)
 
 A streamed sound: its `PcmSource` and the `StreamBuffer` the mixer reads, which `refill()` keeps
 full. It is a `final` `Refillable`, and owns both.

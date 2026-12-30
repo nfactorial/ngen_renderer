@@ -12,8 +12,13 @@ if (SDL3_DIR)
 else()
     FetchContent_GetProperties(SDL3 BINARY_DIR sdl3Package)
 endif()
+set(packageFolders vmaSource googletestSource sdl3Package)
+if (NGEN_BUILD_AUDIO)
+    FetchContent_GetProperties(miniaudio SOURCE_DIR miniaudioSource)
+    list(APPEND packageFolders miniaudioSource)
+endif()
 # An empty folder given to a project would make it download the package, and say nothing.
-foreach (folder IN ITEMS vmaSource googletestSource sdl3Package)
+foreach (folder IN LISTS packageFolders)
     if (NOT ${folder})
         message(FATAL_ERROR "ngen's tests have no ${folder} for the projects they configure")
     endif()
@@ -56,8 +61,28 @@ add_test(NAME ModuleBuild.RootWithoutGraphicsBuildsAndPassesCoresTests
         -P ${CMAKE_CURRENT_SOURCE_DIR}/without_graphics.cmake
 )
 
+if (NGEN_BUILD_AUDIO)
+    add_test(NAME ModuleBuild.ProgramOfAProjectThatAddsOnlyAudioBuildsWithoutVulkanOrSdl3
+        COMMAND ${CMAKE_COMMAND}
+            -DNGEN_AUDIO_DIRECTORY=${ngen_audio_SOURCE_DIR}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/audio_alone
+            -DMINIAUDIO_SOURCE_DIR=${miniaudioSource}
+            ${NGEN_CHILD_PROJECT_ARGUMENTS}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/audio_alone.cmake
+    )
+    add_test(NAME ModuleBuild.RootWithoutGraphicsStillBuildsAudio
+        COMMAND ${CMAKE_COMMAND}
+            -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
+            -DWITH_TESTS=OFF
+            -DMINIAUDIO_SOURCE_DIR=${miniaudioSource}
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/without_graphics/audio
+            ${NGEN_CHILD_PROJECT_ARGUMENTS}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/without_graphics.cmake
+    )
+endif()
+
 # What is added, in order; whether NGEN_BUILD_TESTS and NGEN_BUILD_EXAMPLES are given as ON, or not at all; the test.
-foreach (entry IN ITEMS
+set(entries
          "core|OFF|CoreAddedWithNoOptionGivesItsLibraryAlone"
          "platform|OFF|PlatformAddedWithNoOptionGivesItsLibrariesAlone"
          "graphics|OFF|GraphicsAddedWithNoOptionGivesTheLibrariesAlone"
@@ -71,18 +96,39 @@ foreach (entry IN ITEMS
          "root,platform|OFF|RootThenPlatformDefinesEachTargetOnce"
          "root,graphics|OFF|RootThenGraphicsDefinesEachTargetOnce"
          "graphics|ON|GraphicsAddedWithItsTestsHasNoneOfTheModulesItNeeds")
+if (NGEN_BUILD_AUDIO)
+    list(APPEND entries
+         "audio|OFF|AudioAddedWithNoOptionGivesItsLibraryAlone"
+         "audio,graphics|OFF|AudioThenGraphicsDefinesEachTargetOnce"
+         "graphics,audio|OFF|GraphicsThenAudioDefinesEachTargetOnce"
+         "audio,root|OFF|AudioThenRootDefinesEachTargetOnce"
+         "root,audio|OFF|RootThenAudioDefinesEachTargetOnce"
+         "audio|ON|AudioAddedWithItsTestsHasNoneOfTheModulesItNeeds")
+endif()
+# The root again with its audio module off, which is what every root above has when this build has audio off.
+list(APPEND entries "root|OFF|RootAddedWithAudioOffHasNoAudio|OFF")
+
+foreach (entry IN LISTS entries)
     string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 added)
     list(GET entry 1 withTests)
     list(GET entry 2 name)
+    set(withAudio ${NGEN_BUILD_AUDIO})
+    list(LENGTH entry length)
+    if (length GREATER 3)
+        list(GET entry 3 withAudio)
+    endif()
     add_test(NAME ModuleBuild.${name}
         COMMAND ${CMAKE_COMMAND}
             -DADDED=${added}
             -DWITH_TESTS=${withTests}
+            -DWITH_AUDIO=${withAudio}
             -DNGEN_ROOT_DIRECTORY=${ngen_SOURCE_DIR}
             -DNGEN_CORE_DIRECTORY=${ngen_core_SOURCE_DIR}
             -DNGEN_PLATFORM_DIRECTORY=${ngen_platform_SOURCE_DIR}
             -DNGEN_GRAPHICS_DIRECTORY=${ngen_graphics_SOURCE_DIR}
+            -DNGEN_AUDIO_DIRECTORY=${ngen_audio_SOURCE_DIR}
+            -DMINIAUDIO_SOURCE_DIR=${miniaudioSource}
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/added_modules/${name}
             -DVMA_SOURCE_DIR=${vmaSource}
             -DGOOGLETEST_SOURCE_DIR=${googletestSource}

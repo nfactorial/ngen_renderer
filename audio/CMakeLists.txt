@@ -1,18 +1,23 @@
+# Spec: build. Behaviour changes go through it.
 cmake_minimum_required(VERSION 3.24)
+
+# Already in the build: a game, the root or another module added it first.
+if (TARGET ngen_audio)
+    return()
+endif()
 
 project(ngen_audio LANGUAGES CXX)
 
-option(NGEN_BUILD_TESTS "Build the unit tests." ON)
-option(NGEN_BUILD_EXAMPLES "Build the example programs." ON)
+option(NGEN_BUILD_TESTS     "Build the unit tests." ${PROJECT_IS_TOP_LEVEL})
+option(NGEN_BUILD_EXAMPLES  "Build the examples." ${PROJECT_IS_TOP_LEVEL})
 
-set(CMAKE_CXX_STANDARD 23)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
+include(../cmake/module.cmake)
+ngen_add_needed_module(../core)
 include(cmake/dependencies.cmake)
 
 if (NGEN_BUILD_TESTS)
     enable_testing()
+    include(../cmake/fetch_googletest.cmake)
 endif()
 
 add_library(ngen_audio STATIC

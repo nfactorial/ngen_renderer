@@ -64,7 +64,7 @@ following the default output device; voice handles; the message sink.
 
 ## Modules and interfaces
 
-### AudioDevice  (include/ngen/audio/audio_device.h, source/device/audio_device.cpp)
+### AudioDevice  (audio/include/ngen/audio/audio_device.h, audio/source/device/audio_device.cpp)
 
 The public class; forwards to `DeviceImpl` held by `unique_ptr`. Move-only.
 
@@ -79,7 +79,7 @@ The public class; forwards to `DeviceImpl` held by `unique_ptr`. Move-only.
   `PlayParams { float volume = 1; float pitch = 1; float pan = 0; std::optional<SpatialParams> spatial; }`,
   volume multiplied with the entry's; `SpatialParams { Vec3 position; float minDistance = 1; float maxDistance = 50; }`.
   A play with `spatial` set makes a spatial voice (see [Mixer](mixer.md)), whose `pan` is unused;
-  `Vec3` and `Listener` are the mixer's, in `include/ngen/audio/types.h`.
+  `Vec3` and `Listener` are the mixer's, in `audio/include/ngen/audio/types.h`.
 - `void stop(Handle<Voice>)`, `setVolume`, `setPitch`, `setPan(Handle<Voice>, float)`, `bool isPlaying(Handle<Voice>) const`.
 - `void setPosition(Handle<Voice>, Vec3)` and `void setListener(const Listener&)`.
 - `void setBusVolume(BusId, float)`, `void setMasterVolume(float)`.
@@ -89,7 +89,7 @@ The public class; forwards to `DeviceImpl` held by `unique_ptr`. Move-only.
   stream failures before it handles the mixer's events, so a stream whose bank is released in the
   same `update()` is still reported.
 
-### AudioBackend  (source/device/audio_backend.h)
+### AudioBackend  (audio/source/device/audio_backend.h)
 
 The output contract: an abstract class (deleted copies, virtual destructor) that pulls 48 kHz
 stereo float blocks from a render function and reports what happened to the output.
@@ -102,11 +102,11 @@ stereo float blocks from a render function and reports what happened to the outp
   the last call, one notice for each reroute.
 
 Implementations, both `final`:
-- `MiniaudioBackend` (source/device/miniaudio_backend.*): `ma_device` playback, f32, 2 channels,
+- `MiniaudioBackend` (audio/source/device/miniaudio_backend.*): `ma_device` playback, f32, 2 channels,
   48 000 Hz, opened at the first `start()`. Its notification callback only sets atomics: a reroute
   counter and a system-stop flag, which `takeNotices` reads, and a flag set by its own `stop()` so
   that stop isn't taken for the system's.
-- `FakeBackend` (tests/…): `start` keeps the function; the test pulls blocks with `pull(frames)`,
+- `FakeBackend` (audio/tests/…): `start` keeps the function; the test pulls blocks with `pull(frames)`,
   and can inject notices.
 
 **Requirements:**
@@ -146,13 +146,13 @@ Implementations, both `final`:
 - (its own executable, label `device`) Creating a device on the real default output, playing a 0.2 s
   sound to its end and destroying the device sends nothing to the message sink.
 
-### miniaudio build  (source/miniaudio_impl.cpp, source/miniaudio_error.h)
+### miniaudio build  (audio/source/miniaudio_impl.cpp, audio/source/miniaudio_error.h)
 
 Implements miniaudio and stb_vorbis once, with device I/O enabled, and builds the error for a
 failed miniaudio call.
 
 **Interface:**
-- `source/miniaudio_impl.cpp` is the one translation unit that implements miniaudio and stb_vorbis;
+- `audio/source/miniaudio_impl.cpp` is the one translation unit that implements miniaudio and stb_vorbis;
   every other file includes their headers only.
-- `maError(call, result)` (`source/miniaudio_error.h`): an `Error` naming the miniaudio call and its
+- `maError(call, result)` (`audio/source/miniaudio_error.h`): an `Error` naming the miniaudio call and its
   result.

@@ -44,7 +44,7 @@ thread.
 
 ## Modules and interfaces
 
-### Worker  (source/worker/worker.h, source/worker/worker.cpp)
+### Worker  (audio/source/worker/worker.h, audio/source/worker/worker.cpp)
 
 Owns the thread, the pending jobs, the finished completions and the set of registered refillables.
 
@@ -65,12 +65,12 @@ Owns the thread, the pending jobs, the finished completions and the set of regis
   returns, the worker is not inside, and will not enter, that object's `refill()`. Removing a
   refillable that isn't registered does nothing.
 
-### JobOwner  (source/worker/worker.h)
+### JobOwner  (audio/source/worker/worker.h)
 
 The identity a job is submitted under: an empty class with deleted copies, compared by address. A
 user of the worker holds one for as long as it has jobs.
 
-### Refillable  (source/worker/refillable.h)
+### Refillable  (audio/source/worker/refillable.h)
 
 The contract for something the worker keeps topped up: an abstract class with deleted copies,
 a virtual destructor and `virtual void refill() = 0`, called only on the worker thread.

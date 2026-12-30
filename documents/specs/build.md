@@ -31,10 +31,11 @@ root. A developer configures the same folders to build and test them.
 - The root project is named `ngen`, and a module's is named after its folder: `ngen_platform`,
   `ngen_graphics`.
 - A module is a root folder that is a CMake project. In the order the root adds them, they are
-  `core/` (`ngen_core`), `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), and `graphics/`,
+  `core/` (`ngen_core`), `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`),
+  `audio/` (`ngen_audio`), and `graphics/`,
   which adds `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and
   `material_reload/` (`ngen_material_reload`), in that order, then `examples/`. `core/` needs no other module;
-  `platform/` needs `core/`, and `graphics/` needs both.
+  `platform/` and `audio/` need `core/`, and `graphics/` needs `core/` and `platform/`.
   A library's folder is its target's name without `ngen_`; the target keeps the prefix. A module's
   examples are in its own `examples/` folder; an example that combines modules belongs in a root
   `examples/`.
@@ -47,7 +48,8 @@ root. A developer configures the same folders to build and test them.
   adding a needed module, and GoogleTest.
 - The root's `tests/` holds the tests whose projects configure or add the modules, or the root. It is added
   only when `NGEN_BUILD_TESTS` and `NGEN_BUILD_GRAPHICS` are both on, because its tests need `platform/`
-  and `graphics/`.
+  and `graphics/`. Its tests of `audio/` are registered only when `NGEN_BUILD_AUDIO` is on too, and with it off the
+  tests that add the root turn audio off, because that build has no miniaudio source to give them.
 - A library's build files and test scripts name only paths inside that library's folder. What another
   library needs from it (shaders, private headers for tests, test shaders and scripts) is given by the
   library that owns it, as a target's usage requirement or one variable or property that the owner sets. A
@@ -63,7 +65,7 @@ root. A developer configures the same folders to build and test them.
   `graphics/renderer/cmake/`, Slang's libraries in `graphics/material_reload/cmake/`, shader compiling, which
   several graphics libraries and the examples use, in `graphics/cmake/`, and what every module shares in
   the root `cmake/`.
-- Each package is got by the module that needs it: SDL3 by `platform/`; Vulkan, `slangc` and
+- Each package is got by the module that needs it: SDL3 by `platform/`; miniaudio by `audio/`; Vulkan, `slangc` and
   VulkanMemoryAllocator by `graphics/`. GoogleTest is fetched only when tests are built.
 - `graphics/CMakeLists.txt` includes the material reload script whether or not that library is built, so
   `ngen_use_material_reload` can always be called.
@@ -72,8 +74,8 @@ root. A developer configures the same folders to build and test them.
   modules, or to the one module configured or added: a module that is in the build only because another needs
   it builds neither its tests nor its examples. A game that then adds that module itself still gets
   neither, because it is already in the build; adding it first gives them. The root also has
-  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`. `core/` is
-  always added.
+  `NGEN_BUILD_GRAPHICS` (default ON); off, it adds neither `graphics/` nor `platform/`. `NGEN_BUILD_AUDIO`
+  (default ON) does the same for `audio/`. `core/` is always added.
 - Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
   with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools
   registered with `add_test`. `ctest` runs both.
@@ -90,7 +92,7 @@ root. A developer configures the same folders to build and test them.
 
 ## Modules and interfaces
 
-### Projects  (CMakeLists.txt, platform/CMakeLists.txt, graphics/CMakeLists.txt, cmake/)
+### Projects  (CMakeLists.txt, core/CMakeLists.txt, platform/CMakeLists.txt, audio/CMakeLists.txt, graphics/CMakeLists.txt, cmake/)
 
 Configures one module, or ngen as a whole. The root project owns the list of modules; a module's owns the
 modules and packages it needs, and its options.
@@ -106,77 +108,17 @@ modules and packages it needs, and its options.
   got SDL3 from serves).
 - A project that adds `graphics/` and then `platform/`, one that adds them the other way round, and one that
   adds a module and then the root, each configure, with each ngen target defined once.
+- A project that adds only `audio/` configures and builds a program linking `ngen::audio` with Vulkan and SDL3 unfindable, and
+  fetches neither SDL3, VulkanMemoryAllocator nor GoogleTest.
+- A project that adds only `graphics/`, or the root with `NGEN_BUILD_AUDIO` off, has no `ngen::audio` target and fetches no
+  miniaudio.
+- A project that adds `audio/` and `graphics/` has `ngen_core` defined once.
 
 ## Pending changes
 
-### Audio in the repository  [ready]
-
-**Blocked by:** [Build](build.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** ngen_audio joins as the module `audio/`, with its history. It takes core from the folder beside it, and works alone
-without anything of the platform or graphics modules.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): in the modules' line, "`platform/` (`ngen_platform`, and `ngen_platform_sdl` in
-  `platform/sdl/`), and `graphics/`" with "`platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), `audio/`
-  (`ngen_audio`), and `graphics/`".
-- **Replace** (Constraints and key decisions): "`platform/` needs `core/`, and `graphics/` needs both." with "`platform/` and `audio/`
-  need `core/`, and `graphics/` needs `core/` and `platform/`."
-- **Replace** (Constraints and key decisions): "`core/` is always added." with "`NGEN_BUILD_AUDIO` (default ON) does the same for
-  `audio/`. `core/` is always added."
-- **Replace** (Constraints and key decisions): "SDL3 by `platform/`;" with "SDL3 by `platform/`; miniaudio by `audio/`;".
-- **Add** (Modules and interfaces › Projects, as acceptance):
-  - "A project that adds only `audio/` configures and builds a program linking `ngen::audio` with Vulkan and SDL3 unfindable, and
-    fetches neither SDL3, VulkanMemoryAllocator nor GoogleTest."
-  - "A project that adds only `graphics/`, or the root with `NGEN_BUILD_AUDIO` off, has no `ngen::audio` target and fetches no
-    miniaudio."
-  - "A project that adds `audio/` and `graphics/` has `ngen_core` defined once."
-
-**Migration:**
-- Before the implementer starts, the main session imports the module on the branch the change is built on with
-  `git subtree add --prefix=audio ../ngen_audio main`, which commits and keeps its history.
-- What the root already provides is deleted from `audio/`: `.clang-tidy`, `.gitignore`, `license.txt`, and the ngen_core and
-  GoogleTest parts of `cmake/dependencies.cmake`. Its presets stay, brought in line with the other modules'.
-- `audio/CLAUDE.md` keeps its checks, run from `audio/`, the real-time thread rules, the `device` test label and any C++ rule the
-  root lacks that is about audio alone; what it says of fetching ngen_core goes. A shared rule the root lacks (the type with
-  identity only) moves to the root.
-
-**Read first:** `audio/CMakeLists.txt`, `audio/cmake/dependencies.cmake`, `audio/tests/CMakeLists.txt`, `core/CMakeLists.txt`,
-the root `cmake/` and `tests/`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CMakeLists.txt`, `audio/CMakeLists.txt`, `audio/cmake/dependencies.cmake`, `audio/tests/CMakeLists.txt` | modify | code |
-| `audio/CMakePresets.json` | modify | config |
-| `tests/` at the root: the projects that add ngen | modify | code |
-| `readme.md`, `audio/README.md` | modify | config |
-| `CLAUDE.md`, `audio/CLAUDE.md`, and `documents/specs/README.md`, which links audio's index (main session) | modify | config |
-
-**Fixed:** target `ngen_audio`, alias `ngen::audio`, include paths, the `first_sounds` target and its tests' names;
-miniaudio's pinned version; `audio/CMakeLists.txt` opens with `# Spec: build. Behaviour changes go through it.`
-**Free:** how audio's build file is arranged.
-**Guardrails:**
-- The main session edits the `CLAUDE.md` files and the specs, after the build and before the review; the
-  implementer reports the commands they should hold.
-- `ngen_audio` links `ngen::core` and no graphics or platform library.
-- A test project that adds the root with audio on is given the miniaudio source this build already has.
-
-**Done when:**
-- *Agent-checkable:* every acceptance criterion in Changes is covered by a test · every test audio had in its own repository
-  passes, run from `audio/` and in the root build · existing tests still pass from the root and from each module, each checking
-  what it checked · the Android APK builds · `git merge-base --is-ancestor` finds ngen_audio's `main` commit at the import in
-  `HEAD`'s history, and `git blame audio/source/mixer/mixer.cpp` names audio's own commits
-- *Human check:* from `audio/`, run `cmake --preset windows`, which finishes with no mention of Vulkan or SDL, then build and run
-  `first_sounds <music.ogg> <effect.wav>` with files of yours; the music plays and space plays the effect.
-
-**Delegation:** Sonnet implementer, full review. A build merge with stated requirements.
-
 ### Repository named ngen  [ready]
 
-**Blocked by:** [Build](build.md) › `Audio in the repository`
+**Blocked by:** [Build](build.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** The repository takes the name `ngen`, and the working copy becomes a fresh clone of it in place of the separate

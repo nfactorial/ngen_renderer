@@ -34,12 +34,12 @@ listener, with a sound effect played on each key press. It is the first mileston
 - It calls `update()` about every 10 ms and prints message-sink output to stderr.
 - It exits with a non-zero status and a message for a missing file or a failed load. A file that
   can't be opened counts as missing; an empty file fails at bank load.
-- The `first_sounds` target is built behind `NGEN_BUILD_EXAMPLES` (default ON); its command-line
-  tests exist only when `NGEN_BUILD_TESTS` is on as well.
+- The `first_sounds` target is built behind `NGEN_BUILD_EXAMPLES` and its command-line tests only when
+  `NGEN_BUILD_TESTS` is on as well; the [build](../../../documents/specs/build.md) says when each is on.
 
 ## Modules and interfaces
 
-### first_sounds  (examples/first_sounds/main.cpp)
+### first_sounds  (audio/examples/first_sounds/main.cpp)
 
 The example program; it owns its file bytes for the device's lifetime.
 
@@ -49,7 +49,7 @@ The example program; it owns its file bytes for the device's lifetime.
 
 ## Tunables
 
-Compile-time constants in `examples/first_sounds/main.cpp`.
+Compile-time constants in `audio/examples/first_sounds/main.cpp`.
 
 | Knob | Range | Default | Final |
 |---|---|---|---|

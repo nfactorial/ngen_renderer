@@ -8,7 +8,7 @@ Work follows the nfx workflow (https://github.com/nfactorial/nfx-workflow): code
 ## Modules
 
 ngen is a set of modules, each a folder at the root that is a CMake project of its own: `core/`, which needs no other
-module, `platform/`, which needs `core/`, and `graphics/`, which needs both.
+module, `platform/` and `audio/`, which need `core/`, and `graphics/`, which needs `core/` and `platform/`.
 
 - **Start a session in the folder of the module it works on.** That module's `CLAUDE.md` holds the checks and rules
   that are its alone; this file holds what every module shares. Start at the root only for work on the root build, the
@@ -65,7 +65,7 @@ already guarantees instead of re-checking it defensively.
 - ngen does not throw. Code is written so a throw from the standard library (such as allocation
   failure) leaves no leak, but nothing catches or converts it.
 - An error message says what failed and why, naming the call (`"beginFrame: a frame is already
-  being recorded"`). Vulkan failures name the Vulkan function and its result.
+  being recorded"`). Backend failures name the backend function and its result.
 - Misuse the API defines as harmless (destroying a null or stale handle) is ignored, as the spec
   says. ngen prints nothing itself: diagnostics go to the device's message sink or are returned.
 
@@ -83,6 +83,8 @@ already guarantees instead of re-checking it defensively.
   forward-declared in the header) declares its destructor and move operations in the header and
   defaults them in the `.cpp`, where `Impl` is complete. It deletes its copies. That is the only
   reason such a class declares any of them.
+- A type with identity only, compared or registered by its address (as the audio worker's `JobOwner`),
+  owns nothing but must stay where it is: it deletes its copies, which leaves it unmovable too.
 - Ownership is `std::unique_ptr` or a value member; non-owning access is a reference, or a raw
   pointer when it may be null. No `shared_ptr` unless ownership is truly shared, and no bare `new`
   outside a private-constructor factory that wraps it at once in a `unique_ptr`.
@@ -94,7 +96,7 @@ already guarantees instead of re-checking it defensively.
 ### Interfaces
 
 - Public headers live under `include/ngen/...`; implementation headers stay in `source/`. Backend
-  types (Vulkan, VMA, SDL) never appear in a public header: the public class forwards to an
+  types (Vulkan, VMA, SDL, miniaudio) never appear in a public header: the public class forwards to an
   implementation class held by `unique_ptr` (`VulkanDevice` → `DeviceImpl`).
 - Interfaces are abstract classes with deleted copies and a virtual destructor; implementations
   are `final`. Single-argument constructors are `explicit`.

@@ -16,4 +16,5 @@ set(PROJECT_ARGUMENTS
 
 expectConfigured()
 expectNotFetched(sdl3)
+expectNotFetched(miniaudio)
 expectBuilt(game)

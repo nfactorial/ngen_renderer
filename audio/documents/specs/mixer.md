@@ -93,15 +93,15 @@ directly.
 
 ## Modules and interfaces
 
-### Mixer  (source/mixer/mixer.h, source/mixer/mixer.cpp)
+### Mixer  (audio/source/mixer/mixer.h, audio/source/mixer/mixer.cpp)
 
 Mixes voices into buses and the master, spatialising those that have a position against the
 listener it holds, applying commands at the start of each block and
 reporting what ended. It owns the voice slots, the bus gains and both queues. Its internals are
 split into `spsc_queue.h` (the fixed-size single-writer, single-reader queue both queues use),
 `gain_ramp.h` (`kRampFrames` and the linear gain ramp) and `voice.h` (the voice slot, `ResidentSound`
-and `SoundSource`), all in `source/mixer/`. `vec3_math.h`, the vector helpers, is also in `source/mixer/`. `Voice`, the handle tag, `LimitPolicy`,
-`Vec3` and `Listener` are in `include/ngen/audio/types.h`, namespace `ngen::audio`, since the public
+and `SoundSource`), all in `audio/source/mixer/`. `vec3_math.h`, the vector helpers, is also in `audio/source/mixer/`. `Voice`, the handle tag, `LimitPolicy`,
+`Vec3` and `Listener` are in `audio/include/ngen/audio/types.h`, namespace `ngen::audio`, since the public
 API uses them.
 
 **Interface:**
@@ -199,7 +199,7 @@ API uses them.
     the next block of N frames, L stays 0 and R falls linearly from 1/3 toward 0 (frame i at
     (1/3) · (1 − (i + 1) / N)); every later sample is 0, and every sample is finite.
 
-### StreamBuffer  (source/mixer/stream_buffer.h, source/mixer/stream_buffer.cpp)
+### StreamBuffer  (audio/source/mixer/stream_buffer.h, audio/source/mixer/stream_buffer.cpp)
 
 A fixed-capacity lock-free ring of interleaved 48 kHz float frames, with one writer thread and one
 reader thread, and an end-of-stream mark. It owns its storage.
