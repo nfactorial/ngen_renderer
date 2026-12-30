@@ -1,17 +1,29 @@
 # ngen_renderer
 
-Supports both Windows and macOS: every change must build and pass its tests on both. macOS runs
-Vulkan through MoltenVK, drawing into the `CAMetalLayer` from SDL's Metal view; it has been
-verified on a Mac (Apple Silicon) with the LunarG SDK. Run the checks for whichever machine you are on; changes
-made on one machine are checked on the other when the work moves there.
+Supports both Windows and macOS: every change must build and pass its tests on both. Run the checks for whichever
+machine you are on; changes made on one machine are checked on the other when the work moves there.
 
-Work follows the nfx workflow (https://github.com/nfactorial/nfx-workflow): specs live in
-`documents/specs/`, and code changes keep them true.
+Work follows the nfx workflow (https://github.com/nfactorial/nfx-workflow): code changes keep the specs true.
+
+## Modules
+
+ngen is a set of modules, each a folder at the root that is a CMake project of its own: `platform/` and `graphics/`,
+which needs `platform/`.
+
+- **Start a session in the folder of the module it works on.** That module's `CLAUDE.md` holds the checks and rules
+  that are its alone; this file holds what every module shares. Start at the root only for work on the root build, the
+  root `cmake/` or several modules.
+- **All modules share one branch.** Two modules worked on at once use a `git worktree` each.
+- **A module's documents live in its own `documents/`** (`specs/`, `design/`, `technical/`). The root
+  `documents/specs/` holds the build spec and an index linking to each module's, with the milestones and later work
+  that belong to no one module. Paths to code in a spec are from the repository's root.
 
 ## Checks before a commit
 
-Run the commands for the machine you are on, from the root and again from each module's folder (`platform/` and
-`graphics/`): each is a CMake project with the same presets, and builds in its own `build/`.
+A change runs the checks of the module it is in: the commands in that module's `CLAUDE.md`, run from its folder. A
+change to a module others need, the root build or the root `cmake/` runs the root's checks, below, and every module's.
+
+The root's checks, run from the root:
 
 **Windows** (PowerShell):
 
@@ -19,13 +31,7 @@ Run the commands for the machine you are on, from the root and again from each m
 cmake --preset windows
 cmake --build --preset windows
 ctest --test-dir build/windows -C Debug --output-on-failure
-cmake --build --preset windows-allocation
-ctest --test-dir build/windows -C RelWithDebInfo -L allocation --output-on-failure
 ```
-
-The last two are run from the root and from `graphics/` only, as `platform/` has no allocation tests. They check that a
-warmed-up frame of the instances, mesh and post effects scenes makes no more heap allocations than its limit. They need
-an optimised build, because MSVC's Debug containers allocate for themselves.
 
 **macOS:**
 
@@ -34,23 +40,6 @@ cmake --preset macos
 cmake --build --preset macos
 ctest --test-dir build/macos --output-on-failure
 ```
-
-**Android** (the example APK; builds on Windows and macOS, and needs no test run):
-
-```
-cd graphics/examples/android
-./gradlew assembleDebug        # gradlew.bat on Windows
-```
-
-`assembleDebug` is finalized by `verifyDebugApk`, which fails the build unless the APK holds `libmain.so`, the validation
-layer and `shaders/triangle.spv`, and its manifest has `minSdkVersion` 29 and the required Vulkan 1.1 feature.
-
-Setup, once per machine: install Android Studio (or the command-line SDK) with the SDK platform 37, NDK
-`30.0.16248370` and CMake `4.1.2`, and a JDK that has `jlink` (Android Studio's bundled JDK does). Point Gradle at
-the SDK with `sdk.dir=<path>` in `graphics/examples/android/local.properties` or the `ANDROID_HOME` environment variable;
-neither is committed. The build needs the Vulkan SDK on the host too, for `slangc` (`VULKAN_SDK`), and downloads
-the Khronos validation layer once. The APK is `graphics/examples/android/app/build/outputs/apk/debug/app-debug.apk`;
-install it on a connected phone with `adb install -r` of that path, and read validation messages with `adb logcat`.
 
 ## C++ guidelines
 
@@ -125,16 +114,6 @@ already guarantees instead of re-checking it defensively.
   Contiguous read-only input is a `std::span<const T>`.
 - Locals that don't change are `const`, unless they are moved from (a `const` object can't be). Member functions that don't change state are `const`.
 
-### Allocation
-
-- A normal frame allocates nothing on the heap: once the first frames have grown the storage, drawing the same amount
-  again makes no allocation in the renderer, the RHI or its backend. Creating resources, resizing and failing may
-  allocate.
-- Storage a frame needs is kept by its owner and reused (`clear()`, not a new container). GPU buffers and bind groups
-  that a frame needs are kept for each frame in flight, not created and destroyed.
-- Text for an error is built only once the error has happened.
-- `example_allocation_tests` counts the allocations of a warmed-up frame of three examples, and its limits are 0.
-
 ### Portability
 
 ngen targets Windows, macOS, Android and iOS. A standard library feature is used only when every
@@ -161,9 +140,7 @@ from.
 
 Tests use GoogleTest, named `Suite.WhatHappensUnderWhichCondition`. Logic is tested through the
 fake backend (`FakeDevice`, `FakeWindow`) or through pure functions taking plain inputs (as
-`choosePhysicalDevice` does), so it runs without a GPU; tests that need a real device are labelled
-`gpu`. A test asserts the behaviour the spec states, including, for a test that uses a device, that
-no warning or error reaches the message sink.
+`choosePhysicalDevice` does), so it runs without a GPU. A test asserts the behaviour the spec states.
 
 ## clang-tidy
 
@@ -173,5 +150,4 @@ apply its fixes blindly or in bulk. The build does not run it.
 
 ## Code health
 
-`/nfx:health` runs with its default limits and `--exclude '*/org/libsdl/*'`: those Java files in the
-Android example are SDL's own, kept unmodified.
+`/nfx:health` runs with its default limits, and with any exclusion a module's `CLAUDE.md` gives.

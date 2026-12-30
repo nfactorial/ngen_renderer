@@ -35,7 +35,7 @@ sink `enableMaterialReload` was given, or to `stderr` (failures alone) without o
   too when the game's reloading code is in one.
 - **Paths:** a material's paths are UTF-8, as Slang takes them. A game built with MSVC whose folders have names outside
   ASCII compiles with `/utf-8`, so that the paths in its layout headers are too.
-- **Spec:** [documents/specs/graphics/material_reload.md](../../documents/specs/graphics/material_reload.md).
+- **Spec:** [documents/specs/material_reload.md](../documents/specs/material_reload.md).
 - **Target:** `ngen_material_reload` (alias `ngen::material_reload`). The public header is
   `include/ngen/renderer/material_reloader.h`.
 - **Tests:** `ngen_material_reload_tests`, run with the root readme's `ctest` command.

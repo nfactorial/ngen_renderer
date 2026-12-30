@@ -3,7 +3,7 @@
 > - **Template:** v1 · **ID:** build
 > - **Status:** built
 > - **Blocked by:** none
-> - **Background (not needed to build):** Feature: [ngen](README.md) · Design: [renderer](../design/renderer.md) · Technical: none · Inputs: none
+> - **Background (not needed to build):** Feature: [ngen](README.md) · Design: [renderer](../../graphics/documents/design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal
 
@@ -76,6 +76,14 @@ root. A developer configures the same folders to build and test them.
   registered with `add_test`. `ctest` runs both.
 - The Android build uses the NDK's toolchain, the Vulkan headers and `libvulkan` of the NDK's
   sysroot, and the host's `slangc`; it builds no test target.
+- A module's documents live in its own `documents/` folder, with the same roles as the root's, and its
+  `CLAUDE.md` holds the checks and rules that are its alone. The root `documents/specs/` holds this spec and an
+  index linking to each module's, with the milestones and later work that belong to no one module, work on a
+  thing that has no spec yet included. The root `CLAUDE.md` holds the rules every module shares. A path to code
+  in a spec is from the repository's root.
+- A module's checks are commands run from the module's folder, with that module's presets, given in its
+  `CLAUDE.md`; the allocation checks are `graphics/`'s. A change to a module others need, the root build or the
+  root `cmake/` runs the root's checks and every module's.
 
 ## Modules and interfaces
 
@@ -98,69 +106,9 @@ modules and packages it needs, and its options.
 
 ## Pending changes
 
-### Documents by module  [ready]
-
-**Blocked by:** [Platform](platform/platform.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** Each module holds its own documents and agent instructions, so a session started in the module's
-folder has what it needs.
-
-**Changes:**
-- **Add** (Constraints and key decisions): "A module's documents live in its own `documents/` folder, with
-  the same roles as the root's, and its `CLAUDE.md` holds the checks and rules that are its alone. The root
-  `documents/specs/` holds this spec and an index linking to each module's, with the milestones and later
-  work that belong to no one module. The root `CLAUDE.md` holds the rules every module shares."
-- **Add** (Constraints and key decisions): "A module's checks are commands run from the module's folder, with
-  that module's presets, given in its `CLAUDE.md`. A change to a module others need, the root build or the root
-  `cmake/` runs the root's checks and every module's."
-
-**Migration:**
-- `documents/specs/platform/platform.md` → `platform/documents/specs/platform.md`, a one-file feature that holds its own
-  *Not yet planned*; `documents/specs/graphics/` → `graphics/documents/specs/`; `documents/specs/examples/` →
-  `graphics/documents/specs/examples/` and `documents/specs/example_android.md` →
-  `graphics/documents/specs/example_android.md`, both listed in the graphics index; `documents/design/` and
-  `documents/technical/` → `graphics/documents/`.
-- Every line under the root index's *Later* moves to the index, or one-file spec, of the module whose spec
-  it names; a line naming specs of two modules goes to the first named. Lines about new things, about this
-  spec or about no spec stay at the root. The sub-indexes' pointers to the root index name their module's.
-- `CLAUDE.md` splits: the Vulkan, MoltenVK, allocation and Android checks, the `gpu` test label, the
-  frame allocation rules and the Android `/nfx:health` exclusion go to a new `graphics/CLAUDE.md`,
-  with commands run from `graphics/` (`cmake --preset windows`, `cmake --build --preset windows`,
-  `ctest --test-dir build/windows -C Debug`). The C++ guidelines and the root build's checks stay at the root,
-  which also says that sessions start in a module's folder, that all modules share one branch, so two worked on
-  at once use a `git worktree` each, and where documents live.
-- `platform/CLAUDE.md` is new: it gives platform's own checks, run from `platform/`, and says a change there runs
-  the root's and graphics' too.
-- `readme.md` describes ngen, how to use one module or the whole engine, and links to each module's readme; a new
-  `graphics/readme.md` takes what is about graphics.
-- `documents/exploration/` stays where it is: it is untracked.
-
-**Read first:** `CLAUDE.md`, `readme.md`, `documents/specs/README.md`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CLAUDE.md`, `readme.md`, `documents/specs/README.md` | modify | config |
-| `graphics/CLAUDE.md`, `platform/CLAUDE.md`, `graphics/readme.md` | create | config |
-| The documents in *Migration* | modify | config |
-
-**Fixed:** every spec keeps its ID and its text, links and later-work lines apart.
-**Free:** the order and wording of the readmes.
-
-**Done when:**
-- *Agent-checkable:* the spec lint finds no error in any spec folder · every relative link in a tracked
-  Markdown file resolves · every *Later* line of the old root index is in exactly one index or spec · the
-  commands in `CLAUDE.md`, `graphics/CLAUDE.md` and `platform/CLAUDE.md` pass when run from their folders
-- *Human check:* start Claude Code in `graphics/` and run `/nfx:spec status`; it lists the graphics later work.
-
-**Delegation:** main session only, light review. Moves specs and rewrites agent instructions, which an
-implementer never edits.
-
 ### Core in the repository  [ready]
 
-**Blocked by:** [Build](build.md) › `Documents by module`, [Platform](platform/platform.md), [RHI handles](graphics/rhi/handles/handles.md)
+**Blocked by:** [Build](build.md), [Platform](../../platform/documents/specs/platform.md), [RHI handles](../../graphics/documents/specs/rhi/handles/handles.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** ngen_core joins as the module `core/`, and the platform and graphics modules take `ngen::Error`, `Handle` and

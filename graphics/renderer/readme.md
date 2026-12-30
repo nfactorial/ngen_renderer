@@ -13,6 +13,6 @@ group.
 ACES filmic curve, through the draw items a game adds to a stage without depth. A game that wants another look draws a
 full-screen item of its own instead.
 
-- **Specs:** [documents/specs/graphics/renderer/renderer.md](../../documents/specs/graphics/renderer/renderer.md), the renderer's definition, [documents/specs/graphics/renderer/render_graph/render_graph.md](../../documents/specs/graphics/renderer/render_graph/render_graph.md), the render graph's, [documents/specs/graphics/renderer/material/material.md](../../documents/specs/graphics/renderer/material/material.md), materials', and [documents/specs/graphics/tone_mapper.md](../../documents/specs/graphics/tone_mapper.md), the tone mapper's.
+- **Specs:** [documents/specs/renderer/renderer.md](../documents/specs/renderer/renderer.md), the renderer's definition, [documents/specs/renderer/render_graph/render_graph.md](../documents/specs/renderer/render_graph/render_graph.md), the render graph's, [documents/specs/renderer/material/material.md](../documents/specs/renderer/material/material.md), materials', and [documents/specs/tone_mapper.md](../documents/specs/tone_mapper.md), the tone mapper's.
 - **Target:** `ngen_renderer` (alias `ngen::renderer`). Public headers are in `include/ngen/renderer/`.
 - **Tests:** `ngen_renderer_tests`, run with the root readme's `ctest` command.
