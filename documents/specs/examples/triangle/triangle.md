@@ -22,7 +22,7 @@ default options.
 - The triangle's vertices are positions (`R32G32Float`, location 0) and colours
   (`R32G32B32Float`, location 1), interleaved and packed in binding 0 (position at offset 0,
   colour at offset 8, stride 20): (0, −0.5) red, (0.5, 0.5) green,
-  (−0.5, 0.5) blue. Its shader is `example/shaders/triangle.slang`, with entry points
+  (−0.5, 0.5) blue. Its shader is `graphics/examples/shaders/triangle.slang`, with entry points
   `vertexMain` and `fragmentMain`, compiled to `shaders/triangle.spv`; its pipeline declares
   `frameGroupLayout()` at `BindingSlot::Frame`, taken from the renderer when the triangle is created, and
   its vertex shader rotates its clip position by the frame's rotation. The pipeline culls nothing, so the
@@ -33,7 +33,7 @@ default options.
 
 ## Modules and interfaces
 
-### Triangle example  (example/triangle/)
+### Triangle example  (graphics/examples/triangle/)
 
 `example_triangle`: loads the triangle's shader and draws the vertex-coloured triangle.
 

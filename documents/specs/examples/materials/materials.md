@@ -26,7 +26,7 @@ is a `Scene` run by the [Example application](../example.md)'s `run`.
 
 ## Modules and interfaces
 
-### Materials example  (example/materials/)
+### Materials example  (graphics/examples/materials/)
 
 `example_materials`: eight tiles in front of a checkered wall, one for each material setting to compare,
 drawn from one quad and one SPIR-V.
@@ -35,7 +35,7 @@ drawn from one quad and one SPIR-V.
 - It runs with 4 samples per pixel, `pipelineCacheFile` `materials_pipelines.bin`, `defaultStages()` with
   Opaque's and Transparent's `depth` set, and `verbose` exactly when its one argument is `--verbose`; any
   other arguments are ignored.
-- The material is `example/materials/tile_material.slang`, for the Standard model, built to
+- The material is `graphics/examples/materials/tile_material.slang`, for the Standard model, built to
   `shaders/tile.spv`.
   Its block is `TileParameters { float4 albedoAlpha; float4 roughnessMetalness; float4 pattern; }`, 48
   bytes, matched by a C++ struct checked against its layout header with `NGEN_CHECK_MATERIAL_SIZE` and,

@@ -23,7 +23,7 @@ the debug APK.
 - `example_triangle` is built as the shared library `libmain.so`, the only example the APK packages,
   hosted by `org.ngen.example.ExampleActivity`, a subclass of SDL's `SDLActivity` whose `getLibraries()`
   returns only `main`, because SDL is linked statically into it.
-- The Gradle project is `example/android/`, built with its Gradle wrapper
+- The Gradle project is `graphics/examples/android/`, built with its Gradle wrapper
   (`gradlew assembleDebug`). It pins NDK `30.0.16248370`, CMake `4.1.2`, `compileSdk` and
   `targetSdk` 37, `minSdk` 29 (the first Android release that requires Vulkan 1.1 on 64-bit
   devices), and the ABI `arm64-v8a` only. Its native build is the repository's root
@@ -44,7 +44,7 @@ the debug APK.
   its own native build (`Debug` for debug, `RelWithDebInfo` for release), wired per variant in
   `onVariants`, because the native build writes the shaders into the assets folder and the Variant
   API exposes no native-build output. The release variant does not package the layer.
-- SDL's Java sources (`org.libsdl.app`) are copied into `example/android/` from SDL
+- SDL's Java sources (`org.libsdl.app`) are copied into `graphics/examples/android/` from SDL
   `release-3.2.30`, the tag the native build fetches, unmodified, with SDL's licence beside them.
 - The activity takes every orientation, respecting the user's rotation lock: the manifest asks
   for `fullSensor`, and SDL requests `fullUser` once the window exists. It declares the
@@ -57,13 +57,13 @@ the debug APK.
 
 ## Modules and interfaces
 
-### Android project  (example/android/)
+### Android project  (graphics/examples/android/)
 
 The Gradle project: builds the native library, packages it with its assets and validation layer, and
 checks the debug APK.
 
 **Acceptance:**
-- `gradlew assembleDebug` in `example/android/` produces an APK holding
+- `gradlew assembleDebug` in `graphics/examples/android/` produces an APK holding
   `lib/arm64-v8a/libmain.so`, `lib/arm64-v8a/libVkLayer_khronos_validation.so` and
   `assets/shaders/triangle.spv`, with `minSdkVersion` 29 and a required
   `android.hardware.vulkan.version` `0x401000` feature in its manifest.

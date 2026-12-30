@@ -6,7 +6,7 @@ project(ngen LANGUAGES CXX)
 # For the tests that add ngen to a project of their own, as a game does.
 set(NGEN_ROOT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 
-option(NGEN_BUILD_EXAMPLE   "Build the example application." ON)
+option(NGEN_BUILD_EXAMPLES  "Build the examples." ON)
 option(NGEN_BUILD_TESTS     "Build the unit tests." ON)
 # A library for desktop development builds: it compiles Slang in the running game.
 set(NGEN_MATERIAL_RELOAD_DEFAULT ON)
@@ -32,7 +32,3 @@ endif()
 
 add_subdirectory(platform)
 add_subdirectory(graphics)
-
-if (NGEN_BUILD_EXAMPLE)
-    add_subdirectory(example)
-endif()

@@ -1,8 +1,8 @@
 # example
 The examples: small applications that each draw one scene through ngen, as ngen's visual check.
 
-- **Spec:** [documents/specs/examples/](../documents/specs/examples/README.md), what the examples share and each example's definition.
-- **Targets**, built when `NGEN_BUILD_EXAMPLE` is on; run each from its build folder, as the root readme says:
+- **Spec:** [documents/specs/examples/](../../documents/specs/examples/README.md), what the examples share and each example's definition.
+- **Targets**, built when `NGEN_BUILD_EXAMPLES` is on; run each from its build folder, as the root readme says:
   - `example_triangle` (`triangle/`): a vertex-coloured triangle. The Android APK packages this one.
   - `example_sprites` (`sprites/`): textured sprites. Not built for Android.
   - `example_mesh` (`mesh/`): a lit, turning die with glowing spots, the sprites over it, and a square showing the same
@@ -31,7 +31,7 @@ The examples: small applications that each draw one scene through ngen, as ngen'
   Slang source or any of ngen's material and lighting shaders. To try it, run one from its build folder and edit its
   material, such as `mesh/mesh_material.slang`. On Windows the examples have no console, so pipe what they print to see the errors
   of an edit that does not compile, or changes the parameter layout; run this in PowerShell from
-  `build/windows/example/Debug`:
+  `build/windows/graphics/examples/Debug`:
 
   ```
   ./example_mesh 2>&1 | Out-Host

@@ -32,8 +32,9 @@ with, gets the third-party packages, and adds the modules.
 - A module is a root folder with a `CMakeLists.txt` that adds its libraries: `platform/` (`ngen_platform`,
   and `ngen_platform_sdl` in `platform/sdl/`), then `graphics/`, which adds `rhi/` (`ngen_rhi`),
   `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and `material_reload/`
-  (`ngen_material_reload`), in that order. `example/` is added after the modules. A library's folder is its
-  target's name without `ngen_`; the target keeps the prefix.
+  (`ngen_material_reload`), in that order. `graphics/` then adds `examples/`, its examples. A module's
+  examples are in its own `examples/` folder; an example that combines modules belongs in a root
+  `examples/`. A library's folder is its target's name without `ngen_`; the target keeps the prefix.
 - A build file or test script names only paths inside its own library's folder. What another library needs
   from it (shaders, private headers for tests, test shaders and scripts) is given by the library that owns
   it, as a target's usage requirement or one variable or property that the owner sets. A script run with
@@ -49,7 +50,7 @@ with, gets the third-party packages, and adds the modules.
   `cmake/`.
 - `graphics/CMakeLists.txt` includes the material reload script whether or not that library is built, so
   `ngen_use_material_reload` can always be called.
-- The options are `NGEN_BUILD_TESTS` (default ON), `NGEN_BUILD_EXAMPLE` (default ON) and
+- The options are `NGEN_BUILD_TESTS` (default ON), `NGEN_BUILD_EXAMPLES` (default ON) and
   `NGEN_BUILD_MATERIAL_RELOAD`. A test target is built only when `NGEN_BUILD_TESTS` is on.
 - Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
   with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools
@@ -69,62 +70,9 @@ Configures ngen as a whole. It owns the options, the package fetching and the li
 
 ## Pending changes
 
-### Graphics examples  [ready]
-
-**Blocked by:** none
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** The examples all draw through the graphics module, so they move into it: `example/` becomes
-`graphics/examples/`. The option that builds them takes the plural name every module's examples share.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "`example/` is added after the modules." with "`graphics/` then
-  adds `examples/`, its examples. A module's examples are in its own `examples/` folder; an example that
-  combines modules belongs in a root `examples/`."
-- **Replace** (Constraints and key decisions): "`NGEN_BUILD_EXAMPLE` (default ON)" with "`NGEN_BUILD_EXAMPLES`
-  (default ON)".
-
-**Migration:**
-- Move with `git mv`, so history follows: `example` → `graphics/examples`, the Android project included.
-- The untracked `example/android/local.properties` moves with it by hand, where the machine has one.
-- At the fold, the main session rewrites `example/` paths, the examples' build output path and
-  `NGEN_BUILD_EXAMPLE` in every spec outside this file's pending changes, the readmes and `CLAUDE.md`, with
-  one script that changes nothing else, and repairs relative links the move breaks.
-
-**Read first:** `CMakeLists.txt`, `graphics/CMakeLists.txt`, `example/CMakeLists.txt`,
-`example/android/app/build.gradle`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `example/` | modify | code |
-| `CMakeLists.txt`, `graphics/CMakeLists.txt` | modify | code |
-| `example/android/app/build.gradle`: the path of the root `CMakeLists.txt` | modify | code |
-| `.gitignore`: the Android project's paths | modify | config |
-| `.clang-tidy`: its header filter no longer names `example/` | modify | config |
-| `cmake/dependencies.cmake`: the comment naming the Android project | modify | code |
-| The test scripts that set `NGEN_BUILD_EXAMPLE` | modify | code |
-
-**Fixed:** target names (`example_mesh` and the others), test names, the C++ namespace `example`, the Android
-application ID.
-**Free:** nothing beyond private CMake names.
-**Guardrails:**
-- `graphics/CMakeLists.txt` adds the examples last, because they link every graphics library.
-- An example's shader paths stay relative to its program's folder, so each still runs from there.
-
-**Done when:**
-- *Agent-checkable:* `ctest -N` lists the same tests as before the change, and all pass, the `allocation` ones
-  included · the Android APK builds · no tracked file outside Markdown names `example/` as a root folder or
-  `NGEN_BUILD_EXAMPLE` without its `S`
-- *Human check:* run `example_mesh` from `build/windows/graphics/examples/Debug/`; it looks as it did before.
-
-**Delegation:** Sonnet implementer, full review. A folder move with one option renamed, but it touches the build
-every example shares.
-
 ### Modules as projects  [ready]
 
-**Blocked by:** [Build](build.md) › `Graphics examples`, [Android example](example_android.md)
+**Blocked by:** [Android example](example_android.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** Each module becomes a CMake project of its own. Someone who wants one module adds or configures that

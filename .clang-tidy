@@ -45,5 +45,5 @@ CheckOptions:
 # matched by their module's folder, whatever the checkout is named. Fetched dependencies have
 # folders of those names too (SDL's core and audio), so build folders, which hold them, are excluded
 # explicitly.
-HeaderFilterRegex: '.*/(core|platform|graphics|audio|example)/.*'
+HeaderFilterRegex: '.*/(core|platform|graphics|audio)/.*'
 ExcludeHeaderFilterRegex: '.*/(build|cmake-build-[^/]*|_deps)/.*'

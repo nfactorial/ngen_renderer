@@ -50,7 +50,7 @@ maximum asked for, and n is the samples asked for.
 
 ## Modules and interfaces
 
-### Upscaled example  (example/upscaled/)
+### Upscaled example  (graphics/examples/upscaled/)
 
 `example_upscaled`: reads its arguments, loads its material, creates the die and the textures that follow the render size, and
 draws the frame above.
@@ -88,7 +88,7 @@ draws the frame above.
   `makeProjection` of W × H, the shape the die is seen in once stretched.
 - The list of action 0 has the *Tunables*' ambient colour and one white directional light of direction (−0.4, −1, −0.6) and the
   *Tunables*' intensity, which lights the die.
-- The material is `example/upscaled/die_material.slang`, for the Standard model with two UV sets, built to `shaders/die.spv`, and
+- The material is `graphics/examples/upscaled/die_material.slang`, for the Standard model with two UV sets, built to `shaders/die.spv`, and
   named for "Scene" alone. Its block is `DieParameters { float4 albedoRoughness; float4 spotAlbedo; }`, 32 bytes (rgb the die's
   albedo and a its roughness; rgb the spots' albedo, a 0), then `Texture2D<float4> spots` and `SamplerState spotsSampler`, checked
   against its layout header as the other examples' are. Its albedo is the `lerp` from the die's to the spots' by the texture's

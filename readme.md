@@ -11,7 +11,7 @@ interface (the RHI).
 - [`ngen_renderer`](graphics/renderer/readme.md): the renderer games draw through, with its render graph, materials and tone mapper.
 - [`ngen_material_reload`](graphics/material_reload/readme.md): for desktop development builds, reloads a running game's
   materials when their Slang source is saved.
-- [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with
+- [`graphics/examples`](graphics/examples/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with
   glowing spots, a tile of each material blend mode, a grid of cubes that are instances of one material, glowing cubes
   with bloom and tone mapping, a die lit in real units, and a die drawn below the window's resolution and upscaled,
   through the above.
@@ -31,7 +31,7 @@ cmake --preset windows        # or: cmake --preset macos
 cmake --build --preset windows
 ```
 The examples (`example_triangle`, `example_sprites`, `example_mesh`, `example_materials`, `example_instances`,
-`example_post_effects`, `example_photometric`, `example_upscaled`) are written to `build/windows/example/Debug/`; all
+`example_post_effects`, `example_photometric`, `example_upscaled`) are written to `build/windows/graphics/examples/Debug/`; all
 but `example_sprites` have their compiled shaders in a `shaders` folder beside them. Run those
 from that folder, as they load their shader by relative path.
 
@@ -45,7 +45,7 @@ reports the missing file and exits with status 1, and the same for the materials
 shader of `example_post_effects`.
 
 Options (pass with `-D<option>=ON|OFF`):
-- `NGEN_BUILD_EXAMPLE` (default ON): the example applications.
+- `NGEN_BUILD_EXAMPLES` (default ON): the example applications.
 - `NGEN_BUILD_MATERIAL_RELOAD` (default ON, and OFF for Android and iOS): `ngen_material_reload`, which needs the Vulkan
   SDK's Slang library.
 
@@ -58,8 +58,8 @@ file it imports, and everything drawn with it changes within about a second. An 
 changes the material's parameter layout, is reported with its error and the old look stays. A changed layout needs the
 game built again.
 
-**To try it**, run an example from `build/windows/example/Debug` in PowerShell and, while it runs, edit
-`example/mesh/mesh_material.slang`. The pipe shows the errors, as the examples open no console on Windows:
+**To try it**, run an example from `build/windows/graphics/examples/Debug` in PowerShell and, while it runs, edit
+`graphics/examples/mesh/mesh_material.slang`. The pipe shows the errors, as the examples open no console on Windows:
 ```
 ./example_mesh 2>&1 | Out-Host
 ```

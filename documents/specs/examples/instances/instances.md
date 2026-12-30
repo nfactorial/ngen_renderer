@@ -24,7 +24,7 @@ own colour, roughness and texture, sharing one shader and pipeline. It is a `Sce
 
 ## Modules and interfaces
 
-### Instances example  (example/instances/)
+### Instances example  (graphics/examples/instances/)
 
 `example_instances`: 96 cubes, 12 columns by 8 rows, all instances of one Standard material, told apart by
 their own parameter values and textures.
@@ -32,7 +32,7 @@ their own parameter values and textures.
 **Requirements:**
 - It runs with 4 samples per pixel and `defaultStages()` with Opaque's `depth` set, and otherwise with the
   default options.
-- The material is `example/instances/cube_material.slang`, for the Standard model, built to `shaders/cube.spv`.
+- The material is `graphics/examples/instances/cube_material.slang`, for the Standard model, built to `shaders/cube.spv`.
   Its block is
   `CubeParameters { float4 albedo; float4 roughnessMetalness; }`, 32 bytes, then `Texture2D<float4> pattern`
   and `SamplerState patternSampler`. Its albedo is `albedo.rgb` times the pattern's rgb at `uv0`, its alpha 1,

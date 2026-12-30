@@ -32,7 +32,7 @@ transparency and repeating texture coordinates. It is a `Scene` run by the
 
 ## Modules and interfaces
 
-### Sprites example  (example/sprites/)
+### Sprites example  (graphics/examples/sprites/)
 
 `example_sprites`: creates the two textures and the sampler and draws the three sprites.
 

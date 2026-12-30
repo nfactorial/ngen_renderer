@@ -14,10 +14,10 @@ cmake-build*
 CMakeUserPresets.json
 
 # Android example: Gradle and native build output, and the machine's SDK location
-example/android/.gradle/
-example/android/build/
-example/android/app/build/
-example/android/app/.cxx/
-example/android/local.properties
+graphics/examples/android/.gradle/
+graphics/examples/android/build/
+graphics/examples/android/app/build/
+graphics/examples/android/app/.cxx/
+graphics/examples/android/local.properties
 *.so
 *.apk

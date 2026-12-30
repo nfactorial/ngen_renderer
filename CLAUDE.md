@@ -36,7 +36,7 @@ ctest --test-dir build/macos --output-on-failure
 **Android** (the example APK; builds on Windows and macOS, and needs no test run):
 
 ```
-cd example/android
+cd graphics/examples/android
 ./gradlew assembleDebug        # gradlew.bat on Windows
 ```
 
@@ -45,9 +45,9 @@ layer and `shaders/triangle.spv`, and its manifest has `minSdkVersion` 29 and th
 
 Setup, once per machine: install Android Studio (or the command-line SDK) with the SDK platform 37, NDK
 `30.0.16248370` and CMake `4.1.2`, and a JDK that has `jlink` (Android Studio's bundled JDK does). Point Gradle at
-the SDK with `sdk.dir=<path>` in `example/android/local.properties` or the `ANDROID_HOME` environment variable;
+the SDK with `sdk.dir=<path>` in `graphics/examples/android/local.properties` or the `ANDROID_HOME` environment variable;
 neither is committed. The build needs the Vulkan SDK on the host too, for `slangc` (`VULKAN_SDK`), and downloads
-the Khronos validation layer once. The APK is `example/android/app/build/outputs/apk/debug/app-debug.apk`;
+the Khronos validation layer once. The APK is `graphics/examples/android/app/build/outputs/apk/debug/app-debug.apk`;
 install it on a connected phone with `adb install -r` of that path, and read validation messages with `adb logcat`.
 
 ## C++ guidelines

@@ -9,7 +9,7 @@
 
 The examples are ngen's visual checks: small executables, each a window that draws one scene
 through ngen and keeps drawing it as the window is resized, minimised and restored. This spec is
-what they share: the static library `example_support` in `example/support/`, which creates the SDL
+what they share: the static library `example_support` in `graphics/examples/support/`, which creates the SDL
 window, the Vulkan device and the renderer and ties them to a scene, and the rules every example
 keeps. It mounts eight scenes, each with its own spec and executable: the
 [triangle](triangle/triangle.md), the [sprites](sprites/sprites.md), the [mesh](mesh/mesh.md), the
@@ -131,7 +131,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
   and the scene, and gives its tests the names that spec gives for a fixture that holds the class. The tests of a
   material's output, labelled `gpu`, draw it through that spec's `ngen_renderer_test_support`, with
   parameters made by `parameterBytes`.
-- `example/CMakeLists.txt` sets up every scene's test program with `example_add_scene_tests`, and every test that runs
+- `graphics/examples/CMakeLists.txt` sets up every scene's test program with `example_add_scene_tests`, and every test that runs
   an example with a compiled file missing with `example_add_missing_file_test`. Each is given only what differs between
   scenes:
   - `example_add_scene_tests(<target> EXAMPLE <example> SOURCES <file>... DEFINITIONS <definition>... [GPU_TESTS <pattern>])`:
@@ -160,7 +160,7 @@ keeps. It mounts eight scenes, each with its own spec and executable: the
 
 ## Modules and interfaces
 
-### Example support  (example/support/)
+### Example support  (graphics/examples/support/)
 
 Shared by every example: starts SDL, creates the window, device and renderer, runs the frame loop,
 turns material reloading on, reports failures, loads shaders, saves and loads the pipeline cache, and
@@ -171,45 +171,45 @@ examples share.
 **Interface:**
 - `enum class FrameStep { Continue, Wait, Fail }` and
   `FrameStep frameStep(const std::expected<FrameResult, ngen::Error>&)`, in
-  `example/support/frame_step.h`, in namespace `example`, including no SDL header: `Presented` is
+  `graphics/examples/support/frame_step.h`, in namespace `example`, including no SDL header: `Presented` is
   `Continue`; `Skipped` and a `SurfaceLost` error are `Wait`; any other error is `Fail`. The frame
   loop acts on it: on `Wait` it waits for events before the next frame, on `Fail` it stops and
   reports the error.
 - `drawFrame(Scene&, renderer::Renderer&, SceneFrame&, platform::PixelSize) → std::expected<FrameStep, ngen::Error>`,
-  in `example/support/draw_frame.h`: one frame of the frame loop: it clears the frame, has the scene draw
+  in `graphics/examples/support/draw_frame.h`: one frame of the frame loop: it clears the frame, has the scene draw
   into it for a window of that size, and renders its list and actions. It returns `Continue` or `Wait`, as
   `frameStep` says of the render, and never `Fail`: the render's error is returned in its place, as is the
   scene's when its `draw` fails, and then nothing is rendered.
-- `loadShader(path)`, in `example/support/shader.h`: a compiled shader's bytes, the path being relative to the
+- `loadShader(path)`, in `graphics/examples/support/shader.h`: a compiled shader's bytes, the path being relative to the
   working directory, or on Android to the APK's assets; `NotFound`, naming the path, when it cannot be read.
-- `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `example/support/projection.h`: the
+- `makeProjection(platform::PixelSize) → renderer::Matrix4`, in `graphics/examples/support/projection.h`: the
   perspective projection scenes with a camera share.
 - `multiply(a, b)` (b applied first), `translation`, `scaling`, `rotationX`, `rotationY` and `rotationZ`,
-  in `example/support/matrix.h`: `renderer::Matrix4` transforms, angles in radians, counter-clockwise seen
+  in `graphics/examples/support/matrix.h`: `renderer::Matrix4` transforms, angles in radians, counter-clockwise seen
   from the axis's positive end.
 - `Vertex`, the materials' vertex layout with one UV set, `TwoUvVertex`, the layout with two (a `Vertex` then
-  `uv1`, stride 56), and `createFilledBuffer(device, usage, data)`, in `example/support/geometry.h`: a buffer of
+  `uv1`, stride 56), and `createFilledBuffer(device, usage, data)`, in `graphics/examples/support/geometry.h`: a buffer of
   that usage holding `data`; on failure nothing is left on the device.
-- `cubeVertices()` and `cubeIndices()`, in `example/support/geometry.h`: the shared cube, 24
+- `cubeVertices()` and `cubeIndices()`, in `graphics/examples/support/geometry.h`: the shared cube, 24
   `Vertex` values and 36 `uint32_t` indices.
-- `createCubeBuffers(device)`, in `example/support/geometry.h`: the shared cube in two buffers, a
+- `createCubeBuffers(device)`, in `graphics/examples/support/geometry.h`: the shared cube in two buffers, a
   `CubeBuffers { rhi::BufferHandle vertices; rhi::BufferHandle indices; }`, which the caller destroys; on failure
   nothing is left on the device.
-- `createDieBuffers(device)`, in `example/support/die.h`: the shared die in two buffers, a `CubeBuffers`, which the
+- `createDieBuffers(device)`, in `graphics/examples/support/die.h`: the shared die in two buffers, a `CubeBuffers`, which the
   caller destroys; on failure nothing is left on the device. `createDieSpots(device)`, there too: its spots'
   texture, which the caller destroys.
-- `textureSize(window)`, in `example/support/texture.h`: the size of a texture that follows the window: the window's, each
+- `textureSize(window)`, in `graphics/examples/support/texture.h`: the size of a texture that follows the window: the window's, each
   side at least 1 and at most `kMaxTextureSize`.
-- `createFilledTexture(device, description, pixels)`, in `example/support/texture.h`: a texture of that
+- `createFilledTexture(device, description, pixels)`, in `graphics/examples/support/texture.h`: a texture of that
   description holding `pixels`; on failure nothing is left on the device.
-- `parameterBytes(parameters)`, in `example/support/parameters.h`: the bytes of a trivially copyable struct or class
+- `parameterBytes(parameters)`, in `graphics/examples/support/parameters.h`: the bytes of a trivially copyable struct or class
   (a `std::array` is one), as the `std::vector<std::byte>` a material's `parameters` takes; any other type, such as a
   scalar, a pointer, a C array, an enum or a union, fails to compile.
-- `opaqueDepthConfiguration()`, in `example/support/scene.h`: the default `RendererConfiguration` with depth in
+- `opaqueDepthConfiguration()`, in `graphics/examples/support/scene.h`: the default `RendererConfiguration` with depth in
   the Opaque stage.
-- `makeMessageSink(verbose)`, in `example/support/message_sink.h`: the sink `run` gives the device.
+- `makeMessageSink(verbose)`, in `graphics/examples/support/message_sink.h`: the sink `run` gives the device.
 - `readPipelineCacheFile(path)` and `writePipelineCacheFile(path, data)`, in
-  `example/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
+  `graphics/examples/support/pipeline_cache_file.h`: the saved cache's bytes, none when there is no file; `Internal`,
   naming the path, when it cannot be read or written.
 
 **Requirements:**

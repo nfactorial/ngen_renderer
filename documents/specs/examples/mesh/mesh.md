@@ -31,7 +31,7 @@ drawn to, and the sprites drawn over it.
 - It draws the [Example application](../example.md)'s shared die, its two buffers written once at start-up. Its
   material and its mesh item have `vertexLayout` `TwoUvSets`.
 - The spots' texture is the shared die's. Its sampler has `Linear` filters and `ClampToEdge` addressing.
-- The material is `example/mesh/mesh_material.slang`, for the Standard model, built with
+- The material is `graphics/examples/mesh/mesh_material.slang`, for the Standard model, built with
   `ngen_compile_material` to `shaders/mesh.spv`. Its `ParameterBlock` at set 2 holds
   64 bytes of values: `float4 albedoAlpha` (rgb albedo, a alpha), `float4 surface` (x roughness, y metalness,
   z index of refraction, w specular weight), `float4 specularColor` (rgb, a 0) and `float4 emissive` (rgb the spots'
@@ -62,10 +62,10 @@ drawn to, and the sprites drawn over it.
 
 ## Modules and interfaces
 
-### Mesh example  (example/mesh/)
+### Mesh example  (graphics/examples/mesh/)
 
 `example_mesh`: loads the die's material, creates its buffers, textures, sampler and material, and draws
-the turning, lit die, its second view and the sprites over it. The sprites' code stays in `example/sprites/` and is
+the turning, lit die, its second view and the sprites over it. The sprites' code stays in `graphics/examples/sprites/` and is
 compiled into `example_mesh` too.
 
 **Requirements:**

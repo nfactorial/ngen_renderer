@@ -13,3 +13,8 @@ add_subdirectory(renderer)
 if (NGEN_BUILD_MATERIAL_RELOAD)
     add_subdirectory(material_reload)
 endif()
+
+# Last, because the examples link every graphics library.
+if (NGEN_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()

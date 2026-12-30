@@ -48,7 +48,7 @@ is each side halved, rounded up.
 
 ## Modules and interfaces
 
-### Post effects example  (example/post_effects/)
+### Post effects example  (graphics/examples/post_effects/)
 
 `example_post_effects`: loads its material and its effects' shader, creates the cubes, the effects' pipelines and
 the textures that follow the window's size, and draws the frame above.
@@ -64,13 +64,13 @@ the textures that follow the window's size, and draws the frame above.
   `create`. The camera looks down −Z from (0, 0, 5) with `makeProjection` of the Scene texture's size. Ambient is
   (0.05, 0.05, 0.05), and one white directional light of direction (−0.4, −1, −0.6) and the *Tunables*' intensity lights
   every cube.
-- The cubes are one Standard material, `example/post_effects/glow_material.slang`, built to `shaders/glow.spv`, and
+- The cubes are one Standard material, `graphics/examples/post_effects/glow_material.slang`, built to `shaders/glow.spv`, and
   four instances of it, drawn in "Scene" alone. Its block is
   `GlowParameters { float4 albedo; float4 roughnessMetalness; float4 emissive; }`, 48 bytes (rgb and a 1; x and y; rgb
   the glow's colour, a its strength), with no resources, checked against its layout header as the other examples'
   are. Cubes 0, 2 and 4 are grey, albedo (0.5, 0.5, 0.5), roughness 0.4, with no emissive. Cubes 1 and 3 are albedo
   (0.05, 0.05, 0.05), roughness 0.6, and glow orange (1, 0.35, 0.05) and blue (0.1, 0.4, 1) at the *Tunables*' glow strength.
-- The effects are one Slang module, `example/shaders/post_effects.slang`, built to `shaders/post_effects.spv`, with
+- The effects are one Slang module, `graphics/examples/shaders/post_effects.slang`, built to `shaders/post_effects.spv`, with
   the vertex entry `vertexMain` and the fragment entries `brightMain`, `blurMain` and `toneMapMain`. `vertexMain` makes
   one triangle covering the target from the vertex index, which it reads as `SV_VulkanVertexID`, with (u, v) (0, 0) at
   the target's top left and (1, 1) at its bottom right, and applies the frame group's rotation to its clip position.

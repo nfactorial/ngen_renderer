@@ -42,7 +42,7 @@ V × H, V being W halved, rounded up.
 
 ## Modules and interfaces
 
-### Photometric example  (example/photometric/)
+### Photometric example  (graphics/examples/photometric/)
 
 `example_photometric`: loads its material, creates the die, the tone mapper and the textures that follow the window's size,
 and draws the frame above.
@@ -54,7 +54,7 @@ and draws the frame above.
 - It draws the [Example application](../example.md)'s shared die, with its spots' texture and a sampler of `Linear` filters and
   `ClampToEdge` addressing. Both views draw it with the same `world`, Rx(0.5 rad) × Ry(ωt), ω being the *Tunables*' turn speed and
   t the seconds since `create`, from the same camera: at (0, 0, 3) looking down −Z, with `makeProjection` of V × H.
-- The material is `example/photometric/ivory_material.slang`, for the Standard model with two UV sets, built to
+- The material is `graphics/examples/photometric/ivory_material.slang`, for the Standard model with two UV sets, built to
   `shaders/ivory.spv`, and named for "View" alone. Its block is
   `IvoryParameters { float4 albedoRoughness; float4 spotAlbedo; float4 glow; }`, 48 bytes (rgb the die's albedo and a its roughness;
   rgb the spots' albedo, a 0; rgb the glow's colour, a its luminance in nits), then `Texture2D<float4> spots` and
