@@ -1,4 +1,4 @@
-# Spec: platform, rhi-vulkan. Behaviour changes go through them.
+# Spec: build, platform, rhi-vulkan. Behaviour changes go through them.
 # Third-party dependencies.
 #
 # SDL3: an installed SDL3 (found through its CMake config package, e.g. via CMAKE_PREFIX_PATH or SDL3_DIR)

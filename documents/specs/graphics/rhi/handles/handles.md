@@ -69,3 +69,7 @@ destroyed values until they are finished with.
 - `remove` called twice on one handle returns the value the first time and empty the second.
 - Insert A and B in a `RetiringPool`, retire A at 1 and B at 2: `live()` is 0, `retired()` 2;
   `freeFinished(1)` leaves `retired()` 1; `freeFinished(2)` leaves 0.
+
+## Pending changes
+
+### Core in the repository  (in [Build](../../../build.md))

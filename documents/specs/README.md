@@ -9,6 +9,7 @@ backend) and renderer.
 
 ## Specs
 
+- [Build](build.md): the root CMake project: the module folders, options, presets and package fetching.
 - [Platform](platform/platform.md): the window interface (native handles, pixel size, resize and suspend events), its SDL3 implementation, and `ngen::Error`.
 - [RHI](graphics/rhi/README.md): the backend-neutral device and command list, with its handles, descriptions, barrier model and binding rules.
 - [RHI command state](graphics/rhi_command_state.md): the frame state and command rules every command list shares.
@@ -21,6 +22,10 @@ backend) and renderer.
 - [Android example](example_android.md): the Gradle project that packages the triangle example as an APK, with the validation layer in debug builds.
 
 ## Not yet planned
+
+### Milestone: One ngen repository
+
+Check: from `audio/`, configure, build and test with the commands in `audio/CLAUDE.md`, and see no Vulkan or SDL in the output; then do the same from `graphics/` and run `example_mesh`. Repeat both on the Mac.
 
 ### Later
 

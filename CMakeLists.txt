@@ -1,3 +1,4 @@
+# Spec: build. Behaviour changes go through it.
 cmake_minimum_required(VERSION 3.24)
 
 project(ngen_renderer LANGUAGES CXX)

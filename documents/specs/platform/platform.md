@@ -21,8 +21,7 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - `SdlWindow`, the SDL3 implementation, for Windows, macOS, Android and iOS.
 - `runEventLoop`, the SDL event loop for one `SdlWindow`, in the SDL target.
 - `FakeWindow`, a scriptable implementation for tests.
-- The project-wide build settings the first ngen modules need: C++23, the Visual Studio 2022
-  preset, SDL3, and GoogleTest with CTest.
+- Finding or fetching SDL3.
 
 **Out (non-goals):**
 - Input (keyboard, mouse, touch, controllers): games use SDL directly.
@@ -50,19 +49,10 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - Building `ngen_platform` alone compiles no SDL source and needs no SDL3 include path.
 - Every target that creates an `SdlWindow` (the platform, RHI Vulkan and renderer tests, the
   examples) links `ngen::platform_sdl`.
-- The whole project builds as C++23 (`CMAKE_CXX_STANDARD 23`, required, no extensions).
-- The Windows configure preset uses the "Visual Studio 17 2022" generator, x64; the macOS preset
-  uses Ninja, Debug. Both platforms are supported.
 - SDL3 is found as an installed CMake package, or else fetched and built statically; an Android
   build always fetches it, because SDL checks at launch that its Java and native code are the
   same release. The fetch is pinned to `release-3.2.30`, with SDL's test library off.
-- The Android build uses the NDK's toolchain, the Vulkan headers and `libvulkan` of the NDK's
-  sysroot, and the host's `slangc`; it builds no test target.
-- Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
-  with `gtest_discover_tests`; checks of the build and its outputs are CMake scripts and tools registered with
-  `add_test`. `ctest` runs both. A test target is built only when the CMake
-  option `NGEN_BUILD_TESTS` is on (default ON), beside `NGEN_BUILD_EXAMPLE`. The test target is
-  `ngen_platform_tests`.
+- The test target is `ngen_platform_tests`.
 
 ## Modules and interfaces
 
@@ -241,3 +231,7 @@ A `Window` whose state and events a test sets directly.
 - After `suspend()`, `nativeWindow()` returns `SurfaceLost`; after `resume(h)`, it returns `h`, and
   `pollEvents` delivers `Suspended` then `Resumed` carrying the current size.
 - A second `pollEvents` call with nothing new appends nothing.
+
+## Pending changes
+
+### Core in the repository  (in [Build](../build.md))
