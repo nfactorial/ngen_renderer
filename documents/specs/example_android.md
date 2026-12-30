@@ -69,3 +69,7 @@ checks the debug APK.
   `android.hardware.vulkan.version` `0x401000` feature in its manifest.
 - With the build folder's `generated/validationLayer` deleted, `gradlew assembleDebug` fetches the
   layer again and passes.
+
+## Pending changes
+
+### Modules as projects  (in [Build](build.md))

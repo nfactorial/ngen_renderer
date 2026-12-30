@@ -25,12 +25,7 @@ backend) and renderer.
 
 ### Milestone: One ngen repository
 
-Check: from `audio/`, configure, build and test with the commands in `audio/CLAUDE.md`, and see no Vulkan or SDL in the output; then do the same from `graphics/` and run `example_mesh`. Repeat both on the Mac.
-
-- Shared arguments for child-project tests (change to `material-build` and `material-reload`): the generator and tool arguments that each test building a child project repeats, in `graphics/renderer/tests/CMakeLists.txt` and `graphics/material_reload/tests/CMakeLists.txt`, come from one list set beside `child_project.cmake`.
-- Child-project helpers in the parent test (change to `material-build`): `graphics/renderer/tests/material_parent.cmake` configures and builds with `child_project.cmake`'s `configureProject` and `expectBuilt` in place of commands of its own.
-- Users of the child-project script (change to `material-build`): the opening comment of `graphics/renderer/tests/child_project.cmake` says it serves any library's test scripts, the material reload ones included.
-- Spec line in the build files (change to `build`): the `CMakeLists.txt` of each library, of its tests, of `platform/sdl/` and of `example/` opens with the `# Spec:` line CLAUDE.md asks for.
+Check: from `audio/`, configure, build and test with the commands in `audio/CLAUDE.md`, and see no Vulkan or SDL in the output; do the same from `graphics/` and run `example_mesh`; then do the same from the root for the whole engine. Repeat all three on the Mac.
 
 ### Later
 
