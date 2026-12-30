@@ -5,11 +5,11 @@ nGen uses the Vulkan graphics API for cross-platform rendering, behind a small g
 interface (the RHI).
 
 # Modules
-- [`ngen_platform`](ngen_platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
-- [`ngen_rhi`](ngen_rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
-- [`ngen_rhi_vulkan`](ngen_rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
-- [`ngen_renderer`](ngen_renderer/readme.md): the renderer games draw through, with its render graph, materials and tone mapper.
-- [`ngen_material_reload`](ngen_material_reload/readme.md): for desktop development builds, reloads a running game's
+- [`ngen_platform`](platform/readme.md): the `Window` interface, its SDL3 implementation `SdlWindow` and a `FakeWindow` for tests.
+- [`ngen_rhi`](graphics/rhi/readme.md): the RHI (`Device`, `CommandList`, handles and descriptions) and a `FakeDevice` for tests.
+- [`ngen_rhi_vulkan`](graphics/rhi_vulkan/readme.md): the Vulkan implementation of the RHI, `VulkanDevice`.
+- [`ngen_renderer`](graphics/renderer/readme.md): the renderer games draw through, with its render graph, materials and tone mapper.
+- [`ngen_material_reload`](graphics/material_reload/readme.md): for desktop development builds, reloads a running game's
   materials when their Slang source is saved.
 - [`example`](example/readme.md): applications that draw a vertex-coloured triangle, textured sprites, a lit die with
   glowing spots, a tile of each material blend mode, a grid of cubes that are instances of one material, glowing cubes
@@ -97,7 +97,7 @@ Every `render` then looks for saved files, and reports an edit that fails on `st
 `ngen_use_material_reload` links the library, defines `NGEN_MATERIAL_RELOAD` and, on Windows, copies Slang's DLLs beside
 the game, in every configuration but `Release` and `MinSizeRel`. So a shipped game leaves out the Slang compiler, and
 Android and iOS builds do in every configuration. See the
-[`ngen_material_reload` readme](ngen_material_reload/readme.md) for the details.
+[`ngen_material_reload` readme](graphics/material_reload/readme.md) for the details.
 
 # Development
 This project is planned and built with [Claude Code](https://claude.com/claude-code) and the

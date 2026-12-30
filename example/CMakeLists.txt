@@ -348,7 +348,7 @@ if (NGEN_BUILD_TESTS)
             endforeach()
             target_link_libraries(example_allocation_tests PRIVATE example_support GTest::gtest_main)
             target_compile_definitions(example_allocation_tests PRIVATE
-                NGEN_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+                NGEN_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
                 NGEN_TEST_CUBE_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_instances_shaders/cube.spv"
                 NGEN_TEST_MESH_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_mesh_shaders/mesh.spv"
                 NGEN_TEST_GLOW_MATERIAL_PATH="${CMAKE_CURRENT_BINARY_DIR}/example_post_effects_shaders/glow.spv"

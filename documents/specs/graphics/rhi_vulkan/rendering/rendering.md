@@ -25,12 +25,12 @@ survives a swap chain whose format changes, and the pipeline cache they are made
 
 ## Constraints and key decisions
 
-- It is internal to `ngen_rhi_vulkan` (under `ngen_rhi_vulkan/source/`), in namespace
+- It is internal to `ngen_rhi_vulkan` (under `graphics/rhi_vulkan/source/`), in namespace
   `ngen::rhi::vulkan`.
 
 ## Modules and interfaces
 
-### RenderPassCache  (ngen_rhi_vulkan/source/render_pass_cache.h)
+### RenderPassCache  (graphics/rhi_vulkan/source/render_pass_cache.h)
 
 Owns every `VkRenderPass` a device uses, made on first use and kept until the cache is destroyed.
 
@@ -59,7 +59,7 @@ Owns every `VkRenderPass` a device uses, made on first use and kept until the ca
   `DONT_CARE`, whose store op is the pass's colour store op, and whose layout is
   `COLOR_ATTACHMENT_OPTIMAL` throughout.
 
-### Pipeline  (ngen_rhi_vulkan/source/pipeline.h)
+### Pipeline  (graphics/rhi_vulkan/source/pipeline.h)
 
 A pipeline handle's resource: its layout and one `VkPipeline` per `AttachmentKind` it draws with, with its own copy of its shaders.
 
@@ -110,7 +110,7 @@ A pipeline handle's resource: its layout and one `VkPipeline` per `AttachmentKin
   both and none for `R8G8B8A8_UNORM` or for `R16G16B16A16_SFLOAT` with 4; after `variant` of either it has that
   one too.
 
-### PipelineCache  (ngen_rhi_vulkan/source/pipeline_cache.h)
+### PipelineCache  (graphics/rhi_vulkan/source/pipeline_cache.h)
 
 Owns the one `VkPipelineCache` every pipeline of a device is made with, and turns it to and from bytes
 that can be checked before a driver sees them.

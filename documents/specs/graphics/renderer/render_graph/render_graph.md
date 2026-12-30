@@ -31,7 +31,7 @@ Nothing that uses the graph writes a barrier or chooses a load op.
 ## Constraints and key decisions
 
 - Every public type is in namespace `ngen::renderer`. Public headers live under
-  `ngen_renderer/include/ngen/renderer/` and are included as `<ngen/renderer/…>`.
+  `graphics/renderer/include/ngen/renderer/` and are included as `<ngen/renderer/…>`.
 - The CMake target is `ngen_renderer`, alias `ngen::renderer`, depending on `ngen::rhi`. It
   takes no other dependency. The test target is `ngen_renderer_tests`, using GoogleTest,
   `ngen::rhi`'s `FakeDevice` and the target's shared check of what an error's message mentions.
@@ -41,7 +41,7 @@ Nothing that uses the graph writes a barrier or chooses a load op.
 
 ## Modules and interfaces
 
-### RenderGraph  (ngen_renderer/include/ngen/renderer/render_graph.h)
+### RenderGraph  (graphics/renderer/include/ngen/renderer/render_graph.h)
 
 Owns one frame's passes and resources, and turns their declarations into an ordered frame
 with every barrier and load op decided.

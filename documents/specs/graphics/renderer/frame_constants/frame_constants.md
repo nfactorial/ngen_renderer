@@ -33,7 +33,7 @@ fragment. What does not fit is an error, and the amounts used can be read at any
 
 ## Modules and interfaces
 
-### FrameConstants  (ngen_renderer/include/ngen/renderer/frame_constants.h)
+### FrameConstants  (graphics/renderer/include/ngen/renderer/frame_constants.h)
 
 Owns the memory and hands out references to the bytes copied into it.
 

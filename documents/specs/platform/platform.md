@@ -38,13 +38,13 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 - `ngen_platform` prints nothing; failures are returned as errors.
 - Every public type is in namespace `ngen::platform`, except `ngen::Error` and
   `ngen::ErrorCode`.
-- Public headers live under `ngen_platform/include/ngen/platform/` (and
-  `ngen_platform/include/ngen/error.h`), and the SDL target's under
-  `ngen_platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`,
+- Public headers live under `platform/include/ngen/platform/` (and
+  `platform/include/ngen/error.h`), and the SDL target's under
+  `platform/sdl/include/ngen/platform/`; all are included as `<ngen/platform/…>`,
   except `error.h`, included as `<ngen/error.h>`.
 - The CMake target `ngen_platform` (alias `ngen::platform`) holds `Error`, `Window` and `FakeWindow`
   and links no SDL3. `SdlWindow` and `runEventLoop` are in `ngen_platform_sdl` (alias
-  `ngen::platform_sdl`), in `ngen_platform/sdl/`, which links `ngen::platform` and SDL3 publicly,
+  `ngen::platform_sdl`), in `platform/sdl/`, which links `ngen::platform` and SDL3 publicly,
   because its public header includes SDL's.
 - Building `ngen_platform` alone compiles no SDL source and needs no SDL3 include path.
 - Every target that creates an `SdlWindow` (the platform, RHI Vulkan and renderer tests, the
@@ -56,7 +56,7 @@ tests. It also holds `ngen::Error`, the error type every ngen module returns.
 
 ## Modules and interfaces
 
-### Error  (ngen_platform/include/ngen/error.h)
+### Error  (platform/include/ngen/error.h)
 
 The value every ngen operation returns on failure: what kind of failure, and a message saying
 what failed and why.
@@ -69,7 +69,7 @@ what failed and why.
 **Requirements:**
 - `message` is never empty: `makeError` with an empty message gives "unspecified <Code> error".
 
-### Window  (ngen_platform/include/ngen/platform/window.h)
+### Window  (platform/include/ngen/platform/window.h)
 
 The interface a graphics backend and a game use to present to a window and follow its changes.
 
@@ -99,7 +99,7 @@ The interface a graphics backend and a game use to present to a window and follo
   those before the suspension.
 - A `Resized` event is delivered whenever the drawable size changes, including to and from 0.
 
-### SdlWindow  (ngen_platform/sdl/include/ngen/platform/sdl_window.h)
+### SdlWindow  (platform/sdl/include/ngen/platform/sdl_window.h)
 
 The SDL3 implementation of `Window`. It owns the SDL window; SDL itself stays initialised by
 the application.
@@ -116,7 +116,7 @@ the application.
   The handler is called on the thread pumping SDL's events, and `setSuspendHandler` itself is called
   only from that thread.
 - `createWith(const WindowDescription&, AddEventWatch)`, a free function in the internal header
-  `ngen_platform/sdl/source/sdl_window_internal.h` and a friend of `SdlWindow`, so it reaches the private
+  `platform/sdl/source/sdl_window_internal.h` and a friend of `SdlWindow`, so it reaches the private
   constructor: `create` with the given function in place of `SDL_AddEventWatch`. `AddEventWatch` is a
   function pointer of `SDL_AddEventWatch`'s type. `create` is `createWith` given `SDL_AddEventWatch`.
 
@@ -168,7 +168,7 @@ the application.
   returns `Internal` with SDL's error text, and no SDL window is left: `SDL_GetWindows` lists as many
   windows as before the call.
 
-### Event loop  (ngen_platform/sdl/include/ngen/platform/event_loop.h)
+### Event loop  (platform/sdl/include/ngen/platform/event_loop.h)
 
 Runs one window's event loop: pumps SDL's events into the `SdlWindow`, hands its window events
 and then a frame to the application, and keeps frames coming during a live resize. It owns
@@ -214,7 +214,7 @@ callbacks.
 - Once `runEventLoop` has returned, pushing `SDL_EVENT_WINDOW_EXPOSED` for the window calls
   neither callback.
 
-### FakeWindow  (ngen_platform/include/ngen/platform/fake_window.h)
+### FakeWindow  (platform/include/ngen/platform/fake_window.h)
 
 A `Window` whose state and events a test sets directly.
 

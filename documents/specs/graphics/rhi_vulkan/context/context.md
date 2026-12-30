@@ -28,7 +28,7 @@ Vulkan results to `ngen::Error`.
 
 ## Constraints and key decisions
 
-- It is internal to `ngen_rhi_vulkan` (under `ngen_rhi_vulkan/source/`), in namespace
+- It is internal to `ngen_rhi_vulkan` (under `graphics/rhi_vulkan/source/`), in namespace
   `ngen::rhi::vulkan`.
 - The instance requests API version 1.1.
 - Instance extensions: `VK_KHR_surface` and the one surface extension for the window kind the
@@ -65,7 +65,7 @@ Vulkan results to `ngen::Error`.
 
 ## Modules and interfaces
 
-### VulkanContext  (ngen_rhi_vulkan/source/vulkan_context.h)
+### VulkanContext  (graphics/rhi_vulkan/source/vulkan_context.h)
 
 Owns the Vulkan objects every other part of the device is created from, and destroys them in
 reverse order of creation.
@@ -87,7 +87,7 @@ reverse order of creation.
 - `create` expecting a window on a platform with no surface extension returns `Unsupported`.
 - A physical device supporting none of the depth formats fails `create` with `Unsupported`.
 
-### Device selection  (ngen_rhi_vulkan/source/device_selection.h)
+### Device selection  (graphics/rhi_vulkan/source/device_selection.h)
 
 The physical device, queue family, depth format and sample count choices, and what a device refuses for want of cube arrays
 or of a sample count, as pure functions of what the devices report, so they are tested without a GPU.
@@ -121,7 +121,7 @@ or of a sample count, as pure functions of what the devices report, so they are 
 - With no candidates at all, the result is an error.
 - With 1 and 4 supported, 8 and 4 choose 4, and 2 and 1 choose 1.
 
-### Surface  (ngen_rhi_vulkan/source/surface.h)
+### Surface  (graphics/rhi_vulkan/source/surface.h)
 
 What the build's platform needs to present: its surface extension, whether a queue family can
 present before a surface exists, and the surface made from a window's native handles.
@@ -134,7 +134,7 @@ present before a surface exists, and the surface made from a window's native han
 - `createSurface(VkInstance, const NativeWindow&) → std::expected<VkSurfaceKHR, ngen::Error>`:
   `Unsupported` for a window kind the build's platform does not use.
 
-### Vulkan results  (ngen_rhi_vulkan/source/vulkan_result.h)
+### Vulkan results  (graphics/rhi_vulkan/source/vulkan_result.h)
 
 Turns a failed Vulkan call into an `ngen::Error`, by the mapping in *Constraints*.
 

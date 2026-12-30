@@ -51,7 +51,7 @@ shader, pipelines, stored parameters and bind group, named by a handle.
 
 ## Modules and interfaces
 
-### MaterialStore  (ngen_renderer/include/ngen/renderer/material.h)
+### MaterialStore  (graphics/renderer/include/ngen/renderer/material.h)
 
 Owns the materials made on a device: for each, its shader, pipelines, place in the parameter storage
 and bind group, named by a handle.
@@ -304,7 +304,7 @@ parameters, with no `Warning` or `Error` message.
 - An `Unlit` material whose colour is (`uv0.x`, `uv1.x`, `uv1.y`), drawn on vertices whose second set differs from
   the first, shows both sets with `TwoUvSets`, and (`uv0.x`, `uv0.x`, `uv0.y`) on 48-byte vertices with `OneUvSet`.
 
-### ParameterStorage  (ngen_renderer/source/parameter_storage.h)
+### ParameterStorage  (graphics/renderer/source/parameter_storage.h)
 
 Owns the uniform buffers that blocks of parameters are kept in, and decides where in them each block
 goes. Internal to `ngen_renderer`.
@@ -339,7 +339,7 @@ goes. Internal to `ngen_renderer`.
 - After a page's 256 blocks are released and their frames finish, four blocks of 16384 bytes fit in it
   and `liveBuffers()` is unchanged.
 
-### VertexInput  (ngen_renderer/source/vertex_input.h)
+### VertexInput  (graphics/renderer/source/vertex_input.h)
 
 Says how a pipeline reads the vertices of each `VertexLayout`. Internal to `ngen_renderer`.
 

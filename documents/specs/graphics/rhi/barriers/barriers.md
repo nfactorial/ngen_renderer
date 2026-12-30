@@ -26,14 +26,14 @@ barrier value itself, and the rules every barrier must keep, checked by one shar
 - The types are in `ngen_rhi`'s `descriptions.h`, under namespace `ngen::rhi`.
 - `validate` returns `std::expected<void, ngen::Error>` and is `[[nodiscard]]`; a broken rule is
   `InvalidArgument`.
-- `ngen_allocation_counter` (`ngen_rhi/tests/allocation_counter.h`) is a CMake target of its own that a test program
+- `ngen_allocation_counter` (`graphics/rhi/tests/allocation_counter.h`) is a CMake target of its own that a test program
   links to count heap allocations. It replaces the global `operator new` and `operator delete`, aligned forms included,
   counts only on a thread, and only while, a test has counting on, includes nothing of ngen and builds with every
   toolchain.
 
 ## Modules and interfaces
 
-### Barriers  (ngen_rhi/include/ngen/rhi/descriptions.h)
+### Barriers  (graphics/rhi/include/ngen/rhi/descriptions.h)
 
 What a barrier is and the rules it keeps, independent of how a backend records it.
 

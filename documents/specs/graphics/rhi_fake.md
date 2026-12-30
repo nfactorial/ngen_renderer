@@ -31,7 +31,7 @@ rotate the surface on demand.
 
 ## Modules and interfaces
 
-### FakeDevice  (ngen_rhi/include/ngen/rhi/fake_device.h)
+### FakeDevice  (graphics/rhi/include/ngen/rhi/fake_device.h)
 
 A `Device` that keeps resources in retiring pools and records commands as values, for testing
 code built on the RHI.

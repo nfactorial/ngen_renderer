@@ -32,7 +32,7 @@ descriptions, barrier model and binding rules the contract is written in are its
 
 - No graphics API type or header appears in `ngen_rhi`'s public headers.
 - Every public type is in namespace `ngen::rhi`. Public headers live under
-  `ngen_rhi/include/ngen/rhi/` and are included as `<ngen/rhi/…>`.
+  `graphics/rhi/include/ngen/rhi/` and are included as `<ngen/rhi/…>`.
 - The CMake target is `ngen_rhi`, with the alias `ngen::rhi`; it depends on `ngen::platform` for
   `ngen::Error`, `NativeWindow` and `PixelSize`.
 - Functions that can fail return `std::expected<T, ngen::Error>` (or `std::expected<void, ngen::Error>`),
@@ -51,7 +51,7 @@ descriptions, barrier model and binding rules the contract is written in are its
 
 ## Modules and interfaces
 
-### Device  (ngen_rhi/include/ngen/rhi/device.h)
+### Device  (graphics/rhi/include/ngen/rhi/device.h)
 
 The abstract interface a backend implements: creating and destroying resources, and running
 frames that end by presenting to the swap chain.
@@ -191,7 +191,7 @@ frames that end by presenting to the swap chain.
   ended. A frame whose `endFrame` failed is counted like any other: once the GPU has finished whatever of it
   was submitted, and every frame before it.
 
-### CommandList  (ngen_rhi/include/ngen/rhi/command_list.h)
+### CommandList  (graphics/rhi/include/ngen/rhi/command_list.h)
 
 The abstract recorder for one frame's commands.
 

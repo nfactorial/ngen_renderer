@@ -63,7 +63,7 @@ surface provides.
 
 ## Modules and interfaces
 
-### Lights  (ngen_renderer/include/ngen/renderer/lighting.h)
+### Lights  (graphics/renderer/include/ngen/renderer/lighting.h)
 
 A view's light descriptions, their checks, and the bytes they are uploaded as.
 
@@ -116,7 +116,7 @@ A view's light descriptions, their checks, and the bytes they are uploaded as.
   intensity 1 and exposure 1e10, as light 1 of two, returns it naming light 1.
 - `exposureOf` gives 0.8333 for 0 and 2.543e-5 for 15. `candelaOf(800)` is 63.66.
 
-### Lighting shader module  (ngen_renderer/shaders/lighting/lighting.slang)
+### Lighting shader module  (graphics/renderer/shaders/lighting/lighting.slang)
 
 The Slang module that sums a light set at a surface point. A surface (a shading model's state at
 one point) provides its response to one light; this module turns each of the set's lights into a

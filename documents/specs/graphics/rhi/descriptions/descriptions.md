@@ -40,7 +40,7 @@ backend rejects the same descriptions with the same errors.
 
 ## Modules and interfaces
 
-### Descriptions  (ngen_rhi/include/ngen/rhi/descriptions.h)
+### Descriptions  (graphics/rhi/include/ngen/rhi/descriptions.h)
 
 The plain values that say what to create, and the rules they must keep.
 

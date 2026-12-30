@@ -55,7 +55,7 @@ presents. It keeps no game state between frames.
 - The sprite path is simple, not tuned for performance; `sprite_path.cpp` opens, after its spec
   line, with a comment saying so and naming its fixed budget and its neighbours-only batching,
   because a reader must not mistake it for the intended fast path.
-- The sprite shader is `ngen_renderer/shaders/sprite.slang`, with entry points `vertexMain` and
+- The sprite shader is `graphics/renderer/shaders/sprite.slang`, with entry points `vertexMain` and
   `fragmentMain`, compiled by the build with `slangc` to SPIR-V 1.3 (through the build's shared
   shader rule, as the example's shader is) and embedded in `ngen_renderer` as a byte array, so
   the renderer reads no file. It reads the vertex index as `SV_VulkanVertexID`, because
@@ -88,8 +88,8 @@ presents. It keeps no game state between frames.
   and groups through one made at creation, and each sprite pair's group has one of its own. The sprite path owns its
   shader, pipelines and instance buffers through one made at creation, released with the renderer, and keeps its device
   pointer and pipeline handles as plain values beside it. A creation that fails part-way frees what was created before it.
-- `render`'s steps are internal functions declared in `ngen_renderer/source/frame_steps.h`, in
-  namespace `ngen::renderer`; the renderer's test target has `ngen_renderer/source` on its include
+- `render`'s steps are internal functions declared in `graphics/renderer/source/frame_steps.h`, in
+  namespace `ngen::renderer`; the renderer's test target has `graphics/renderer/source` on its include
   path to test them on their own. The public headers declare none of them.
 - The renderer's `FakeDevice` tests share one fixture (a device, a renderer and a check that no
   unexpected message reached the sink) from a test header, with the helpers more than one area
@@ -118,7 +118,7 @@ presents. It keeps no game state between frames.
   Vulkan backend's offscreen test fixture: a `MaterialStore` they make is destroyed before that
   device, and the other handles they create are left to its destructor.
 - What more than one test program needs to draw a material into an image and read it back is in one
-  library target, `ngen_renderer_test_support` (`ngen_renderer/tests/`), made only when
+  library target, `ngen_renderer_test_support` (`graphics/renderer/tests/`), made only when
   `NGEN_BUILD_TESTS` is on: making filled buffers and uniform-buffer groups, and drawing with a
   given pipeline and material group under given lights, with the frame, pass and mesh data bound.
   It carries the include paths and libraries its headers need, so a target that links it names no
@@ -129,7 +129,7 @@ presents. It keeps no game state between frames.
 
 ## Modules and interfaces
 
-### Configuration  (ngen_renderer/include/ngen/renderer/configuration.h)
+### Configuration  (graphics/renderer/include/ngen/renderer/configuration.h)
 
 The fixed description of a renderer: its lighting path, its main stages, in order, and its stage
 lists that draw to textures.
@@ -162,7 +162,7 @@ lists that draw to textures.
 - A budget is a healthy size with room to spare, not the most a game was seen to use, because players reach frames that
   testing did not. The defaults are such a size for a smaller game; `usage()` shows how much of it is left over.
 
-### RenderList  (ngen_renderer/include/ngen/renderer/render_list.h)
+### RenderList  (graphics/renderer/include/ngen/renderer/render_list.h)
 
 One stage list's request for a frame: the draw items, mesh items and sprites, each in the order the game added
 them, and a camera for each stage that has one.
@@ -217,7 +217,7 @@ them, and a camera for each stage that has one.
   exactly its pipeline's `pushConstantSize`. The pipeline declares no `Pass` layout. The device checks what it is
   given; of what is asked here, the renderer checks only that `pushConstants` is of this frame.
 
-### Renderer  (ngen_renderer/include/ngen/renderer/renderer.h)
+### Renderer  (graphics/renderer/include/ngen/renderer/renderer.h)
 
 Turns render lists into a frame on the device: one render graph pass per stage that has
 draw items, mesh items or sprites, in stage order, each action's before the main stage list's.

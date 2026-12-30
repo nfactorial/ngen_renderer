@@ -27,7 +27,7 @@ look draws a full-screen item of its own in its place.
 - Its shader, pipeline and sampler are owned through the
   [Device resources](renderer/device_resources/device_resources.md) spec's `DeviceResources`, held in its hidden
   implementation because `DeviceResources` is internal to `ngen_renderer`.
-- Its shader is `ngen_renderer/shaders/tone_mapper.slang`, with entry points `vertexMain` and `fragmentMain`, compiled and
+- Its shader is `graphics/renderer/shaders/tone_mapper.slang`, with entry points `vertexMain` and `fragmentMain`, compiled and
   embedded in `ngen_renderer` as the sprite shader is, so it reads no file. It reads the vertex index as
   `SV_VulkanVertexID`.
 - Its output is sRGB encoded in the shader, because its targets store the values as they are given.
@@ -48,7 +48,7 @@ look draws a full-screen item of its own in its place.
 
 ## Modules and interfaces
 
-### ToneMapper  (ngen_renderer/include/ngen/renderer/tone_mapper.h)
+### ToneMapper  (graphics/renderer/include/ngen/renderer/tone_mapper.h)
 
 Owns the tone mapping shader, pipeline and sampler, and gives the draw items that use them.
 

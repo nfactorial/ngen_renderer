@@ -28,7 +28,7 @@ values until the frames that may use them have finished.
 
 ## Modules and interfaces
 
-### Handles  (ngen_rhi/include/ngen/rhi/handle.h, retiring_pool.h)
+### Handles  (graphics/rhi/include/ngen/rhi/handle.h, retiring_pool.h)
 
 Handles naming resources, the pool that issues and checks them, and the pool that also keeps
 destroyed values until they are finished with.

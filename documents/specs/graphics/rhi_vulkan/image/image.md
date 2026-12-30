@@ -22,12 +22,12 @@ together. It is the only owner of an image the Vulkan backend allocates.
 
 ## Constraints and key decisions
 
-- It is internal to `ngen_rhi_vulkan` (under `ngen_rhi_vulkan/source/`), in namespace
+- It is internal to `ngen_rhi_vulkan` (under `graphics/rhi_vulkan/source/`), in namespace
   `ngen::rhi::vulkan`.
 
 ## Modules and interfaces
 
-### Image  (ngen_rhi_vulkan/source/image.h)
+### Image  (graphics/rhi_vulkan/source/image.h)
 
 Owns a `VkImage`, its VMA allocation and its `VkImageView`.
 

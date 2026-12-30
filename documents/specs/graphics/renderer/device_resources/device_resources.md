@@ -21,11 +21,11 @@ device, and destroys them together, in a safe order, when it is destroyed.
 
 ## Constraints and key decisions
 
-- It is internal to `ngen_renderer` (under `ngen_renderer/source/`), in namespace `ngen::renderer`.
+- It is internal to `ngen_renderer` (under `graphics/renderer/source/`), in namespace `ngen::renderer`.
 
 ## Modules and interfaces
 
-### DeviceResources  (ngen_renderer/source/device_resources.h)
+### DeviceResources  (graphics/renderer/source/device_resources.h)
 
 Owns the handles recorded in it, all from the device it was made on.
 

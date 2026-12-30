@@ -27,12 +27,12 @@ surface offers each time one is made, by pure functions that are tested without 
 
 ## Constraints and key decisions
 
-- It is internal to `ngen_rhi_vulkan` (under `ngen_rhi_vulkan/source/`), in namespace
+- It is internal to `ngen_rhi_vulkan` (under `graphics/rhi_vulkan/source/`), in namespace
   `ngen::rhi::vulkan`.
 
 ## Modules and interfaces
 
-### SwapChain  (ngen_rhi_vulkan/source/swap_chain.h)
+### SwapChain  (graphics/rhi_vulkan/source/swap_chain.h)
 
 Owns a `VkSwapchainKHR`, the resources of each of its images, its depth image and its
 multisampled colour image.

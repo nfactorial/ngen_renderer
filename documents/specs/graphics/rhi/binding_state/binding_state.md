@@ -28,7 +28,7 @@ command list shares it, so every backend refuses the same commands with the same
 
 ## Modules and interfaces
 
-### Binding state  (ngen_rhi/include/ngen/rhi/binding_state.h)
+### Binding state  (graphics/rhi/include/ngen/rhi/binding_state.h)
 
 The bind groups, push constants, index buffer and vertex buffers a command list has set, and the
 `CommandList` rules about them, for every command list to share as `validate(Barrier, …)` is shared.

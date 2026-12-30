@@ -31,7 +31,7 @@ records the command list's barriers. A device can also be created with no window
 ## Constraints and key decisions
 
 - Every public type is in namespace `ngen::rhi::vulkan`. The one public header is
-  `ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`; Vulkan types appear in no public
+  `graphics/rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h`; Vulkan types appear in no public
   header.
 - The CMake target is `ngen_rhi_vulkan`, alias `ngen::rhi_vulkan`, depending on `ngen::rhi`,
   `ngen::platform`, Vulkan and, privately, the Vulkan Memory Allocator. It does not depend on SDL.
@@ -158,13 +158,13 @@ records the command list's barriers. A device can also be created with no window
   renders with no window needs both: the `Device`, and the implementation to record into its own
   image and read it back.
 - ngen prints nothing itself; everything is reported through the message sink or returned.
-- The tests' own shaders are the Slang modules in `ngen_rhi_vulkan/tests/shaders/`, compiled by the build into one
+- The tests' own shaders are the Slang modules in `graphics/rhi_vulkan/tests/shaders/`, compiled by the build into one
   folder. The tests load each by its name through one helper, which records a failure naming the file's path when it
   can't be read.
 
 ## Modules and interfaces
 
-### VulkanDevice  (ngen_rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h)
+### VulkanDevice  (graphics/rhi_vulkan/include/ngen/rhi/vulkan/vulkan_device.h)
 
 The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it creates.
 
@@ -224,7 +224,7 @@ The Vulkan implementation of `ngen::rhi::Device`, owning every Vulkan object it 
   they hold, the render-pass cache, the pipeline cache and the context) are declared in the order they are created, so they release them in reverse
   order of creation. No validation message is sent.
 
-### DeviceResourcePools  (ngen_rhi_vulkan/source/device_resource_pools.h)
+### DeviceResourcePools  (graphics/rhi_vulkan/source/device_resource_pools.h)
 
 Owns every resource a device's handles name, and what they are made with: the pools, the set-layout cache, the
 descriptor pools and the uploader. It makes, finds, writes, retires and frees them. It knows no frame: it is told
@@ -354,7 +354,7 @@ the frame counts it needs.
   red and its right half green within 2 of 255.
 - None of the three above sends a `Warning` or `Error` message.
 
-### Image state mappings  (ngen_rhi_vulkan/source/image_state.h)
+### Image state mappings  (graphics/rhi_vulkan/source/image_state.h)
 
 Says how an image is used in each `ResourceState`: the layout, pipeline stages and accesses that
 moving it into or out of that state names. It records nothing and holds no state.

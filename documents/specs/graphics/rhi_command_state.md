@@ -29,7 +29,7 @@ success, updates the state, so every backend refuses the same commands with the 
 
 ## Modules and interfaces
 
-### Command state  (ngen_rhi/include/ngen/rhi/command_state.h)
+### Command state  (graphics/rhi/include/ngen/rhi/command_state.h)
 
 What a command list tracks across one frame, and every `CommandList` rule about it, for every
 command list to share: each method checks a command's rules and, on success, updates the state;

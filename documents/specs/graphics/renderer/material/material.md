@@ -48,7 +48,7 @@ forward shader into one program, a mesh's vertex and fragment shaders.
 
 ## Modules and interfaces
 
-### Shading interfaces  (ngen_renderer/shaders/material/shading.slang)
+### Shading interfaces  (graphics/renderer/shaders/material/shading.slang)
 
 The Slang module every shading model and material imports: what a surface point offers a
 material, and what a shading model provides.
@@ -74,7 +74,7 @@ material, and what a shading model provides.
   `Model`. A shading model given by path that omits `Surface`, `kId` or `kDeferrable` fails the
   build.
 
-### Unlit  (ngen_renderer/shaders/material/unlit.slang)
+### Unlit  (graphics/renderer/shaders/material/unlit.slang)
 
 The shading model that outputs its material's colour, a luminance in nits, scaled by its opacity and the view's
 exposure, ignoring its light set. A material whose colour is to look the same at any exposure divides it by
@@ -92,7 +92,7 @@ exposure, ignoring its light set. A material whose colour is to look the same at
 - With exposure 0.5 and opacity 1, colour (0.8, 0.4, 0.2) shades to (0.4, 0.2, 0.1), and divided by `exposure()`
   in the material, to (0.8, 0.4, 0.2).
 
-### Standard  (ngen_renderer/shaders/material/standard.slang)
+### Standard  (graphics/renderer/shaders/material/standard.slang)
 
 The metallic-roughness shading model: a physically based BRDF over the mesh's lights, plus ambient
 and emitted light.
@@ -174,7 +174,7 @@ and emitted light.
   (0.818, 0.818, 0.818). With exposure 0.5 and no light, `emissive` (0.2, 0.1, 0.05) at `emissiveStrength` 4 shades
   to (0.4, 0.2, 0.1), and ambient (0.4, 0.4, 0.4) on albedo (0.5, 0.25, 1) to (0.1, 0.05, 0.2).
 
-### Mesh data  (ngen_renderer/shaders/material/mesh.slang)
+### Mesh data  (graphics/renderer/shaders/material/mesh.slang)
 
 The Slang module that holds a mesh's per-draw data: its world transform and its light set.
 
@@ -194,7 +194,7 @@ The Slang module that holds a mesh's per-draw data: its world transform and its 
   `world` at offset 0 and `lights` at 64, and `forward.slang` declares no push constant of its
   own.
 
-### Forward shader  (ngen_renderer/shaders/material/forward.slang)
+### Forward shader  (graphics/renderer/shaders/material/forward.slang)
 
 ngen's mesh shader: entry points `vertexMain` and `fragmentMain`, calling the linked shading
 model.

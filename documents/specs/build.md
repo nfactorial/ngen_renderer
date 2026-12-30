@@ -28,8 +28,27 @@ with, gets the third-party packages, and adds the modules.
 - The Windows configure preset, `windows`, uses the "Visual Studio 17 2022" generator, x64, and builds in
   `build/windows`; the macOS preset, `macos`, uses Ninja, Debug, and builds in `build/macos`. Both
   platforms are supported.
-- The modules are `ngen_platform`, `ngen_rhi`, `ngen_rhi_vulkan`, `ngen_renderer` and
-  `ngen_material_reload`, each in a root folder of its target's name, added in that order; then `example`.
+- The root project is named `ngen`.
+- A module is a root folder with a `CMakeLists.txt` that adds its libraries: `platform/` (`ngen_platform`,
+  and `ngen_platform_sdl` in `platform/sdl/`), then `graphics/`, which adds `rhi/` (`ngen_rhi`),
+  `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/` (`ngen_renderer`) and `material_reload/`
+  (`ngen_material_reload`), in that order. `example/` is added after the modules. A library's folder is its
+  target's name without `ngen_`; the target keeps the prefix.
+- A build file or test script names only paths inside its own library's folder. What another library needs
+  from it (shaders, private headers for tests, test shaders and scripts) is given by the library that owns
+  it, as a target's usage requirement or one variable or property that the owner sets. A script run with
+  `cmake -P` receives such paths as arguments. The only build paths naming another folder are the
+  `add_subdirectory` and `include` calls of the `CMakeLists.txt` directly above it, because a library must
+  be movable by editing its parent alone. Three places belong to no library and may be named through a
+  variable: ngen's root, set once by the root `CMakeLists.txt`, for a test that adds ngen as a game does;
+  the top project's source and build folders, which a check over the whole of ngen's own build uses; and
+  `graphics/cmake/`, set by `graphics/CMakeLists.txt`. No path to a library's folder is built from them.
+- A CMake script sits with what it serves: material building and shader embedding in
+  `graphics/renderer/cmake/`, Slang's libraries in `graphics/material_reload/cmake/`, shader compiling, which
+  several graphics libraries and the examples use, in `graphics/cmake/`, and package fetching in the root
+  `cmake/`.
+- `graphics/CMakeLists.txt` includes the material reload script whether or not that library is built, so
+  `ngen_use_material_reload` can always be called.
 - The options are `NGEN_BUILD_TESTS` (default ON), `NGEN_BUILD_EXAMPLE` (default ON) and
   `NGEN_BUILD_MATERIAL_RELOAD`. A test target is built only when `NGEN_BUILD_TESTS` is on.
 - Unit tests use GoogleTest and GoogleMock, fetched with `FetchContent` (tag `v1.17.0`), registered
@@ -40,7 +59,7 @@ with, gets the third-party packages, and adds the modules.
 
 ## Modules and interfaces
 
-### Root project  (CMakeLists.txt, CMakePresets.json, cmake/dependencies.cmake)
+### Root project  (CMakeLists.txt, graphics/CMakeLists.txt, CMakePresets.json, cmake/dependencies.cmake)
 
 Configures ngen as a whole. It owns the options, the package fetching and the list of modules.
 
@@ -50,94 +69,9 @@ Configures ngen as a whole. It owns the options, the package fetching and the li
 
 ## Pending changes
 
-### Folders by module  [ready]
-
-**Blocked by:** [Platform](platform/platform.md)
-**Milestone:** [One ngen repository](README.md)
-
-**Brief:** The code moves into one folder for each module a game chooses between: `platform/` and
-`graphics/`, the latter holding a folder for each graphics library. Build files stop naming one
-another's folders, so a library can be moved without editing the others. Targets, include paths and
-behaviour stay as they are.
-
-**Changes:**
-- **Replace** (Constraints and key decisions): "The modules are `ngen_platform`, `ngen_rhi`,
-  `ngen_rhi_vulkan`, `ngen_renderer` and `ngen_material_reload`, each in a root folder of its target's name,
-  added in that order; then `example`." with "A module is a root folder with a `CMakeLists.txt` that adds
-  its libraries: `platform/` (`ngen_platform`, and `ngen_platform_sdl` in `platform/sdl/`), then
-  `graphics/`, which adds `rhi/` (`ngen_rhi`), `rhi_vulkan/` (`ngen_rhi_vulkan`), `renderer/`
-  (`ngen_renderer`) and `material_reload/` (`ngen_material_reload`), in that order. `example/` is added after
-  the modules. A library's folder is its target's name without `ngen_`; the target keeps the prefix."
-- **Add** (Constraints and key decisions): "The root project is named `ngen`."
-- **Add** (Constraints and key decisions): "A build file or test script names only paths inside its own
-  library's folder. What another library needs from it (shaders, private headers for tests, test shaders and
-  scripts) is given by the library that owns it, as a target's usage requirement or one variable or
-  property that the owner sets. A script run with `cmake -P` receives such paths as arguments. The only
-  build paths naming another folder are the `add_subdirectory` and `include` calls of the
-  `CMakeLists.txt` directly above it, because a library must be movable by editing its parent alone.
-  Three places belong to no library and may be named through a variable: ngen's root, set once by the root
-  `CMakeLists.txt`, for a test that adds ngen as a game does; the top project's source and build folders;
-  and `graphics/cmake/`, set by `graphics/CMakeLists.txt`. No path to a library's folder is built from them."
-- **Add** (Constraints and key decisions): "A CMake script sits with what it serves: material building and
-  shader embedding in `graphics/renderer/cmake/`, Slang's libraries in `graphics/material_reload/cmake/`,
-  shader compiling, which several graphics libraries and the examples use, in `graphics/cmake/`, and
-  package fetching in the root `cmake/`."
-
-**Migration:**
-- Move with `git mv`, so history follows: `ngen_platform` → `platform`, `ngen_rhi` → `graphics/rhi`,
-  `ngen_rhi_vulkan` → `graphics/rhi_vulkan`, `ngen_renderer` → `graphics/renderer`,
-  `ngen_material_reload` → `graphics/material_reload`; `cmake/shaders.cmake` → `graphics/cmake/`;
-  `cmake/material_reload.cmake` → `graphics/material_reload/cmake/`; `cmake/materials.cmake`, `embed_binary.cmake`,
-  `material_block_check.cmake`, `material_layout_header.cmake` and `material_reflection_check.cmake` →
-  `graphics/renderer/cmake/`.
-- At the fold, the main session rewrites the old folder paths and the moved scripts' paths
-  (`cmake/materials.cmake` → `graphics/renderer/cmake/materials.cmake`, and so on) in every spec outside this
-  file's pending changes, `documents/design`, `documents/technical`, the readmes and `CLAUDE.md`, with one
-  script that changes nothing else. No tracked Markdown file then names an old folder or script path.
-
-**Read first:** `CMakeLists.txt`, `cmake/`, `ngen_renderer/CMakeLists.txt`, `ngen_renderer/tests/CMakeLists.txt` and the
-`.cmake` scripts beside it, `ngen_material_reload/tests/CMakeLists.txt` and the scripts beside it,
-`example/CMakeLists.txt`
-
-**Touchpoints:**
-
-| Path / symbol | Create / modify | Kind |
-|---|---|---|
-| `CMakeLists.txt` | modify | code |
-| `graphics/CMakeLists.txt` | create | code |
-| The moved folders and scripts in *Migration* | modify | code |
-| `.clang-tidy`: `HeaderFilterRegex` matches headers under `core/`, `platform/`, `graphics/`, `audio/` and `example/`, whatever the checkout is named, and its comment says so | modify | config |
-| `graphics/rhi_vulkan/tests/CMakeLists.txt`: a target giving the private and test headers other libraries' tests use | modify | code |
-| `graphics/renderer/tests/CMakeLists.txt`, `material_build.cmake`, `material_layout.cmake`, `material_layout/CMakeLists.txt`, `material_parent.cmake`, `module_usage.cmake` | modify | code |
-| `graphics/material_reload/tests/CMakeLists.txt`, `reload_parent.cmake`, `use_reload.cmake`, `missing_slang.cmake`, `layout_header_paths.cmake` | modify | code |
-
-**Fixed:** target names and aliases, public include paths, option names, preset names, the names and
-arguments of the CMake functions a game calls (`ngen_compile_material`, `ngen_compile_slang_module`,
-`ngen_use_material_reload`, `ngen_copy_slang_runtime`), test names; `graphics/CMakeLists.txt` opens with
-`# Spec: build. Behaviour changes go through it.`
-**Free:** the names of the variables, properties and test support targets that carry paths; how the test
-scripts take their arguments.
-**Guardrails:**
-- A test script that copies part of ngen to edit it keeps working on a copy, never on the source.
-- A folder found from a script's own location uses `CMAKE_CURRENT_LIST_DIR`, because the material functions
-  are called from a game's directories.
-- The main build passes the `material_layout` test project its include folders, read from the `ngen_renderer`
-  target with what it links, so a library added beneath it needs no edit there.
-- `ngen_shared_slang_modules`' rules stay defined in exactly one directory.
-
-**Done when:**
-- *Agent-checkable:* `ctest -N` lists the same tests as before the change, and all pass, the `allocation`
-  ones included · the Android APK builds · `git grep -E "ngen_(platform|rhi|rhi_vulkan|renderer|material_reload)/"`
-  over `*.cmake`, `CMakeLists.txt` and Gradle files finds nothing · `git grep -nE "PROJECT_SOURCE_DIR|SOURCE_ROOT|NGEN_ROOT"` over build files
-  and scripts shows only the uses the paths rule allows · `git log --follow` on a moved file reaches its earlier history
-- *Human check:* run `example_mesh` and `example_materials` from `build/windows/example/Debug/`; both look as they
-  did before.
-
-**Delegation:** deep implementer, full review. Every graphics test script changes how it finds its files.
-
 ### Documents by module  [ready]
 
-**Blocked by:** [Build](build.md) › `Folders by module`, [Platform](platform/platform.md)
+**Blocked by:** [Build](build.md), [Platform](platform/platform.md)
 **Milestone:** [One ngen repository](README.md)
 
 **Brief:** Each module holds its own documents and agent instructions, so a session started in the module's

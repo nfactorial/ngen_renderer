@@ -32,7 +32,7 @@ library of its own for desktop development builds, so a game ships without the c
 
 ## Constraints and key decisions
 
-- It is the static library `ngen_material_reload`, alias `ngen::material_reload`, in the folder `ngen_material_reload/`,
+- It is the static library `ngen_material_reload`, alias `ngen::material_reload`, in the folder `graphics/material_reload/`,
   linking `ngen::renderer` publicly and Slang privately. Its C++ types are in namespace `ngen::renderer`. No public header
   names a Slang type, and `ngen_renderer` neither links nor names this library.
 - It is built when the CMake option `NGEN_BUILD_MATERIAL_RELOAD` is on. The option defaults to on, and to off for Android
@@ -40,14 +40,14 @@ library of its own for desktop development builds, so a game ships without the c
 - Slang's `slang.h` and `slang` library are those of the Vulkan SDK `slangc` comes from, found through `VULKAN_SDK` (the
   header in the `slang` folder of its include folder). When the option is on and either is not found, configure stops with a
   message naming the option and what is missing.
-- `ngen_copy_slang_runtime(<target>)`, in `cmake/material_reload.cmake`, available to every project that adds ngen with
+- `ngen_copy_slang_runtime(<target>)`, in `graphics/material_reload/cmake/material_reload.cmake`, available to every project that adds ngen with
   `add_subdirectory`, makes a build of `<target>` on Windows copy `slang.dll`, `slang-compiler.dll` and `slang-glslang.dll`
   beside it when they differ. All three are needed, because without the last Slang gives unoptimised SPIR-V and no error.
   Elsewhere it does nothing: a program finds the libraries through its build's run path. With the option off it stops
   configure with a message, so a project that may be configured that way calls it only `if (TARGET ngen::material_reload)`.
 - A target that links the library is compiled with `NGEN_MATERIAL_RELOAD` defined, in the configurations that link it, so
   a game puts its reloading code under `#if defined(NGEN_MATERIAL_RELOAD)` and sets no definition of its own.
-- `ngen_use_material_reload(<target>)`, in `cmake/material_reload.cmake`, available to every project that adds ngen with
+- `ngen_use_material_reload(<target>)`, in `graphics/material_reload/cmake/material_reload.cmake`, available to every project that adds ngen with
   `add_subdirectory`, links the library to `<target>`, privately, in every configuration but `Release` and `MinSizeRel`,
   and in those configurations copies Slang's libraries beside it as `ngen_copy_slang_runtime` does, when it is an
   executable, a shared library or a module. With the option off it does nothing, so a project calls it with no condition.
@@ -60,7 +60,7 @@ library of its own for desktop development builds, so a game ships without the c
   library type.
 - Everything runs on the calling thread. A reload blocks it for about 0.1 s for each source.
 - A material is compiled from source alone, ngen's own modules included, so an edit to any of them is seen.
-- ngen's shader folders are the ones it is built from, `ngen_renderer/shaders/material` and `ngen_renderer/shaders/lighting`,
+- ngen's shader folders are the ones it is built from, `graphics/renderer/shaders/material` and `graphics/renderer/shaders/lighting`,
   given to the library as absolute paths by its build.
 - A relative path of a `MaterialSource` is taken from the project's root folder, which the library's build gives it
   (`CMAKE_SOURCE_DIR`, the folder the layout headers' paths are relative to), whatever the working directory. An absolute
@@ -70,7 +70,7 @@ library of its own for desktop development builds, so a game ships without the c
 
 ## Modules and interfaces
 
-### MaterialReloader  (ngen_material_reload/include/ngen/renderer/material_reloader.h)
+### MaterialReloader  (graphics/material_reload/include/ngen/renderer/material_reloader.h)
 
 Owns which materials are watched, when their files are looked at, and the replacing of their shaders.
 
@@ -186,7 +186,7 @@ files' modification times set by the test):**
 **Acceptance (a `gpu` test that reads the image back):** an `Unlit` material that draws its block's colour, edited to draw
 half of it and reloaded, draws half the colour within 2 of 255, with no `Warning` or `Error` message.
 
-### MaterialCompiler  (ngen_material_reload/source/material_compiler.h)
+### MaterialCompiler  (graphics/material_reload/source/material_compiler.h)
 
 Compiles one material from its Slang source to the SPIR-V a material is created from, says which files that read, and
 refuses a layout other than the expected one. Internal to the library, and the only code in it that uses Slang.

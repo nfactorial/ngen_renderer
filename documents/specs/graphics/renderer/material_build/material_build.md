@@ -35,7 +35,7 @@ material's layout, so a disagreement fails the build.
 
 ## Modules and interfaces
 
-### ngen_compile_slang_module  (cmake/materials.cmake)
+### ngen_compile_slang_module  (graphics/renderer/cmake/materials.cmake)
 
 Compiles one Slang source to a `.slang-module`, rebuilt whenever the source or any file it
 reaches through imports or includes changes.
@@ -63,7 +63,7 @@ reaches through imports or includes changes.
   its source is touched, after a module it imports indirectly is touched, and after a file it
   `#include`s is touched, and its rule does not run when nothing has changed.
 
-### ngen_compile_material  (cmake/materials.cmake, cmake/material_reflection_check.cmake, cmake/material_block_check.cmake, cmake/material_layout_header.cmake)
+### ngen_compile_material  (graphics/renderer/cmake/materials.cmake, graphics/renderer/cmake/material_reflection_check.cmake, graphics/renderer/cmake/material_block_check.cmake, graphics/renderer/cmake/material_layout_header.cmake)
 
 Builds a material and its shading model into one SPIR-V at build time.
 
@@ -217,7 +217,7 @@ Builds a material and its shading model into one SPIR-V at build time.
   build with `LAYOUT_HEADER` and without it. The output names the field and the problem, and no SPIR-V is left.
 - Touching any one of the reflection check's three scripts links a built material again.
 
-### Material binding numbers  (ngen_renderer/include/ngen/renderer/material_bindings.h)
+### Material binding numbers  (graphics/renderer/include/ngen/renderer/material_bindings.h)
 
 The bindings, in a material's group, of its resources.
 
@@ -232,7 +232,7 @@ The bindings, in a material's group, of its resources.
 **Acceptance:**
 - With parameters, resources 0 and 7 are at 1 and 8. Without, they are at 0 and 7.
 
-### Material layout checks  (ngen_renderer/include/ngen/renderer/material_layout.h)
+### Material layout checks  (graphics/renderer/include/ngen/renderer/material_layout.h)
 
 The C++ side of a material's generated layout: its value types, and the macros a game uses to
 check its parameter struct and resources against it at compile time.
