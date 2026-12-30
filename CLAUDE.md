@@ -1,4 +1,4 @@
-# ngen_renderer
+# ngen
 
 Supports both Windows and macOS: every change must build and pass its tests on both. Run the checks for whichever
 machine you are on; changes made on one machine are checked on the other when the work moves there.

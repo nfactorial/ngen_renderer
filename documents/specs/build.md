@@ -132,10 +132,12 @@ renderer, core and audio folders.
 1. The main session renames what still calls the repository `ngen_renderer` (`CLAUDE.md`'s title among them; the library
    `ngen_renderer` keeps its name), and pushes.
 2. The main session lists what git doesn't hold in the renderer, core and audio folders: ignored and untracked files, stashes,
-   and branches, tags and commits not on GitHub. The user says what to keep.
-3. *User:* rename the GitHub repository `ngen_renderer` to `ngen`, and archive `ngen_core` and `ngen_audio`, or leave them.
-4. *User:* clone `ngen` into a new folder beside `E:\dev\ngen`, and copy into it what step 2 kept (`documents/exploration/` and
-   `graphics/examples/android/local.properties` are the likely ones).
+   and branches, tags and commits not on GitHub. The user says what to keep: `documents/exploration/`, the line
+   `documents/exploration/materials/` of `.git/info/exclude` (a clone doesn't carry it),
+   `graphics/examples/android/local.properties` and `CMakeUserPresets.json`.
+3. *User:* delete the GitHub repository `ngen` of 2016, which holds the name, then rename `ngen_renderer` to `ngen`, and
+   archive `ngen_audio`, or leave it. `ngen_core` is not on GitHub.
+4. *User:* clone `ngen` into a new folder beside `E:\dev\ngen`, and copy into it what step 2 kept.
 5. The checks run in the fresh clone.
 6. *User:* delete the old folders, and move the clone to `E:\dev\ngen`. Claude Code's saved sessions belong to the old
    folder's path, so they are not listed in the new one.
