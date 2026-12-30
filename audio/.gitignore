@@ -1,0 +1,11 @@
+# No need to store IDE settings
+.idea
+.vscode
+.DS_Store
+
+# Build directory is not under version control
+build
+cmake-build*
+
+# Local CMake presets
+CMakeUserPresets.json
