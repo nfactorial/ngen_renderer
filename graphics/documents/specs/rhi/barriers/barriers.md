@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-barriers
 > - **Status:** built
-> - **Blocked by:** [RHI handles](../handles/handles.md), [Platform](../../../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI handles](../handles/handles.md), [Core](../../../../../core/documents/specs/core.md)
 > - **Background (not needed to build):** Feature: [RHI](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal

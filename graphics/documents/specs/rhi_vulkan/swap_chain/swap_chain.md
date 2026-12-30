@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-vulkan-swap-chain
 > - **Status:** built
-> - **Blocked by:** [RHI Vulkan context](../context/context.md), [RHI Vulkan image](../image/image.md), [RHI Vulkan rendering](../rendering/rendering.md), [RHI descriptions](../../rhi/descriptions/descriptions.md), [Platform](../../../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI Vulkan context](../context/context.md), [RHI Vulkan image](../image/image.md), [RHI Vulkan rendering](../rendering/rendering.md), [RHI descriptions](../../rhi/descriptions/descriptions.md), [Core](../../../../../core/documents/specs/core.md), [Platform](../../../../../platform/documents/specs/platform.md)
 > - **Background (not needed to build):** Feature: [RHI Vulkan backend](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal

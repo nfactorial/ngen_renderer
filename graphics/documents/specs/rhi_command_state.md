@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-command-state
 > - **Status:** built
-> - **Blocked by:** [RHI binding state](rhi/binding_state/binding_state.md), [RHI barriers](rhi/barriers/barriers.md), [RHI descriptions](rhi/descriptions/descriptions.md), [Platform](../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI binding state](rhi/binding_state/binding_state.md), [RHI barriers](rhi/barriers/barriers.md), [RHI descriptions](rhi/descriptions/descriptions.md), [Core](../../../core/documents/specs/core.md)
 > - **Background (not needed to build):** Feature: [Graphics](README.md) · Design: [renderer](../design/renderer.md) · Technical: [renderer](../technical/renderer.md) · Inputs: none
 
 ## Goal

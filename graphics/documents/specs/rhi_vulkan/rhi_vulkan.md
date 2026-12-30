@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-vulkan
 > - **Status:** built
-> - **Blocked by:** [RHI](../rhi/rhi.md), [RHI command state](../rhi_command_state.md), [RHI handles](../rhi/handles/handles.md), [RHI barriers](../rhi/barriers/barriers.md), [RHI descriptions](../rhi/descriptions/descriptions.md), [RHI Vulkan context](context/context.md), [RHI Vulkan image](image/image.md), [RHI Vulkan swap chain](swap_chain/swap_chain.md), [RHI Vulkan rendering](rendering/rendering.md), [Platform](../../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI](../rhi/rhi.md), [RHI command state](../rhi_command_state.md), [RHI handles](../rhi/handles/handles.md), [RHI barriers](../rhi/barriers/barriers.md), [RHI descriptions](../rhi/descriptions/descriptions.md), [RHI Vulkan context](context/context.md), [RHI Vulkan image](image/image.md), [RHI Vulkan swap chain](swap_chain/swap_chain.md), [RHI Vulkan rendering](rendering/rendering.md), [Core](../../../../core/documents/specs/core.md), [Platform](../../../../platform/documents/specs/platform.md)
 > - **Background (not needed to build):** Feature: [RHI Vulkan backend](README.md) · Design: [renderer](../../design/renderer.md) · Technical: [renderer](../../technical/renderer.md) · Inputs: none
 
 ## Goal

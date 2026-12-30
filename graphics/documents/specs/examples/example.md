@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** example
 > - **Status:** built
-> - **Blocked by:** [Renderer](../renderer/renderer.md), [Materials](../renderer/material/material.md), [Material store](../renderer/material_store/material_store.md), [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md), [RHI](../rhi/rhi.md), [Platform](../../../../platform/documents/specs/platform.md), [Material build](../renderer/material_build/material_build.md), [Material reload](../material_reload.md)
+> - **Blocked by:** [Renderer](../renderer/renderer.md), [Materials](../renderer/material/material.md), [Material store](../renderer/material_store/material_store.md), [RHI Vulkan backend](../rhi_vulkan/rhi_vulkan.md), [RHI](../rhi/rhi.md), [Core](../../../../core/documents/specs/core.md), [Platform](../../../../platform/documents/specs/platform.md), [Material build](../renderer/material_build/material_build.md), [Material reload](../material_reload.md)
 > - **Background (not needed to build):** Feature: [Example application](README.md) · Design: [renderer](../../design/renderer.md) · Technical: none · Inputs: none
 
 ## Goal

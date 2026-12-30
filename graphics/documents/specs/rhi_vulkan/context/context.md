@@ -2,7 +2,7 @@
 
 > - **Template:** v1 · **ID:** rhi-vulkan-context
 > - **Status:** built
-> - **Blocked by:** [RHI descriptions](../../rhi/descriptions/descriptions.md), [Platform](../../../../../platform/documents/specs/platform.md)
+> - **Blocked by:** [RHI descriptions](../../rhi/descriptions/descriptions.md), [Core](../../../../../core/documents/specs/core.md), [Platform](../../../../../platform/documents/specs/platform.md)
 > - **Background (not needed to build):** Feature: [RHI Vulkan backend](../README.md) · Design: [renderer](../../../design/renderer.md) · Technical: [renderer](../../../technical/renderer.md) · Inputs: none
 
 ## Goal
